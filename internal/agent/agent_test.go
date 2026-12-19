@@ -84,6 +84,7 @@ func submit(t *testing.T, a *Agent, text string) {
 
 func TestEditAndResume(t *testing.T) {
 	a, req := conversation(t, nil, []Item{say("old answer")}, []Item{say("new answer")})
+	a.EnableTracing()
 	submit(t, a, "old question")
 	s := a.Session
 	prior := files.Text(s.File(session.HistoryFile))
@@ -98,6 +99,7 @@ func TestEditAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	other.EnableTracing()
 	other.Terminal = true
 	submit(t, other, "new question")
 	got := obj.Compact((*req)[1]["input"])

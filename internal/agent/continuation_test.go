@@ -22,6 +22,7 @@ import (
 
 func TestPersistentSocketToolLoop(t *testing.T) {
 	a, _ := conversation(t, Item{"model": config.PersistentModel, "reasoning_effort": "persistent", "service_tier": "fast"})
+	a.EnableTracing()
 	var dials atomic.Int32
 	sent := make(chan Item, 8)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

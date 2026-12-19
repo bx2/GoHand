@@ -20,6 +20,7 @@ import (
 	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/obj"
+	"gohand/internal/session"
 )
 
 type message = obj.Object
@@ -49,6 +50,7 @@ func TestCLI(t *testing.T) {
 	run("TerminalRewind", terminalRewind)
 	run("ParallelResponses", func(t *testing.T, s *sandbox) { parallelTool(t, s, config.Responses) })
 	run("ParallelChat", func(t *testing.T, s *sandbox) { parallelTool(t, s, config.Chat) })
+	run("TraceRequests", traceRequests)
 	run("LegacyImage", legacyImage)
 	run("EditorReload", editorReload)
 	run("MCPHTTP", mcpHTTP)
@@ -217,9 +219,57 @@ func parallelTool(t *testing.T, s *sandbox, provider string) {
 	}
 }
 
+func traceRequests(t *testing.T, s *sandbox) {
+	s.provider(t, nil, reply(answer("one")), reply(answer("two")), reply(answer("three")))
+	first := s.task(t, "-p", "first")[0]
+	id := first.String("id")
+	check := func(calls, traces int) {
+		t.Helper()
+		saved, err := session.Open(first.String("path"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		events, err := saved.Events()
+		if err != nil {
+			t.Fatal(err)
+		}
+		counts := map[string]int{}
+		for _, e := range events {
+			counts[e.String("type")]++
+		}
+		if counts["trace_request"] != traces || counts["trace_response"] != traces {
+			t.Fatalf("after %d calls want %d request/response pairs, got %v", calls, traces, counts)
+		}
+		if counts["user"] != calls || counts["assistant"] != calls || saved.State.Calls != calls || saved.State.Input != 1000*calls {
+			t.Fatalf("missing history or usage after %d calls: %v, %d input tokens", calls, counts, saved.State.Input)
+		}
+	}
+	check(1, 0)
+	if out, err := s.command(t, "trace", id).CombinedOutput(); err == nil || !bytes.Contains(out, []byte(`"trace_requests": true`)) {
+		t.Fatalf("expected opt-in instructions without a trace, got %s (%v)", out, err)
+	}
+	for i, enabled := range []bool{true, false} {
+		if err := files.Update(filepath.Join(s.home, "config.json"), func(settings message) error {
+			settings["trace_requests"] = enabled
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s.task(t, "--resume", id, "-p", fmt.Sprintf("follow-up %d", i))
+		check(i+2, 1)
+	}
+	if out := s.output(t, "trace", id, "--verify"); !strings.Contains(out, "1 of 1 requests rebuild exactly as sent") {
+		t.Fatal(out)
+	}
+	out := s.output(t, "trace", id, "--request", "1")
+	if !strings.Contains(out, "follow-up 0") || strings.Contains(out, "follow-up 1") {
+		t.Fatal("expected only the request recorded while tracing was enabled")
+	}
+}
+
 func legacyImage(t *testing.T, s *sandbox) {
 	data := []byte("\x89PNG\r\n\x1a\nlegacy")
-	s.provider(t, nil, reply(answer("first")), func(w http.ResponseWriter, req message) {
+	s.provider(t, message{"trace_requests": true}, reply(answer("first")), func(w http.ResponseWriter, req message) {
 		if strings.Count(obj.Compact(req), model.DataURL(data)) != 1 {
 			t.Error("missing legacy data on the wire")
 		}

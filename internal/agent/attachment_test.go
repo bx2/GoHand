@@ -14,6 +14,7 @@ import (
 
 func TestAttachmentStorage(t *testing.T) {
 	a, req := conversation(t, nil, []Item{say("one")}, []Item{say("two")})
+	a.EnableTracing()
 	data := []byte("\x89PNG\r\n\x1a\nexample")
 	url := model.DataURL(data)
 	img := Item{"type": "input_image", "detail": "auto", "image_url": url}
@@ -33,6 +34,7 @@ func TestAttachmentStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	resumed.EnableTracing()
 	resumed.Terminal = true
 	if result := resumed.Submit(t.Context(), msg, false); !result.OK() {
 		t.Fatal(result)

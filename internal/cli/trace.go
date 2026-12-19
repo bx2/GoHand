@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"gohand/internal/config"
 	"gohand/internal/files"
 	"gohand/internal/obj"
 	"gohand/internal/session"
@@ -55,7 +56,11 @@ func trace(o options) int {
 		return failure(err)
 	}
 	if count == 0 {
-		return failure(fmt.Errorf("%s has no call trace", s.ID))
+		msg := s.ID + " has no recorded requests."
+		if !o.settings.Bool("trace_requests") {
+			msg += fmt.Sprintf(` To record future requests, set "trace_requests": true in %s and restart GoHand.`, safe(config.Path("config.json")))
+		}
+		return failure(errors.New(msg))
 	}
 	switch {
 	case f.Changed("request"):
@@ -82,7 +87,7 @@ func trace(o options) int {
 		}
 		fmt.Println()
 	default:
-		fmt.Printf("%s · %d requests (%d failed) · %d context edits\n   #  turn  items   new  outcome\n%s", s.ID, count, failed, edits, rows.String())
+		fmt.Printf("%s · %d recorded requests (%d failed) · %d context edits\n   #  turn  items   new  outcome\n%s", s.ID, count, failed, edits, rows.String())
 	}
 	return 0
 }
