@@ -78,21 +78,36 @@ func (s Server) Timeout() time.Duration {
 	return 2 * time.Minute
 }
 
-func (s Server) Visible(name string) bool {
-	overrides := s.Get("toolExposure")
-	if exposure := overrides.String(name); exposure != "" {
-		return exposure != "hidden"
+// Exact names take priority, then wildcard rules in lexical order.
+func (s Server) visibility() func(string) bool {
+	type rule struct {
+		re      *regexp.Regexp
+		visible bool
 	}
+	var rules []rule
+	overrides := s.Get("toolExposure")
 	for _, pattern := range slices.Sorted(maps.Keys(overrides)) {
 		if strings.Contains(pattern, "*") {
-			re := strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*")
-			if ok, _ := regexp.MatchString("^"+re+"$", name); ok {
-				return overrides[pattern] != "hidden"
+			re, err := regexp.Compile("^" + strings.ReplaceAll(regexp.QuoteMeta(pattern), `\*`, ".*") + "$")
+			if err == nil {
+				rules = append(rules, rule{re, overrides[pattern] != "hidden"})
 			}
 		}
 	}
-	return s.String("exposure") != "hidden"
+	return func(name string) bool {
+		if exposure := overrides.String(name); exposure != "" {
+			return exposure != "hidden"
+		}
+		for _, r := range rules {
+			if r.re.MatchString(name) {
+				return r.visible
+			}
+		}
+		return s.String("exposure") != "hidden"
+	}
 }
+
+func (s Server) Visible(name string) bool { return s.visibility()(name) }
 
 func canonical(name string) string { return strings.ReplaceAll(name, "-", "_") }
 func (servers Servers) merge(dir string, entries Item, pi, project bool) error {

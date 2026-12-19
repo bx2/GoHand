@@ -24,6 +24,7 @@ type transport interface {
 }
 type Client struct {
 	server  Server
+	visible func(string) bool
 	wire    transport
 	timeout time.Duration
 	next    int
@@ -147,6 +148,13 @@ func (c *Client) request(ctx context.Context, method string, params Item) (Item,
 	return reply.Get("result"), nil
 }
 
+func (c *Client) allows(name string) bool {
+	if c.visible == nil {
+		c.visible = c.server.visibility()
+	}
+	return c.visible(name)
+}
+
 func (c *Client) Tools(ctx context.Context) ([]Item, error) {
 	tools := []Item{}
 	params := Item{}
@@ -157,7 +165,7 @@ func (c *Client) Tools(ctx context.Context) ([]Item, error) {
 			return nil, err
 		}
 		for _, t := range page.Objects("tools") {
-			if c.server.Visible(t.String("name")) {
+			if c.allows(t.String("name")) {
 				tools = append(tools, t)
 			}
 		}
@@ -175,7 +183,7 @@ func (c *Client) Tools(ctx context.Context) ([]Item, error) {
 }
 
 func (c *Client) Call(ctx context.Context, tool string, args Item) (Item, error) {
-	if !c.server.Visible(tool) {
+	if !c.allows(tool) {
 		return nil, fmt.Errorf("tool %s is hidden", tool)
 	}
 	if args == nil {
