@@ -204,19 +204,25 @@ func (s Store) Diff(from, to, path string) (string, error) {
 }
 
 func (s Store) Restore(pairs []Pair, preview bool) ([]string, error) {
-	return s.restore(pairs, preview, nil)
+	if preview {
+		return s.restore(pairs, nil, nil)
+	}
+	return s.Apply(pairs, nil, func() error { return nil })
 }
 
-// RestoreConfirmed applies only the path list the user saw, including an
-// empty preview. Recompute it inside the same lock as the final Git apply.
-func (s Store) RestoreConfirmed(pairs []Pair, paths []string) ([]string, error) {
-	return s.restore(pairs, false, &paths)
+// Apply keeps the private index locked until the session records the restore.
+// A non-nil confirmation must match exactly, even for an empty path list.
+func (s Store) Apply(pairs []Pair, confirmed *[]string, commit func() error) ([]string, error) {
+	if commit == nil {
+		return nil, errors.New("missing restore commit")
+	}
+	return s.restore(pairs, confirmed, commit)
 }
 
 // Plan all inverse patches against the files as they are now. A conflict at
 // any point leaves *every* file alone. Only apply the resulting delta after
 // proving that it still applies to the actual worktree.
-func (s Store) restore(pairs []Pair, preview bool, confirmed *[]string) ([]string, error) {
+func (s Store) restore(pairs []Pair, confirmed *[]string, commit func() error) ([]string, error) {
 	f, err := s.lock()
 	if err != nil {
 		return nil, err
@@ -258,8 +264,11 @@ func (s Store) restore(pairs []Pair, preview bool, confirmed *[]string) ([]strin
 	if confirmed != nil && !slices.Equal(names, *confirmed) {
 		return nil, errors.New("files changed since the preview; run /undo again")
 	}
-	if preview || len(names) == 0 {
+	if commit == nil {
 		return names, nil
+	}
+	if len(names) == 0 {
+		return names, commit()
 	}
 	patch, err := s.git("", "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", now)
 	if err != nil {
@@ -274,6 +283,14 @@ func (s Store) restore(pairs []Pair, preview bool, confirmed *[]string) ([]strin
 		return nil, err
 	}
 	if _, err = s.git(patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {
+		return nil, err
+	}
+	if err := commit(); err != nil {
+		// Git checks the applied state against our index again. Never force
+		// the reverse patch over an intervening edit by another program.
+		if _, undoErr := s.git(patch, "apply", "--reverse", "--index", "--whitespace=nowarn", "-"); undoErr != nil {
+			return nil, errors.Join(err, fmt.Errorf("file rollback failed; check the working directory: %w", undoErr))
+		}
 		return nil, err
 	}
 	return names, nil

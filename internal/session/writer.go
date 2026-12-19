@@ -2,7 +2,9 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 
 	"gohand/internal/files"
 )
@@ -48,4 +50,59 @@ func (s Session) EditTranscript(edit func(string) error) error {
 		}
 		return edit(path)
 	})
+}
+
+// RecordRewind keeps the checkpoint and history boundary in one append. The
+// checkpoint includes cumulative charges, even when returning to turn zero.
+func (s Session) RecordRewind(index int, withFiles bool) error {
+	var undo Event
+	if withFiles {
+		undo = s.record("undo", Event{"index": index})
+	}
+	checkpoint := s.record("checkpoint", Event{"state": s.State, "status": s.Status})
+	boundary := s.record("rewind", Event{"users": index, "index": index, "first": s.State.Fresh})
+	if withFiles {
+		return appendEvent(s.File(HistoryFile), undo, checkpoint, boundary)
+	}
+	return appendEvent(s.File(HistoryFile), checkpoint, boundary)
+}
+
+// WithTranscriptBackup protects both files during rewind. The writer replaces
+// files by rename, so hard links retain the originals without copying a long
+// transcript. Roll back only entries that actually changed.
+func (s Session) WithTranscriptBackup(write func() error) error {
+	backup, err := os.MkdirTemp(s.Path, ".rewind-*")
+	if err != nil {
+		return err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			os.RemoveAll(backup)
+		}
+	}()
+	names := []string{TranscriptFile, RecoveryFile}
+	for _, name := range names {
+		if err := os.Link(s.File(name), filepath.Join(backup, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if err = write(); err == nil {
+		return nil
+	}
+	for _, name := range names {
+		old, current := filepath.Join(backup, name), s.File(name)
+		restoreErr := os.Rename(old, current)
+		if errors.Is(restoreErr, os.ErrNotExist) {
+			restoreErr = os.Remove(current)
+			if errors.Is(restoreErr, os.ErrNotExist) {
+				restoreErr = nil
+			}
+		}
+		if restoreErr != nil {
+			keep = true
+			err = errors.Join(err, fmt.Errorf("transcript rollback failed (backup %s): %w", backup, restoreErr))
+		}
+	}
+	return err
 }

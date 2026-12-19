@@ -79,33 +79,61 @@ func (s Session) Cost() string {
 	return fmt.Sprintf("%s$%.2f", prefix, s.State.Cost)
 }
 
-func (s Session) Append(kind string, fields Event) error {
-	e := fields.With(Event{"type": kind, "timestamp": time.Now().UTC().Format(time.RFC3339Nano), "turn": s.State.Turn})
-	return appendEvent(s.File(HistoryFile), e)
+func (s Session) record(kind string, fields Event) Event {
+	return fields.With(Event{"type": kind, "timestamp": time.Now().UTC().Format(time.RFC3339Nano), "turn": s.State.Turn})
 }
 
-func appendEvent(path string, e Event) error {
-	b, err := obj.JSON(e, "")
+func (s Session) Append(kind string, fields Event) error {
+	return appendEvent(s.File(HistoryFile), s.record(kind, fields))
+}
+
+// Keep related records in one append, without changing the JSONL format.
+func appendEvent(path string, first Event, rest ...Event) error {
+	b, err := obj.JSON(first, "")
 	if err != nil {
 		return err
+	}
+	for _, next := range rest {
+		line, err := obj.JSON(next, "")
+		if err != nil {
+			return err
+		}
+		b = append(b, line...)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	// Auto-titles and renames can append even during a turn. Serialize just
+	// the append so a short write can be undone without losing their records.
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	stat, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	size := stat.Size()
 	// Leave a torn final entry in place, but never let it swallow a new entry.
-	if stat, err := f.Stat(); err == nil && stat.Size() > 0 {
+	if size > 0 {
 		var last [1]byte
-		if _, err = f.ReadAt(last[:], stat.Size()-1); err != nil {
+		if _, err = f.ReadAt(last[:], size-1); err != nil {
 			return err
 		}
 		if last[0] != '\n' {
 			b = append([]byte{'\n'}, b...)
 		}
 	}
-	_, err = f.Write(b)
-	return err
+	if n, err := f.Write(b); err != nil {
+		if n > 0 {
+			if undoErr := f.Truncate(size); undoErr != nil {
+				return errors.Join(err, fmt.Errorf("history rollback failed: %w", undoErr))
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 func Create(c config.Config, interactive bool, prompt string) (Session, error) {
