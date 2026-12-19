@@ -58,6 +58,7 @@ type State struct {
 
 type Session struct {
 	Path, ID, CacheID, Dir, Title, Status string
+	LastRequest                           string
 	Interactive, Named                    bool
 	Created, Asked, Updated               time.Time
 	State                                 State
@@ -241,6 +242,7 @@ func clipTitle(text string) string {
 }
 
 type metadata struct {
+	RequestHash                        string `json:"sha256"`
 	Type, ID, CWD, Status, Title, Text string
 	CacheID                            string    `json:"session_id"`
 	Timestamp                          time.Time `json:"timestamp"`
@@ -279,6 +281,8 @@ func Open(path string) (Session, error) {
 			if !s.Named {
 				s.Named, s.Title = true, e.Title
 			}
+		case "trace_request":
+			s.LastRequest = e.RequestHash
 		case "checkpoint", "finish", "fork":
 			if e.State != nil {
 				s.State = *e.State

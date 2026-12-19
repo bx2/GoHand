@@ -95,7 +95,9 @@ func New(s session.Session, c config.Config) (*Agent, error) {
 	a.Client.Listen = a.listen
 	a.Client.Trace = func(body Item, status string) {
 		if body != nil {
-			a.record("trace_request", a.trace.Request(body))
+			entry := a.trace.Request(body)
+			a.record("trace_request", entry)
+			a.Session.LastRequest = entry.String("sha256")
 		} else {
 			a.record("trace_response", Item{"status": status})
 		}
@@ -291,6 +293,11 @@ func (a *Agent) lock() (*os.File, error) {
 	}
 	a.issue = nil
 	fresh, err := session.Open(a.Session.Path)
+	if err == nil && fresh.LastRequest != a.Session.LastRequest {
+		// Trace deltas refer to the preceding request on disk, which may
+		// belong to a different process even after a conversation rewind.
+		a.trace = session.Recorder{}
+	}
 	if err == nil && fresh.State.Hash != a.Session.State.Hash {
 		previous := a.Session
 		a.Session = fresh
