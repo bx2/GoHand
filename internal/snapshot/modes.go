@@ -47,12 +47,30 @@ func (s Store) captureMetadata(ctx context.Context) (string, string, error) {
 			fmt.Fprintf(&modes, "%03o%s\x00", info.Mode().Perm(), path)
 		}
 	}
-	blob, err := s.gitContext(ctx, excluded.String(), "hash-object", "-w", "--stdin")
+	// hash-object accepts stdin and files in the same invocation. In a
+	// clean tree there are no exclusions, so even the scratch file is optional.
+	path := os.DevNull
+	if excluded.Len() != 0 {
+		f, err := os.CreateTemp(s.repo, "exclusions-*")
+		if err != nil {
+			return "", "", err
+		}
+		path = f.Name()
+		defer os.Remove(path)
+		_, err = f.WriteString(excluded.String())
+		if err = errors.Join(err, f.Close()); err != nil {
+			return "", "", err
+		}
+	}
+	result, err := s.gitContext(ctx, modes.String(), "hash-object", "-w", "--no-filters", "--stdin", "--", path)
 	if err != nil {
 		return "", "", err
 	}
-	id, err := s.gitContext(ctx, modes.String(), "hash-object", "-w", "--stdin")
-	return strings.TrimSpace(blob), strings.TrimSpace(id), err
+	ids := strings.Fields(result)
+	if len(ids) != 2 || !validTree.MatchString(ids[0]) || !validTree.MatchString(ids[1]) {
+		return "", "", errors.New("malformed snapshot metadata IDs")
+	}
+	return ids[1], ids[0], nil
 }
 
 type fileModes map[string]os.FileMode

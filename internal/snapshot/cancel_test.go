@@ -3,6 +3,8 @@ package snapshot
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -26,5 +28,29 @@ func TestCaptureDeadlineIncludesLock(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("blocked by snapshot lock")
+	}
+}
+
+func TestMetadataKeepsExclusionsAndModesSeparate(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	dir := t.TempDir()
+	s := New(dir)
+	for _, name := range []string{"private", "untracked.pyc"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("abc"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, err := s.Capture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, excluded, modes := checkpoint(id)
+	data, err := s.git("", "cat-file", "blob", excluded)
+	if err != nil || data != "untracked.pyc\x00" {
+		t.Fatal(err, data)
+	}
+	got, err := s.readModes(modes)
+	if err != nil || len(got) != 1 || got["private"] != 0600 {
+		t.Fatal(err, got)
 	}
 }
