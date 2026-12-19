@@ -62,7 +62,7 @@ type Agent struct {
 	Client                 *model.Client
 	Notify                 model.Listener
 	Terminal               bool
-	BeforeTurn             func() error
+	BeginSnapshot          func() (finish func())
 	items                  []Item
 	recoveryInputs         []Item
 	tools                  []Item
@@ -341,11 +341,6 @@ func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcom
 	a.reload("between turns")
 	a.repair()
 	a.flush()
-	if a.BeforeTurn != nil {
-		if err = a.BeforeTurn(); err != nil {
-			return failed(err)
-		}
-	}
 	a.Session.State.Deadline = 0
 	a.partial.Reset()
 	if a.Terminal {
@@ -358,6 +353,13 @@ func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcom
 	a.Session.State.Fresh = false
 	if err = a.save("running"); err != nil {
 		return failed(err)
+	}
+	// Keep both captures and the history entry under this turn's lock. A
+	// second writer must not change the files or the snapshot's user index.
+	if a.BeginSnapshot != nil {
+		if finish := a.BeginSnapshot(); finish != nil {
+			defer finish()
+		}
 	}
 	result := a.loop(ctx, headlessTask)
 	if ctx.Err() != nil {

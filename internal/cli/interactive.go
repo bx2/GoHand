@@ -412,15 +412,19 @@ func (u *app) startTurn(m agent.Message) {
 			m.Text = firstContext(c) + m.Text
 		}
 		store := snapshot.New(c.Dir)
-		var before string
-		a.BeforeTurn = func() error { before, _ = store.Capture(); return nil }
-		result := a.Submit(ctx, m, false)
-		a.BeforeTurn = nil
-		if before != "" {
-			if after, err := store.Capture(); err == nil {
-				a.Session.Append("snapshot", Item{"before": before, "after": after, "label": obj.Clip(label, 4000)})
+		a.BeginSnapshot = func() func() {
+			before, err := store.Capture()
+			if err != nil {
+				return nil
+			}
+			return func() {
+				if after, err := store.Capture(); err == nil {
+					a.Session.Append("snapshot", Item{"before": before, "after": after, "label": obj.Clip(label, 4000)})
+				}
 			}
 		}
+		result := a.Submit(ctx, m, false)
+		a.BeginSnapshot = nil
 		shell.Hook(ctx, "post_turn", c.Dir, a.Session.ID, Item{"status": result.Status, "summary": result.Summary})
 		return func() {
 			took := time.Since(u.started)
