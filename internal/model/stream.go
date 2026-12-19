@@ -76,12 +76,16 @@ func index(d Item, key string, fallback int) int {
 }
 
 type responseStream struct {
+	previews map[int]*toolPreview
 	items    map[int]Item
 	listener Listener
 }
 
 func (s *responseStream) feed(kind string, d Item) (Item, error) {
 	s.listener.emit(kind, d)
+	if s.listener != nil {
+		s.preview(kind, d)
+	}
 	switch kind {
 	case "response.output_item.done":
 		if item := d.Get("item"); item != nil {

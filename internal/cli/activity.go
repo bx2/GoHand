@@ -27,8 +27,13 @@ func elapsed(d time.Duration) string {
 func (u *app) activityLine(now time.Time) string {
 	w := u.screen.Width
 	label := strings.TrimSuffix(strings.ReplaceAll(text(u.activity), "\n", " "), "…")
-	if u.closing {
+	switch {
+	case u.closing:
 		label = "Stopping"
+	case u.preview.String("name") == "parallel":
+		label = "Preparing parallel commands"
+	case u.preview != nil:
+		label = "Preparing command"
 	}
 	suffix := "  " + elapsed(now.Sub(u.started))
 	if n := (u.streamed + 2) / 4; n > 0 {
@@ -47,6 +52,22 @@ func (u *app) activityLine(now time.Time) string {
 func (u *app) progress(now time.Time) []string {
 	w := u.screen.Width
 	rows := []string{u.activityLine(now)}
+	if u.preview != nil && !u.closing {
+		// Show the latest descriptions, not the command text. Keep room
+		// for the prompt and queued messages on short terminals.
+		labels, _ := u.preview["descriptions"].([]string)
+		limit := min(3, max(0, u.screen.Height-7-len(u.queued)))
+		for i := max(0, len(labels)-limit); i < len(labels); i++ {
+			label := strings.Join(strings.Fields(text(labels[i])), " ")
+			if label == "" {
+				continue
+			}
+			if u.preview["name"] == "parallel" {
+				label = fmt.Sprintf("%d. %s", i+1, label)
+			}
+			rows = append(rows, ansi.Truncate(rule+" │  "+dim+label, w, "…"))
+		}
+	}
 	if u.running != "" {
 		since := " · " + elapsed(now.Sub(u.phase))
 		rows = append(rows, rule+" │  "+shellColor+"$ "+reset+ansi.Truncate(text(u.running), max(1, w-8-ansi.StringWidth(since)), "…")+dim+since)

@@ -195,6 +195,10 @@ func (a *Agent) listen(kind string, d Item) {
 			return
 		}
 		switch kind {
+		case "tool_preview":
+			if a.Terminal {
+				a.notify(kind, d)
+			}
 		case "response.output_text.delta":
 			if a.Terminal {
 				a.partial.WriteString(d.String("delta"))

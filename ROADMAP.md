@@ -4,7 +4,7 @@
 
 - [x] **Speed controls.** Let users choose Standard, Fast, or Ultrafast independently of reasoning effort. Use the tier OpenAI reports for cost estimates.
 - [x] **1A: Reuse WebSockets.** Send only new input when the previous response is available. Recover from the local transcript when the connection or earlier context changes.
-- [ ] **1B: Preview tool calls.** Show Bash and parallel command descriptions as they arrive. Keep previews separate from execution and history. Run commands only after the model finishes the call and GoHand validates the arguments.
+- [x] **1B: Preview tool calls.** Show Bash and parallel command descriptions as they arrive. Keep previews separate from execution and history. Run commands only after the model finishes the call and GoHand validates the arguments.
 - [ ] **1C: Preconnect.** Open a connection while the user types, without sending the draft.
 - [ ] **1C: Prewarm requests.** Explore preparing instructions and tools without generating a response.
 - [ ] **1C: Offer prompt cache prewarming.** Make this opt-in. Explain what project context would be sent before submission and what cache writes could cost.

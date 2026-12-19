@@ -22,6 +22,8 @@ GoHand leaves out menus, the input area, the status line, and timeline decoratio
 
 ## Run independent commands together
 
+When OpenAI streams a tool call, **Preparing command** or **Preparing parallel commands** appears before execution. GoHand shows descriptions as they arrive, with up to three visible at once. These previews aren't commands you need to run. Press **Esc** to interrupt the turn.
+
 GoHand can run 2 to 8 Bash commands at once with the `parallel` tool. For example, ask it to “Run the backend and frontend tests in parallel.” The model decides when to use the tool. Ordinary Bash calls still run one at a time.
 
 The commands share your working folder. Run them in sequence if they edit the same files or need each other's output. Each command has its own timeout. A failure doesn't stop the others. Press **Ctrl+O** to see individual commands and their output in request order, or **Esc** to stop the whole turn.

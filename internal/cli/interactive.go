@@ -33,6 +33,7 @@ type queuedMessage struct{ Draft, Text string }
 
 type app struct {
 	running             string
+	preview             Item
 	phase               time.Time
 	streamed            int
 	titling             string
@@ -400,6 +401,15 @@ func (u *app) startTurn(m agent.Message) {
 }
 
 func (u *app) observe(kind string, d Item) {
+	// Previews are transient. Never put a draft command in the timeline,
+	// including when a stream fails or a provider changes transports.
+	switch kind {
+	case "tool_preview":
+		u.preview = d
+		return
+	case "model_call", "text", "reasoning", "usage", "tool_start", "retry", "transport_fallback", "compaction_start":
+		u.preview = nil
+	}
 	switch kind {
 	case "login_url":
 		u.say("Open this link to continue with ChatGPT:\n" + d.String("url"))
