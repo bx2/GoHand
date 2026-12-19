@@ -140,6 +140,12 @@ func Truncate(s string, n int, marker string) string {
 	if n <= 0 || utf8.RuneCountInString(s) <= n {
 		return s
 	}
-	r := []rune(s)
-	return string(r[:n/2]) + marker + string(r[len(r)-(n-n/2):])
+	// Keep only the two displayed slices; a full []rune copy can dwarf
+	// the output limit. Decode from the end to avoid rescanning the middle.
+	end := len(s)
+	for range n - n/2 {
+		_, size := utf8.DecodeLastRuneInString(s[:end])
+		end -= size
+	}
+	return Clip(s, n/2) + marker + s[end:]
 }
