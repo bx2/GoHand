@@ -265,6 +265,10 @@ func digest(c config.Config, data Item) Result {
 	r.Category = data.Get("refusal").String("category")
 	if c.Provider == config.Chat {
 		msg := data.Get("output")
+		// Chat has no per-call completion signal in a truncated choice.
+		if r.Status == "incomplete" {
+			msg = msg.Without("tool_calls")
+		}
 		if !c.KeepReasoning {
 			msg = msg.Without("reasoning_content", "reasoning", "reasoning_details")
 		}
@@ -302,6 +306,12 @@ func digest(c config.Config, data Item) Result {
 				it = m
 			}
 		case "function_call":
+			// Omitted item status is common on compatible services. Only
+			// infer completion from a completed response, never a cutoff.
+			status := it.String("status")
+			if status != "completed" && (status != "" || r.Status != "completed") {
+				continue
+			}
 			call := it.Pick("type", "id", "call_id", "name", "arguments")
 			if c.Persistent() && it.String("namespace") != "" {
 				call["namespace"] = it["namespace"]

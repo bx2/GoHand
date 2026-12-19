@@ -217,8 +217,9 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 	// A queued steer may still have acknowledgments or an implicit
 	// continuation in flight when a tool call ends the response. Leave
 	// unconsumed input in the caller's inbox and retire that connection.
-	discardedReasoning := !r.Config.KeepReasoning && len(result.Items) != len(output)
-	if !steered && !discardedReasoning && !result.Refused && result.Status == "completed" && len(result.Items) > 0 {
+	// A discarded call or reasoning item is not in the local prefix.
+	discarded := len(result.Items) != len(output)
+	if !steered && !discarded && !result.Refused && result.Status == "completed" && len(result.Items) > 0 {
 		s.previous = last.String("id")
 		if s.previous == "" {
 			s.previous = id
