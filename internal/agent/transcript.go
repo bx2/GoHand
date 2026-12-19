@@ -43,10 +43,10 @@ func parse(raw []byte) ([]Item, error) {
 func (a *Agent) loadTranscript() error {
 	path := a.Session.File("transcript.json")
 	raw, err := os.ReadFile(path)
-	a.items = []Item{}
-	a.recoveryInputs = nil
-	a.saved, a.bytes, a.hash = 0, 0, ""
 	if errors.Is(err, os.ErrNotExist) && a.Session.State.Hash == "" {
+		a.items = []Item{}
+		a.recoveryInputs = nil
+		a.saved, a.bytes, a.hash = 0, 0, ""
 		return nil
 	}
 	if err != nil {
@@ -66,6 +66,7 @@ func (a *Agent) loadTranscript() error {
 		return fmt.Errorf("transcript.json: %w", e)
 	}
 	a.items = items
+	a.recoveryInputs = nil
 	a.saved = len(items)
 	a.bytes = len(raw)
 	a.hash = hash
