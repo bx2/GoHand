@@ -88,3 +88,26 @@ func TestTerminalSafety(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestOpenAIDefaultResetsCredentialSource(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OLD_SERVICE_KEY", "")
+	if err := files.WriteJSON(config.Path("config.json"), Item{"provider": config.Responses, "api_key_env": "OLD_SERVICE_KEY", "model": "chosen-model"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := services[1].save("fixture-key", true); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.New(t.TempDir(), true, settings, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.APIKeyEnv() != "OPENAI_API_KEY" || auth.Problem(c) != nil || c.Model != "chosen-model" || c.Auth != "api_key" {
+		t.Fatalf("model=%q auth=%q key source=%q problem=%v", c.Model, c.Auth, c.APIKeyEnv(), auth.Problem(c))
+	}
+}

@@ -61,6 +61,7 @@ func (s service) defaults() error {
 			o["model"] = config.RouterModel
 		} else if s.env != "" {
 			o["auth"] = "api_key"
+			delete(o, "api_key_env") // Use the provider default, not a previous custom key.
 		} else {
 			delete(o, "auth")
 			delete(o, "api_key_env")
