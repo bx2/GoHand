@@ -24,6 +24,7 @@ import (
 // Session.State.Hash is the version recorded by the last checkpoint.
 type transcript struct {
 	items, recoveryInputs []Item
+	accepted              []Item // full context accepted just before a mid-turn edit
 	saved, bytes          int
 	hash                  string
 	previousPoint         rewindBase
@@ -110,7 +111,7 @@ func recoveryContext(s session.Session) ([]Item, error) {
 }
 
 // A rewind can supply its own last accepted context (including an empty one).
-// For an ordinary edit, append only the pending user inputs to the old fallback.
+// Otherwise retain newly accepted work and any subsequent user inputs.
 func (t *transcript) persist(s session.Session, c config.Config, fallback []Item) error {
 	items := model.Capture(c, s.Path, t.items)
 	raw, err := obj.JSON(Item{"items": items}, " ")
@@ -118,10 +119,13 @@ func (t *transcript) persist(s session.Session, c config.Config, fallback []Item
 		return err
 	}
 	hash := sum(raw)
-	if fallback == nil && s.State.Pending && len(t.recoveryInputs) > 0 {
-		previous, err := recoveryContext(s)
-		if err != nil {
-			return fmt.Errorf("saving inputs for transcript recovery: %w", err)
+	if fallback == nil && s.State.Pending && (t.accepted != nil || len(t.recoveryInputs) > 0) {
+		previous := t.accepted
+		if previous == nil {
+			previous, err = recoveryContext(s)
+			if err != nil {
+				return fmt.Errorf("saving inputs for transcript recovery: %w", err)
+			}
 		}
 		fallback = append(previous, t.recoveryInputs...)
 	}
@@ -139,7 +143,7 @@ func (t *transcript) persist(s session.Session, c config.Config, fallback []Item
 	if err != nil {
 		return err
 	}
-	t.items, t.recoveryInputs = items, nil
+	t.items, t.recoveryInputs, t.accepted = items, nil, nil
 	t.hash, t.saved, t.bytes = hash, len(items), len(raw)
 	return nil
 }
@@ -193,6 +197,12 @@ func (a *Agent) reload(when string) {
 	n := min(a.saved, len(a.items))
 	old, tail := a.items[:n], a.items[n:]
 	k := len(next)
+	if !a.Session.State.Pending && len(tail) != 0 {
+		// The provider accepted this prefix (possibly itself an edit),
+		// and the tools have finished. The disk fallback can predate both.
+		a.accepted = model.Capture(a.Config, a.Session.Path, a.items)
+		a.recoveryInputs = nil // already included in the accepted prefix
+	}
 	a.items = append(next, tail...)
 	a.Session.State.Pending = true
 	suffix := ""
