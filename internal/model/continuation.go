@@ -215,7 +215,6 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 	for i, it := range input {
 		if s != nil && i == s.count && bytes.Equal(s.prefix, h.Sum(nil)) && s.unchanged(r.Home) {
 			create["previous_response_id"] = s.previous
-
 		}
 		if err := history.Encode(it); err != nil {
 			if s != nil {
@@ -225,16 +224,16 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 		}
 	}
 	for {
-		refs := make(map[string]files.Version)
+		var refs map[string]files.Version
 		send := input
 		if s != nil && create["previous_response_id"] != nil {
 			refs = s.snapshots
-			if refs == nil {
-				refs = make(map[string]files.Version)
-			}
 			send = input[s.count:]
 		} else {
 			delete(create, "previous_response_id")
+		}
+		if refs == nil {
+			refs = make(map[string]files.Version)
 		}
 		create["input"] = outgoing(r.Config.Provider, r.Home, send, refs)
 		payload, err := obj.JSON(create, "")
