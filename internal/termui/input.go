@@ -71,17 +71,25 @@ type Terminal struct {
 	old           *term.State
 	buf           []byte
 	Mouse         bool
+	Graphics      bool
+	cellAspect    float64
+	shown         []Placement
 	Width, Height int
 	prev          []string
 	cursor        CursorStyle
 }
 
 func (t *Terminal) Size() {
-	w, h, _ := term.GetSize(1)
-	if w < 1 || h < 1 {
-		w, h = 80, 24
+	w, h := 80, 24
+	var aspect float64
+	if size, err := unix.IoctlGetWinsize(1, unix.TIOCGWINSZ); err == nil && size.Col > 0 && size.Row > 0 {
+		w, h = int(size.Col), int(size.Row)
+		if size.Xpixel > 0 && size.Ypixel > 0 {
+			aspect = (float64(size.Ypixel) / float64(h)) / (float64(size.Xpixel) / float64(w))
+		}
 	}
-	if t.Width != w || t.Height != h {
+	if t.Width != w || t.Height != h || t.cellAspect != aspect {
+		t.cellAspect = aspect
 		t.Reset()
 	}
 	t.Width, t.Height = max(10, w), max(5, h)
@@ -93,6 +101,7 @@ func (t *Terminal) Start() error {
 		return err
 	}
 	t.old = old
+	t.Graphics = term.IsTerminal(1) && supportsGraphics()
 	t.Size()
 	t.Reset()
 	fmt.Print("\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?25l\x1b[2J")
@@ -114,7 +123,9 @@ func (t *Terminal) Close() {
 	if t.old == nil {
 		return
 	}
-	fmt.Print(t.setCursorStyle(CursorDefault), "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
+	var out strings.Builder
+	t.paintImages(&out, nil)
+	fmt.Print(out.String(), t.setCursorStyle(CursorDefault), "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
 	term.Restore(0, t.old)
 	t.old = nil
 }
@@ -215,7 +226,11 @@ func (t *Terminal) setCursorStyle(style CursorStyle) string {
 }
 
 // Paint touches only changed rows and retains the frame for the next comparison.
-func (t *Terminal) Paint(rows []string, x, y int, style CursorStyle) {
+func (t *Terminal) Paint(rows []string, x, y int, style CursorStyle, images []Placement) {
+	fmt.Print(t.paint(rows, x, y, style, images))
+}
+
+func (t *Terminal) paint(rows []string, x, y int, style CursorStyle, images []Placement) string {
 	var out strings.Builder
 	out.WriteString("\x1b[?25l")
 	out.WriteString(t.setCursorStyle(style))
@@ -225,9 +240,10 @@ func (t *Terminal) Paint(rows []string, x, y int, style CursorStyle) {
 		}
 		fmt.Fprintf(&out, "\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m", i+1, line)
 	}
+	t.paintImages(&out, images)
 	if y >= 0 {
 		fmt.Fprintf(&out, "\x1b[%d;%dH\x1b[?25h", y+1, x+1)
 	}
-	fmt.Print(out.String())
 	t.prev = rows
+	return out.String()
 }

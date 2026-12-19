@@ -50,6 +50,9 @@ type app struct {
 	ctx                 context.Context
 	opts                options
 	screen              termui.Terminal
+	thumbnails          map[string]*termui.Thumbnail
+	loadingThumbnail    bool
+	placements          []termui.Placement
 	markdown            markdownCache
 	editor              termui.Editor
 	panel               *termui.Panel
@@ -189,6 +192,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.editor = termui.Editor{Vim: u.opts.settings["editor_mode"] == "vim"}
 	u.pastes = map[string]string{}
 	u.images = map[string]string{}
+	u.thumbnails = map[string]*termui.Thumbnail{}
 	u.files = nil
 	u.resetMenu()
 	u.scroll = 0
@@ -300,7 +304,7 @@ func (u *app) run() {
 			}
 		}
 		if dirty {
-			u.screen.Paint(u.rows, x, y, u.cursorStyle())
+			u.screen.Paint(u.rows, x, y, u.cursorStyle(), u.placements)
 			dirty = false
 		}
 		timeout := 25

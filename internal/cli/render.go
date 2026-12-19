@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -384,6 +385,7 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 
 func (u *app) bottom() (rows []string, x, y int) {
 	u.activityRow = -1
+	u.placements = nil
 	w, h := u.screen.Width, u.screen.Height
 	if p := u.panel; p != nil {
 		rows, x, y = p.Rows(w, h, accent, dim, band)
@@ -405,6 +407,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 	}
 	line := color + strings.Repeat("─", w)
 	rows = append(rows, "", line)
+	at := len(rows)
 	draft, x, y := u.draftRows(max(1, min(12, h-len(rows)-3)))
 	y += len(rows)
 	rows = append(rows, draft...)
@@ -416,6 +419,14 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = append(rows, u.shortcutRows()...)
 	default:
 		rows = append(rows, u.footer())
+	}
+	// Keep room for the draft, activity and conversation even on short
+	// screens. The thumbnails occupy blank rows, never part of a text row.
+	var height int
+	u.placements, height = u.draftImages(h-len(rows)+at, min(5, h/6, h-len(rows)-4))
+	if height > 0 {
+		rows = slices.Insert(rows, at, make([]string, height)...)
+		y += height
 	}
 	if u.busy() {
 		// The activity follows the connector. A negative row is clipped offscreen.

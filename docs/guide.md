@@ -16,6 +16,10 @@ Type `/` for commands or press `?` in an empty input for shortcuts. Use `@` to f
 
 Type a message and press **Enter** without waiting for the reply. To include a screenshot, press **Ctrl+V** to paste it or drag the image into the terminal. Each attachment appears as `[Image #1]`, `[Image #2]`, and so on. You can send up to eight images per message, with or without a caption.
 
+In Kitty and Ghostty, GoHand shows small previews above the input while you edit. Delete an image marker to remove the attachment. Sending the message hides the previews. If you take back a queued message, its previews return.
+
+Other terminals, multiplexers such as tmux and screen, and small windows show the markers without previews. You can still send the images. To use markers only in every terminal, set `"image_previews": false` in `~/.gohand/config.json` and restart GoHand.
+
 - **Steering** means GoHand is sending the follow-up to the running response. You can't take it back while it's on its way.
 - **At the next step** means the message is queued locally. This happens while a tool runs or if the service doesn't support steering. Press **Up** with an empty input to edit the last queued message, including its images.
 

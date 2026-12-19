@@ -563,6 +563,8 @@ func (u *app) addImage(data []byte) {
 	u.editor.Insert(key + " ")
 }
 
+const maxAttachments = 8
+
 var imageName = regexp.MustCompile(`(?i)'[^'\n]+?\.(?:png|jpe?g|gif|webp)'|"[^"\n]+?\.(?:png|jpe?g|gif|webp)"|(?:[^\s'"\\]|\\.)+?\.(?:png|jpe?g|gif|webp)\b`)
 var imageMarker = regexp.MustCompile(`\[Image #\d+\]`)
 
@@ -592,8 +594,8 @@ func (u *app) compose(v string) agent.Message {
 	m := agent.Message{Text: v}
 	seen := map[string]bool{}
 	add := func(url string) {
-		if len(m.Images) == 8 {
-			u.show("Only 8 images can be attached per message.")
+		if len(m.Images) == maxAttachments {
+			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
 			return
 		}
 		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
@@ -619,7 +621,7 @@ func (u *app) compose(v string) agent.Message {
 			continue
 		}
 		add(model.DataURL(b))
-		if len(m.Images) == 8 {
+		if len(m.Images) == maxAttachments {
 			break
 		}
 	}
