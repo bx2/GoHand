@@ -135,6 +135,15 @@ func Create(c config.Config, interactive bool, prompt string) (Session, error) {
 // Decode into the fields needed by each reader. In particular a session
 // listing never builds object trees for traces, images, or tool outputs.
 func visit[T any](path string, fn func(T)) error {
+	return scan(path, func(line []byte) {
+		var e T
+		if json.Unmarshal(line, &e) == nil {
+			fn(e)
+		}
+	})
+}
+
+func scan(path string, fn func([]byte)) error {
 	f, err := os.Open(filepath.Join(path, HistoryFile))
 	if err != nil {
 		return err
@@ -144,10 +153,7 @@ func visit[T any](path string, fn func(T)) error {
 	for {
 		line, err := in.ReadBytes('\n')
 		if len(line) > 0 {
-			var e T
-			if json.Unmarshal(line, &e) == nil {
-				fn(e)
-			}
+			fn(line)
 		}
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -196,36 +202,6 @@ func (s Session) ModelCalls(since time.Time, add func(model string, usage Usage,
 		add(call.Model, u, call.Price != nil)
 	}
 	return nil
-}
-
-func (s Session) Visible() []Event {
-	var events []Event
-	var users []int
-	_ = visit(s.Path, func(e Event) {
-		switch e.String("type") {
-		case "rewind":
-			n := e.Int("users")
-			if n >= 0 && n < len(users) {
-				events = events[:users[n]]
-				users = users[:n]
-			}
-			return
-		case "user":
-			if !e.Bool("context_only") && !e.Bool("queued") {
-				users = append(users, len(events))
-			}
-		case "finish":
-			if e.String("outcome") != "interrupted" {
-				events = append(events, e.Pick("type", "outcome", "timestamp", "summary"))
-			}
-			return
-		case "assistant", "reasoning", "tool_call", "tool_result", "context_edit", "interrupt", "compaction", "shell":
-		default:
-			return
-		}
-		events = append(events, e)
-	})
-	return events
 }
 
 func clipTitle(text string) string {
@@ -294,36 +270,6 @@ func Open(path string) (Session, error) {
 		err = errors.New("invalid session header")
 	}
 	return s, err
-}
-
-// Prompts is the input history, including queued messages, but not shell
-// output shared with the model. Rewind indices count only primary messages.
-func (s Session) Prompts() []string {
-	type line struct {
-		Type, Text  string
-		Queued      bool
-		ContextOnly bool `json:"context_only"`
-		Users       int
-	}
-	var prompts []string
-	var starts []int
-	_ = visit(s.Path, func(e line) {
-		switch e.Type {
-		case "user":
-			if !e.ContextOnly {
-				if !e.Queued {
-					starts = append(starts, len(prompts))
-				}
-				prompts = append(prompts, e.Text)
-			}
-		case "rewind":
-			if e.Users >= 0 && e.Users < len(starts) {
-				prompts = prompts[:starts[e.Users]]
-				starts = starts[:e.Users]
-			}
-		}
-	})
-	return prompts
 }
 
 func List(dir string, interactive bool) []Session {

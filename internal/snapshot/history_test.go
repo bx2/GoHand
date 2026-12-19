@@ -36,7 +36,7 @@ func TestSnapshotsCountOnlyPrimaryPrompts(t *testing.T) {
 	turn("removed turn")
 	add("rewind", session.Event{"index": 2, "users": 2})
 	turn("replacement")
-	want := []Pair{{"x", "y", "first", 0}, {"x", "y", "replacement", 2}}
+	want := []Pair{{Before: "x", After: "y", Label: "first", User: 0}, {Before: "x", After: "y", Label: "replacement", User: 2}}
 	if got := Entries(s); !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

@@ -138,32 +138,11 @@ func (s Store) Capture() (string, error) {
 	return tree + ":" + strings.TrimSpace(blob), nil
 }
 
-type Pair struct {
-	Before, After, Label string
-	User                 int
-}
+type Pair = session.Snapshot
 
 func Entries(sess session.Session) []Pair {
-	var entries []Pair
-	events, _ := sess.Events()
-	user := 0
-	for _, e := range events {
-		switch e.String("type") {
-		case "user":
-			if !e.Bool("queued") && !e.Bool("context_only") {
-				user++
-			}
-		case "snapshot":
-			entries = append(entries, Pair{e.String("before"), e.String("after"), e.String("label"), user - 1})
-		case "undo", "rewind":
-			n := e.Int("index")
-			entries = slices.DeleteFunc(entries, func(p Pair) bool { return p.User >= n })
-			if e.String("type") == "rewind" {
-				user = n
-			}
-		}
-	}
-	return entries
+	timeline, _ := sess.Timeline()
+	return timeline.Snapshots
 }
 
 var validTree = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
