@@ -20,6 +20,9 @@ func sessionApp(t *testing.T, base string) *app {
 	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	settings := Item{"projects": Item{config.ProjectKey(dir): "untrusted"}, "session_titles": "off"}
+	if err := config.Save(settings); err != nil {
+		t.Fatal(err)
+	}
 	u := &app{ctx: t.Context(), events: make(chan event, 32), opts: options{dir: dir, settings: settings, flags: Item{"auth": "none", "api_base": base}}}
 	u.open(session.Session{}, false, true)
 	t.Cleanup(func() { u.finishLevelSave() })
