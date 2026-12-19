@@ -224,10 +224,20 @@ func (s Store) Diff(from, to, path string) (string, error) {
 	return s.git("", args...)
 }
 
+func (s Store) Restore(pairs []Pair, preview bool) ([]string, error) {
+	return s.restore(pairs, preview, nil)
+}
+
+// RestoreConfirmed applies only the path list the user saw, including an
+// empty preview. Recompute it inside the same lock as the final Git apply.
+func (s Store) RestoreConfirmed(pairs []Pair, paths []string) ([]string, error) {
+	return s.restore(pairs, false, &paths)
+}
+
 // Plan all inverse patches against the files as they are now. A conflict at
 // any point leaves *every* file alone. Only apply the resulting delta after
 // proving that it still applies to the actual worktree.
-func (s Store) Restore(pairs []Pair, preview bool) ([]string, error) {
+func (s Store) restore(pairs []Pair, preview bool, confirmed *[]string) ([]string, error) {
 	f, err := s.lock()
 	if err != nil {
 		return nil, err
@@ -259,11 +269,17 @@ func (s Store) Restore(pairs []Pair, preview bool) ([]string, error) {
 		}
 	}
 	changed, err := s.git("", "diff", "--cached", "--no-renames", "--name-only", "-z", now)
-	if err != nil || changed == "" {
+	if err != nil {
 		return nil, err
 	}
-	names := strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00")
-	if preview {
+	var names []string
+	if changed != "" {
+		names = strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00")
+	}
+	if confirmed != nil && !slices.Equal(names, *confirmed) {
+		return nil, errors.New("files changed since the preview; run /undo again")
+	}
+	if preview || len(names) == 0 {
 		return names, nil
 	}
 	patch, err := s.git("", "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", now)
