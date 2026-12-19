@@ -279,8 +279,10 @@ func (s *chatStream) result() (Item, error) {
 	if cached == 0 {
 		cached = u.Int("prompt_cache_hit_tokens")
 	}
-	usage := Item{"input_tokens": u.Int("prompt_tokens"), "input_tokens_details": Item{"cached_tokens": cached, "cache_write_tokens": d.Int("cache_write_tokens")}, "output_tokens": u.Int("completion_tokens"), "output_tokens_details": Item{"reasoning_tokens": u.Get("completion_tokens_details").Int("reasoning_tokens")}}
+	usage := Item{"input_tokens": u["prompt_tokens"], "input_tokens_details": Item{"cached_tokens": cached, "cache_write_tokens": d.Int("cache_write_tokens")}, "output_tokens": u["completion_tokens"], "output_tokens_details": Item{"reasoning_tokens": u.Get("completion_tokens_details").Int("reasoning_tokens")}}
 	if cost, ok := u["cost"].(float64); ok {
+		usage["cost_usd"] = cost
+	} else if cost, ok := u["cost_usd"].(float64); ok {
 		usage["cost_usd"] = cost
 	}
 	out := Item{"output": msg, "usage": usage, "status": "completed", "model": s.model}

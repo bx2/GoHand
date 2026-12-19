@@ -573,7 +573,8 @@ func effortLabel(e string, offered []string) string {
 }
 
 func (u *app) autoTitle() {
-	if u.s.Named || u.titling == u.s.ID || u.opts.settings["session_titles"] == "off" {
+	// Title generation is outside the metered turn. Never charge it against a capped session.
+	if u.c.MaxCost != nil || u.s.Named || u.titling == u.s.ID || u.opts.settings["session_titles"] == "off" {
 		return
 	}
 	s, generate := u.s, u.a.TitleRequest()

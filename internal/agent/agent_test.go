@@ -512,7 +512,7 @@ func TestAccountUsesServedTier(t *testing.T) {
 	}{
 		{"default", .2}, {"", .6}, {"priority", 1},
 	} {
-		a.account(Item{"input_tokens": 100000, "service_tier": tc.served}, "")
+		a.account(Item{"input_tokens": 100000, "output_tokens": 0, "service_tier": tc.served}, "")
 		if !a.Session.State.Known || a.Session.State.Cost != tc.want || a.Config.Tier != "fast" {
 			t.Fatalf("served=%q total=%g requested=%s", tc.served, a.Session.State.Cost, a.Config.Tier)
 		}
@@ -529,5 +529,29 @@ func TestMidTurnRecoveryUsesNewlyAcceptedEdit(t *testing.T) {
 	restored := obj.Compact((*req)[3]["input"])
 	if !strings.Contains(restored, "accepted edit") || strings.Count(restored, "function_call_output") != 1 || strings.Count(restored, "next") != 1 || strings.Contains(restored, "before") {
 		t.Fatal(restored)
+	}
+}
+
+func TestUnreportedUsageAndProviderCost(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		usage Item
+		known bool
+		cost  float64
+	}{
+		{"no counters", Item{}, false, 0},
+		{"served tier only", Item{"service_tier": "default"}, false, 0},
+		{"partial counters", Item{"input_tokens": 42000}, false, 0},
+		{"explicit zero", Item{"input_tokens": 0, "output_tokens": 0}, true, 0},
+		{"provider cost", Item{"cost_usd": 0.125}, true, 0.125},
+		{"invalid counter", Item{"input_tokens": "unknown", "output_tokens": 0}, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _ := conversation(t, nil)
+			a.account(tc.usage, "")
+			if a.Session.State.Known != tc.known || a.Session.State.Cost != tc.cost {
+				t.Errorf("known=%v cost=%g", a.Session.State.Known, a.Session.State.Cost)
+			}
+		})
 	}
 }

@@ -247,7 +247,7 @@ func headless(ctx context.Context, o options) int {
 		rc = 1
 	}
 	if o.json {
-		jsonEvent("result", Item{"status": out.Status, "summary": out.Summary, "session": s.Path, "model": c.Model, "usage": s.State.Usage.Fields()})
+		jsonEvent("result", Item{"status": out.Status, "summary": out.Summary, "session": s.Path, "model": c.Model, "usage": s.State.UsageFields()})
 	} else {
 		a.Notify("done", nil)
 		fmt.Fprintf(os.Stderr, "%s · %s · session %s\n", status(a.Config, s), out.Status, s.Path)
