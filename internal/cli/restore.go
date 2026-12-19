@@ -63,7 +63,7 @@ func (u *app) undo() {
 		return
 	}
 	if len(paths) == 0 {
-		if _, err := u.restoreFiles(pairs); err != nil {
+		if _, err := u.restoreFiles(pairs, paths); err != nil {
 			u.error(err)
 			return
 		}
@@ -76,7 +76,7 @@ func (u *app) undo() {
 			u.say("Kept.")
 			return
 		}
-		names, err := u.restoreFiles(pairs)
+		names, err := u.restoreFiles(pairs, paths)
 		if err != nil {
 			u.error(err)
 			return
@@ -93,21 +93,28 @@ func pluralFiles(n int) string {
 	return "files"
 }
 
-func (u *app) restoreFiles(pairs []snapshot.Pair) ([]string, error) {
+func (u *app) restoreFiles(pairs []snapshot.Pair, paths []string) ([]string, error) {
 	lock, err := u.s.Lock()
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Close()
-	return u.restoreFilesLocked(pairs)
+	return u.restoreFilesLocked(pairs, &paths)
 }
 
-func (u *app) restoreFilesLocked(pairs []snapshot.Pair) ([]string, error) {
+func (u *app) restoreFilesLocked(pairs []snapshot.Pair, confirmed *[]string) ([]string, error) {
 	entries := snapshot.Entries(u.s)
 	if !slices.Equal(entries[max(0, len(entries)-len(pairs)):], pairs) {
 		return nil, fmt.Errorf("checkpoints changed since the preview; try again")
 	}
-	names, err := snapshot.New(u.c.Dir).Restore(pairs, false)
+	store := snapshot.New(u.c.Dir)
+	var names []string
+	var err error
+	if confirmed == nil {
+		names, err = store.Restore(pairs, false)
+	} else {
+		names, err = store.RestoreConfirmed(pairs, *confirmed)
+	}
 	if err == nil {
 		err = u.s.Append("undo", Item{"index": pairs[0].User})
 	}
@@ -159,7 +166,7 @@ func (u *app) rewind() {
 			if i != 1 {
 				opts.RestoreFiles = func() error {
 					var err error
-					names, err = u.restoreFilesLocked(pairs)
+					names, err = u.restoreFilesLocked(pairs, nil)
 					return err
 				}
 			}
