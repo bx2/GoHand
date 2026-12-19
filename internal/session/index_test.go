@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -176,5 +177,65 @@ func TestListPrefiltersAndReadOnlyFallback(t *testing.T) {
 	}
 	if got := List(s.Dir, true); len(got) != 1 || got[0].Title != "hi" || files.Exists(dest) {
 		t.Fatal("expected fallback", got)
+	}
+}
+
+func TestConcurrentIndexReaders(t *testing.T) {
+	s := newSession(t)
+	if err := s.Append("user", Event{"text": "original"}); err != nil {
+		t.Fatal(err)
+	}
+	base, err := Open(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The UI and a stats reader may share the same starting snapshot. The
+	// writer can append between reads; both rows of each append belong to it.
+	const turns = 12
+	start := make(chan struct{})
+	var readers sync.WaitGroup
+	for range 3 {
+		readers.Go(func() {
+			<-start
+			for range 5 {
+				fresh, err := base.refresh("", false)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if len(fresh.index.Calls) != fresh.State.Turn {
+					t.Error("observed only part of an append")
+				}
+			}
+		})
+	}
+	close(start)
+	for n := 1; n <= turns; n++ {
+		if err := appendEvent(s.File(HistoryFile), s.record("model_call", Event{"input_tokens": n}), s.record("checkpoint", Event{"state": State{Turn: n}})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readers.Wait()
+	if base.State.Turn != 0 || len(base.index.Calls) != 0 {
+		t.Fatal("mutated a shared snapshot")
+	}
+	for range 2 {
+		fresh, err := Open(s.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		err = fresh.ModelCalls(time.Time{}, func(_ string, u Usage, _ bool) {
+			calls++
+			if u.Input != calls {
+				t.Error("charges out of order")
+			}
+		})
+		if err != nil || calls != turns || fresh.State.Turn != turns {
+			t.Fatalf("stale after concurrent updates: calls=%d turn=%d err=%v", calls, fresh.State.Turn, err)
+		}
+		if err := os.Remove(s.File(indexFile)); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
