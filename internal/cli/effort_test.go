@@ -53,7 +53,7 @@ func TestEffortIcons(t *testing.T) {
 	}
 	u.submit("/effort low")
 	u.key(termui.Lower)
-	if u.c.Effort != "low" || u.flash != "Already at minimum reasoning effort" {
+	if u.c.Effort != "low" || u.flash != "Already at minimum reasoning effort for this model" {
 		t.Fatal(u.c.Effort, u.flash)
 	}
 }

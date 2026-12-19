@@ -40,7 +40,7 @@ func TestWindowControls(t *testing.T) {
 	}
 	check(272000, "50%")
 	u.key("\x1b-")
-	check(272000, "Already at minimum context window")
+	check(272000, "Already at minimum context window for this model")
 	u.key("\x1b=")
 	check(500000, "500K ━")
 	check(500000, "27%")

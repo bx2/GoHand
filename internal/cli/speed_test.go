@@ -28,7 +28,7 @@ func TestSpeedControls(t *testing.T) {
 	}
 	check("standard")
 	for _, step := range []struct{ key, speed, notice string }{
-		{termui.Slower, "standard", "Already at minimum speed"},
+		{termui.Slower, "standard", "Already at minimum speed for this model"},
 		{"\x1b'", "fast", ""}, {"\x1b.", "fast", ""}, {"\x1b,", "fast", ""},
 		{termui.Faster, "ultrafast", ""},
 		{termui.Faster, "ultrafast", "Already at maximum speed for this model"},

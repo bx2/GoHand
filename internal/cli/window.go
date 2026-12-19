@@ -57,7 +57,7 @@ func (u *app) window(step int) {
 	}
 	switch {
 	case at < 0:
-		u.show("Already at minimum context window")
+		u.show("Already at minimum context window for this model")
 	case at >= len(levels):
 		u.show("Already at maximum context window for this model")
 	default:
