@@ -106,17 +106,46 @@ func (s Store) lock(ctx context.Context) (*os.File, error) {
 	}
 }
 
+// Git may create HEAD before a cancelled init returns. The workdir marker
+// is published last, after GoHand's exclusions and private index are ready.
+func (s Store) initialize(ctx context.Context) error {
+	marker := filepath.Join(s.repo, "workdir")
+	exclude := filepath.Join(s.repo, "info", "exclude")
+	if files.Exists(marker) && files.Exists(filepath.Join(s.repo, "HEAD")) && files.Exists(exclude) {
+		return nil
+	}
+	if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if _, err := s.gitContext(ctx, "", "init", "-q"); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(exclude), 0700); err != nil {
+		return err
+	}
+	if err := files.Write(exclude, []byte(ignores)); err != nil {
+		return err
+	}
+	// Older captures could have tracked dependencies after an interrupted
+	// init. Ignore rules alone don't untrack them. Leave other entries and
+	// the working directory untouched.
+	if files.Exists(filepath.Join(s.repo, "index")) {
+		paths, err := s.gitContext(ctx, "", "ls-files", "--cached", "--ignored", "--exclude-from="+exclude, "-z")
+		if err != nil {
+			return err
+		}
+		if paths != "" {
+			if _, err := s.gitContext(ctx, paths, "update-index", "--force-remove", "-z", "--stdin"); err != nil {
+				return err
+			}
+		}
+	}
+	return files.Write(marker, []byte(s.dir))
+}
+
 func (s Store) capture(ctx context.Context) (string, error) {
-	if !files.Exists(filepath.Join(s.repo, "HEAD")) {
-		if _, err := s.gitContext(ctx, "", "init", "-q"); err != nil {
-			return "", err
-		}
-		if err := files.Write(filepath.Join(s.repo, "info", "exclude"), []byte(ignores)); err != nil {
-			return "", err
-		}
-		if err := files.Write(filepath.Join(s.repo, "workdir"), []byte(s.dir)); err != nil {
-			return "", err
-		}
+	if err := s.initialize(ctx); err != nil {
+		return "", err
 	}
 	extras, err := s.gitContext(ctx, "", "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
