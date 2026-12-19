@@ -28,7 +28,7 @@ Use Go 1.26.5 or later, Bash or `sh`, and a Unix terminal. Install Git if you wa
 
 **GoHand runs commands with your permissions, without a sandbox or approval prompts.** Only run it where you're comfortable letting the model execute commands. Folder trust controls which project instructions and servers load, not what a command can do.
 
-See [Use GoHand](docs/guide.md) for tasks, persistent mode, sessions, and Pi MCP servers.
+See [Use GoHand](docs/guide.md) for tasks, persistent mode, sessions, and Pi MCP servers. To change the defaults, see [Configure GoHand](docs/configuration.md) and the [complete example configuration](config.example.json).
 
 ## Install and update with Fish
 

@@ -37,9 +37,9 @@ GoHand can also open unsent images and images embedded in older sessions. When i
 
 ## Control when GoHand connects
 
-In interactive sessions that use WebSockets, GoHand can open a connection while you type. The service receives the usual connection headers, including authentication and a session ID when enabled. GoHand doesn't send your draft, conversation, project instructions, or tools over that connection until you submit a message. Opening it doesn't start a model request.
+By default, GoHand opens a WebSocket while you type in supported interactive sessions. The service receives connection headers, including authentication and a session ID when enabled. No model request starts until you submit. To wait until you submit before connecting, set `"preconnect": false` in `~/.gohand/config.json` and restart GoHand. This also disables both optional warmups, including on resume.
 
-To wait until you submit before opening a new WebSocket, set `"preconnect": false` in `~/.gohand/config.json` and restart GoHand. This setting also applies to resumed sessions.
+Two additional settings are **off by default**. `request_prewarm` can send GoHand instructions and tool definitions before you submit. `prompt_cache_prewarm` can also send initial project context and incur cache-write charges even if you abandon the draft. Neither sends your draft or attachments. [Check what each option sends and costs](configuration.md#choose-what-to-send-before-enter) before enabling it.
 
 GoHand reuses the connection between tool calls and messages. When the earlier context matches, GoHand sends only new input, such as a tool result, along with the previous response ID. If the connection drops or you change earlier context, GoHand sends the current context from your local transcript. You don't need to select a faster speed, and sending less data doesn't necessarily reduce billed tokens.
 
