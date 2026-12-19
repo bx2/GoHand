@@ -237,6 +237,9 @@ func (u *app) layout() timeline {
 	w := u.screen.Width
 	t := timeline{width: w}
 	if !u.expanded {
+		if u.commandKinds == nil {
+			u.commandKinds = make(map[string]int)
+		}
 		u.outputs = outputCache{}
 	} else {
 		if prefix := rule + indent + dim; u.outputs.width != w || u.outputs.prefix != prefix {
@@ -276,7 +279,7 @@ func (u *app) layout() timeline {
 			t.gap("tool")
 			switch e.String("name") {
 			case "bash", "parallel":
-				pos += t.commands(u.log, pos, links, u.expanded, u.tail) - 1
+				pos += t.commands(u.log, pos, links, u.expanded, u.tail, u.commandKinds) - 1
 			default:
 				label := bold + text(e.String("name")) + reset + "(" + text(obj.Spaced(e.Get("args"))) + ")"
 				t.outputLine(rule+branch+reset, label, min(w, 110)-5)

@@ -302,7 +302,7 @@ func linkCommands(events []Item) commandLinks {
 }
 
 // Fold adjacent shell calls together, counting each command inside a batch.
-func (t *timeline) commands(events []Item, start int, links commandLinks, expanded bool, tail string) int {
+func (t *timeline) commands(events []Item, start int, links commandLinks, expanded bool, tail string, cache map[string]int) int {
 	var counts [len(kinds)]int
 	n, failed := 0, 0
 	running, stopped := false, false
@@ -339,7 +339,17 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 			}
 		}
 		for i, command := range commands {
-			counts[commandKind(command.String("command"))]++
+			if !expanded {
+				// Only the folded summary uses this classification. Identical
+				// commands share it across batches, progress updates and redraws.
+				cmd := command.String("command")
+				kind, ok := cache[cmd]
+				if !ok {
+					kind = commandKind(cmd)
+					cache[cmd] = kind
+				}
+				counts[kind]++
+			}
 			done := i < len(results) && results[i] != nil
 			body, meta := "", dim+"stopped"
 			if done {

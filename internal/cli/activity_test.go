@@ -139,3 +139,29 @@ func TestActivityRowVisibility(t *testing.T) {
 	u.cancel = nil
 	check(false)
 }
+
+func TestFoldedCommandHistory(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Width = 100
+	u.log = []Item{
+		{"type": "tool_call", "name": "bash", "id": "1", "args": Item{"command": "cat file"}},
+		{"type": "tool_result", "id": "1", "result": "data\n[exit 0, 0.1s]"},
+		{"type": "tool_call", "name": "parallel", "id": "2", "args": Item{"commands": []Item{{"command": "ls"}, {"command": "cat file"}}}},
+	}
+	u.expanded = true
+	u.layout()
+	if len(u.commandKinds) != 0 {
+		t.Fatal("expanded output classified commands")
+	}
+	u.expanded = false
+	for range 2 {
+		body := ansi.Strip(strings.Join(u.conversation(), "\n"))
+		if len(u.commandKinds) != 2 || !strings.Contains(body, "2 files") || !strings.Contains(body, "1 directory") {
+			t.Fatalf("unexpected folded summary: %s", body)
+		}
+	}
+	u.reloadHistory()
+	if len(u.commandKinds) != 0 {
+		t.Fatal("retained command text after history replacement")
+	}
+}
