@@ -1,0 +1,248 @@
+package termui
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/rivo/uniseg"
+)
+
+// Editor uses byte offsets at grapheme boundaries, not screen columns. Long
+// paste markers and attached images are edited as a single unit.
+type Editor struct {
+	Text        string
+	At          int
+	Vim, Normal bool
+	cut, last   string
+	count       int
+	undo        []draft
+	redo        []draft
+}
+type draft struct {
+	text string
+	at   int
+}
+
+func (e *Editor) Before() string { return e.Text[:e.At] }
+func (e *Editor) After() string  { return e.Text[e.At:] }
+func (e *Editor) Set(s string) {
+	e.Text = s
+	e.At = len(s)
+	e.undo = nil
+	e.redo = nil
+	e.last = ""
+	e.Normal = false
+}
+
+func (e *Editor) edit(start, end int, s string) {
+	e.undo = append(e.undo, draft{e.Text, e.At})
+	if len(e.undo) > 200 {
+		e.undo = e.undo[1:]
+	}
+	e.redo = nil
+	e.Text = e.Text[:start] + s + e.Text[end:]
+	e.At = start + len(s)
+}
+
+func (e *Editor) Insert(s string)         { e.edit(e.At, e.At, s) }
+func (e *Editor) Replace(n int, s string) { e.edit(e.At-n, e.At, s) }
+
+var marker = regexp.MustCompile(`\[(Pasted text #\d+ \+\d+ lines|Image #\d+)\]`)
+
+func next(s string) int {
+	if s == "" {
+		return 0
+	}
+	if strings.HasPrefix(s, "[") {
+		if m := marker.FindStringIndex(s); m != nil && m[0] == 0 {
+			return m[1]
+		}
+	}
+	g, _, _, _ := uniseg.FirstGraphemeClusterInString(s, -1)
+	return len(g)
+}
+
+func previous(s string) int {
+	if s == "" {
+		return 0
+	}
+	if s[len(s)-1] == ']' {
+		if i := strings.LastIndexByte(s, '['); i >= 0 && marker.MatchString(s[i:]) {
+			return i
+		}
+	}
+	if s[len(s)-1] < 128 {
+		return len(s) - 1
+	}
+	i := strings.LastIndexByte(s, '\n') + 1
+	for i < len(s) {
+		j := i + next(s[i:])
+		if j >= len(s) {
+			return i
+		}
+		i = j
+	}
+	return 0
+}
+
+func (e *Editor) word(dir int) int {
+	start := e.At
+	if dir < 0 {
+		for start > 0 && space(e.Text[previous(e.Text[:start]):]) {
+			start = previous(e.Text[:start])
+		}
+		for start > 0 && !space(e.Text[previous(e.Text[:start]):]) {
+			start = previous(e.Text[:start])
+		}
+	} else {
+		for start < len(e.Text) && !space(e.Text[start:]) {
+			start += next(e.Text[start:])
+		}
+		for start < len(e.Text) && space(e.Text[start:]) {
+			start += next(e.Text[start:])
+		}
+	}
+	return start
+}
+
+func space(s string) bool { r, _ := utf8.DecodeRuneInString(s); return unicode.IsSpace(r) }
+func (e *Editor) moveRow(dir int) bool {
+	start := strings.LastIndexByte(e.Before(), '\n') + 1
+	col := uniseg.StringWidth(e.Text[start:e.At])
+	newStart := 0
+	if dir < 0 {
+		if start == 0 {
+			return false
+		}
+		newStart = strings.LastIndexByte(e.Text[:start-1], '\n') + 1
+	} else {
+		n := strings.IndexByte(e.After(), '\n')
+		if n < 0 {
+			return false
+		}
+		newStart = e.At + n + 1
+	}
+	e.At = newStart
+	for e.At < len(e.Text) && e.Text[e.At] != '\n' {
+		step := next(e.After())
+		if uniseg.StringWidth(e.Text[newStart:e.At+step]) > col {
+			break
+		}
+		e.At += step
+	}
+	return true
+}
+
+func (e *Editor) history(from, to *[]draft) {
+	if len(*from) == 0 {
+		return
+	}
+	*to = append(*to, draft{e.Text, e.At})
+	d := (*from)[len(*from)-1]
+	*from = slices.Delete(*from, len(*from)-1, len(*from))
+	e.Text, e.At = d.text, d.at
+}
+
+func (e *Editor) Key(k string) bool {
+	if e.Vim && e.Normal && !strings.HasPrefix(k, Esc) {
+		prev := e.last
+		e.last = ""
+		switch k {
+		case "i":
+			e.Normal = false
+			return true
+		case "a", "A", "I":
+			e.Normal = false
+			k = map[string]string{"a": Right, "A": "\x05", "I": "\x01"}[k]
+		case "d", "c":
+			if prev == k {
+				e.cut = e.Text
+				e.edit(0, len(e.Text), "")
+				if k == "c" {
+					e.Normal = false
+				}
+			} else {
+				e.last = k
+			}
+			return true
+		case "w":
+			if prev == "d" || prev == "c" {
+				e.edit(e.At, e.word(1), "")
+				e.Normal = prev != "c"
+				return true
+			}
+			k = "\x1bf"
+		case "h", "j", "k", "l", "x", "b", "0", "$", "u", "p", "D", "C", "G", "g":
+			if k == "C" {
+				e.Normal = false
+			}
+			k = map[string]string{"h": Left, "j": Down, "k": Up, "l": Right, "x": "\x04", "b": "\x1bb", "0": "\x01", "$": "\x05", "u": "\x1f", "p": "\x19", "D": "\x0b", "C": "\x0b", "G": "\x1b>", "g": "\x1b<"}[k]
+		default:
+			return true
+		}
+	}
+	switch k {
+	case Esc:
+		if e.Vim && !e.Normal {
+			e.Normal = true
+			return true
+		}
+		return false
+	case Left, "\x02":
+		e.At = previous(e.Before())
+	case Right, "\x06":
+		e.At += next(e.After())
+	case "\x1bb":
+		e.At = e.word(-1)
+	case "\x1bf":
+		e.At = e.word(1)
+	case "\x01":
+		e.At = strings.LastIndexByte(e.Before(), '\n') + 1
+	case "\x05", End:
+		s, _, _ := strings.Cut(e.After(), "\n")
+		e.At += len(s)
+	case Lower:
+		e.At = 0
+	case Raise:
+		e.At = len(e.Text)
+	case Up, "\x10":
+		return e.moveRow(-1)
+	case Down, "\x0e":
+		return e.moveRow(1)
+	case "\x7f", "\x08":
+		if e.At > 0 {
+			e.edit(previous(e.Before()), e.At, "")
+		}
+	case "\x04", "\x1b[3~":
+		if e.At < len(e.Text) {
+			e.edit(e.At, e.At+next(e.After()), "")
+		}
+	case "\x0b":
+		e.cut = e.After()
+		e.edit(e.At, len(e.Text), "")
+	case "\x15":
+		e.cut = e.Before()
+		e.edit(0, e.At, "")
+	case "\x17", "\x1b\x7f":
+		start := e.word(-1)
+		e.cut = e.Text[start:e.At]
+		e.edit(start, e.At, "")
+	case "\x19":
+		e.Insert(e.cut)
+	case "\x1f":
+		e.history(&e.undo, &e.redo)
+	case "\x1b_":
+		e.history(&e.redo, &e.undo)
+	case "\n":
+		e.Insert("\n")
+	default:
+		if k == "" || k[0] < 32 {
+			return false
+		}
+		e.Insert(k)
+	}
+	return true
+}

@@ -1,0 +1,323 @@
+package model
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+
+	"gohand/internal/config"
+	"gohand/internal/obj"
+)
+
+type Listener func(kind string, data Item)
+
+func (l Listener) emit(kind string, d Item) {
+	if l != nil {
+		l(kind, d)
+	}
+}
+
+// ReadSSE decodes event-stream framing, including comments, split data lines
+// and the last event without a blank line. The callback may end the stream.
+func ReadSSE(r io.Reader, next func(string, string) bool) error {
+	s := bufio.NewScanner(r)
+	s.Buffer(make([]byte, 64*1024), 128<<20)
+	event := ""
+	var data []string
+	flush := func() bool {
+		more := len(data) == 0 || next(event, strings.Join(data, "\n"))
+		event = ""
+		data = nil
+		return more
+	}
+	for s.Scan() {
+		line := s.Text()
+		if line == "" {
+			if !flush() {
+				return nil
+			}
+			continue
+		}
+		field, value, _ := strings.Cut(line, ":")
+		value = strings.TrimPrefix(value, " ")
+		switch field {
+		case "event":
+			event = value
+		case "data":
+			data = append(data, value)
+		}
+	}
+	if s.Err() != nil {
+		return s.Err()
+	}
+	flush()
+	return nil
+}
+
+func ordered(m map[int]Item) []Item {
+	a := make([]Item, 0, len(m))
+	for _, i := range slices.Sorted(maps.Keys(m)) {
+		a = append(a, m[i])
+	}
+	return a
+}
+
+func index(d Item, key string, fallback int) int {
+	if d[key] != nil {
+		return d.Int(key)
+	}
+	return fallback
+}
+
+type responseStream struct {
+	items    map[int]Item
+	listener Listener
+}
+
+func (s *responseStream) feed(kind string, d Item) (Item, error) {
+	s.listener.emit(kind, d)
+	switch kind {
+	case "response.output_item.done":
+		if item := d.Get("item"); item != nil {
+			if s.items == nil {
+				s.items = map[int]Item{}
+			}
+			s.items[index(d, "output_index", len(s.items))] = item
+		}
+	case "response.completed", "response.incomplete":
+		result := d.Get("response")
+		if result == nil {
+			return nil, io.ErrUnexpectedEOF
+		}
+		if len(s.items) > 0 {
+			result = result.With(Item{"output": ordered(s.items)})
+		}
+		s.items = nil
+		return result, nil
+	case "response.failed":
+		return nil, failure(200, obj.Compact(Item{"error": d.Get("response")["error"]}))
+	case "error":
+		return nil, failure(200, obj.Compact(d))
+	}
+	return nil, nil
+}
+
+type chatStream struct {
+	calls           map[int]Item
+	details         []Item
+	text, reasoning strings.Builder
+	finish, model   string
+	usage           Item
+	refused, done   bool
+	listener        Listener
+}
+
+func (s *chatStream) mergeDetails(details []Item) {
+	for _, d := range details {
+		i := index(d, "index", -1)
+		if i < 0 || i >= len(s.details) || s.details[i]["type"] != d["type"] {
+			s.details = append(s.details, d)
+			continue
+		}
+		dst := s.details[i]
+		for k, v := range d {
+			switch k {
+			case "text", "summary", "data", "signature":
+				dst[k] = dst.String(k) + d.String(k)
+			default:
+				if v != nil {
+					dst[k] = v
+				}
+			}
+		}
+	}
+}
+
+func (s *chatStream) mergeCalls(calls []Item) {
+	if len(calls) > 0 && s.calls == nil {
+		s.calls = map[int]Item{}
+	}
+	for _, tc := range calls {
+		n := index(tc, "index", len(s.calls))
+		slot := s.calls[n]
+		if slot == nil {
+			slot = Item{"type": "function", "function": Item{}}
+			s.calls[n] = slot
+		}
+		if tc.String("id") != "" {
+			slot["id"] = tc["id"]
+		}
+		fn := slot.Get("function")
+		for _, k := range []string{"name", "arguments"} {
+			fn[k] = fn.String(k) + tc.Get("function").String(k)
+		}
+		for k, v := range tc.Without("index", "id", "type", "function") {
+			if v != nil {
+				if obj.As(v) != nil && slot.Get(k) != nil {
+					v = slot.Get(k).With(obj.As(v))
+				}
+				slot[k] = v
+			}
+		}
+	}
+}
+
+func (s *chatStream) feed(chunk Item, streamed bool) {
+	if chunk.String("model") != "" {
+		s.model = chunk.String("model")
+	}
+	if len(chunk.Get("usage")) > 0 {
+		s.usage = chunk.Get("usage")
+	}
+	for _, choice := range chunk.Objects("choices") {
+		d := choice.Get("delta")
+		if !streamed {
+			d = choice.Get("message")
+		}
+		s.refused = s.refused || d.String("refusal") != ""
+		s.mergeDetails(d.Objects("reasoning_details"))
+		piece := d.String("reasoning_content")
+		if piece == "" {
+			piece = d.String("reasoning")
+		}
+		if piece != "" {
+			if s.reasoning.Len() == 0 {
+				s.listener.emit("response.reasoning_summary_part.added", nil)
+			}
+			s.reasoning.WriteString(piece)
+			s.listener.emit("response.reasoning_summary_text.delta", Item{"delta": piece})
+		}
+		if t := Text(d["content"]); t != "" {
+			s.text.WriteString(t)
+			s.listener.emit("response.output_text.delta", Item{"delta": t})
+		}
+		s.mergeCalls(d.Objects("tool_calls"))
+		if f := choice.String("finish_reason"); f != "" {
+			s.finish = f
+		}
+		if !streamed {
+			break
+		}
+	}
+}
+
+func (s *chatStream) result() (Item, error) {
+	if !s.done && s.finish == "" {
+		return nil, io.ErrUnexpectedEOF
+	}
+	msg := Item{"role": "assistant", "content": s.text.String()}
+	if len(s.calls) > 0 {
+		calls := ordered(s.calls)
+		for i, c := range calls {
+			if c.String("id") == "" {
+				c["id"] = "call_" + obj.Compact(i)
+			}
+		}
+		msg["tool_calls"] = calls
+	} else if s.done && s.text.Len() == 0 {
+		msg["content"] = nil
+	}
+	if s.reasoning.Len() > 0 {
+		s.listener.emit("response.reasoning_summary_part.done", nil)
+		msg["reasoning_content"] = s.reasoning.String()
+	}
+	if len(s.details) > 0 {
+		msg["reasoning_details"] = s.details
+	}
+	s.listener.emit("response.output_item.done", nil)
+	s.listener.emit("response.completed", nil)
+	u := s.usage
+	d := u.Get("prompt_tokens_details")
+	cached := d.Int("cached_tokens")
+	if cached == 0 {
+		cached = u.Int("prompt_cache_hit_tokens")
+	}
+	usage := Item{"input_tokens": u.Int("prompt_tokens"), "input_tokens_details": Item{"cached_tokens": cached, "cache_write_tokens": d.Int("cache_write_tokens")}, "output_tokens": u.Int("completion_tokens"), "output_tokens_details": Item{"reasoning_tokens": u.Get("completion_tokens_details").Int("reasoning_tokens")}}
+	if cost, ok := u["cost"].(float64); ok {
+		usage["cost_usd"] = cost
+	}
+	out := Item{"output": msg, "usage": usage, "status": "completed", "model": s.model}
+	if s.finish == "length" {
+		out["status"] = "incomplete"
+		out["incomplete_details"] = Item{"reason": "length"}
+	}
+	if s.refused || s.finish == "content_filter" {
+		out["refusal"] = Item{"type": "refusal"}
+	}
+	return out, nil
+}
+
+var errMalformed = errors.New("the API returned a response that could not be parsed")
+
+func decode(r io.Reader, provider string, sse bool, l Listener) (Item, error) {
+	var data Item
+	var streamErr error
+	if sse {
+		responses := responseStream{listener: l}
+		chat := chatStream{listener: l}
+		err := ReadSSE(r, func(event, text string) bool {
+			if strings.TrimSpace(text) == "[DONE]" {
+				chat.done = true
+				return false
+			}
+			var chunk Item
+			if json.Unmarshal([]byte(text), &chunk) != nil || chunk == nil {
+				return true
+			}
+			if provider == config.Chat {
+				if chunk["error"] != nil {
+					streamErr = failure(200, text)
+					return false
+				}
+				chat.feed(chunk, true)
+				return true
+			}
+			if t := chunk.String("type"); t != "" {
+				event = t
+			}
+			data, streamErr = responses.feed(event, chunk)
+			return data == nil && streamErr == nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		if streamErr != nil {
+			return nil, streamErr
+		}
+		if provider == config.Chat {
+			return chat.result()
+		}
+	} else if err := json.NewDecoder(r).Decode(&data); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return nil, errMalformed
+	}
+	if data["error"] != nil {
+		return nil, failure(200, obj.Compact(data))
+	}
+	if provider == config.Chat {
+		choices := data.Objects("choices")
+		if len(choices) == 0 || choices[0].Get("message") == nil || choices[0]["finish_reason"] == nil {
+			return nil, io.ErrUnexpectedEOF
+		}
+		var chat chatStream
+		chat.feed(data, false)
+		return chat.result()
+	}
+	if data.String("status") != "completed" && data.String("status") != "incomplete" {
+		return nil, io.ErrUnexpectedEOF
+	}
+	if output, ok := data["output"]; ok {
+		switch output.(type) {
+		case []Item, []any:
+		default:
+			return nil, io.ErrUnexpectedEOF
+		}
+	}
+	return data, nil
+}

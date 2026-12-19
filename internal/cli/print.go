@@ -1,0 +1,263 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"gohand/internal/agent"
+	"gohand/internal/auth"
+	"gohand/internal/config"
+	"gohand/internal/files"
+	"gohand/internal/mcp"
+	"gohand/internal/obj"
+	"gohand/internal/session"
+	"gohand/internal/shell"
+)
+
+func count(n int) string {
+	if n >= 1e6 {
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	}
+	if n >= 1000 {
+		return fmt.Sprintf("%.1fK", float64(n)/1e3)
+	}
+	return fmt.Sprint(n)
+}
+
+func status(c config.Config, s session.Session) string {
+	m := s.State
+	cached, cost, used := "", "", count(m.Context)
+	if m.Input > 0 {
+		cached = fmt.Sprintf(" (%.0f%% cached)", 100*float64(m.Cached)/float64(m.Input))
+		if m.Known {
+			cost = " · " + s.Cost()
+			if m.Auth == "chatgpt" {
+				cost += " at API prices"
+			}
+		}
+	}
+	if c.Window > 0 {
+		used += fmt.Sprintf("/%s (%.0f%%)", count(c.Window), 100*float64(m.Context)/float64(c.Window))
+	}
+	return fmt.Sprintf("%s · %s · context %s · session in %s%s out %s%s", c.Model, c.Effort, used, count(m.Input), cached, count(m.Output), cost)
+}
+
+func editNote(d Item) string {
+	note := fmt.Sprintf("%d → %d items", d.Int("before"), d.Int("after"))
+	if n := d.Int("tokens_before"); n > 0 {
+		k := d.Int("tokens_after_est")
+		note = fmt.Sprintf("%s → ≈%s tokens (%+.0f%%)", count(n), count(k), float64(100*(k-n))/float64(n))
+	}
+	if change := d.Int("images_after") - d.Int("images_before"); change != 0 {
+		note += fmt.Sprintf(" · %+d image", change)
+		if change != 1 && change != -1 {
+			note += "s"
+		}
+	}
+	return note
+}
+
+func jsonEvent(kind string, d Item) { fmt.Println(obj.Compact(d.With(Item{"type": kind}))) }
+func jsonListener(kind string, d Item) {
+	switch kind {
+	case "text", "reasoning":
+		d = d.Pick("delta")
+	case "tool_start":
+		d = d.Pick("name", "args")
+	case "tool_end":
+		d = d.Pick("name", "result", "results")
+	case "model_call", "context_edit", "retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed":
+	default:
+		return
+	}
+	jsonEvent(kind, d)
+}
+
+func bashHeader(args Item) string {
+	lines := strings.Split(strings.TrimSpace(safe(args.String("command"))), "\n")
+	header := "$ " + lines[0]
+	if n := len(lines) - 1; n > 0 {
+		header += fmt.Sprintf(" +%d line", n)
+		if n != 1 {
+			header += "s"
+		}
+	}
+	if n := args.Number("timeout_s"); n > 0 {
+		header += fmt.Sprintf(" · timeout %.0fs", n)
+	}
+	return header
+}
+
+func plainActivity() func(string, Item) {
+	printed := false
+	return func(kind string, d Item) {
+		var line string
+		switch kind {
+		case "assistant":
+			line = " ├─ " + d.String("text")
+		case "done":
+			if printed {
+				fmt.Fprintln(os.Stderr)
+			}
+		case "tool_start":
+			switch d.String("name") {
+			case "bash":
+				line = " ├─ " + bashHeader(d.Get("args"))
+			case "parallel":
+				line = " ├─ Parallel"
+				for i, command := range d.Get("args").Objects("commands") {
+					line += fmt.Sprintf("\n │    [%d] %s", i+1, bashHeader(command))
+				}
+			default:
+				line = fmt.Sprintf(" ├─ %s(%s)", d.String("name"), obj.Spaced(d.Get("args")))
+			}
+		case "tool_end":
+			if results := d.Objects("results"); len(results) > 0 {
+				var lines []string
+				for i, out := range results {
+					body, state, ok := shell.Parts(out.String("result"))
+					if !ok && body != "" {
+						state += " · " + obj.Clip(body, 200)
+					}
+					lines = append(lines, fmt.Sprintf(" │    [%d] %s", i+1, state))
+				}
+				line = strings.Join(lines, "\n")
+				break
+			}
+			body, status, ok := shell.Parts(d.String("result"))
+			if d.String("name") != "bash" {
+				ok = true
+			}
+			lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+			if body == "" {
+				lines = []string{"(no output)"}
+			}
+			if len(lines) > 6 {
+				lines = append(append(lines[:3:3], fmt.Sprintf("… +%d lines", len(lines)-5)), lines[len(lines)-2:]...)
+			}
+			if !ok {
+				lines = append(lines, status)
+			}
+			line = " │    " + strings.Join(lines, "\n │    ")
+		case "retry", "transport_fallback":
+			line = d.String("reason")
+		case "context_edit":
+			line = " ◆ The model edited its own context · " + editNote(d)
+		case "compaction_start":
+			line = "Summarizing earlier messages…"
+		case "compaction_failed":
+			line = "Could not summarize: " + d.String("error")
+		case "compaction":
+			line = "Summarized earlier messages · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens"
+		}
+		if line != "" {
+			if kind != "tool_end" && printed {
+				fmt.Fprintln(os.Stderr)
+			}
+			fmt.Fprintln(os.Stderr, safe(line))
+			printed = true
+		}
+	}
+}
+
+func safe(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 32 || r >= 127 && r < 160 {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func firstContext(c config.Config) string { return config.ContextBlock(c, mcp.Note(c.Dir, c.Project)) }
+func headless(ctx context.Context, o options) int {
+	if strings.TrimSpace(o.task) == "-" {
+		raw, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return problem(err)
+		}
+		o.task = string(raw)
+	}
+	task := strings.TrimSpace(o.task)
+	if task == "" {
+		return problem(errors.New("No task: give it after -p, or use `-p -` and write it to standard input."))
+	}
+	s, err := o.earlier()
+	if err != nil {
+		return problem(err)
+	}
+	fresh := s.ID == ""
+	c, err := o.resolved(s)
+	if err != nil {
+		return problem(err)
+	}
+	if fresh && !c.Project && (len(config.ProjectFiles(c.Dir)) != 0 || !slices.Equal(config.Skills(c.Dir, true), config.Skills(c.Dir, false))) {
+		fmt.Fprintln(os.Stderr, "This folder is not trusted, so its AGENTS.md and project skills are left out. To load them, run `gohand` here once and trust the folder.")
+	}
+	if err = auth.Problem(c); err != nil {
+		if o.json {
+			result := Item{"status": "error", "summary": err.Error()}
+			if !fresh {
+				jsonSession(s, true)
+				result["session"] = s.Path
+			}
+			jsonEvent("result", result)
+		}
+		return problem(err)
+	}
+	a, err := o.start(s, c)
+	if err != nil {
+		return problem(err)
+	}
+	s = a.Session
+	if expanded, ok := config.Expand(c, task); ok {
+		task = expanded
+	}
+	if fresh {
+		task = firstContext(c) + task + "\n"
+		if err = files.Write(s.File("task.md"), []byte(task)); err != nil {
+			return problem(err)
+		}
+	}
+	a.Notify = plainActivity()
+	if o.json {
+		a.Notify = jsonListener
+		jsonSession(s, !fresh)
+	}
+	a.Start(ctx)
+	out := a.Submit(ctx, agent.Message{Text: task}, fresh)
+	s = a.Session
+	if ctx.Err() != nil {
+		return 130
+	}
+	rc := 0
+	if !out.OK() {
+		rc = 1
+	}
+	if o.json {
+		jsonEvent("result", Item{"status": out.Status, "summary": out.Summary, "session": s.Path, "model": c.Model, "usage": s.State.Usage.Fields()})
+	} else {
+		a.Notify("done", nil)
+		fmt.Fprintf(os.Stderr, "%s · %s · session %s\n", status(c, s), out.Status, s.Path)
+		if out.Summary != "" {
+			if rc == 0 {
+				fmt.Println(out.Summary)
+			} else {
+				fmt.Fprintln(os.Stderr, safe(out.Summary))
+			}
+		}
+	}
+	return rc
+}
+
+func jsonSession(s session.Session, resumed bool) {
+	jsonEvent("session", Item{"schema": 1, "id": s.ID, "path": s.Path, "version": config.Version, "resumed": resumed})
+}

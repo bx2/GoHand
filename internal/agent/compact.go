@@ -1,0 +1,314 @@
+// Context compaction adapts the Pi policy used in FreeHand. Only old items
+// become text; the retained suffix never goes through a lossy conversion.
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"gohand/internal/config"
+	"gohand/internal/files"
+	"gohand/internal/model"
+	"gohand/internal/obj"
+)
+
+const summaryPrefix = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n"
+const summarySuffix = "\n</summary>"
+
+func chars(v any) int {
+	n := 0
+	switch v := v.(type) {
+	case string:
+		return utf8.RuneCountInString(v)
+	case []Item:
+		for _, i := range v {
+			n += chars(i)
+		}
+	case []any:
+		for _, i := range v {
+			n += chars(i)
+		}
+	case []string:
+		for _, s := range v {
+			n += chars(s)
+		}
+	default:
+		it := obj.As(v)
+		switch it.String("type") {
+		case "image", "input_image", "image_url":
+			return 4800
+		}
+		for k, x := range it {
+			switch k {
+			case "id", "signature", "encrypted_content", "thought_signature":
+				continue
+			}
+			n += chars(x)
+		}
+	}
+	return n
+}
+
+func estimate(v any) int { return (chars(v) + 3) / 4 }
+func (a *Agent) signature() string {
+	return fingerprint([]any{a.Config.Model, a.Config.Provider, a.prompt, a.tools})
+}
+
+func (a *Agent) tokens() int {
+	m := a.Session.State
+	if m.Context > 0 && m.Count >= 0 && m.Count <= len(a.items) && m.Prefix == fingerprint(a.items[:m.Count]) && m.Request == a.signature() {
+		return m.Context + estimate(a.items[m.Count:])
+	}
+	return estimate(a.prompt) + estimate(a.tools) + estimate(a.items)
+}
+
+func userStart(it Item) bool {
+	text := model.Text(it["content"])
+	return it.String("role") == "user" && !strings.HasPrefix(text, "[harness]") && !strings.HasPrefix(text, summaryPrefix)
+}
+
+func assistant(it Item) bool {
+	return it.String("role") == "assistant" || it.String("type") == "reasoning" || it.String("type") == "function_call"
+}
+
+type plan struct {
+	previous              string
+	history, prefix, kept []Item
+}
+
+func prepare(items []Item, keep int) *plan {
+	if len(items) == 0 {
+		return nil
+	}
+	p := &plan{}
+	first := model.Text(items[0]["content"])
+	start := 0
+	if strings.HasPrefix(first, summaryPrefix) && strings.HasSuffix(first, summarySuffix) {
+		start = 1
+		p.previous = strings.TrimSuffix(strings.TrimPrefix(first, summaryPrefix), summarySuffix)
+	}
+	target := len(items)
+	for n := 0; target > start; {
+		target--
+		n += estimate(items[target])
+		if n >= keep {
+			break
+		}
+	}
+	// A boundary can never split an assistant output or strand a tool result.
+	pending := map[string]bool{}
+	cut := start
+	turn := start
+	for i, it := range items {
+		result := model.AnswerID(it)
+		if i > start && i <= target && len(pending) == 0 && result == "" && (userStart(it) || assistant(it) && !assistant(items[i-1])) {
+			cut = i
+		}
+		if userStart(it) && i <= target && i >= start {
+			turn = i
+		}
+		for _, call := range model.Calls(it) {
+			pending[call.ID] = true
+		}
+		delete(pending, result)
+	}
+	if len(pending) > 0 || cut <= start {
+		return nil
+	}
+	p.kept = items[cut:]
+	p.history = items[start:cut]
+	if !userStart(items[cut]) && turn < cut {
+		p.prefix = items[turn:cut]
+		p.history = items[start:turn]
+	}
+	return p
+}
+
+func serialize(items []Item, provider string) string {
+	if provider == config.Chat {
+		items = model.Convert(items, config.Responses)
+	}
+	var lines []string
+	for _, it := range items {
+		switch it.String("type") {
+		case "reasoning":
+			continue
+		case "function_call":
+			args := it.String("arguments")
+			if args == "" {
+				args = "{}"
+			}
+			lines = append(lines, "[Assistant tool call]: "+it.String("name")+"("+args+")")
+		case "function_call_output":
+			text := model.Text(it["output"])
+			if n := utf8.RuneCountInString(text); n > 2000 {
+				text = obj.Clip(text, 2000) + fmt.Sprintf("\n[... %d more characters truncated]", n-2000)
+			}
+			lines = append(lines, "[Tool result]: "+text)
+		default:
+			if text := model.Text(it["content"]); text != "" {
+				role := it.String("role")
+				if role == "" {
+					role = "user"
+				}
+				lines = append(lines, "["+strings.ToUpper(role[:1])+role[1:]+"]: "+text)
+			}
+		}
+	}
+	return strings.Join(lines, "\n\n")
+}
+
+func (a *Agent) summarize(ctx context.Context, items []Item, previous string, split bool) (string, error) {
+	if stop := a.costStop(); stop != "" {
+		return "", fmt.Errorf("session cost limit: %s", stop)
+	}
+	c := a.Config
+	text := "<conversation>\n" + serialize(items, c.Provider) + "\n</conversation>\n\n"
+	if previous != "" {
+		text += "<previous-summary>\n" + previous + "\n</previous-summary>\n\n"
+	}
+	if split {
+		text += prompts["split"]
+	} else {
+		text += prompts["format"]
+	}
+	input := []Item{model.User(c.Provider, []Item{model.Input(text)})}
+	if c.MaxOutput <= 0 {
+		c.MaxOutput = 16384
+	}
+	if c.Window > 0 {
+		c.MaxOutput = min(c.MaxOutput, c.Window-estimate(input)-estimate(prompts["summary"])-1024)
+	}
+	if c.MaxOutput < 256 {
+		return "", errors.New("not enough context space to generate a summary")
+	}
+	c.Extra = c.Extra.Without("tools", "tool_choice", "parallel_tool_calls", "messages", "input", "system", "instructions", "max_tokens", "max_completion_tokens", "max_output_tokens", "response_format", "text")
+	c.Parallel = true
+	if c.Persistent() {
+		c.Effort = "low"
+	}
+	r, err := a.Client.Do(ctx, model.Request{Config: c, ID: a.Session.CacheID, Home: a.Session.Path, Prompt: prompts["summary"], Items: input})
+	if err != nil {
+		return "", err
+	}
+	a.account(r.Usage, true)
+	reply := strings.TrimSpace(r.Text)
+	if r.Status != "completed" || r.Refused || len(r.Calls) > 0 || reply == "" {
+		return "", errors.New("the summary was empty, incomplete, refused, or contained tool calls")
+	}
+	if split {
+		reply = "## Current Task (Early Messages)\n" + reply
+	}
+	return reply, nil
+}
+
+func (a *Agent) Compact(ctx context.Context) error {
+	f, err := a.lock()
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	a.reload("between turns")
+	a.compact(ctx, "manual")
+	return a.save("idle")
+}
+
+func (a *Agent) compact(ctx context.Context, reason string) bool {
+	enabled, limit, reserve, keep := a.Config.Budgets()
+	if !enabled {
+		limit = 0
+	}
+	if w := a.Config.Window; w > 0 {
+		cap := max(1, w-reserve)
+		if limit == 0 || limit > cap {
+			limit = cap
+		}
+	}
+	if reason == "" && limit == 0 {
+		return false
+	}
+	before := a.tokens()
+	if reason == "" {
+		if before <= limit {
+			return false
+		}
+		reason = "threshold"
+		if !enabled {
+			reason = "fallback"
+		}
+	}
+	fail := func(msg string) bool { a.event("compaction_failed", Item{"error": msg}); return false }
+	p := prepare(a.items, keep)
+	if p == nil {
+		if reason == "manual" {
+			return fail("no older messages to summarize safely while keeping the most recent " + Number(keep) + " tokens")
+		}
+		return false
+	}
+	a.notify("compaction_start", Item{"tokens_before": before, "reason": reason})
+	a.compacting = true
+	defer func() { a.compacting = false }()
+	hash := a.hash
+	var parts []string
+	for i, items := range [][]Item{p.history, p.prefix} {
+		previous := ""
+		if i == 0 {
+			previous = p.previous
+		}
+		if len(items) == 0 && previous == "" {
+			continue
+		}
+		part, err := a.summarize(ctx, items, previous, i == 1)
+		if err != nil {
+			return fail(err.Error())
+		}
+		parts = append(parts, part)
+	}
+	summary := strings.Join(parts, "\n\n")
+	replacement := []Item{model.User(a.Config.Provider, []Item{model.Input(summaryPrefix + summary + summarySuffix)})}
+	if a.Config.Persistent() {
+		for i := len(a.items) - 1; i >= 0; i-- {
+			if a.items[i].String("type") == "reasoning_deadline" {
+				if i < len(a.items)-len(p.kept) {
+					replacement = append(replacement, a.items[i])
+				}
+				break
+			}
+		}
+	}
+	replacement = append(replacement, p.kept...)
+	if summary == "" || estimate(replacement) >= estimate(a.items) {
+		return fail("the summary would not reduce the context")
+	}
+	if ctx.Err() != nil {
+		return fail("cancelled")
+	}
+	a.reload("before the call")
+	if hash != a.hash {
+		return fail("the transcript changed while summarizing; kept the edit")
+	}
+	dir := a.Session.File("log/outputs")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fail(err.Error())
+	}
+	archive := fmt.Sprintf("%s/compaction-%04d-%s.json", dir, a.Session.State.Turn, files.ID(4))
+	if err := files.WriteJSON(archive, Item{"items": a.items}); err != nil {
+		return fail(err.Error())
+	}
+	n := len(a.items)
+	a.items = slices.Clone(replacement)
+	a.Session.State.Prefix = ""
+	a.Estimate = a.tokens()
+	a.Session.State.Pending = true
+	if err := a.save(a.Session.Status); err != nil {
+		a.issue = err
+		return false
+	}
+	a.event("compaction", Item{"tokens_before": before, "estimated_tokens_after": a.Estimate, "old_items": n, "new_items": len(replacement), "archive": archive, "reason": reason, "fallback": reason != "manual" && !enabled})
+	return true
+}

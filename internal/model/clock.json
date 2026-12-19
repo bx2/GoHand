@@ -1,0 +1,36 @@
+{
+  "type": "namespace",
+  "name": "clock",
+  "description": "Read the time or wait for an event.",
+  "tools": [
+    {
+      "type": "function",
+      "name": "curr_time",
+      "description": "Return the current UTC time.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "type": "function",
+      "name": "sleep",
+      "description": "Wait until the duration elapses or the user writes.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 43200000
+          }
+        },
+        "required": [
+          "duration_ms"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

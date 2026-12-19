@@ -1,0 +1,142 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"gohand/internal/config"
+	"gohand/internal/model"
+	"gohand/internal/obj"
+	"gohand/internal/session"
+	"gohand/internal/shell"
+)
+
+const maxBashSeconds = 86400
+
+func timeout(args Item, fallback int) (int, string) {
+	n := fallback
+	if n == 0 {
+		n = 120
+	}
+	if v := args["timeout_s"]; v != nil {
+		switch x := v.(type) {
+		case int:
+			n = x
+		case float64:
+			n = int(x)
+		case string:
+			var err error
+			n, err = strconv.Atoi(strings.TrimSpace(x))
+			if err != nil || n < 0 {
+				return 0, "bash: timeout_s must be a number of seconds; nothing was run"
+			}
+		default:
+			return 0, "bash: timeout_s must be a number of seconds; nothing was run"
+		}
+	}
+	if n < 1 || n > maxBashSeconds {
+		return 0, fmt.Sprintf("bash: timeout_s must be between 1 and %d seconds, got %d; the command was not run", maxBashSeconds, n)
+	}
+	return n, ""
+}
+
+func (a *Agent) tool(ctx context.Context, call model.Call, k int) error {
+	args, err := call.Arguments()
+	result := ""
+	name := call.Name
+	if err != nil {
+		args = Item{}
+		result = fmt.Sprintf("%s: arguments are not valid JSON (%s)", name, err)
+	} else if args == nil {
+		result = name + ": arguments must be a JSON object; nothing was run"
+	}
+	m := &a.Session.State
+	m.Tools++
+	data := Item{"name": name, "args": args, "id": call.ID}
+	var job bashJob
+	var jobs []bashJob
+	if result == "" {
+		switch name {
+		case "bash":
+			job, result = a.prepareBash(args, k, "")
+			if result == "" {
+				data["output"] = job.path
+			}
+		case "parallel":
+			jobs, result = a.prepareParallel(args, k)
+		}
+	}
+	a.record("tool_call", data)
+	if a.issue != nil {
+		return a.issue
+	}
+	a.notify("tool_start", data)
+	info := Item{"name": name, "id": call.ID}
+	if result == "" {
+		switch {
+		case name == "bash":
+			out := job.run(ctx, a.Config, a.Session)
+			if out["exit_code"] != nil {
+				m.Bash++
+			}
+			info = info.With(out)
+			result = out.String("result")
+		case name == "parallel":
+			result = a.parallel(ctx, jobs, info)
+		case a.Config.Persistent() && m.Auth == "chatgpt" && name == "clock.curr_time":
+			result = "It is " + model.UTC(time.Now()) + "."
+		case a.Config.Persistent() && m.Auth == "chatgpt" && name == "clock.sleep":
+			result = a.Wait(ctx, args["duration_ms"])
+		default:
+			result = "unknown tool " + name
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	a.items = append(a.items, model.ToolResult(a.Config.Provider, call.ID, result))
+	info["result"] = result
+	a.record("tool_result", info)
+	a.notify("tool_end", data.With(info))
+	return a.issue
+}
+
+type bashJob struct {
+	command, path string
+	seconds       int
+}
+
+func (a *Agent) prepareBash(args Item, k int, suffix string) (bashJob, string) {
+	command, ok := args["command"].(string)
+	if !ok {
+		return bashJob{}, "bash: missing or invalid argument(s) command; nothing was run. Received: " + obj.Clip(obj.Spaced(args), 500)
+	}
+	seconds, problem := timeout(args, a.Config.BashTimeout)
+	if problem != "" {
+		return bashJob{}, problem
+	}
+	file := fmt.Sprintf("t%03d_c%d%s.txt", a.Session.State.Turn, k, suffix)
+	return bashJob{command, a.Session.File(filepath.Join("log", "outputs", file)), seconds}, ""
+}
+
+// A job never writes to the agent, session history or listener. Only the
+// Submit goroutine accounts for commands and publishes their results.
+func (j bashJob) run(ctx context.Context, c config.Config, s session.Session) Item {
+	if why := shell.Hook(ctx, "pre_bash", c.Dir, s.ID, Item{"command": j.command}); why != "" {
+		return Item{"result": "bash: blocked by hook: " + why}
+	}
+	r, err := shell.Run(ctx, c, s.Path, j.command, j.path, j.seconds)
+	if err != nil {
+		return Item{"result": fmt.Sprintf("bash: the tool call failed (%s)", err)}
+	}
+	shell.Hook(ctx, "post_bash", c.Dir, s.ID, Item{"command": j.command, "exit_code": r.Code, "duration_s": math.Round(r.Duration.Seconds()*1000) / 1000})
+	return Item{
+		"result": r.Text, "exit_code": r.Code, "killed": r.Killed,
+		"duration_s": math.Round(r.Duration.Seconds()*10) / 10, "chars": r.Chars, "output": j.path,
+	}
+}

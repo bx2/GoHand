@@ -1,0 +1,251 @@
+package mcp
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"gohand/internal/config"
+	"gohand/internal/files"
+	"gohand/internal/obj"
+)
+
+// A persistent stdio connection belongs to exactly one server definition and
+// working directory. Credentials are expanded only by the server process.
+func socketPath(name string, s Server) (string, error) {
+	hash := sha256.Sum256([]byte(obj.Compact([]any{config.Home(), name, s.Dir, s.Item})))
+	dir := config.Path("mcp")
+	if len(dir) > 64 {
+		dir = fmt.Sprintf("/tmp/gohand-mcp-%d", os.Getuid())
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode().Perm()&0077 != 0 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Getuid() {
+		return "", fmt.Errorf("not a private directory: %s", dir)
+	}
+	return filepath.Join(dir, fmt.Sprintf("%x.sock", hash[:12])), nil
+}
+
+func execute(ctx context.Context, c *Client, req Item) (Item, error) {
+	switch req.String("op") {
+	case "tools":
+		ts, err := c.Tools(ctx)
+		return Item{"tools": ts}, err
+	case "call":
+		return c.Call(ctx, req.String("tool"), req.Get("arguments"))
+	}
+	return nil, errors.New("unrecognized MCP operation")
+}
+
+func Serve(ctx context.Context, name string, s Server) error {
+	if !s.Bool("persistent") || s.String("command") == "" {
+		return errors.New("not a persistent stdio server")
+	}
+	path, err := socketPath(name, s)
+	if err != nil {
+		return err
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		return err
+	}
+	// A replacement may already be listening by the time Close returns.
+	// Never let UnixListener unlink a different server's socket.
+	ln.SetUnlinkOnClose(false)
+	original, err := os.Lstat(path)
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	defer func() {
+		ln.Close()
+		if current, e := os.Lstat(path); e == nil && os.SameFile(original, current) {
+			_ = os.Remove(path)
+		}
+	}()
+	if err = os.Chmod(path, 0600); err != nil {
+		return err
+	}
+	var c *Client
+	defer func() {
+		if c != nil {
+			c.Close()
+		}
+	}()
+	last := time.Now()
+	for time.Since(last) < 5*time.Minute && ctx.Err() == nil {
+		ln.SetDeadline(time.Now().Add(time.Second))
+		conn, err := ln.AcceptUnix()
+		if err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				if c != nil {
+					select {
+					case <-c.wire.(*process).done:
+						return nil
+					default:
+					}
+				}
+				continue
+			}
+			return err
+		}
+		conn.SetDeadline(time.Now().Add(2 * time.Minute))
+		var req Item
+		err = json.NewDecoder(conn).Decode(&req)
+		if err != nil {
+			conn.Close()
+			continue
+		}
+		if req.String("op") == "ping" {
+			json.NewEncoder(conn).Encode(Item{"ok": true})
+			conn.Close()
+			continue
+		}
+		if req.String("op") == "stop" {
+			ln.Close()
+			json.NewEncoder(conn).Encode(Item{"ok": true})
+			conn.Close()
+			return nil
+		}
+		if expires := req.Int("expires"); expires > 0 && int64(expires) < time.Now().UnixMilli() {
+			json.NewEncoder(conn).Encode(Item{"error": "no answer from the server in time"})
+			conn.Close()
+			continue
+		}
+		timeout := time.Duration(req.Number("timeout") * float64(time.Second))
+		if timeout <= 0 {
+			timeout = s.Timeout()
+		}
+		if c == nil {
+			c, err = Open(ctx, s, timeout)
+		}
+		var result Item
+		if err == nil {
+			c.timeout = timeout
+			result, err = execute(ctx, c, req)
+		}
+		dead := c == nil
+		if err != nil {
+			result = Item{"error": err.Error()}
+			if c != nil {
+				select {
+				case <-c.wire.(*process).done:
+					dead = true
+				default:
+				}
+			}
+		}
+		if dead {
+			ln.Close()
+		}
+		json.NewEncoder(conn).Encode(result)
+		conn.Close()
+		if dead {
+			return err
+		}
+		last = time.Now()
+	}
+	return nil
+}
+
+func connect(ctx context.Context, name string, s Server) (net.Conn, error) {
+	path, err := socketPath(name, s)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := files.Lock(path+".lock", true)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSocket == 0 {
+			return nil, errors.New("MCP socket path is not a socket")
+		}
+		conn, e := net.DialTimeout("unix", path, 2*time.Second)
+		if e == nil {
+			return conn, nil
+		}
+		if !errors.Is(e, syscall.ECONNREFUSED) && !errors.Is(e, os.ErrNotExist) {
+			return nil, e
+		}
+		if now, e := os.Lstat(path); e == nil && os.SameFile(now, fi) {
+			if e = os.Remove(path); e != nil {
+				return nil, e
+			}
+		}
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(bin, "mcp", "_daemon", name)
+	cmd.Dir = s.Dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	cmd.Process.Release()
+	for range 100 {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+		if conn, e := net.DialTimeout("unix", path, time.Second); e == nil {
+			return conn, nil
+		}
+	}
+	return nil, errors.New("the persistent MCP server did not start")
+}
+
+func Run(ctx context.Context, name string, s Server, timeout time.Duration, req Item) (Item, error) {
+	if timeout <= 0 {
+		timeout = s.Timeout()
+	}
+	if path := s.String("_socket"); path != "" {
+		return remote(ctx, path, name, req, timeout)
+	}
+	if !s.Bool("persistent") || s.String("url") != "" {
+		c, err := Open(ctx, s, timeout)
+		if err != nil {
+			return nil, err
+		}
+		defer c.Close()
+		return execute(ctx, c, req)
+	}
+	conn, err := connect(ctx, name, s)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	// A timed-out waiting client must not leave a queued call to execute
+	// later. The same daemon serves one client at a time.
+	conn.SetDeadline(time.Now().Add(timeout + time.Second))
+	if err = json.NewEncoder(conn).Encode(req.With(Item{"timeout": timeout.Seconds(), "expires": time.Now().Add(timeout).UnixMilli()})); err != nil {
+		return nil, err
+	}
+	var result Item
+	if err = json.NewDecoder(conn).Decode(&result); err != nil {
+		return nil, err
+	}
+	if msg := result.String("error"); msg != "" {
+		return nil, errors.New(msg)
+	}
+	return result, nil
+}

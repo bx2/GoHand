@@ -1,0 +1,296 @@
+// Package model translates native model items at the wire boundary. Nothing
+// in this package rewrites the on-disk conversation as a side effect of sending it.
+package model
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"gohand/internal/config"
+	"gohand/internal/obj"
+)
+
+type Item = obj.Object
+
+type Call struct {
+	ID, Name string
+	Args     any
+}
+type Result struct {
+	Items                 []Item
+	Calls                 []Call
+	Text                  string
+	Usage                 Item
+	Status, Reason, Model string
+	Refused               bool
+	Category              string
+	Steered               []string
+	Earlier               []Item
+}
+
+func Text(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	var b strings.Builder
+	for _, p := range (Item{"v": v}).Objects("v") {
+		switch p.String("type") {
+		case "text", "input_text", "output_text":
+			b.WriteString(p.String("text"))
+		}
+	}
+	return b.String()
+}
+
+func Input(text string) Item { return Item{"type": "input_text", "text": text} }
+func Note(provider, text string) Item {
+	if provider == config.Chat {
+		return Item{"role": "user", "content": text}
+	}
+	return Item{"type": "message", "role": "developer", "content": []Item{Input(text)}}
+}
+
+func User(provider string, parts []Item) Item {
+	if provider == config.Responses {
+		return Item{"type": "message", "role": "user", "content": parts}
+	}
+	blocks := []Item{}
+	media := false
+	for _, p := range parts {
+		if p.String("type") == "input_image" {
+			media = true
+			blocks = append(blocks, Item{"type": "image_url", "image_url": Item{"url": p["image_url"]}})
+		} else {
+			blocks = append(blocks, Item{"type": "text", "text": p.String("text")})
+		}
+	}
+	if !media {
+		return Note(provider, Text(parts))
+	}
+	return Item{"role": "user", "content": blocks}
+}
+
+func Assistant(provider, text string) Item {
+	if provider == config.Chat {
+		return Item{"role": "assistant", "content": text}
+	}
+	return Item{"type": "message", "role": "assistant", "content": []Item{{"type": "output_text", "text": text}}}
+}
+
+func ToolResult(provider, id, text string) Item {
+	if provider == config.Chat {
+		return Item{"role": "tool", "tool_call_id": id, "content": text}
+	}
+	return Item{"type": "function_call_output", "call_id": id, "output": text}
+}
+
+func Calls(i Item) []Call {
+	var calls []Call
+	add := func(id string, fn Item) {
+		name := fn.String("name")
+		if ns := fn.String("namespace"); ns != "" {
+			name = ns + "." + name
+		}
+		args := fn["arguments"]
+		if args == nil || args == "" {
+			args = "{}"
+		}
+		calls = append(calls, Call{id, name, args})
+	}
+	if i.String("type") == "function_call" {
+		add(i.String("call_id"), i)
+	}
+	for _, c := range i.Objects("tool_calls") {
+		add(c.String("id"), c.Get("function"))
+	}
+	return calls
+}
+
+func AnswerID(i Item) string {
+	if i.String("role") == "tool" {
+		return i.String("tool_call_id")
+	}
+	if i.String("type") == "function_call_output" {
+		return i.String("call_id")
+	}
+	return ""
+}
+
+func Open(items []Item) []string {
+	have := make(map[string]bool)
+	for _, i := range items {
+		have[AnswerID(i)] = true
+	}
+	var ids []string
+	for _, i := range items {
+		for _, c := range Calls(i) {
+			if !have[c.ID] {
+				ids = append(ids, c.ID)
+			}
+		}
+	}
+	return ids
+}
+
+func Pair(provider string, items []Item, text string) ([]Item, int) {
+	missing := Open(items)
+	if len(missing) == 0 {
+		return items, 0
+	}
+	out := make([]Item, 0, len(items)+len(missing))
+	var pending []Item
+	for _, i := range items {
+		if i.String("type") != "function_call" && i.String("type") != "function_call_output" {
+			out = append(out, pending...)
+			pending = nil
+		}
+		out = append(out, i)
+		for _, c := range Calls(i) {
+			if slices.Contains(missing, c.ID) {
+				pending = append(pending, ToolResult(provider, c.ID, text))
+			}
+		}
+		if provider == config.Chat {
+			out = append(out, pending...)
+			pending = nil
+		}
+	}
+	return append(out, pending...), len(missing)
+}
+
+func StripReasoning(items []Item) ([]Item, int) {
+	out := make([]Item, 0, len(items))
+	n := 0
+	for _, i := range items {
+		if i.String("type") == "reasoning" {
+			n++
+			continue
+		}
+		for _, k := range []string{"reasoning_content", "reasoning_details", "reasoning"} {
+			if _, ok := i[k]; ok {
+				i = i.Without(k)
+				n++
+			}
+		}
+		out = append(out, i)
+	}
+	return out, n
+}
+
+func Convert(items []Item, dst string) []Item {
+	out := make([]Item, 0, len(items))
+	for _, item := range items {
+		var last Item
+		if len(out) > 0 {
+			last = out[len(out)-1]
+		}
+		text := Text(item["content"])
+		switch {
+		case item.String("type") == "reasoning":
+			continue
+		case item.String("type") == "function_call_output":
+			out = append(out, ToolResult(dst, AnswerID(item), Text(item["output"])))
+		case item.String("role") == "tool":
+			out = append(out, ToolResult(dst, AnswerID(item), text))
+		case item.String("role") == "developer" || item.String("role") == "system":
+			out = append(out, Note(dst, text))
+		case item.String("role") == "user":
+			parts := []Item{}
+			if _, ok := item["content"].(string); ok {
+				parts = append(parts, Input(text))
+			}
+			for _, p := range item.Objects("content") {
+				if link := imageURL(p); link != "" {
+					parts = append(parts, Item{"type": "input_image", "image_url": link})
+				} else if p.String("text") != "" {
+					parts = append(parts, Input(p.String("text")))
+				}
+			}
+			if len(parts) > 0 {
+				out = append(out, User(dst, parts))
+			}
+		case item.String("role") == "assistant" && text != "":
+			if dst == config.Chat && last.String("role") == "assistant" && len(last.Objects("tool_calls")) == 0 {
+				last["content"] = last.String("content") + text
+			} else {
+				out = append(out, Assistant(dst, text))
+			}
+		}
+		for _, c := range Calls(item) {
+			if dst == config.Chat {
+				if last.String("role") != "assistant" {
+					last = Assistant(dst, "")
+					out = append(out, last)
+				}
+				last["tool_calls"] = append(last.Objects("tool_calls"), Item{"id": c.ID, "type": "function", "function": Item{"name": c.Name, "arguments": c.Args}})
+			} else {
+				out = append(out, Item{"type": "function_call", "call_id": c.ID, "name": c.Name, "arguments": c.Args})
+			}
+		}
+	}
+	return out
+}
+
+func digest(c config.Config, data Item) Result {
+	r := Result{Usage: data.Get("usage"), Status: data.String("status"), Model: data.String("model"), Refused: data["refusal"] != nil, Reason: data.Get("incomplete_details").String("reason")}
+	r.Category = data.Get("refusal").String("category")
+	if c.Provider == config.Chat {
+		msg := data.Get("output")
+		if !c.KeepReasoning {
+			msg = msg.Without("reasoning_content", "reasoning", "reasoning_details")
+		}
+		r.Items = []Item{msg}
+		r.Calls = Calls(msg)
+		r.Text = Text(msg["content"])
+		return r
+	}
+	for _, it := range data.Objects("output") {
+		switch it.String("type") {
+		case "reasoning":
+			if !c.KeepReasoning || it.String("encrypted_content") == "" {
+				continue
+			}
+			it = it.Pick("type", "id", "summary", "encrypted_content", "content")
+		case "message":
+			for _, part := range it.Objects("content") {
+				if part.String("type") == "refusal" {
+					r.Refused = true
+				}
+			}
+			if it.String("role") != "user" {
+				role := it.String("role")
+				if role == "" {
+					role = "assistant"
+				}
+				m := Item{"type": "message", "role": role, "id": it["id"], "content": it["content"]}
+				if m["content"] == nil {
+					m["content"] = []Item{}
+				}
+				if c.Persistent() && it.String("phase") != "" {
+					m["phase"] = it["phase"]
+				}
+				r.Text += Text(m["content"])
+				it = m
+			}
+		case "function_call":
+			call := it.Pick("type", "id", "call_id", "name", "arguments")
+			if c.Persistent() && it.String("namespace") != "" {
+				call["namespace"] = it["namespace"]
+			}
+			r.Calls = append(r.Calls, Calls(call)...)
+			it = call
+		}
+		r.Items = append(r.Items, it)
+	}
+	return r
+}
+
+func (c Call) Arguments() (Item, error) {
+	if s, ok := c.Args.(string); ok {
+		var args Item
+		err := json.Unmarshal([]byte(s), &args)
+		return args, err
+	}
+	return obj.As(c.Args), nil
+}

@@ -1,0 +1,295 @@
+package model
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"gohand/internal/config"
+	"gohand/internal/files"
+)
+
+const blobPrefix = "freehand-image:"
+const ImageMax = 20000000
+
+var urlScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
+var digestName = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func MIME(b []byte) string {
+	switch {
+	case bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")):
+		return "image/png"
+	case bytes.HasPrefix(b, []byte("\xff\xd8\xff")):
+		return "image/jpeg"
+	case bytes.HasPrefix(b, []byte("GIF87a")), bytes.HasPrefix(b, []byte("GIF89a")):
+		return "image/gif"
+	case len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP":
+		return "image/webp"
+	}
+	return ""
+}
+
+func ReadImage(path string, limit int) ([]byte, error) {
+	if !files.Exists(path) {
+		return nil, errors.New("image does not exist or is not a regular file.")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > limit {
+		return nil, errors.New("image is too large.")
+	}
+	if MIME(b) == "" {
+		return nil, errors.New("not a supported PNG, JPEG, GIF or WEBP image.")
+	}
+	return b, nil
+}
+
+func DataURL(b []byte) string {
+	return "data:" + MIME(b) + ";base64," + base64.StdEncoding.EncodeToString(b)
+}
+
+func imageURL(p Item) string {
+	switch p.String("type") {
+	case "image":
+		s := p.Get("source")
+		if s.String("type") == "base64" && s.String("data") != "" {
+			return "data:" + s.String("media_type") + ";base64," + s.String("data")
+		}
+		if u := s.String("url"); u != "" {
+			return u
+		}
+	case "input_image", "image_url":
+		for x := p; x != nil; x = x.Get("image_url") {
+			if u := x.String("url"); u != "" {
+				return u
+			}
+			if u := x.String("image_url"); u != "" {
+				return u
+			}
+		}
+	default:
+		return ""
+	}
+	return p.String("path")
+}
+
+func imagePart(provider string, p Item, link string) Item {
+	detail := p.String("detail")
+	if d := p.Get("image_url").String("detail"); d != "" {
+		detail = d
+	}
+	opts := Item{}
+	if slices.Contains([]string{"high", "low", "auto"}, detail) {
+		opts["detail"] = detail
+	}
+	if provider == config.Responses {
+		return opts.With(Item{"type": "input_image", "image_url": link})
+	}
+	return p.Pick("cache_control").With(Item{"type": "image_url", "image_url": opts.With(Item{"url": link})})
+}
+
+func imageText(provider string, p Item, text string) Item {
+	if provider == config.Responses {
+		return Input(text)
+	}
+	return p.Pick("cache_control").With(Item{"type": "text", "text": text})
+}
+
+func replaceImages(provider string, items []Item, convert func(string) (string, error)) []Item {
+	out := slices.Clone(items)
+	for i, it := range items {
+		if it.String("role") != "user" {
+			continue
+		}
+		parts := slices.Clone(it.Objects("content"))
+		changed := false
+		for j, p := range parts {
+			u := imageURL(p)
+			if u == "" {
+				continue
+			}
+			link, err := convert(u)
+			if err != nil {
+				parts[j] = imageText(provider, p, "[harness] image not sent: "+err.Error())
+			} else if link != "" {
+				parts[j] = imagePart(provider, p, link)
+			} else {
+				continue
+			}
+			changed = true
+		}
+		if changed {
+			out[i] = it.With(Item{"content": parts})
+		}
+	}
+	return out
+}
+
+func symlink(path string) bool {
+	f, err := os.Lstat(path)
+	return err == nil && f.Mode()&os.ModeSymlink != 0
+}
+
+func local(c config.Config, home, raw string) ([]byte, error) {
+	if strings.HasPrefix(strings.ToLower(raw), "file:") {
+		u, err := url.Parse(raw)
+		if err != nil || u.Host != "" && strings.ToLower(u.Host) != "localhost" || !filepath.IsAbs(u.Path) {
+			return nil, errors.New("not a local file URL.")
+		}
+		raw = u.Path
+	}
+	if strings.ContainsRune(raw, 0) {
+		return nil, errors.New("local image path contains a NUL byte.")
+	}
+	if strings.HasPrefix(raw, "~/") {
+		raw = filepath.Join(os.Getenv("HOME"), raw[2:])
+	}
+	if !filepath.IsAbs(raw) {
+		raw = filepath.Join(c.Dir, raw)
+	}
+	target, err := filepath.EvalSymlinks(raw)
+	if err != nil {
+		return nil, errors.New("image does not exist or is not a regular file.")
+	}
+	roots := []string{c.Dir, os.TempDir(), "/tmp"}
+	if images := filepath.Join(home, "images"); !symlink(images) {
+		roots = append(roots, images)
+	}
+	for _, dir := range roots {
+		root, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(root, target)
+		if err == nil && filepath.IsLocal(rel) && rel != "." {
+			limit := ImageMax
+			if c.ImageLimit > 0 {
+				limit = min(limit, c.ImageLimit)
+			}
+			return ReadImage(target, limit)
+		}
+	}
+	return nil, errors.New("image is outside the working, attachment and temporary directories.")
+}
+
+func Capture(c config.Config, home string, items []Item) []Item {
+	return replaceImages(c.Provider, items, func(raw string) (string, error) {
+		if urlScheme.MatchString(raw) && !strings.HasPrefix(strings.ToLower(raw), "file:") {
+			return "", nil
+		}
+		b, err := local(c, home, raw)
+		if err != nil {
+			return "", err
+		}
+		hash := fmt.Sprintf("%x", sha256.Sum256(b))
+		folder := filepath.Join(home, "image-blobs")
+		if symlink(folder) {
+			return "", errors.New("invalid image storage directory.")
+		}
+		if err = os.MkdirAll(folder, 0700); err != nil {
+			return "", err
+		}
+		target := filepath.Join(folder, hash)
+		if !files.Exists(target) {
+			if err = files.Write(target, b); err != nil {
+				return "", err
+			}
+		}
+		return blobPrefix + hash, nil
+	})
+}
+
+func Outgoing(provider, home string, items []Item) []Item {
+	cache := map[string]string{}
+	return replaceImages(provider, items, func(raw string) (string, error) {
+		hash, ok := strings.CutPrefix(raw, blobPrefix)
+		if !ok {
+			return "", nil
+		}
+		if link := cache[hash]; link != "" {
+			return link, nil
+		}
+		folder := filepath.Join(home, "image-blobs")
+		path := filepath.Join(folder, hash)
+		if !digestName.MatchString(hash) || symlink(folder) || symlink(path) {
+			return "", errors.New("invalid image snapshot.")
+		}
+		b, err := ReadImage(path, ImageMax)
+		if err != nil {
+			return "", err
+		}
+		if fmt.Sprintf("%x", sha256.Sum256(b)) != hash {
+			return "", errors.New("image snapshot has changed.")
+		}
+		cache[hash] = DataURL(b)
+		return cache[hash], nil
+	})
+}
+
+func StripImages(provider string, items []Item) ([]Item, int) {
+	n := 0
+	for i, it := range items {
+		parts := slices.Clone(it.Objects("content"))
+		changed := false
+		for j, p := range parts {
+			if slices.Contains([]string{"image_url", "input_image", "image"}, p.String("type")) {
+				n++
+				changed = true
+				parts[j] = imageText(provider, p, "[harness] an attached image was removed because the API rejected it as invalid image data]")
+			}
+		}
+		if changed {
+			items[i] = it.With(Item{"content": parts})
+		}
+	}
+	return items, n
+}
+
+func Viewed(items []Item) []Item {
+	var sizes []Item
+	for _, it := range items {
+		if it.String("role") != "user" || len(Text(it["content"])) > 400 {
+			return nil
+		}
+		for _, p := range it.Objects("content") {
+			payload := imageURL(p)
+			if payload == "" {
+				continue
+			}
+			if _, data, ok := strings.Cut(payload, "base64,"); ok {
+				payload = data
+			}
+			size := Item{"kb": len(payload) * 3 / 4 / 1024}
+			raw, _ := base64.StdEncoding.DecodeString(payload[:min(len(payload), 87384)])
+			if len(raw) >= 24 && MIME(raw) == "image/png" {
+				size["w"] = binary.BigEndian.Uint32(raw[16:])
+				size["h"] = binary.BigEndian.Uint32(raw[20:])
+			} else if cfg, _, err := image.DecodeConfig(bytes.NewReader(raw)); err == nil {
+				size["w"] = cfg.Width
+				size["h"] = cfg.Height
+			}
+			sizes = append(sizes, size)
+		}
+	}
+	return sizes
+}

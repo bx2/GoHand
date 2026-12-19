@@ -1,0 +1,226 @@
+// Package snapshot stores the file side of /undo and rewind. Its private Git
+// index is never the user's index, including while resolving a three-way merge.
+package snapshot
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"gohand/internal/config"
+	"gohand/internal/files"
+	"gohand/internal/session"
+)
+
+const ignores = `node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.tox/
+.DS_Store
+`
+
+type Store struct{ dir, repo string }
+
+func New(dir string) Store {
+	return Store{dir, config.Path("snapshots", fmt.Sprintf("%s-%x", filepath.Base(dir), sha256.Sum256([]byte(dir)))[:len(filepath.Base(dir))+17])}
+}
+
+func (s Store) git(stdin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	options := []string{"--git-dir=" + s.repo, "--work-tree=" + s.dir, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0"}
+	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
+	cmd.Dir = s.dir
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(e, "GIT_") {
+			cmd.Env = append(cmd.Env, e)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0")
+	cmd.Stdin = strings.NewReader(stdin)
+	var msg bytes.Buffer
+	cmd.Stderr = &msg
+	b, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if msg.Len() > 0 {
+			return "", errors.New(strings.TrimSpace(msg.String()))
+		}
+		return "", err
+	}
+	return string(b), nil
+}
+
+func (s Store) lock() (*os.File, error) {
+	if err := os.MkdirAll(s.repo, 0700); err != nil {
+		return nil, err
+	}
+	return files.Lock(filepath.Join(s.repo, "snapshot.lock"), true)
+}
+
+func (s Store) capture() (string, error) {
+	if !files.Exists(filepath.Join(s.repo, "HEAD")) {
+		if _, err := s.git("", "init", "-q"); err != nil {
+			return "", err
+		}
+		if err := files.Write(filepath.Join(s.repo, "info", "exclude"), []byte(ignores)); err != nil {
+			return "", err
+		}
+		if err := files.Write(filepath.Join(s.repo, "workdir"), []byte(s.dir)); err != nil {
+			return "", err
+		}
+	}
+	extras, err := s.git("", "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return "", err
+	}
+	args := []string{"add", "-A", "--", "."}
+	if p, e := filepath.Rel(s.dir, config.Home()); e == nil && filepath.IsLocal(p) {
+		if p == "." {
+			return "", errors.New("cannot snapshot GoHand's settings folder")
+		}
+		args = append(args, ":(exclude,literal)"+p)
+	}
+	for _, path := range strings.Split(extras, "\x00") {
+		if path == "" {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(s.dir, path))
+		if strings.HasSuffix(path, "/") || err == nil && info.Size() > 1<<20 {
+			args = append(args, ":(exclude,literal)"+strings.TrimSuffix(path, "/"))
+		}
+	}
+	if _, err = s.git("", args...); err != nil {
+		return "", err
+	}
+	tree, err := s.git("", "write-tree")
+	return strings.TrimSpace(tree), err
+}
+
+func (s Store) Capture() (string, error) {
+	f, err := s.lock()
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	return s.capture()
+}
+
+type Pair struct {
+	Before, After, Label string
+	User                 int
+}
+
+func Entries(sess session.Session) []Pair {
+	var entries []Pair
+	events, _ := sess.Events()
+	user := 0
+	for _, e := range events {
+		switch e.String("type") {
+		case "user":
+			if !e.Bool("queued") && !e.Bool("context_only") {
+				user++
+			}
+		case "snapshot":
+			entries = append(entries, Pair{e.String("before"), e.String("after"), e.String("label"), user - 1})
+		case "undo", "rewind":
+			n := e.Int("index")
+			entries = slices.DeleteFunc(entries, func(p Pair) bool { return p.User >= n })
+			if e.String("type") == "rewind" {
+				user = n
+			}
+		}
+	}
+	return entries
+}
+
+var validTree = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
+
+func (s Store) Diff(from, to, path string) (string, error) {
+	if !validTree.MatchString(from) || to != "" && !validTree.MatchString(to) {
+		return "", errors.New("missing file checkpoint")
+	}
+	var err error
+	if to == "" {
+		to, err = s.Capture()
+		if err != nil {
+			return "", err
+		}
+	}
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", from, to, "--"}
+	if path != "" {
+		args = append(args, ":(literal)"+path)
+	}
+	return s.git("", args...)
+}
+
+// Plan all inverse patches against the files as they are now. A conflict at
+// any point leaves *every* file alone. Only apply the resulting delta after
+// proving that it still applies to the actual worktree.
+func (s Store) Restore(pairs []Pair, preview bool) ([]string, error) {
+	f, err := s.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	now, err := s.capture()
+	if err != nil {
+		return nil, err
+	}
+	defer s.git("", "read-tree", now)
+	for _, p := range slices.Backward(pairs) {
+		if !validTree.MatchString(p.Before) || !validTree.MatchString(p.After) {
+			return nil, errors.New("missing file checkpoint")
+		}
+		patch, e := s.git("", "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", p.After, p.Before)
+		if e != nil {
+			return nil, e
+		}
+		if patch == "" {
+			continue
+		}
+		if _, e = s.git(patch, "apply", "--cached", "--3way", "--whitespace=nowarn", "-"); e != nil {
+			return nil, fmt.Errorf("files changed after the agent edited them. Nothing was restored: %w", e)
+		}
+	}
+	changed, err := s.git("", "diff", "--cached", "--name-only", "-z", now)
+	if err != nil || changed == "" {
+		return nil, err
+	}
+	names := strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00")
+	if preview {
+		return names, nil
+	}
+	patch, err := s.git("", "diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", now)
+	if err != nil {
+		return nil, err
+	}
+	// --index checks that the current files exactly match the temporary index;
+	// never follow a symlink introduced between preview and restoration.
+	if _, err = s.git("", "read-tree", now); err != nil {
+		return nil, err
+	}
+	if _, err = s.git("", "update-index", "--refresh"); err != nil {
+		return nil, err
+	}
+	if _, err = s.git(patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {
+		return nil, err
+	}
+	return names, nil
+}

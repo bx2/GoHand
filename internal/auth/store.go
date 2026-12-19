@@ -1,0 +1,218 @@
+// Package auth owns credentials. No token is stored in a session or request trace.
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"gohand/internal/config"
+	"gohand/internal/files"
+)
+
+const planScope = "chatgpt.tokens.use.direct"
+const UsageURL = "https://chatgpt.com/settings/usage"
+
+type Account struct {
+	Subject   string   `json:"subject"`
+	Email     string   `json:"email"`
+	Issuer    string   `json:"issuer"`
+	ClientID  string   `json:"client_id"`
+	HostID    string   `json:"ext_agent_host_id"`
+	Access    string   `json:"access_token,omitempty"`
+	Refresh   string   `json:"refresh_token,omitempty"`
+	IDToken   string   `json:"id_token,omitempty"`
+	Expires   float64  `json:"expires_at,omitempty"`
+	TokenType string   `json:"token_type,omitempty"`
+	Scopes    []string `json:"scopes"`
+	Plan      bool     `json:"plan_usage"`
+	Saved     string   `json:"saved_at"`
+}
+type Store struct {
+	Active   string              `json:"active"`
+	Accounts map[string]*Account `json:"accounts"`
+	Keys     map[string]string   `json:"api_keys,omitempty"`
+}
+
+func Read() (Store, error) {
+	var s Store
+	err := files.ReadJSON(config.Path("auth.json"), &s)
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if s.Accounts == nil {
+		s.Accounts = make(map[string]*Account)
+	}
+	if s.Keys == nil {
+		s.Keys = make(map[string]string)
+	}
+	return s, err
+}
+
+func (s Store) Account() *Account { return s.Accounts[s.Active] }
+func (s Store) HasPlan() bool     { a := s.Account(); return a != nil && a.Plan && a.Refresh != "" }
+func (s Store) Key(name string) string {
+	if name == "" {
+		return ""
+	}
+	if k := os.Getenv(name); k != "" {
+		return k
+	}
+	return s.Keys[name]
+}
+
+func (s Store) Kind(c config.Config) string {
+	if c.Auth == "none" {
+		return "none"
+	}
+	env := c.APIKeyEnv()
+	key := s.Key(env)
+	if c.Provider == config.Responses && strings.TrimRight(c.Base, "/") == config.OpenAI {
+		if c.Auth == "chatgpt" || c.Auth != "api_key" && s.HasPlan() && (env == "OPENAI_API_KEY" || key == "") {
+			return "chatgpt"
+		}
+	}
+	if key != "" && c.Auth != "chatgpt" {
+		return "api_key"
+	}
+	return "none"
+}
+
+func Problem(c config.Config) error {
+	if err := c.Check(); err != nil {
+		return err
+	}
+	if c.Auth == "none" {
+		return nil
+	}
+	s, err := Read()
+	if err != nil {
+		return err
+	}
+	kind := s.Kind(c)
+	if kind == "chatgpt" && !s.HasPlan() {
+		return errors.New("Not signed in with ChatGPT. Run `gohand login`.")
+	}
+	if kind != "none" {
+		return nil
+	}
+	switch strings.TrimRight(c.Base, "/") {
+	case config.OpenAI:
+		return fmt.Errorf("Not signed in. One of these sets GoHand up:\n  gohand login             sign in with ChatGPT (uses your Plus or Pro plan)\n  gohand login openai      save an OpenAI API key (or set %s)\n  gohand login openrouter  save an OpenRouter API key", c.APIKeyEnv())
+	case config.OpenRouter:
+		return fmt.Errorf("No OpenRouter API key. Save one with `gohand login openrouter`, or set %s.", c.APIKeyEnv())
+	}
+	return nil
+}
+
+func update(edit func(*Store) error) error {
+	lock, err := files.Lock(config.Path("auth.lock"), true)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	s, err := Read()
+	if err != nil {
+		return err
+	}
+	if err = edit(&s); err != nil {
+		return err
+	}
+	return files.WriteJSON(config.Path("auth.json"), s)
+}
+
+func SetKey(name, value string) error {
+	return update(func(s *Store) error {
+		if value == "" {
+			delete(s.Keys, name)
+		} else {
+			s.Keys[name] = value
+		}
+		return nil
+	})
+}
+
+func (a *Account) clear()      { a.Access = ""; a.Refresh = ""; a.IDToken = ""; a.Expires = 0 }
+func (a *Account) fresh() bool { return a.Access != "" && a.Expires > float64(time.Now().Unix()+300) }
+func (a *Account) apply(token tokenResponse) error {
+	if token.Access == "" || token.Refresh == "" || token.Expires <= 0 {
+		return errors.New("token response is missing access_token, refresh_token or expires_in")
+	}
+	a.Access = token.Access
+	a.Refresh = token.Refresh
+	a.Expires = float64(time.Now().Unix()) + token.Expires
+	a.TokenType = "Bearer"
+	if token.Type != "" {
+		a.TokenType = token.Type
+	}
+	if token.IDToken != "" {
+		a.IDToken = token.IDToken
+	}
+	if token.Scope != "" {
+		a.Scopes = strings.Fields(token.Scope)
+	}
+	a.Plan = slices.Contains(a.Scopes, planScope)
+	a.Saved = time.Now().UTC().Format(time.RFC3339)
+	return nil
+}
+
+// Token accepts the token rejected by a previous 401. A different token on
+// disk means another process has already rotated it under the same lock.
+func Token(ctx context.Context, c config.Config, rejected string) (token, kind string, err error) {
+	if err = c.Check(); err != nil {
+		return
+	}
+	s, err := Read()
+	if err != nil {
+		return
+	}
+	kind = s.Kind(c)
+	switch kind {
+	case "api_key":
+		return s.Key(c.APIKeyEnv()), kind, nil
+	case "none":
+		return "", kind, nil
+	}
+	a := s.Account()
+	if a != nil && a.fresh() && a.Access != rejected {
+		return a.Access, kind, nil
+	}
+	var invalid error
+	err = update(func(s *Store) error {
+		a := s.Account()
+		if a == nil || a.Refresh == "" {
+			return errors.New("not signed in with ChatGPT; run `gohand login`")
+		}
+		if a.fresh() && a.Access != rejected {
+			token = a.Access
+			return nil
+		}
+		t, err := exchange(ctx, url.Values{"grant_type": {"refresh_token"}, "client_id": {a.ClientID}, "refresh_token": {a.Refresh}, "resource": {config.OpenAI}})
+		if err != nil {
+			var oauth *oauthError
+			if errors.As(err, &oauth) && slices.Contains([]string{"invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"}, oauth.Code) {
+				a.clear()
+				invalid = fmt.Errorf("the ChatGPT sign-in is no longer valid (%s); run `gohand login`", oauth.Code)
+				return nil
+			}
+			return fmt.Errorf("token refresh failed (%w)", err)
+		}
+		if err = a.apply(t); err != nil {
+			return err
+		}
+		if !a.Plan {
+			return errors.New("ChatGPT plan usage was not granted; run `gohand login`")
+		}
+		token = a.Access
+		return nil
+	})
+	if err == nil {
+		err = invalid
+	}
+	return
+}

@@ -1,0 +1,274 @@
+// Package cli contains the shell-facing interface. The terminal and -p share
+// option handling, model selection, first-message context, and session files.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/spf13/pflag"
+
+	"gohand/internal/agent"
+	"gohand/internal/config"
+	"gohand/internal/obj"
+	"gohand/internal/session"
+)
+
+type Item = obj.Object
+
+const help = `GoHand — a coding agent that leaves decisions to the model.
+
+Usage: gohand [options] ["first message"]
+       gohand [options] -p TASK
+       gohand COMMAND [options]
+
+  -p, --print TASK       run without the terminal UI; - reads from stdin
+      --json             with -p: emit one JSON event per line
+  -c, --continue         continue the most recent session in this folder
+      --resume [ID]      pick a session, or use a unique ID prefix
+      --fork             resume a copy, leaving the original alone
+      --model ID         override the session model
+      --effort LEVEL     none, low, medium, high, xhigh, max, persistent
+      --persistent       use GPT-6.3 Astra for up to 24 hours per task
+      --provider NAME    openai-responses (default), openrouter or openai-chat
+      --api-base URL     override the provider's API base
+      --api-key-env VAR  name the variable with the API key
+      --version          show version
+
+Commands:
+  login [chatgpt|openai|openrouter]   sign in or save a key
+  logout [chatgpt|openai|openrouter]  revoke sign-in or forget a saved key
+  status                              show the credentials available
+  models                              list models or update the catalog
+  sessions                            list, export or remove sessions
+  trace                               inspect or verify model requests
+  skills                              list available skills
+  mcp                                 list, add, remove, inspect or call MCP servers
+  acp                                 serve ACP v1 on standard input and output
+  stats                               show token usage
+  doctor                              check local setup without contacting a model
+  gc                                  reclaim disk space
+  update                              show how to update the source build
+  check                               test a provider with a small task
+
+Commands run with your permissions, without a sandbox or approval prompts.`
+
+type options struct {
+	dir, task, first, id, command                  string
+	args                                           []string
+	print, json, cont, resume, fork, version, help bool
+	flags, settings                                Item
+}
+
+func flags(name string) *pflag.FlagSet {
+	f := pflag.NewFlagSet(name, pflag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	f.Usage = func() {}
+	return f
+}
+
+func subcommand(name string) bool {
+	switch name {
+	case "login", "logout", "status", "models", "sessions", "trace", "skills", "mcp", "stats", "doctor", "gc", "check", "acp", "update":
+		return true
+	}
+	return false
+}
+
+func parse(args []string) (o options, err error) {
+	// The first non-option word can be either a command or a whole first message.
+	var top []string
+scan:
+	for i := 0; i < len(args); i++ {
+		v := args[i]
+		switch v {
+		case "--resume":
+			o.resume = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && !subcommand(args[i+1]) {
+				i++
+				o.id = args[i]
+			}
+			continue
+		case "--":
+			top = append(top, args[i:]...)
+			break scan
+		case "-p", "--print", "--provider", "--model", "--effort", "--api-base", "--api-key-env":
+			if i+1 < len(args) {
+				top = append(top, v, args[i+1])
+				i++
+				continue
+			}
+		default:
+			if !strings.HasPrefix(v, "-") && subcommand(v) && o.first == "" {
+				o.command = v
+				o.args = args[i+1:]
+				break scan
+			}
+			if !strings.HasPrefix(v, "-") {
+				o.first = v
+			}
+		}
+		top = append(top, v)
+	}
+	f := flags("gohand")
+	f.StringVarP(&o.task, "print", "p", "", "")
+	f.BoolVar(&o.json, "json", false, "")
+	f.BoolVarP(&o.cont, "continue", "c", false, "")
+	f.BoolVar(&o.fork, "fork", false, "")
+	f.BoolVar(&o.fork, "fork-session", false, "")
+	f.StringVar(&o.id, "resume", o.id, "")
+	f.BoolVarP(&o.help, "help", "h", false, "")
+	f.BoolVar(&o.version, "version", false, "")
+	persistent := f.Bool("persistent", false, "")
+	names := map[string]string{"provider": "provider", "api-base": "api_base", "api-key-env": "api_key_env", "model": "model", "effort": "reasoning_effort"}
+	for name := range names {
+		f.String(name, "", "")
+	}
+	if err = f.Parse(top); err != nil {
+		return
+	}
+	o.resume = o.resume || f.Changed("resume")
+	o.print = f.Changed("print")
+	o.first = f.Arg(0)
+	if f.NArg() > 1 {
+		return o, fmt.Errorf("unexpected argument: %s", f.Arg(1))
+	}
+	if o.print && o.first != "" {
+		return o, fmt.Errorf("give the task once: after -p, or as '%s' without -p", o.first)
+	}
+	o.flags = Item{}
+	for k, key := range names {
+		if value, _ := f.GetString(k); value != "" {
+			o.flags[key] = value
+		}
+	}
+	if *persistent {
+		if f.Changed("effort") {
+			return o, errors.New("--persistent is not allowed with --effort")
+		}
+		o.flags["reasoning_effort"] = "persistent"
+	}
+	if effort := o.flags.String("reasoning_effort"); effort == "persistent" {
+		if o.flags["model"] == nil {
+			o.flags["model"] = config.PersistentModel
+		}
+	} else if effort != "" && !slices.Contains(config.Levels, effort) {
+		return o, fmt.Errorf("invalid reasoning effort: %s", effort)
+	}
+	if o.command == "" && o.flags["provider"] == config.Chat && (o.flags["api_base"] == nil || o.flags["model"] == nil) {
+		return o, errors.New("--provider openai-chat needs --api-base and --model (for example --api-base https://openrouter.ai/api/v1 --model <model id> --api-key-env OPENROUTER_API_KEY).")
+	}
+	return
+}
+
+func problem(err error) int { fmt.Fprintln(os.Stderr, err); return 2 }
+func Run(ctx context.Context, args []string) int {
+	o, err := parse(args)
+	if err != nil {
+		return problem(err)
+	}
+	if o.help {
+		fmt.Println(help)
+		return 0
+	}
+	if o.version {
+		fmt.Println("gohand", config.Version)
+		return 0
+	}
+	if err = config.Init(); err != nil {
+		return problem(err)
+	}
+	o.settings, err = config.Load()
+	if err != nil {
+		return problem(err)
+	}
+	o.dir, err = os.Getwd()
+	if err != nil {
+		return problem(err)
+	}
+	if path, e := filepath.EvalSymlinks(o.dir); e == nil {
+		o.dir = path
+	}
+	switch {
+	case o.command != "":
+		return command(ctx, o)
+	case o.print:
+		return headless(ctx, o)
+	default:
+		return terminal(ctx, o)
+	}
+}
+
+func (o options) earlier() (session.Session, error) {
+	if o.id != "" {
+		return session.Find(o.id)
+	}
+	if o.cont || o.resume {
+		found := session.List(o.dir, !o.print)
+		if len(found) > 0 {
+			return found[0], nil
+		}
+		fmt.Fprintln(os.Stderr, "No earlier session in this directory; starting a new one.")
+	}
+	return session.Session{}, nil
+}
+
+func (o options) resolved(s session.Session) (config.Config, error) {
+	if s.ID == "" {
+		c, err := config.New(o.dir, !o.print, o.settings, o.flags)
+		c.Project, _ = config.Trust(o.settings, o.dir)
+		return c, err
+	}
+	bound := []string{}
+	for _, k := range []string{"provider", "api_base", "api_key_env"} {
+		if o.flags[k] != nil {
+			bound = append(bound, "--"+strings.ReplaceAll(k, "_", "-"))
+		}
+	}
+	if len(bound) > 0 {
+		fmt.Fprintln(os.Stderr, "Ignored for a resumed session:", strings.Join(bound, ", ")+".")
+	}
+	c, err := s.Config()
+	if err != nil {
+		return c, err
+	}
+	if name := o.flags.String("model"); name != "" {
+		if err = c.SetModel(name); err != nil {
+			return c, err
+		}
+	}
+	if effort := o.flags.String("reasoning_effort"); effort != "" {
+		if err = c.SetEffort(effort); err != nil {
+			return c, err
+		}
+	}
+	return c, c.Check()
+}
+
+func (o options) start(s session.Session, c config.Config) (*agent.Agent, error) {
+	var err error
+	if s.ID == "" {
+		s, err = session.Create(c, !o.print, agent.Prompt(!o.print))
+	} else if o.fork {
+		parent := s.ID
+		s, err = s.Fork()
+		if err == nil {
+			fmt.Fprintf(os.Stderr, "Forked %s into %s.\n", parent, s.ID)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	a, err := agent.New(s, c)
+	if err != nil {
+		return nil, err
+	}
+	a.Terminal = !o.print
+	return a, nil
+}

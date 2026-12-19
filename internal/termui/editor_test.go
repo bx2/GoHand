@@ -1,0 +1,49 @@
+package termui
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestGraphemeAndAttachmentBoundaries(t *testing.T) {
+	var e Editor
+	for _, word := range []string{"👩‍💻", "月", "e\u0301", "[Image #22]", "[Pasted text #1 +8 lines]"} {
+		e.Set("a" + word + "🇦🇺")
+		e.Key(Left)
+		e.Key(Left)
+		if e.Before() != "a" {
+			t.Fatal(word, e.Before())
+		}
+		e.Key(Right)
+		e.Key("\x7f")
+		if e.Text != "a🇦🇺" {
+			t.Fatal(e.Text)
+		}
+	}
+}
+
+func TestTerminalSequences(t *testing.T) {
+	for seq, want := range map[string]string{"\x1b[44:60;4u": Lower, "\x1b[27;4;46~": Raise, "\x1b[62;3u": Raise, "\x1b[13;2u": "\n"} {
+		got, n := decode([]byte(seq))
+		if n != len(seq) || mappings[got] != want {
+			t.Errorf("%q is %q", seq, mappings[got])
+		}
+	}
+	raw := Paste + "☕\n\x1b[A\n"
+	if _, n := decode([]byte(raw)); n != 0 {
+		t.Fatal("partial paste treated as keystrokes")
+	}
+	key, n := decode([]byte(raw + endPaste + Enter))
+	if key != raw || n != len(raw+endPaste) {
+		t.Fatal(key, n)
+	}
+}
+
+func TestSecretEntry(t *testing.T) {
+	p := Panel{Title: "OpenAI API key", Prompt: true, Secret: true}
+	p.Key(Paste + "not-for-display")
+	rows, _, _ := p.Rows(78, 20, "", "", "")
+	if strings.Contains(strings.Join(rows, ""), p.Input.Text) {
+		t.Fatal("secret rendered")
+	}
+}

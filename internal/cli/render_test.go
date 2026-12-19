@@ -1,0 +1,245 @@
+package cli
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"gohand/internal/agent"
+	"gohand/internal/config"
+	"gohand/internal/session"
+	"gohand/internal/termui"
+)
+
+func screenApp(t *testing.T) *app {
+	t.Helper()
+	t.Setenv("NO_COLOR", "")
+	palette(false)
+	u := &app{a: &agent.Agent{}}
+	u.screen.Width, u.screen.Height = 82, 35
+	u.c.Model, u.c.Effort, u.c.Base = config.PersistentModel, "persistent", config.OpenAI
+	return u
+}
+
+func visibleLines(rows []string) string {
+	lines := make([]string, len(rows))
+	for i, line := range rows {
+		lines[i] = strings.TrimRight(ansi.Strip(line), " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestThreadedTimeline(t *testing.T) {
+	u := screenApp(t)
+	u.push("user", "Check the files")
+	u.observe("text", Item{"delta": "I’ll check.\n\nHere is **one** file."})
+	live := u.conversation()
+	u.observe("assistant", Item{"text": u.live})
+	if !slices.Equal(live, u.conversation()) {
+		t.Fatal("reply moved at end of stream")
+	}
+	u.observe("tool_start", Item{"name": "bash", "id": "one", "args": Item{"command": "cat f"}})
+	if got := visibleLines(u.conversation()); !strings.HasSuffix(got, " │\n ├─ Reading 1 file…") {
+		t.Fatal(got)
+	}
+	u.observe("tool_end", Item{"id": "one", "result": "ok\n[exit 0, 0.1s]"})
+	u.observe("context_edit", Item{"tokens_before": 119000, "tokens_after_est": 109600})
+	u.push("assistant", "All done.")
+	u.push("receipt", "Worked for 1m 07s")
+	u.push("command", "/status")
+	u.say("Model  gpt")
+	rows := u.conversation()
+	const want = ` › Check the files
+ │
+ ├─ I’ll check.
+ │
+ │  Here is one file.
+ │
+ ├─ Read 1 file
+ │
+ ◆ The model edited its own context · 119.0K → ≈109.6K tokens (-8%)
+ │
+ ├─ All done.
+ │
+ ╰─ ✓ Worked for 1m 07s
+
+ › /status
+  Model  gpt`
+	if got := visibleLines(rows); got != want {
+		t.Fatalf("%s\nwant:\n%s", got, want)
+	}
+	if ansi.StringWidth(rows[0]) != 82 || !strings.HasPrefix(rows[0], band) || !strings.Contains(rows[2], reset+"I’ll") || !strings.Contains(rows[6], dim+"Read "+bold+"1") || !strings.Contains(rows[8], bold+"The model") || !strings.Contains(rows[12], good+"✓ "+dim+"Worked") {
+		t.Fatalf("styles: %q", rows)
+	}
+}
+
+func TestScrolledFrameWithDraft(t *testing.T) {
+	u := screenApp(t)
+	u.push("user", "Question")
+	for i := range 100 {
+		u.push("assistant", fmt.Sprint("Update ", i))
+	}
+	u.scroll = 141
+	u.editor.Set("ok so the cli doesnt look visually like the original version: left is original, right is new")
+	u.observe("usage", Item{"context": 122400, "auth": "chatgpt"})
+	rows, x, y := u.frame()
+	want := "  ↓ 141 newer lines · scroll down, PgDn or End\n\n" + strings.Repeat("─", 82) + "\n› ok so the cli doesnt look visually like the original version: left is original,\n  right is new\n" + strings.Repeat("─", 82) + "\n  gpt-6.3-astra · persistent   ? for shortcuts     context ━━━━━━━━━━━━━━━━  45%"
+	if got := visibleLines(rows[28:]); got != want || x != 14 || y != 32 {
+		t.Fatalf("cursor %d,%d, got:\n%s\nwant:\n%s", x, y, got, want)
+	}
+	if !strings.Contains(rows[34], accent+strings.Repeat("━", 7)+rule+strings.Repeat("━", 9)) {
+		t.Fatal(rows[34])
+	}
+	u.push("assistant", "newer")
+	after, _, _ := u.frame()
+	if u.scroll != 143 || rows[0] != after[0] {
+		t.Fatalf("scroll moved: %d", u.scroll)
+	}
+	u.editor.Key(termui.Left)
+	u.key(termui.End)
+	after, x, y = u.frame()
+	if x != 13 || u.scroll != 0 || !strings.Contains(after[32], "right is new") {
+		t.Fatalf("End moved the draft: %d,%d, scroll=%d", x, y, u.scroll)
+	}
+	u.key(termui.End)
+	if u.editor.At != len(u.editor.Text) {
+		t.Fatal("End did not move to end of draft")
+	}
+	u.editor.Set("")
+	after, x, y = u.frame()
+	if x != 2 || y != 32 || u.scroll != 0 || !strings.Contains(after[32], "Ask anything · / commands · @ files") {
+		t.Fatal(visibleLines(after))
+	}
+}
+
+func TestDisplayUsageIsIndependent(t *testing.T) {
+	u := screenApp(t)
+	u.observe("usage", Item{"context": 136000, "auth": "chatgpt"})
+	if !strings.HasSuffix(ansi.Strip(u.footer()), "50%") || u.c.Window != 0 {
+		t.Fatal(u.footer(), u.c.Window)
+	}
+	u.c.Window = 200000
+	u.observe("context_edit", Item{"tokens_after_est": 40000})
+	if !strings.HasSuffix(ansi.Strip(u.footer()), "20%") || u.s.State.Context != 136000 {
+		t.Fatal(u.footer())
+	}
+	u.observe("compaction", Item{"estimated_tokens_after": 30000})
+	if !strings.HasSuffix(ansi.Strip(u.footer()), "15%") {
+		t.Fatal(u.footer())
+	}
+	u.observe("usage", Item{"context": 80000, "cost": .42, "known": true, "auth": "chatgpt"})
+	if !strings.HasSuffix(ansi.Strip(u.footer()), "40%   ≈$0.42") {
+		t.Fatal(u.footer())
+	}
+	u.c.Model, u.c.Window = "not-a-known-model", 0
+	if strings.Contains(u.footer(), "context") {
+		t.Fatal("invented a context window")
+	}
+}
+
+func TestReplayedTurnEndings(t *testing.T) {
+	u := screenApp(t)
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	s, err := session.Create(u.c, true, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range []Item{
+		{"type": "user", "text": "Question"},
+		{"type": "assistant", "text": "Answer"},
+		{"type": "finish", "outcome": "replied", "summary": "Answer"},
+		{"type": "user", "text": "Next"},
+		{"type": "tool_call", "name": "bash", "args": Item{"command": "sleep 30"}},
+		{"type": "interrupt"},
+		{"type": "finish", "outcome": "interrupted"},
+	} {
+		if err := s.Append(e.String("type"), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u.log = s.Visible()
+	u.log[0]["timestamp"] = "2026-10-19T14:00:00Z"
+	u.log[2]["timestamp"] = "2026-10-19T14:01:07Z"
+	got := visibleLines(u.conversation())
+	if strings.Count(got, " ╰─ ") != 2 || !strings.Contains(got, " ╰─ ✓ Worked for 1m 07s\n\n › Next") || !strings.Contains(got, "Ran 1 shell command · stopped") || strings.Count(got, "Interrupted") != 1 {
+		t.Fatal(got)
+	}
+}
+
+func TestPromptModesAndSearch(t *testing.T) {
+	u := screenApp(t)
+	u.editor.Set("!!echo hello")
+	rows, x, _ := u.frame()
+	if x != 13 || ansi.Strip(rows[32]) != "!! echo hello" || !strings.HasPrefix(rows[31], shellColor) {
+		t.Fatal(x, rows[32])
+	}
+	u.editor.Set("")
+	u.push("user", "Where?")
+	u.push("assistant", "月 **match** and match")
+	u.frame()
+	u.key("\x06")
+	for _, r := range "match" {
+		u.key(string(r))
+	}
+	rows, x, _ = u.frame()
+	if !strings.Contains(rows[34], "2 of 2") || x != 15 || ansi.Strip(rows[2]) != " ├─ 月 match and match" || !strings.Contains(rows[2], underline) {
+		t.Fatal(x, rows[2], rows[34])
+	}
+	u.key(termui.Enter)
+	if u.match != 1 {
+		t.Fatal(u.match)
+	}
+	u.key("N")
+	if u.match != 2 {
+		t.Fatal(u.match)
+	}
+	u.key(termui.Esc)
+	u.key("?")
+	rows, x, y := u.frame()
+	if x != 2 || y != 23 || !strings.Contains(rows[25], "commands") || !strings.Contains(rows[34], "quit") {
+		t.Fatal(x, y, visibleLines(rows))
+	}
+}
+
+func TestNarrowAndBusyFrames(t *testing.T) {
+	u := screenApp(t)
+	u.push("user", "Important")
+	u.push("assistant", "## Next\n\nA **long sentence in bold that wraps around** and `some code`.\n\n- first\n- second")
+	u.cancel = func() {}
+	u.started = time.Now()
+	for i, cmd := range []string{"rg one src", "cat a.txt", "ls -la", "python3 very_long_script_name.py --with --many --flags", "make one", "make two", "make three"} {
+		u.observe("tool_start", Item{"name": "bash", "id": i, "args": Item{"command": cmd}})
+		status := "[exit 0, 0.1s]"
+		if i >= 3 {
+			status = strings.Repeat("fail\n", 20) + "[exit 1, 0.1s]"
+		}
+		u.observe("tool_end", Item{"id": i, "result": status})
+	}
+	u.screen.Width = 44
+	got := visibleLines(u.conversation())
+	for _, part := range []string{" ├─ Searched for 1 pattern, read 1 file,\n │  ", "… +13 earlier lines (ctrl+o)", " │    … and 1 more failed (ctrl+o for every\n │    command)"} {
+		if !strings.Contains(got, part) {
+			t.Error(got, part)
+		}
+	}
+	for _, w := range []int{10, 23, 44, 82, 125} {
+		u.screen.Width = w
+		u.editor.Set(strings.Repeat("月", w))
+		rows, x, y := u.frame()
+		if x >= w || y >= len(rows) || y < 0 {
+			t.Errorf("width %d: %d,%d", w, x, y)
+		}
+		for _, line := range rows {
+			if ansi.StringWidth(line) > w {
+				t.Errorf("%d: %q", w, line)
+			}
+		}
+		if !strings.Contains(visibleLines(rows), " ┆\n ● ") {
+			t.Error(visibleLines(rows))
+		}
+	}
+}

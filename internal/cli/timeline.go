@@ -1,0 +1,316 @@
+package cli
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"gohand/internal/auth"
+	"gohand/internal/config"
+	"gohand/internal/obj"
+)
+
+const (
+	pipe    = " │"
+	branch  = " ├─ "
+	closing = " ╰─ "
+	rest    = pipe + "  "
+	indent  = pipe + "    "
+)
+
+func signInLabel(c config.Config) string {
+	store, _ := auth.Read()
+	if store.Kind(c) == "chatgpt" {
+		return "ChatGPT plan"
+	}
+	env := c.APIKeyEnv()
+	key := "no API key"
+	if os.Getenv(env) != "" {
+		key = env + " in the environment"
+	} else if store.Key(env) != "" {
+		key = env + " saved"
+	}
+	endpoint, err := url.Parse(c.Base)
+	if err == nil && endpoint.Host != "" {
+		if c.Provider == config.Chat {
+			return endpoint.Scheme + "://" + endpoint.Host + endpoint.Path + " · " + key
+		}
+		if strings.TrimRight(c.Base, "/") != config.OpenAI {
+			key += " via " + endpoint.Host
+		}
+	}
+	return key
+}
+
+func (u *app) welcome(w int) []string {
+	drawn := w >= 33
+	room := w - 3
+	if drawn {
+		room -= 12
+	}
+	parts := []string{u.c.Model, u.c.Effort}
+	if u.c.Provider != config.Responses && u.c.Provider != "" {
+		parts = append(parts, u.c.Provider)
+	}
+	if u.signIn != "" {
+		parts = append(parts, u.signIn)
+	}
+	for len(parts) > 2 && ansi.StringWidth(strings.Join(parts, " · ")) > room {
+		parts = parts[:len(parts)-1]
+	}
+	dir := text(u.c.Dir)
+	if home, err := os.UserHomeDir(); err == nil && (dir == home || strings.HasPrefix(dir, home+"/")) {
+		dir = "~" + dir[len(home):]
+	}
+	if n := ansi.StringWidth(dir); n > room {
+		dir = "…" + ansi.TruncateLeft(dir, n-room+1, "")
+	}
+	rows := []string{"", bold + "GoHand" + reset + dim + "  v" + config.Version, italic + dim + "Give the model a freehand!", "", dim + text(strings.Join(parts, " · ")), dim + dir}
+	for i, line := range rows {
+		prefix := "  "
+		if drawn {
+			prefix += mark[i] + "   "
+		}
+		rows[i] = strings.TrimRight(prefix+line, " ")
+	}
+	if !drawn {
+		return rows[1:]
+	}
+	return rows
+}
+
+type timeline struct {
+	width  int
+	rows   []string
+	inTurn bool
+	last   string
+}
+
+func (t *timeline) gap(kind string) {
+	if len(t.rows) > 0 {
+		line := ""
+		if t.inTurn {
+			line = rule + pipe
+		}
+		t.rows = append(t.rows, line)
+	}
+	t.last = kind
+}
+
+func (t *timeline) gutter(first, next, body string) {
+	for _, line := range wrapStyled(body, t.width-ansi.StringWidth(first)) {
+		t.rows = append(t.rows, first+line)
+		first = next
+	}
+}
+
+func (t *timeline) message(body string, user bool) {
+	body = text(body)
+	if !user {
+		t.gap("command")
+		t.gutter(accent+bold+" › "+reset, "   ", body)
+		return
+	}
+	t.gap("user")
+	t.inTurn = true
+	lines := strings.Split(body, "\n")
+	if len(lines) > 12 {
+		lines = append(append(lines[:6:6], fmt.Sprintf("… %d more lines", len(lines)-9)), lines[len(lines)-3:]...)
+	}
+	prefix := band + accent + bold + " › " + reset + band
+	for _, line := range wrapStyled(strings.Join(lines, "\n"), t.width-3) {
+		padding := strings.Repeat(" ", max(0, t.width-3-ansi.StringWidth(line)))
+		t.rows = append(t.rows, prefix+bold+line+reset+band+padding+reset)
+		prefix = band + "   "
+	}
+}
+
+func (t *timeline) reply(lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	prefix := branch
+	if t.last == "reply" {
+		prefix = rest
+	}
+	t.gap("reply")
+	t.inTurn = true
+	for _, line := range lines {
+		if line == "" {
+			t.rows = append(t.rows, rule+pipe)
+			continue
+		}
+		t.rows = append(t.rows, rule+prefix+reset+line)
+		prefix = rest
+	}
+}
+
+func (t *timeline) close(message string) {
+	t.gap("done")
+	t.gutter(rule+closing+reset, "    ", message)
+	t.inTurn = false
+}
+
+func (t *timeline) contextEdit(e Item) {
+	if viewed := e.Objects("viewed"); len(viewed) > 0 {
+		t.gap("tool")
+		var sizes []string
+		for _, v := range viewed[:min(3, len(viewed))] {
+			if v.Int("w") > 0 {
+				sizes = append(sizes, fmt.Sprintf("%d×%d", v.Int("w"), v.Int("h")))
+			} else {
+				sizes = append(sizes, fmt.Sprintf("%d KB", v.Int("kb")))
+			}
+		}
+		if len(viewed) > 3 {
+			sizes = append(sizes, fmt.Sprintf("+%d", len(viewed)-3))
+		}
+		desc := fmt.Sprintf("Viewed %d image", len(viewed))
+		if len(viewed) > 1 {
+			desc += "s"
+		}
+		meta := ""
+		if before := e.Int("tokens_before"); before > 0 && e["tokens_after_est"] != nil {
+			change := e.Int("tokens_after_est") - before
+			sign := "+"
+			if change < 0 {
+				change = -change
+				sign = "-"
+			}
+			meta = dim + "≈" + sign + count(change) + " tokens"
+		}
+		t.rows = append(t.rows, header(t.width, rule+branch+accent+"◉ "+reset+desc+" · "+strings.Join(sizes, ", "), meta))
+		return
+	}
+	t.gap("edit")
+	title := "The model edited its own context"
+	if e.String("when") == "between turns" {
+		title = "You edited the context"
+	}
+	t.gutter("", "", " ◆ "+bold+title+reset+dim+" · "+reset+editNote(e))
+}
+
+func (t *timeline) note(body, color string) {
+	if t.last != "command" {
+		t.gap("notice")
+	}
+	prefix := "  "
+	if t.inTurn {
+		prefix = rule + rest + reset
+	}
+	t.gutter(prefix, prefix, color+text(body))
+}
+
+func (u *app) conversation() []string {
+	w := u.screen.Width
+	t := timeline{width: w}
+	if u.s.ID != "" {
+		t.rows = u.welcome(w)
+	}
+	var started time.Time
+	showReasoning := func(body string) {
+		if u.opts.settings["thinking"] == "full" && body != "" {
+			prefix := rule + pipe + " "
+			t.gutter(prefix, prefix, dim+italic+text(body))
+		}
+	}
+	for pos := 0; pos < len(u.log); pos++ {
+		e := u.log[pos]
+		body := e.String("text")
+		switch e.String("type") {
+		case "command":
+			t.message(body, false)
+		case "user":
+			if e.Bool("context_only") {
+				continue
+			}
+			if !e.Bool("queued") {
+				started, _ = time.Parse(time.RFC3339Nano, e.String("timestamp"))
+			}
+			t.message(body, true)
+		case "assistant":
+			t.reply(u.markdown.lines(pos, body, w-4))
+		case "tool_call":
+			t.gap("tool")
+			switch e.String("name") {
+			case "bash":
+				pos += t.commands(u.log[pos:], u.expanded, u.tail) - 1
+			case "parallel":
+				pos += t.parallel(u.log[pos:], u.expanded) - 1
+			default:
+				label := bold + text(e.String("name")) + reset + "(" + text(obj.Spaced(e.Get("args"))) + ")"
+				t.rows = append(t.rows, header(w, rule+branch+reset+label, ""))
+			}
+		case "tool_result":
+			t.output(e.String("result"), indent, 6)
+		case "shell":
+			t.gap("shell")
+			t.gutter(shellColor+bold+" ! "+reset, shellColor+"   ", shellColor+text(e.String("command")))
+			lead := "      "
+			if t.inTurn {
+				lead = indent
+			}
+			t.output(e.String("output"), lead, max(u.screen.Height-12, 20))
+			if exit := e.Int("exit"); exit != 0 {
+				t.rows = append(t.rows, rule+lead+bad+fmt.Sprintf("exit %d", exit))
+			}
+		case "reasoning":
+			showReasoning(body)
+		case "receipt":
+			t.close(good + "✓ " + dim + text(body))
+		case "finish":
+			if !t.inTurn {
+				continue
+			}
+			switch e.String("outcome") {
+			case "replied", "done":
+				took := "Done"
+				if end, err := time.Parse(time.RFC3339Nano, e.String("timestamp")); err == nil && !started.IsZero() && !end.Before(started) {
+					took = "Worked for " + elapsed(end.Sub(started))
+				}
+				t.close(good + "✓ " + dim + took)
+			default:
+				t.close(bad + text(e.String("summary")))
+			}
+		case "context_edit":
+			t.contextEdit(e)
+		case "compaction":
+			t.note("Summarized earlier messages", dim)
+		case "diff":
+			for _, line := range strings.Split(text(body), "\n") {
+				color := dim
+				if strings.HasPrefix(line, "+") {
+					color = good
+				} else if strings.HasPrefix(line, "-") {
+					color = bad
+				} else if strings.HasPrefix(line, "@@") {
+					color = accent
+				}
+				lead := "  "
+				if t.inTurn {
+					lead = rule + indent
+				}
+				t.gutter(lead, lead, color+line)
+			}
+		case "interrupt":
+			t.close(bad + "Interrupted" + dim + " · tell the model what to do instead")
+		case "error":
+			if t.inTurn {
+				t.close(bad + text(body))
+			} else {
+				t.note(body, bad)
+			}
+		case "notice":
+			t.note(body, dim)
+		}
+	}
+	showReasoning(u.reasoning)
+	if u.live != "" {
+		t.reply(u.markdown.lines(len(u.log), u.live, w-4))
+	}
+	return t.rows
+}

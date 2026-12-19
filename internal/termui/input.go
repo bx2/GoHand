@@ -1,0 +1,204 @@
+// Package termui provides the small amount of terminal machinery the chat UI
+// needs. All reads and writes are on one thread, including around $EDITOR.
+package termui
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
+)
+
+const (
+	Esc      = "\x1b"
+	Enter    = "\r"
+	Up       = "\x1b[A"
+	Down     = "\x1b[B"
+	Left     = "\x1b[D"
+	Right    = "\x1b[C"
+	PgUp     = "\x1b[5~"
+	PgDn     = "\x1b[6~"
+	End      = "\x1b[F"
+	Lower    = "\x1b<"
+	Raise    = "\x1b>"
+	Paste    = "\x1b[200~"
+	endPaste = "\x1b[201~"
+)
+
+var mappings = map[string]string{"\x1bOA": Up, "\x1bOB": Down, "\x1bOC": Right, "\x1bOD": Left, "\x1bOH": "\x01", "\x1bOF": End, "\x1b[H": "\x01", "\x1b[1;5F": End, "\x1b[1~": "\x01", "\x1b[4~": End, "\x1b\r": "\n", "\x1b[1;5D": "\x1bb", "\x1b[1;5C": "\x1bf", "\x1b[1;3D": "\x1bb", "\x1b[1;3C": "\x1bf"}
+
+func init() {
+	for _, mod := range []int{2, 3, 5} {
+		mappings[fmt.Sprintf("\x1b[13;%du", mod)] = "\n"
+		mappings[fmt.Sprintf("\x1b[27;%d;13~", mod)] = "\n"
+	}
+	for _, key := range []string{Lower, Raise} {
+		base := int(key[1] - 16)
+		value := int(key[1])
+		for _, pair := range [][2]int{{value, 3}, {value, 4}, {base, 4}} {
+			mappings[fmt.Sprintf("\x1b[%d;%du", pair[0], pair[1])] = key
+			mappings[fmt.Sprintf("\x1b[27;%d;%d~", pair[1], pair[0])] = key
+		}
+		mappings[fmt.Sprintf("\x1b[%d:%d;4u", base, value)] = key
+	}
+}
+
+type Terminal struct {
+	old           *term.State
+	buf           []byte
+	Mouse         bool
+	Width, Height int
+	prev          []string
+}
+
+func (t *Terminal) Size() {
+	w, h, _ := term.GetSize(1)
+	if w < 1 || h < 1 {
+		w, h = 80, 24
+	}
+	if t.Width != w || t.Height != h {
+		t.Reset()
+	}
+	t.Width, t.Height = max(10, w), max(5, h)
+}
+
+func (t *Terminal) Start() error {
+	old, err := term.MakeRaw(0)
+	if err != nil {
+		return err
+	}
+	t.old = old
+	t.Size()
+	t.Reset()
+	fmt.Print("\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?25l\x1b[2J")
+	t.SetMouse(t.Mouse)
+	return nil
+}
+
+func (t *Terminal) Reset() { t.prev = nil }
+func (t *Terminal) SetMouse(on bool) {
+	t.Mouse = on
+	if on {
+		fmt.Print("\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+	} else {
+		fmt.Print("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l")
+	}
+}
+
+func (t *Terminal) Close() {
+	if t.old == nil {
+		return
+	}
+	fmt.Print("\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
+	term.Restore(0, t.old)
+	t.old = nil
+}
+
+func (t *Terminal) read(timeout int) (bool, error) {
+	fd := []unix.PollFd{{Fd: 0, Events: unix.POLLIN}}
+	n, err := unix.Poll(fd, timeout)
+	if err == unix.EINTR {
+		return false, nil
+	}
+	if err != nil || n == 0 {
+		return false, err
+	}
+	var raw [16384]byte
+	n, err = os.Stdin.Read(raw[:])
+	t.buf = append(t.buf, raw[:n]...)
+	return n > 0, err
+}
+
+func (t *Terminal) Read(timeout int) ([]string, error) {
+	if len(t.buf) == 0 {
+		if ok, err := t.read(timeout); !ok || err != nil {
+			return nil, err
+		}
+	}
+	var keys []string
+	for len(t.buf) > 0 {
+		key, n := decode(t.buf)
+		if n == 0 {
+			ok, err := t.read(42)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				continue
+			}
+			if bytes.HasPrefix(t.buf, []byte(Paste)) {
+				break
+			}
+			key, n = string(t.buf[:1]), 1
+		}
+		if mapped, ok := mappings[key]; ok {
+			key = mapped
+		}
+		keys = append(keys, key)
+		t.buf = t.buf[n:]
+	}
+	return keys, nil
+}
+
+func decode(b []byte) (string, int) {
+	if b[0] != 27 {
+		if !utf8.FullRune(b) {
+			return "", 0
+		}
+		_, n := utf8.DecodeRune(b)
+		return string(b[:n]), n
+	}
+	if len(b) < 2 {
+		return "", 0
+	}
+	if bytes.HasPrefix(b, []byte(Paste)) {
+		if i := bytes.Index(b, []byte(endPaste)); i >= 0 {
+			return string(b[:i]), i + len(endPaste)
+		}
+		return "", 0
+	}
+	switch b[1] {
+	case '[', 'O':
+		for i := 2; i < len(b); i++ {
+			if b[i] >= 64 && b[i] <= 126 {
+				return string(b[:i+1]), i + 1
+			}
+		}
+		return "", 0
+	case ']':
+		for i := 2; i < len(b); i++ {
+			if b[i] == 7 || b[i] == '\\' && b[i-1] == 27 {
+				return string(b[:i+1]), i + 1
+			}
+		}
+		return "", 0
+	case 27:
+		return Esc, 1
+	}
+	if b[1] < 32 && b[1] != '\r' {
+		return Esc, 1
+	}
+	return string(b[:2]), 2
+}
+
+// Paint touches only rows that actually changed. No periodic animation or
+// progress redraws: a resize, keystroke or new model output drives the screen.
+func (t *Terminal) Paint(rows []string, x, y int) {
+	var out strings.Builder
+	out.WriteString("\x1b[?25l")
+	for i, line := range rows {
+		if i < len(t.prev) && t.prev[i] == line {
+			continue
+		}
+		fmt.Fprintf(&out, "\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b[0m", i+1, line)
+	}
+	if y >= 0 {
+		fmt.Fprintf(&out, "\x1b[%d;%dH\x1b[?25h", y+1, x+1)
+	}
+	fmt.Print(out.String())
+	t.prev = rows
+}

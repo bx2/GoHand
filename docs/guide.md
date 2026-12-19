@@ -1,0 +1,78 @@
+# Use GoHand
+
+[Build and sign in](../README.md#build-and-start) first. These examples assume `gohand` is on your `PATH`. If you built it in the current folder, use `./gohand` instead.
+
+## Start a task
+
+1. Open a terminal in your project and run `gohand`.
+2. Review **Do you trust this folder?** Trust loads project instructions, skills, commands, and MCP servers. **Use it without its instructions** skips those additions. Neither choice limits the model's shell permissions.
+3. Type a request and press **Enter**. You can also start with a message, for example `gohand "Explain how this project starts"`.
+
+Type `/` for commands or press `?` in an empty input for shortcuts. Use `@` to find a file, **Ctrl+O** to expand tool output, and **Ctrl+F** to search the conversation. To run a command yourself, type `!git status` to share the result with the model, or `!!git status` to keep it out of the model's context.
+
+While the model is working, send a follow-up to queue it. Press **Up** with an empty input to take back a message that hasn't been sent yet. **Esc** stops the current turn. Enter `/quit` or press **Ctrl+D** with an empty input to exit.
+
+## Run independent commands together
+
+GoHand can run 2 to 8 Bash commands at once with the `parallel` tool. For example, ask it to “Run the backend and frontend tests in parallel.” The model decides when to use the tool. Ordinary Bash calls still run one at a time.
+
+The commands share your working folder. Run them in sequence if they edit the same files or need each other's output. Each command has its own timeout. A failure doesn't stop the others. Press **Ctrl+O** to see individual commands and their output in request order, or **Esc** to stop the whole turn.
+
+## Choose a model and effort
+
+- Run `gohand status` to see which credentials are available. `gohand models` asks the selected service for its model list. `gohand models --sync` updates the local pricing and limits catalog from models.dev instead.
+- To use an environment key, set `OPENAI_API_KEY` for GPT or `OPENROUTER_API_KEY` for OpenRouter. Run `gohand --provider openrouter` to select OpenRouter for a new session. Keys in the environment take precedence over saved keys of the same name.
+- Use `/model` and `/effort` in the terminal. **Alt+<** and **Alt+>** step through the model's available effort levels.
+- For a persistent GPT task, start a new OpenAI session with `gohand --persistent`. This selects `gpt-6.3-astra`. Each task has up to 24 hours and can finish earlier. API keys use the hosted clock. ChatGPT uses GoHand's local clock and deadline. Keep the process running. Persistent mode isn't an OpenRouter option.
+
+## Resume, branch, or rewind
+
+| To | Run |
+| --- | --- |
+| Continue the latest interactive session in this folder | `gohand -c` |
+| Pick a conversation | `gohand --resume` |
+| Find session IDs across folders | `gohand sessions --all` |
+| Continue a copy | `gohand --resume ID --fork` |
+| Export a conversation | `gohand sessions export ID -o notes.md` |
+| Check recorded model requests | `gohand trace ID --verify` |
+
+Replace `ID` with a session ID or unique prefix. Forking copies the conversation, **not** the project files. Both sessions work in the same folder.
+
+Use `/diff` to review file changes and `/undo` to restore files from the last turn. To go back to an earlier message, press **Esc** twice with an empty input and choose what to restore. A rewind doesn't undo usage already charged to your account.
+
+GoHand normally stores sessions in `~/.gohand/sessions/ID/`. Set `GOHAND_HOME` to use another directory. If it's unset, GoHand also honors `FREEHAND_HOME` before falling back to `~/.gohand`. Use a separate directory from your Python sessions.
+
+- `session.jsonl` is append-only. It records the conversation, tools, usage, and request trace. A rewind adds a boundary instead of deleting old entries.
+- `transcript.json` is the model's editable context. `/context` opens it in your editor. Keep the `{"items": [...]}` structure. `/compact` uses the model to summarize earlier context. Neither operation rewrites the conversation you see on resume or export.
+
+Editing context isn't a way to erase sensitive information. History, traces, snapshots, and recovery files can still contain it.
+
+## Run a task in a script
+
+```sh
+gohand -p "Summarize the changes in this folder"
+printf '%s\n' 'List the test commands' | gohand -p -
+gohand --json -c -p "Which of those tests cover the CLI?"
+```
+
+Plain output sends the answer to standard output and activity to standard error. `--json` emits one event per line, ending with a `result` containing the status and summary. A headless run doesn't prompt for folder trust. Start `gohand` interactively in the folder first if you want to enable its instructions.
+
+## Connect Pi MCP servers
+
+GoHand reads Pi's `mcp.json` from `PI_CODING_AGENT_DIR` if set. Otherwise, it checks `~/.pi/agent` and the `pi` folder under `XDG_CONFIG_HOME` (normally `~/.config/pi`). You can also use `~/.gohand/mcp.json`. A trusted project can override entries in `.pi/mcp.json` or `.gohand/mcp.json`.
+
+For example, if you have a local server named `my-docs-server` on your `PATH`, use:
+
+```json
+{
+  "mcpServers": {
+    "docs": {"type": "stdio", "command": "my-docs-server", "args": []}
+  }
+}
+```
+
+For Streamable HTTP, use `"type": "http"` with `"url"` instead of `"command"` and `"args"`. Only use configurations you trust: server commands and `!` values in headers or environment settings can execute shell commands.
+
+1. Run `gohand mcp list` to check the names without starting servers.
+2. Run `gohand mcp tools docs` to connect and list tools. Substitute your server's name.
+3. Start a new session to tell the model about the servers. The model reaches them through `gohand mcp` in Bash, as in FreeHand.

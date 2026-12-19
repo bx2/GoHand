@@ -1,0 +1,204 @@
+package model
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"gohand/internal/config"
+	"gohand/internal/obj"
+)
+
+func request(t *testing.T, provider, base string) Request {
+	t.Helper()
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	c, err := config.New(t.TempDir(), true, nil, Item{"provider": provider, "api_base": base, "auth": "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Request{Config: c, ID: "0123456789abcdef0123456789abcdef", Home: t.TempDir(), Prompt: "test", Items: []Item{User(provider, []Item{Input("hello")})}, Tools: Tools("test")}
+}
+
+func TestParallelToolSchema(t *testing.T) {
+	for _, provider := range []string{config.Responses, config.Chat} {
+		r := request(t, provider, "https://example.test")
+		tools := r.Body(false, false).Objects("tools")
+		if len(tools) != 2 {
+			t.Fatal(tools)
+		}
+		bash, parallel := tools[0], tools[1]
+		if provider == config.Chat {
+			bash, parallel = bash.Get("function"), parallel.Get("function")
+		}
+		params := parallel.Get("parameters")
+		commands := params.Get("properties").Get("commands")
+		item := commands.Get("items")
+		guide := bash.Get("parameters").Get("properties").Get("description").String("description")
+		if guide == "" || item.Get("properties").Get("description").String("description") != "" {
+			t.Fatal("the writing guide should appear only on bash")
+		}
+		item.Get("properties").Get("description")["description"] = guide
+		if bash.String("name") != "bash" || parallel.String("name") != "parallel" ||
+			commands.String("type") != "array" || commands.Int("minItems") != 2 || commands.Int("maxItems") != MaxParallelCommands ||
+			obj.Compact(item) != obj.Compact(bash.Get("parameters")) {
+			t.Fatalf("%s: %v", provider, tools)
+		}
+	}
+}
+
+func TestPersistent(t *testing.T) {
+	r := request(t, config.Responses, config.OpenAI)
+	r.Config.Model = config.PersistentModel
+	r.Config.Effort = "persistent"
+	r.Config.Stream = false
+	r.Config.MaxOutput = 2048
+	r.Deadline = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	r.Items = append(r.Items, Item{"type": "current_time_reminder", "id": "time"}, Item{"type": "reasoning", "id": "encrypted", "encrypted_content": "enc"}, Item{"type": "reasoning"}, Assistant(config.Responses, "working").With(Item{"id": "m1", "phase": "commentary"}))
+	before := obj.Compact(r.Items)
+	hosted := r.Body(false, false)
+	local := r.Body(true, false)
+	if hosted.Get("reasoning").Get("experimental").Get("persistent").String("deadline") != "24h" || hosted.Bool("stream") || len(hosted.Objects("tools")) != 3 || hosted.Objects("tools")[2]["type"] != "clock" || hosted.Int("max_output_tokens") != 2048 {
+		t.Fatal(hosted)
+	}
+	in := hosted.Objects("input")
+	if len(in) != 4 || in[1]["id"] != "time" || in[2]["id"] != nil || in[3]["phase"] != "commentary" {
+		t.Fatal(in)
+	}
+	if !local.Bool("stream") || local.Get("reasoning")["effort"] != "disabled" || local["max_output_tokens"] != nil || len(local.Objects("tools")) != 3 || local.Objects("tools")[2]["type"] != "namespace" {
+		t.Fatal(local)
+	}
+	in = local.Objects("input")
+	if len(in) != 4 || !strings.Contains(Text(in[3]["content"]), UTC(r.Deadline)) {
+		t.Fatal(in)
+	}
+	r.Config.Effort = "high"
+	fixed := r.Body(false, false)
+	in = fixed.Objects("input")
+	if len(in) != 3 || in[2]["phase"] != nil || len(fixed.Objects("tools")) != 2 || obj.Compact(r.Items) != before {
+		t.Fatal(in)
+	}
+}
+
+func TestOpenRouter(t *testing.T) {
+	r := request(t, "openrouter", config.OpenRouter)
+	r.Config.Model = "anthropic/claude-opus-5.5"
+	r.Items = append(r.Items, Item{"role": "assistant", "content": nil, "reasoning_details": []Item{{"type": "reasoning.encrypted", "data": "token"}}, "tool_calls": []Item{{"id": "call"}}}, ToolResult(config.Chat, "call", "OK"))
+	b := r.Body(false, false)
+	if b.Get("reasoning")["effort"] != "high" || !b.Get("stream_options").Bool("include_usage") {
+		t.Fatal(b)
+	}
+	m := b.Objects("messages")
+	if m[2]["content"] != "" || m[2]["reasoning_details"] == nil || m[0].Objects("content")[0].Get("cache_control")["type"] != "ephemeral" || m[3].Objects("content")[0].Get("cache_control") == nil || r.Items[2]["content"] != "OK" {
+		t.Fatal(m)
+	}
+}
+
+func TestStreamAssembly(t *testing.T) {
+	chunks := []string{`{"choices":[{"delta":{"reasoning":"thinking","reasoning_details":[{"index":0,"type":"reasoning.encrypted","data":"en"}],"tool_calls":[{"index":0,"id":"c","function":{"name":"ba","arguments":"{"}}]}}]}`, `{"choices":[{"delta":{"reasoning_details":[{"index":0,"type":"reasoning.encrypted","data":"c"}],"tool_calls":[{"index":0,"function":{"name":"sh","arguments":"}"}}]},"finish_reason":"tool_calls"}]}`, `{"usage":{"prompt_tokens":100,"completion_tokens":32,"prompt_tokens_details":{"cached_tokens":25},"cost":0.64}}`, "[DONE]"}
+	body := ": heartbeat\r\n\r\ndata: " + strings.Join(chunks, "\r\n\r\ndata: ")
+	data, err := decode(strings.NewReader(body), config.Chat, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := data.Get("output")
+	if out.String("reasoning_content") != "thinking" || out.Objects("reasoning_details")[0]["data"] != "enc" || !reflect.DeepEqual(Calls(out), []Call{{"c", "bash", "{}"}}) || data.Get("usage").Get("input_tokens_details").Int("cached_tokens") != 25 {
+		t.Fatal(data)
+	}
+	d, err := decode(strings.NewReader("event: response.output_item.done\ndata: {\ndata: \"item\": {\"type\":\"reasoning\",\"encrypted_content\":\"keep\"}}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}"), config.Responses, true, nil)
+	if err != nil || d.Objects("output")[0]["encrypted_content"] != "keep" {
+		t.Fatal(err, d)
+	}
+	if _, err = decode(strings.NewReader("data: [DONE]\n"), config.Responses, true, nil); err != io.ErrUnexpectedEOF {
+		t.Fatal(err)
+	}
+}
+
+func TestRetryAndSessionAffinity(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		if r.URL.Path != "/responses" || r.Header.Get("session_id") != "01234567-89ab-cdef-0123-456789abcdef" || r.Header.Get("Authorization") != "" {
+			t.Error(r.Header, r.URL)
+		}
+		if n == 1 {
+			w.Header().Set("Retry-After", "0")
+			http.Error(w, "busy", 503)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}`)
+	}))
+	defer srv.Close()
+	r := request(t, config.Responses, srv.URL)
+	cl := NewClient()
+	var retries int
+	cl.Listen = func(k string, d Item) {
+		if k == "retry" {
+			retries++
+		}
+	}
+	result, err := cl.Do(t.Context(), r)
+	if err != nil || result.Text != "ok" || retries != 1 {
+		t.Fatal(result, err, retries)
+	}
+}
+
+func TestSteering(t *testing.T) {
+	started := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer ws.Close()
+		var v Item
+		if err := ws.ReadJSON(&v); err != nil || v["type"] != "response.create" || v["stream"] != nil {
+			t.Error(v, err)
+			return
+		}
+		send := func(kind string, d Item) {
+			if err := ws.WriteJSON(Item{"type": kind, "response": d}); err != nil {
+				t.Error(err)
+			}
+		}
+		send("response.created", Item{"id": "r1"})
+		close(started)
+		if err := ws.ReadJSON(&v); err != nil || v["input"] != "steer" || v["previous_response_id"] != "r1" {
+			t.Error(v, err)
+			return
+		}
+		send("response.steer.accepted", nil)
+		send("response.completed", Item{"status": "completed", "usage": Item{"input_tokens": 10}})
+		send("response.created", Item{"id": "r2"})
+		send("response.completed", Item{"status": "completed", "output": []Item{Assistant(config.Responses, "yes")}})
+	}))
+	defer srv.Close()
+	r := request(t, config.Responses, srv.URL)
+	r.Config.Steering = true
+	r.Steerable = true
+	cl := NewClient()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	go func() {
+		select {
+		case <-started:
+			cl.Steering.Send("steer")
+		case <-ctx.Done():
+		}
+	}()
+	result, err := cl.Do(ctx, r)
+	if err != nil || result.Text != "yes" || len(result.Earlier) != 1 || len(result.Steered) != 1 || Text(result.Items[0]["content"]) != "steer" {
+		b, _ := json.Marshal(result)
+		t.Fatal(string(b), err)
+	}
+}

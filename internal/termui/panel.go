@@ -1,0 +1,192 @@
+package termui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+type Choice struct{ Label, Hint string }
+type Panel struct {
+	Title, Subtitle                          string
+	Choices                                  []Choice
+	Filter, AllowNew, Prompt, Secret, Effort bool
+	Index                                    int
+	Input                                    Editor
+	Complete                                 func(index int, text string)
+	Extra                                    func(key string, index int) bool
+}
+
+func (p *Panel) filtered() []int {
+	var found []int
+	exact := false
+	for i, c := range p.Choices {
+		if c.Label == p.Input.Text {
+			exact = true
+		}
+		if !p.Filter || strings.Contains(strings.ToLower(c.Label+" "+c.Hint), strings.ToLower(p.Input.Text)) {
+			found = append(found, i)
+		}
+	}
+	if p.AllowNew && !exact && p.Input.Text != "" {
+		found = append(found, len(p.Choices))
+	}
+	return found
+}
+
+func (p *Panel) Key(key string) bool {
+	list := p.filtered()
+	count := len(list)
+	at := -1
+	if count > 0 {
+		p.Index = max(0, min(p.Index, count-1))
+		at = list[p.Index]
+	}
+	if p.Extra != nil && p.Extra(key, at) {
+		return true
+	}
+	switch key {
+	case Esc, "\x03", "\x04":
+		p.Complete(-1, "")
+		return true
+	case Enter:
+		if p.Prompt {
+			p.Complete(0, p.Input.Text)
+			return true
+		}
+		if at < 0 {
+			return false
+		}
+		if at == len(p.Choices) {
+			p.Complete(at, p.Input.Text)
+		} else {
+			p.Complete(at, p.Choices[at].Label)
+		}
+		return true
+	case Up, "\x10", Lower:
+		if key != Lower || p.Effort {
+			p.Index = max(0, p.Index-1)
+		}
+	case Down, "\x0e", Raise, "\t":
+		if key != Raise || p.Effort {
+			p.Index = min(count-1, p.Index+1)
+		}
+	case PgUp:
+		p.Index = max(0, p.Index-6)
+	case PgDn:
+		p.Index = min(count-1, p.Index+6)
+	default:
+		if p.Filter || p.Prompt {
+			if data, ok := strings.CutPrefix(key, Paste); ok {
+				p.Input.Insert(strings.TrimSpace(data))
+			} else {
+				p.Input.Key(key)
+			}
+			p.Index = 0
+		}
+	}
+	return false
+}
+
+func (p *Panel) Rows(w, h int, accent, dim, band string) (rows []string, x, y int) {
+	const reset = "\x1b[0m"
+	y = -1
+	rows = append(rows, "\x1b[1m "+ansi.Truncate(ansi.Strip(p.Title), w-2, "…")+reset)
+	if p.Subtitle != "" {
+		for _, line := range strings.Split(ansi.Wrap(ansi.Strip(p.Subtitle), w-2, ""), "\n") {
+			if len(rows) >= h-4 {
+				break
+			}
+			rows = append(rows, " "+dim+line)
+		}
+	}
+	rows = append(rows, "")
+	if p.Filter || p.Prompt {
+		value, before := p.Input.Text, p.Input.Before()
+		if p.Secret {
+			value = strings.Repeat("•", len([]rune(value)))
+			before = strings.Repeat("•", len([]rune(before)))
+		}
+		if value == "" && p.Filter {
+			value = dim + "type to filter"
+		}
+		y = len(rows)
+		x = 3 + ansi.StringWidth(before)
+		rows = append(rows, accent+" › "+reset+value)
+	}
+	list := p.filtered()
+	p.Index = max(0, min(p.Index, len(list)-1))
+	n := max(1, min(10, h-len(rows)-2))
+	if len(list) > n {
+		n = max(1, n-1)
+	}
+	start := max(0, min(p.Index-n/2, len(list)-n))
+	end := min(len(list), start+n)
+	get := func(i int) Choice {
+		if list[i] >= len(p.Choices) {
+			return Choice{Label: "Use “" + p.Input.Text + "”"}
+		}
+		row := p.Choices[list[i]]
+		return Choice{ansi.Strip(row.Label), ansi.Strip(row.Hint)}
+	}
+	label, detail := 0, 0
+	for i := range list {
+		c := get(i)
+		label = max(label, ansi.StringWidth(c.Label))
+		detail = max(detail, ansi.StringWidth(c.Hint))
+	}
+	room := max(1, w-4)
+	stack := detail > 0 && len(list) <= 6 && (label+2+detail > room || label > 36) && len(rows)+len(list)*2+2 <= h
+	if !stack && detail > 0 {
+		label = min(label, max(room-14, 10))
+	}
+	label = min(label, room)
+	for i := start; i < end; i++ {
+		c := get(i)
+		pre, desc, fill := "   ", dim, ""
+		if i == p.Index {
+			pre = band + accent + " ❯ \x1b[1m"
+			desc = reset + band + accent
+			fill = band
+		}
+		add := func(line string) {
+			if i == p.Index {
+				line += reset + fill + strings.Repeat(" ", max(0, w-ansi.StringWidth(line)))
+			}
+			rows = append(rows, line+reset)
+		}
+		val := ansi.Truncate(c.Label, label, "…")
+		line := pre + val
+		if !stack && detail > 0 {
+			box := max(0, min(detail, room-label-2))
+			hint := ansi.Truncate(c.Hint, box, "…")
+			line += strings.Repeat(" ", label-ansi.StringWidth(val)) + desc + "  " + hint + strings.Repeat(" ", box-ansi.StringWidth(hint))
+		}
+		add(line)
+		if stack && c.Hint != "" {
+			add(desc + "     " + ansi.Truncate(c.Hint, max(1, room-2), "…"))
+		}
+	}
+	if len(list) == 0 && !p.Prompt {
+		rows = append(rows, dim+"   nothing matches")
+	}
+	if len(list) > n {
+		rows = append(rows, fmt.Sprintf("   %s%d of %d", dim, p.Index+1, len(list)))
+	}
+	help := "↑↓ move · enter select · esc cancel"
+	if p.Effort {
+		help += " · alt+< lower · alt+> raise"
+	}
+	if p.Prompt {
+		help = "esc cancel · enter confirm"
+	}
+	if len(rows)+2 <= h {
+		rows = append(rows, "")
+	}
+	rows = append(rows, dim+" "+ansi.Truncate(help, w-2, "…"))
+	if len(rows) > h {
+		rows = rows[:h]
+	}
+	return
+}

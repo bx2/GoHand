@@ -1,0 +1,288 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"gohand/internal/auth"
+	"gohand/internal/model"
+	"gohand/internal/obj"
+)
+
+func Number(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+func (a *Agent) status() string {
+	m := a.Session.State
+	cost, window := "", ""
+	if m.Known {
+		cost = fmt.Sprintf(" | $%.2f", m.Cost)
+	}
+	if a.Config.Window > 0 {
+		window = " / " + Number(a.Config.Window)
+	}
+	return fmt.Sprintf("[harness] turn %d | context %s%s tokens | total in %s (cached %s) out %s%s | %.1f min elapsed", m.Turn, Number(m.Context), window, Number(m.Input), Number(m.Cached), Number(m.Output), cost, time.Since(a.Session.Created).Minutes())
+}
+
+func (a *Agent) account(u Item, summary bool) {
+	m := &a.Session.State
+	in, out := u.Int("input_tokens"), u.Int("output_tokens")
+	cached, written := u.Get("input_tokens_details").Int("cached_tokens"), u.Get("input_tokens_details").Int("cache_write_tokens")
+	cost, known := a.Config.Cost(in, cached, written, out)
+	if !known {
+		cost, known = u["cost_usd"].(float64)
+	}
+	m.Known = m.Known && known
+	m.Input += in
+	m.Cached += cached
+	m.Written += written
+	m.Output += out
+	m.Reasoning += u.Get("output_tokens_details").Int("reasoning_tokens")
+	m.Cost = math.RoundToEven((m.Cost+cost)*1e6) / 1e6
+	m.Calls++
+	if !summary {
+		m.Context = in
+		a.Estimate = 0
+	}
+	data := Item{"model": a.Config.Model, "input_tokens": in, "cached_tokens": cached, "cache_write_tokens": written, "output_tokens": out, "cost_usd": nil, "auth": m.Auth}
+	if known {
+		data["cost_usd"] = math.RoundToEven(cost*1e6) / 1e6
+	}
+	if summary {
+		data["purpose"] = "compaction"
+	}
+	a.record("model_call", data)
+	if a.Terminal {
+		a.notify("usage", Item{"context": m.Context, "cost": m.Cost, "known": m.Known, "auth": m.Auth, "estimate": a.Estimate})
+	}
+}
+
+func (a *Agent) costStop() string {
+	budget := a.Config.MaxCost
+	if budget == nil {
+		return ""
+	}
+	if !a.Session.State.Known {
+		return fmt.Sprintf("Cannot enforce max_cost_usd=%g: the session cost is unknown", *budget)
+	}
+	if a.Session.State.Cost >= *budget {
+		return fmt.Sprintf("max_cost_usd=%g reached", *budget)
+	}
+	return ""
+}
+
+func (a *Agent) loop(ctx context.Context, task bool) Outcome {
+	m := &a.Session.State
+	c := a.Config
+	first := m.Turn
+	empty, silent, sent := 0, 0, 0
+	since := time.Now()
+	compacted := false
+	for ctx.Err() == nil {
+		if c.Persistent() && m.Deadline > 0 && time.Now().Unix() >= m.Deadline {
+			return Outcome{"error", "The persistent reasoning deadline expired."}
+		}
+		if c.MaxTurns > 0 && m.Turn-first >= c.MaxTurns {
+			return Outcome{"stopped_max_turns", fmt.Sprintf("max_turns=%d reached", c.MaxTurns)}
+		}
+		if stop := a.costStop(); stop != "" {
+			return Outcome{"stopped_max_cost", stop}
+		}
+		a.reload("before the call")
+		a.flush()
+		for _, msg := range a.TakePending() {
+			a.add(msg, false, true)
+		}
+		m.Turn++
+		if !compacted {
+			a.compact(ctx, "")
+		}
+		if stop := a.costStop(); stop != "" {
+			return Outcome{"stopped_max_cost", stop}
+		}
+		if c.Progress && sent < 3 && silent > 0 && (silent >= 5 || time.Since(since) >= time.Minute) {
+			a.note(prompts["reminder"])
+			silent = 0
+			sent++
+			since = time.Now()
+			a.record("progress_reminder", Item{"count": sent})
+		}
+		if len(a.items) != a.saved || m.Hash != a.hash {
+			if err := a.save("running"); err != nil {
+				return failed(err)
+			}
+		}
+		if a.issue != nil {
+			return failed(a.issue)
+		}
+		a.notify("model_call", Item{"turn": m.Turn})
+		count, prefix, request := len(a.items), fingerprint(a.items), a.signature()
+		a.partial.Reset()
+		r, err := a.Client.Do(ctx, a.request())
+		if err != nil {
+			var e *model.Failure
+			if !errors.As(err, &e) {
+				return failed(err)
+			}
+			if e.Overflow() && !compacted && a.compact(ctx, "overflow") {
+				compacted = true
+				continue
+			}
+			if result := a.failure(e); result.Status != "" {
+				return result
+			}
+			if err = a.save("running"); err != nil {
+				return failed(err)
+			}
+			continue
+		}
+		a.partial.Reset()
+		m.Pending = false
+		a.steered(r.Steered)
+		for _, u := range r.Earlier {
+			a.account(u, false)
+		}
+		a.account(r.Usage, false)
+		m.Count, m.Prefix, m.Request = count, prefix, request
+		compacted = false
+		if r.Refused {
+			category := ""
+			if r.Category != "" {
+				category = " (" + r.Category + ")"
+			}
+			a.record("refusal", Item{"category": r.Category})
+			return Outcome{"stopped_refusal", "the model's safety classifier declined this turn" + category + "; nothing from that response was kept or run"}
+		}
+		if c.Persistent() && r.Reason == "reasoning_deadline_exceeded" {
+			a.items = append(a.items, r.Items...)
+			if r.Text != "" {
+				a.event("assistant", Item{"text": r.Text})
+			}
+			return Outcome{"error", "OpenAI's persistent reasoning deadline expired."}
+		}
+		if len(r.Calls) == 0 && strings.TrimSpace(r.Text) == "" && r.Status != "incomplete" {
+			empty++
+			for _, it := range r.Items {
+				if c.Persistent() || it.String("role") == "user" {
+					a.items = append(a.items, it)
+				}
+			}
+			if err = a.save("running"); err != nil {
+				return failed(err)
+			}
+			if empty >= 3 {
+				return Outcome{"error", "the model returned no assistant text or tool calls in 3 consecutive responses; no final answer was received"}
+			}
+			a.event("retry", Item{"reason": "the model sent an empty reply", "status": nil, "wait_s": 0.2, "attempt": empty, "max_retries": 2, "layer": "empty"})
+			select {
+			case <-ctx.Done():
+				return failed(ctx.Err())
+			case <-time.After(200 * time.Millisecond):
+			}
+			continue
+		}
+		empty = 0
+		if strings.TrimSpace(r.Text) != "" {
+			silent, sent = 0, 0
+			since = time.Now()
+		} else {
+			silent++
+		}
+		a.items = append(a.items, r.Items...)
+		if r.Status == "incomplete" {
+			a.notes = append(a.notes, "[harness] the model response was cut off: "+obj.Spaced(Item{"reason": r.Reason}))
+		}
+		if a.reasoning.Len() > 0 {
+			a.record("reasoning", Item{"text": a.reasoning.String()})
+			a.notify("reasoning_summary", Item{"text": a.reasoning.String()})
+		}
+		if r.Text != "" {
+			a.event("assistant", Item{"text": r.Text})
+		}
+		for i, call := range r.Calls {
+			if ctx.Err() != nil {
+				return failed(ctx.Err())
+			}
+			if err = a.tool(ctx, call, i+1); err != nil {
+				return failed(err)
+			}
+		}
+		a.reload("mid-turn")
+		a.flush()
+		if c.StatusLine {
+			a.note(a.status())
+		}
+		if err = a.save("running"); err != nil {
+			return failed(err)
+		}
+		if len(r.Calls) == 0 && r.Status != "incomplete" {
+			status := "replied"
+			if task {
+				status = "done"
+			}
+			return Outcome{status, r.Text}
+		}
+	}
+	return failed(ctx.Err())
+}
+
+var effortError = regexp.MustCompile(`(?i)\b(effort|reasoning_effort)\b`)
+var persistentError = regexp.MustCompile(`(?i)\b(persistent|clock)\b|reasoning_deadline`)
+var mediaError = regexp.MustCompile(`(?i)\b(image|vision|multimodal)\b`)
+var reasoningError = regexp.MustCompile(`(?i)reasoning|encrypted|thinking|signature|thought`)
+
+func (a *Agent) failure(e *model.Failure) Outcome {
+	result := Outcome{"error", e.Message(a.Config, a.Session.State.Auth)}
+	if e.Status == 400 && (effortError.MatchString(e.Body) || a.Config.Persistent() && persistentError.MatchString(e.Body)) {
+		return result
+	}
+	if e.Overflow() {
+		window := ""
+		if a.Config.Window > 0 {
+			window = " of " + Number(a.Config.Window)
+		}
+		return Outcome{"context_full", fmt.Sprintf("the context no longer fits the model's window%s tokens (last request: %s tokens before this turn)", window, Number(a.Session.State.Context))}
+	}
+	if a.Session.State.Pending && e.BadEdit() && a.revert(e) {
+		return Outcome{}
+	}
+	if e.Status == 400 && len(model.Open(a.items)) > 0 {
+		a.repair()
+		return Outcome{}
+	}
+	if (e.Status == 400 || e.Status == 422) && mediaError.MatchString(e.Body) || e.Image() {
+		var n int
+		a.items, n = model.StripImages(a.Config.Provider, a.items)
+		if n > 0 {
+			if e.Status != 200 {
+				a.note(fmt.Sprintf("[harness] the API rejected an attached image (HTTP %d), so every image attached so far was removed from your transcript. Inspect such files with bash before viewing them. Error: %s", e.Status, obj.Clip(e.Body, 1000)))
+			}
+			a.record("image_strip", Item{"error": obj.Clip(e.Body, 1000)})
+			return Outcome{}
+		}
+	}
+	if e.Status == 400 && reasoningError.MatchString(e.Body) {
+		var n int
+		a.items, n = model.StripReasoning(a.items)
+		if n > 0 {
+			a.note("[harness] the API rejected earlier reasoning items (HTTP 400), so they were removed from your transcript. Error: " + obj.Clip(e.Body, 1000))
+			a.record("reasoning_strip", Item{"error": obj.Clip(e.Body, 1000)})
+			return Outcome{}
+		}
+	}
+	if e.Code == model.UsageLimit {
+		return Outcome{"stopped_usage_limit", "Usage limit reached on your ChatGPT plan (or on GoHand's share of it). Manage usage: " + auth.UsageURL}
+	}
+	return result
+}

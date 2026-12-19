@@ -1,0 +1,519 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"gohand/internal/config"
+	"gohand/internal/obj"
+)
+
+const (
+	reset     = "\x1b[0m"
+	bold      = "\x1b[1m"
+	italic    = "\x1b[3m"
+	underline = "\x1b[4m"
+)
+
+var accent, dim, rule, good, bad, warn, shellColor, band string
+
+type paletteColors struct{ accent, dim, rule, good, bad, warn, code, shell, band int }
+
+var mark [6]string
+
+func palette(light bool) {
+	colors := paletteColors{141, 247, 240, 78, 203, 215, 111, 204, 235}
+	sunset := [...]int{204, 203, 203, 204, 203, 169, 208, 208, 214, 214, 214, 69, 69, 39, 39, 39, 39, 63, 69, 69, 63, 99}
+	if light {
+		colors = paletteColors{63, 242, 249, 29, 160, 94, 26, 161, 254}
+		sunset = [...]int{203, 203, 203, 168, 166, 169, 166, 166, 172, 172, 172, 32, 32, 32, 32, 38, 38, 63, 32, 32, 63, 98}
+	}
+	noColor := os.Getenv("NO_COLOR") != ""
+	color := func(role, index int) string {
+		if noColor {
+			return ""
+		}
+		return fmt.Sprintf("\x1b[%d;5;%dm", role, index)
+	}
+	accent, dim, rule = color(38, colors.accent), color(38, colors.dim), color(38, colors.rule)
+	good, bad, warn = color(38, colors.good), color(38, colors.bad), color(38, colors.warn)
+	shellColor, band = color(38, colors.shell), color(48, colors.band)
+	replyStyles = markdownStyles(colors, light, noColor)
+	pos := 0
+	for i, line := range []string{"   ⢰⠋⢳", "   ⢸ ⡼", "   ⣼⠞⠁", "⣠⠴⠚⣇⣠⠤⠖⠒⠂", " ⡴⢋⡇", " ⢧⡼"} {
+		var b strings.Builder
+		for _, ch := range line {
+			if ch != ' ' {
+				b.WriteString(color(38, sunset[pos]))
+				pos++
+			} else {
+				b.WriteString(reset)
+			}
+			b.WriteRune(ch)
+		}
+		mark[i] = b.String() + reset + strings.Repeat(" ", 9-ansi.StringWidth(line))
+	}
+}
+
+func (u *app) appearance() {
+	s := u.opts.settings.String("theme")
+	bg := strings.Split(os.Getenv("COLORFGBG"), ";")
+	n, _ := strconv.Atoi(bg[len(bg)-1])
+	auto := s != "light" && s != "dark"
+	palette(s == "light" || auto && (n == 7 || n == 15))
+	if auto {
+		fmt.Print("\x1b]11;?\x07")
+	}
+	u.screen.Reset()
+}
+
+var bgColor = regexp.MustCompile(`rgb:([[:xdigit:]]+)/([[:xdigit:]]+)/([[:xdigit:]]+)`)
+
+func (u *app) background(response string) {
+	if theme := u.opts.settings.String("theme"); theme == "light" || theme == "dark" {
+		return
+	}
+	m := bgColor.FindStringSubmatch(response)
+	if len(m) != 4 {
+		return
+	}
+	brightness := 0.
+	for i, part := range m[1:] {
+		v, _ := strconv.ParseUint(obj.Clip(part, 4), 16, 64)
+		brightness += []float64{.2126, .7152, .0722}[i] * float64(v) / float64(int(1)<<(4*min(4, len(part)))-1)
+	}
+	palette(brightness > .5)
+	u.screen.Reset()
+}
+
+// Treat the output of a command or model as text, never as terminal controls.
+func text(s string) string { return safe(strings.ReplaceAll(ansi.Strip(s), "\t", "    ")) }
+
+var sgr = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+func wrapStyled(s string, w int) []string {
+	lines := strings.Split(ansi.Wrap(s, max(1, w), ""), "\n")
+	if len(lines) < 2 || !strings.Contains(s, "\x1b") {
+		return lines
+	}
+	active := ""
+	for i, line := range lines {
+		lines[i] = active + line
+		for _, seq := range sgr.FindAllString(line, -1) {
+			if seq == reset {
+				active = ""
+			} else {
+				active += seq
+			}
+		}
+	}
+	return lines
+}
+
+var shortcuts = [][2]string{{"/", "commands"}, {"@", "mention a file"}, {"!", "shell command"}, {"enter", "send"}, {"alt+enter", "new line"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+>", "raise effort"}, {"alt+<", "lower effort"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
+
+func (u *app) shortcutRows() []string {
+	cols := min(3, max(1, (u.screen.Width-1)/29))
+	n := (len(shortcuts) + cols - 1) / cols
+	capacity := u.screen.Height - 5
+	if u.busy() {
+		capacity -= 2
+	}
+	capacity = max(2, capacity)
+	if n > capacity {
+		capacity--
+	}
+	u.pages = (n + capacity - 1) / capacity
+	u.page = max(0, min(u.pages-1, u.page))
+	var rows []string
+	for i := u.page * capacity; i < min(n, (u.page+1)*capacity); i++ {
+		line := ""
+		for c := 0; c < cols && i+c*n < len(shortcuts); c++ {
+			pair := shortcuts[i+c*n]
+			line += fmt.Sprintf("%s  %-10s%s%-17s", accent, pair[0], dim, pair[1])
+		}
+		rows = append(rows, line)
+	}
+	if u.pages > 1 {
+		rows = append(rows, fmt.Sprintf(" %s%d/%d · ↑↓ more · esc close", dim, u.page+1, u.pages))
+	}
+	return rows
+}
+
+func (u *app) displayWindow() int {
+	if u.c.Window == 0 && u.c.Model == config.PersistentModel && (u.s.State.Auth == "chatgpt" || u.c.Base == config.OpenAI) {
+		return 272000
+	}
+	return u.c.Window
+}
+
+// Shrink the context bar before hiding the cost, the shortcut hint, and
+// finally the percentage. A transient message takes precedence over all three.
+func (u *app) footer() string {
+	w := u.screen.Width
+	left := "  " + text(u.c.Model) + " · " + text(u.c.Effort)
+	hint := dim + "? for shortcuts"
+	switch {
+	case u.searching:
+		got := "type to search"
+		if u.find.Text != "" {
+			got = "no match"
+			if u.matches > 0 {
+				got = fmt.Sprintf("%d of %d", u.match, u.matches)
+			}
+		}
+		hint = accent + got + dim + " · enter/n older · N newer · esc close"
+	case u.flash != "":
+		hint = warn + text(u.flash)
+	case u.editor.Vim && u.editor.Normal:
+		hint = accent + "-- NORMAL --" + dim + " · i or a to type"
+	case strings.HasPrefix(u.editor.Text, "!"):
+		hint = shellColor + bold + "! shell" + reset + dim + " · the model sees the output · !! keeps it private"
+	case u.busy():
+		hint = dim + "enter queues a message"
+	}
+	keepHint := u.flash != "" || u.searching
+	m := u.s.State
+	cost := ""
+	if m.Known && m.Cost >= .01 {
+		cost = u.s.Cost()
+	}
+	ratio := 0.0
+	percent := ""
+	bar := 0
+	used := m.Context
+	if u.estimate > 0 {
+		used = u.estimate
+	}
+	if window := u.displayWindow(); window > 0 && used > 0 {
+		ratio = min(1., float64(used)/float64(window))
+		percent = fmt.Sprintf("%.0f%%", ratio*100)
+		switch {
+		case w >= 140:
+			bar = 48
+		case w >= 100:
+			bar = 40
+		case w >= 90:
+			bar = 24
+		case w >= 72:
+			bar = 16
+		}
+	}
+	for pass := 0; pass < 4; pass++ {
+		lhs := left
+		if pass < 3 || keepHint {
+			lhs += reset + "   " + hint
+		}
+		rhs := ""
+		if pass < 2 {
+			rhs = cost
+		}
+		if percent != "" {
+			if rhs != "" {
+				rhs = "   " + rhs
+			}
+			label := fmt.Sprintf(" %4s", percent)
+			room := w - 4 - ansi.StringWidth(lhs+"context "+label+rhs)
+			if n := min(room, bar); pass == 0 && n >= 8 {
+				on := int(float64(n)*ratio + .5)
+				if ratio >= .005 {
+					on = max(1, on)
+				}
+				rhs = "context " + accent + strings.Repeat("━", on) + rule + strings.Repeat("━", n-on) + reset + " " + dim + label[1:] + rhs
+			} else {
+				rhs = percent + " context" + rhs
+			}
+		}
+		if gap := w - 2 - ansi.StringWidth(lhs+rhs); gap >= 2 {
+			return dim + lhs + reset + strings.Repeat(" ", gap) + dim + rhs
+		}
+	}
+	if keepHint {
+		return ansi.Truncate("  "+hint, w, "…")
+	}
+	return dim + ansi.Truncate(left, w-2, "…")
+}
+
+func (u *app) menuRows(h int) []string {
+	w := u.screen.Width
+	n := max(1, min(8, h-1))
+	start := max(0, min(len(u.menu)-n, u.menuAt-n/2))
+	size := 0
+	for _, v := range u.menu {
+		size = max(size, ansi.StringWidth(v.Label)+3)
+	}
+	size = min(size, 40, w-4)
+	var rows []string
+	for i := start; i < min(len(u.menu), start+n); i++ {
+		row := u.menu[i]
+		prefix, desc := "   ", dim
+		if i == u.menuAt {
+			prefix, desc = accent+" ❯ "+bold, accent
+		}
+		label := ansi.Truncate(text(row.Label), size-1, "…")
+		line := prefix + label + strings.Repeat(" ", max(0, size-ansi.StringWidth(label))) + reset
+		if room := w - size - 4; room >= 12 {
+			line += desc + ansi.Truncate(text(row.Hint), room, "…")
+		}
+		rows = append(rows, line)
+	}
+	if len(u.menu) > n {
+		rows = append(rows, fmt.Sprintf("%s   %d of %d · ↑↓ for more", dim, u.menuAt+1, len(u.menu)))
+	}
+	return rows
+}
+
+func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
+	w := u.screen.Width
+	if u.searching {
+		line := accent + bold + "⌕ " + reset + dim + "search: " + reset
+		return []string{line + text(u.find.Text)}, ansi.StringWidth(line + text(u.find.Before())), 0
+	}
+	marker := ""
+	if strings.HasPrefix(u.editor.Text, "!!") {
+		marker = "!!"
+	} else if strings.HasPrefix(u.editor.Text, "!") {
+		marker = "!"
+	}
+	wrap := func(s string) []string {
+		s = text(s)
+		if marker == "" {
+			return strings.Split(ansi.Hardwrap(s, w-2, true), "\n")
+		}
+		if len(s) >= len(marker) {
+			s = marker + " " + s[len(marker):]
+		}
+		first, more, ok := strings.Cut(s, "\n")
+		head := ansi.Truncate(first, w, "")
+		lines := []string{head}
+		if len(head) < len(first) {
+			lines = append(lines, strings.Split(ansi.Hardwrap(first[len(head):], w-2, true), "\n")...)
+		}
+		if ok {
+			lines = append(lines, strings.Split(ansi.Hardwrap(more, w-2, true), "\n")...)
+		}
+		return lines
+	}
+	draft, cursor := wrap(u.editor.Text), wrap(u.editor.Before())
+	if u.editor.Text == "" {
+		placeholder := "Ask anything · / commands · @ files"
+		if u.busy() {
+			placeholder = "Write to the model; it reads this before its next step"
+		}
+		draft = wrap(placeholder)
+		for i := range draft {
+			draft[i] = dim + draft[i]
+		}
+	}
+	x = 2 + ansi.StringWidth(cursor[len(cursor)-1])
+	if marker != "" && len(cursor) == 1 {
+		x -= 2
+	}
+	if x >= w {
+		cursor = append(cursor, "")
+		if len(cursor) > len(draft) {
+			draft = append(draft, "")
+		}
+		x = 2
+	}
+	top := max(0, len(cursor)-maxLines)
+	y = len(cursor) - top - 1
+	for i, line := range draft[top:min(len(draft), top+maxLines)] {
+		prefix := "  "
+		if i == 0 && top == 0 {
+			prefix = accent + bold + "› " + reset
+			if marker != "" {
+				prefix = shellColor + bold + marker + " " + reset
+				line = strings.TrimPrefix(line, marker+" ")
+			}
+		}
+		rows = append(rows, prefix+line)
+	}
+	return
+}
+
+func (u *app) bottom() (rows []string, x, y int) {
+	w, h := u.screen.Width, u.screen.Height
+	if p := u.panel; p != nil {
+		rows, x, y = p.Rows(w, h, accent, dim, band)
+		if len(rows) < h {
+			rows = append([]string{""}, rows...)
+			if y >= 0 {
+				y++
+			}
+		}
+		return
+	}
+	if u.busy() {
+		rows = append(rows, rule+" ┆")
+		rows = append(rows, u.progress(time.Now())...)
+	}
+	color := rule
+	if strings.HasPrefix(u.editor.Text, "!") {
+		color = shellColor
+	}
+	line := color + strings.Repeat("─", w)
+	rows = append(rows, "", line)
+	draft, x, y := u.draftRows(max(1, min(12, h-len(rows)-3)))
+	y += len(rows)
+	rows = append(rows, draft...)
+	rows = append(rows, line)
+	switch {
+	case !u.searching && len(u.menu) > 0:
+		rows = append(rows, u.menuRows(h-len(rows))...)
+	case u.shortcuts:
+		rows = append(rows, u.shortcutRows()...)
+	default:
+		rows = append(rows, u.footer())
+	}
+	if len(rows) > h {
+		y -= len(rows) - h
+		rows = rows[len(rows)-h:]
+	}
+	return
+}
+
+func (u *app) frame() ([]string, int, int) {
+	w, h := u.screen.Width, u.screen.Height
+	body := u.conversation()
+	bottom, x, y := u.bottom()
+	n := max(0, h-len(bottom))
+	if u.scroll > 0 && u.bodyLines > 0 && !u.searching {
+		u.scroll += len(body) - u.bodyLines
+	}
+	u.viewport, u.bodyLines = n, len(body)
+	u.scroll = max(0, min(len(body)-n, u.scroll))
+	end := len(body) - u.scroll
+	start := max(0, end-n)
+	rows := make([]string, h)
+	copy(rows, body[start:end])
+	if u.searching && u.find.Text != "" {
+		for i := 0; i < end-start; i++ {
+			rows[i] = u.highlight(rows[i], start+i)
+		}
+	}
+	if u.scroll > 0 && n > 0 {
+		rows[n-1] = dim + fmt.Sprintf("  ↓ %d newer lines · scroll down, PgDn or End", u.scroll)
+	}
+	copy(rows[n:], bottom)
+	for i, row := range rows {
+		rows[i] = ansi.Truncate(strings.ReplaceAll(row, "\n", " "), w, "…")
+	}
+	if y >= 0 {
+		y += n
+	}
+	return rows, min(x, w-1), y
+}
+
+func (u *app) draw() {
+	rows, x, y := u.frame()
+	u.rows = rows
+	u.screen.Paint(rows, x, y)
+}
+
+func (u *app) messageJump(down bool) {
+	rows := u.conversation()
+	top := max(0, len(rows)-u.scroll-u.viewport)
+	step := -1
+	if down {
+		step = 1
+	}
+	for i := top + step; i >= 0 && i < len(rows); i += step {
+		if strings.HasPrefix(rows[i], band+accent+bold+" › ") {
+			u.scroll = max(0, len(rows)-u.viewport-i)
+			return
+		}
+	}
+	if down {
+		u.scroll = 0
+	}
+}
+
+type searchHit struct{ row, col int }
+
+func positions(line, query string) []int {
+	if query == "" {
+		return nil
+	}
+	var cols []int
+	s := strings.ToLower(ansi.Strip(line))
+	offset := 0
+	for {
+		head, after, ok := strings.Cut(s, query)
+		if !ok {
+			return cols
+		}
+		offset += ansi.StringWidth(head)
+		cols = append(cols, offset)
+		offset += ansi.StringWidth(query)
+		s = after
+	}
+}
+
+func (u *app) jump(step int) {
+	rows := u.conversation()
+	u.moving = step != 0
+	query := strings.ToLower(u.find.Text)
+	var hits []searchHit
+	for i, row := range rows {
+		for _, col := range positions(row, query) {
+			hits = append(hits, searchHit{i, col})
+		}
+	}
+	here := u.hit
+	if u.match == 0 {
+		here = searchHit{len(rows), 0}
+	}
+	u.match, u.matches = 0, len(hits)
+	if len(hits) == 0 {
+		return
+	}
+	pick := len(hits) - 1
+	if step > 0 {
+		pick = 0
+	}
+	for i, hit := range hits {
+		if hit == here && step == 0 {
+			pick = i
+			break
+		}
+		if hit.row < here.row || hit.row == here.row && hit.col < here.col {
+			if step <= 0 {
+				pick = i
+			}
+		} else if step > 0 && hit != here {
+			pick = i
+			break
+		}
+	}
+	u.hit = hits[pick]
+	u.match = pick + 1
+	u.scroll = max(0, len(rows)-u.viewport-u.hit.row+max(0, u.viewport/2-1))
+}
+
+func (u *app) highlight(line string, row int) string {
+	query := strings.ToLower(u.find.Text)
+	cols := positions(line, query)
+	if len(cols) == 0 {
+		return line
+	}
+	var b strings.Builder
+	last := 0
+	for _, col := range cols {
+		b.WriteString(ansi.Cut(line, last, col))
+		style := band + warn + underline
+		if u.hit == (searchHit{row, col}) {
+			style = strings.Replace(accent, "[38;", "[48;", 1) + strings.Replace(band, "[48;", "[38;", 1) + bold + underline
+		}
+		last = col + ansi.StringWidth(query)
+		b.WriteString(reset + style + ansi.Strip(ansi.Cut(line, col, last)) + reset)
+	}
+	b.WriteString(ansi.TruncateLeft(line, last, ""))
+	return b.String()
+}

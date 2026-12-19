@@ -1,0 +1,695 @@
+package cli
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"gohand/internal/agent"
+	"gohand/internal/auth"
+	"gohand/internal/config"
+	"gohand/internal/files"
+	"gohand/internal/model"
+	"gohand/internal/obj"
+	"gohand/internal/shell"
+	"gohand/internal/termui"
+)
+
+func (u *app) key(k string) {
+	if strings.HasPrefix(k, "\x1b]") {
+		u.background(k)
+		return
+	}
+	if k == "\x0c" {
+		u.screen.Reset()
+		return
+	}
+	if strings.HasPrefix(k, "\x1b[<") {
+		u.mouse(k)
+		return
+	}
+	if u.panel != nil {
+		u.panel.Key(k)
+		return
+	}
+	if u.a == nil {
+		return
+	}
+	if k == termui.End && u.scroll > 0 {
+		u.scroll = 0
+		return
+	}
+	if u.shortcuts {
+		switch k {
+		case termui.Down, termui.PgDn:
+			u.page++
+			return
+		case termui.Up, termui.PgUp:
+			u.page--
+			return
+		case termui.Esc, "?", "\x03":
+			u.shortcuts = false
+			return
+		default:
+			u.shortcuts = false
+		}
+	}
+	if u.searching {
+		switch {
+		case k == termui.Esc || k == "\x03":
+			u.searching = false
+		case k == termui.Enter || k == termui.Up || k == "\x06" || k == "\x10" || u.moving && k == "n":
+			u.jump(-1)
+		case k == "\n" || k == termui.Down || k == "\x0e" || u.moving && k == "N":
+			u.jump(1)
+		default:
+			if data, ok := strings.CutPrefix(k, termui.Paste); ok {
+				u.find.Insert(strings.ReplaceAll(text(data), "\n", " "))
+			} else {
+				u.find.Key(k)
+			}
+			u.jump(0)
+		}
+		return
+	}
+	var ed = &u.editor
+	if k != termui.Esc {
+		u.lastEsc = time.Time{}
+	}
+	if len(u.menu) > 0 {
+		switch k {
+		case termui.Up, "\x10":
+			u.menuAt = (u.menuAt + len(u.menu) - 1) % len(u.menu)
+			return
+		case termui.Down, "\x0e":
+			u.menuAt = (u.menuAt + 1) % len(u.menu)
+			return
+		case termui.Esc:
+			u.menu = nil
+			return
+		case "\t", termui.Enter:
+			current := u.menu[u.menuAt].Label
+			slash := strings.HasPrefix(current, "/")
+			suffix := " "
+			if strings.HasSuffix(current, "/") {
+				suffix = ""
+			}
+			if slash && k == termui.Enter {
+				if slices.ContainsFunc(u.menu, func(row choice) bool { return row.Label == ed.Text }) && u.menuAt == 0 {
+					current = ed.Text
+				}
+				ed.Set(current)
+				u.menu = nil
+				break
+			}
+			ed.Replace(u.replace, current+suffix)
+			u.refreshMenu()
+			return
+		}
+	}
+	switch k {
+	case termui.PgUp:
+		u.scroll += max(1, u.viewport-2)
+		return
+	case termui.PgDn:
+		u.scroll -= max(1, u.viewport-2)
+		return
+	case "\x05":
+		if ed.Text != "" {
+			ed.Key(k)
+		} else {
+			u.scroll = 0
+		}
+		return
+	case "\x1b[1;3A", "\x1b[1;3B":
+		u.messageJump(k == "\x1b[1;3B")
+		return
+	case "\x06":
+		u.searching = true
+		u.match, u.matches, u.moving = 0, 0, false
+		u.find.Set("")
+		return
+	case "\x0f":
+		u.expanded = !u.expanded
+		u.scroll = 0
+		if u.expanded {
+			u.show("Showing every command and its output · ctrl+o to fold")
+		} else {
+			u.show("Commands folded · ctrl+o to show them")
+		}
+		return
+	case termui.Lower, termui.Raise:
+		step := 1
+		if k == termui.Lower {
+			step = -1
+		}
+		u.effort(step)
+		return
+	case "\x1bp":
+		if !u.busy() {
+			u.modelPicker()
+		} else {
+			u.show("Change model once the model is done")
+		}
+		return
+	case "\x07":
+		u.editDraft()
+		return
+	case "\x12":
+		u.loadHistory()
+		var values []choice
+		for i := len(u.history) - 1; i >= 0; i-- {
+			values = append(values, choice{Label: strings.ReplaceAll(u.history[i], "\n", " ")})
+		}
+		u.choose("Message history", "", values, 0, func(i int, _ string) {
+			if i >= 0 {
+				ed.Set(u.history[len(u.history)-1-i])
+				u.refreshMenu()
+			}
+		})
+		u.panel.Filter = true
+		return
+	case "\x16":
+		u.pasteImage()
+		return
+	case "?":
+		if ed.Text == "" {
+			u.shortcuts = true
+			u.page = 0
+			return
+		}
+	case termui.Esc, "\x03":
+		if u.busy() {
+			if u.closing && k == "\x03" {
+				u.quit()
+				return
+			}
+			u.closing = true
+			u.cancel()
+			return
+		}
+		if k == "\x03" {
+			if ed.Text == "" {
+				u.quit()
+			} else {
+				ed.Set("")
+				u.menu = nil
+			}
+			return
+		}
+		if ed.Key(k) {
+			return
+		}
+		if time.Since(u.lastEsc) < time.Second {
+			if ed.Text != "" {
+				ed.Set("")
+			} else {
+				u.rewind()
+			}
+			u.lastEsc = time.Time{}
+			return
+		}
+		u.lastEsc = time.Now()
+		u.show("Esc again to clear or rewind")
+		return
+	case "\x04":
+		if ed.Text == "" {
+			if !u.busy() {
+				u.quit()
+			} else {
+				u.show("esc to stop")
+			}
+			return
+		}
+	case termui.Enter:
+		if strings.HasSuffix(ed.Before(), "\\") {
+			ed.Replace(1, "\n")
+			u.refreshMenu()
+			return
+		}
+		draft := ed.Text
+		ed.Set("")
+		u.menu = nil
+		u.historyAt = len(u.history)
+		u.scroll = 0
+		u.submit(draft)
+		return
+	case termui.Up:
+		if ed.Text == "" && u.busy() && len(u.queued) > 0 {
+			n := len(u.queued) - 1
+			if u.a.Unqueue(u.queued[n].Text) {
+				ed.Set(u.queued[n].Draft)
+				u.queued = u.queued[:n]
+			} else {
+				u.show("That message is already on its way.")
+			}
+			return
+		}
+	}
+	if data, pasted := strings.CutPrefix(k, termui.Paste); pasted {
+		u.paste(data)
+	} else if !ed.Key(k) {
+		switch k {
+		case termui.Up, "\x10":
+			u.loadHistory()
+			if u.historyAt == len(u.history) {
+				u.savedDraft = ed.Text
+			}
+			if u.historyAt > 0 {
+				u.historyAt--
+				ed.Set(u.history[u.historyAt])
+			}
+		case termui.Down, "\x0e":
+			if u.historyAt < len(u.history) {
+				u.historyAt++
+				if u.historyAt == len(u.history) {
+					ed.Set(u.savedDraft)
+				} else {
+					ed.Set(u.history[u.historyAt])
+				}
+			}
+		}
+	}
+	u.refreshMenu()
+}
+
+func (u *app) mouse(k string) {
+	var code, x, y int
+	if _, err := fmt.Sscanf(k, "\x1b[<%d;%d;%d", &code, &x, &y); err != nil {
+		return
+	}
+	x--
+	y--
+	switch code {
+	case 64:
+		u.scroll += 3
+	case 65:
+		u.scroll -= 3
+	case 0:
+		if strings.HasSuffix(k, "M") {
+			u.dragX, u.dragY = x, y
+			return
+		}
+		if y < 0 || y >= len(u.rows) || u.dragY < 0 || u.dragY >= len(u.rows) {
+			return
+		}
+		a, b := u.dragX, u.dragY
+		if b > y || b == y && a > x {
+			a, x = x, a
+			b, y = y, b
+		}
+		if a == x && b == y {
+			return
+		}
+		var lines []string
+		for i := b; i <= y; i++ {
+			s := ansi.Strip(u.rows[i])
+			if i == y {
+				s = ansi.Truncate(s, max(0, x+1), "")
+			}
+			if i == b {
+				s = ansi.TruncateLeft(s, max(0, a), "")
+			}
+			lines = append(lines, strings.TrimRight(s, " "))
+		}
+		u.copyText(strings.Join(lines, "\n"))
+	}
+}
+
+func (u *app) resetMenu() {
+	u.commands = slices.Clone(builtins)
+	mine := config.Commands(u.c)
+	var names []string
+	for name := range mine {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		u.commands = append(u.commands, choice{Label: "/" + name, Hint: mine[name].Description})
+	}
+	u.menu = nil
+}
+
+func (u *app) refreshMenu() {
+	u.menu = nil
+	u.menuAt = 0
+	before := u.editor.Before()
+	if strings.HasPrefix(before, "/") && !strings.ContainsAny(before, " \n\t") {
+		u.replace = len(before)
+		for _, row := range u.commands {
+			if strings.HasPrefix(row.Label, strings.ToLower(before)) {
+				u.menu = append(u.menu, row)
+			}
+		}
+		return
+	}
+	word := before[strings.LastIndexAny(before, " \t\n")+1:]
+	if !strings.HasPrefix(word, "@") {
+		return
+	}
+	u.replace = len(word)
+	if u.files == nil {
+		u.files = indexFiles(u.c.Dir)
+	}
+	query := strings.ToLower(word[1:])
+	for _, f := range u.files {
+		if strings.Contains(strings.ToLower(f), query) {
+			u.menu = append(u.menu, choice{Label: "@" + f})
+			if len(u.menu) == 100 {
+				break
+			}
+		}
+	}
+}
+
+func indexFiles(dir string) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.fsmonitor=false", "ls-files", "-z", "-co", "--exclude-standard")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	var names []string
+	if err == nil {
+		names = strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	} else {
+		filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || path == dir {
+				return nil
+			}
+			if len(names) >= 20000 {
+				return fs.SkipAll
+			}
+			if d.IsDir() {
+				if strings.HasPrefix(d.Name(), ".") || slices.Contains([]string{"node_modules", "__pycache__", "venv", "dist", "target", "build"}, d.Name()) {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			name, _ := filepath.Rel(dir, path)
+			names = append(names, name)
+			return nil
+		})
+	}
+	seen := map[string]bool{}
+	var list []string
+	for _, name := range names[:min(len(names), 20000)] {
+		if name == "" || strings.ContainsAny(name, "\n\r\x1b") || strings.Contains(name, "node_modules/") || strings.Contains(name, "__pycache__/") {
+			continue
+		}
+		list = append(list, name)
+		for i := range name {
+			if name[i] == '/' && !seen[name[:i+1]] {
+				list = append(list, name[:i+1])
+				seen[name[:i+1]] = true
+			}
+		}
+	}
+	slices.Sort(list)
+	return list
+}
+
+func (u *app) submit(raw string) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return
+	}
+	literal := !strings.HasPrefix(raw, v)
+	cmd, rest, _ := strings.Cut(v, " ")
+	cmd = strings.ToLower(cmd)
+	rest = strings.TrimSpace(rest)
+	if !literal && strings.HasPrefix(v, "!") {
+		u.userShell(v)
+		return
+	}
+	modelText := raw
+	if !literal && strings.HasPrefix(v, "/") {
+		if u.slash(cmd, rest) {
+			return
+		}
+		if expanded, ok := config.Expand(u.c, v); ok {
+			modelText = expanded
+		} else if !strings.Contains(cmd[1:], "/") && !files.Exists(cmd) {
+			u.say("No command " + cmd + ". /help lists them; a space first sends it to the model.")
+			u.editor.Set(raw)
+			return
+		}
+	}
+	if !u.busy() && auth.Problem(u.c) != nil {
+		u.editor.Set(raw)
+		u.login()
+		return
+	}
+	for key, body := range u.pastes {
+		modelText = strings.ReplaceAll(modelText, key, body)
+		raw = strings.ReplaceAll(raw, key, body)
+	}
+	msg := u.compose(modelText)
+	if u.busy() && len(msg.Images) > 0 {
+		u.show("Images go with a new message once the model is done")
+		u.editor.Set(raw)
+		return
+	}
+	u.history = append(u.history, raw)
+	u.historyAt = len(u.history)
+	if u.busy() {
+		u.a.Queue(msg)
+		u.queued = append(u.queued, queuedMessage{Draft: raw, Text: msg.Text})
+		return
+	}
+	u.push("user", strings.TrimSpace(raw))
+	u.startTurn(msg)
+}
+
+func (u *app) userShell(s string) {
+	share := !strings.HasPrefix(s, "!!")
+	command := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(s, "!"), "!"))
+	if command == "" {
+		return
+	}
+	c := u.c
+	c.Shell = nil
+	file := u.s.File(".shell-" + files.ID(4))
+	a := u.a
+	run := func(ctx context.Context) func() {
+		r, err := shell.Run(ctx, c, "", command, file, 86400)
+		os.Remove(file)
+		return func() {
+			if err != nil {
+				u.show("stopped: " + command)
+				return
+			}
+			out := obj.Truncate(r.Output, c.OutputLimit, "\n…[output truncated]…\n")
+			item := Item{"command": command, "output": out, "exit": r.Code}
+			u.log = append(u.log, item.With(Item{"type": "shell"}))
+			if !share {
+				return
+			}
+			msg := fmt.Sprintf("I ran this command myself:\n$ %s\n%s\n[exit %d]", command, strings.TrimRight(out, " \r\n\t"), r.Code)
+			later := "with your next message"
+			if u.busy() {
+				a.Queue(agent.Message{Text: msg})
+				later = "at its next step"
+			} else {
+				if err := a.AddContext(msg); err != nil {
+					u.error(err)
+					return
+				}
+				u.error(u.s.Append("shell", item))
+			}
+			u.say("The model will see this output " + later + " (!! runs without sharing).")
+			if !u.busy() {
+				u.pending(true)
+			}
+		}
+	}
+	if u.busy() {
+		go func() { u.events <- event{done: run(u.ctx)} }()
+	} else {
+		u.work("Running "+command, run)
+		u.output = file
+	}
+}
+
+func (u *app) paste(data string) {
+	data = strings.ReplaceAll(strings.ReplaceAll(data, "\r\n", "\n"), "\r", "\n")
+	if !strings.Contains(data, "\n") && imageName.MatchString(strings.TrimSpace(data)) {
+		if path := u.imagePath(data); path != "" {
+			if b, err := model.ReadImage(path, model.ImageMax); err == nil {
+				u.addImage(b)
+				return
+			}
+		}
+	}
+	lines := strings.Count(data, "\n") + 1
+	if len([]rune(data)) > 1500 || lines > 20 {
+		key := fmt.Sprintf("[Pasted text #%d +%d lines]", len(u.pastes)+1, lines)
+		u.pastes[key] = data
+		data = key + " "
+	}
+	u.editor.Insert(text(data))
+}
+
+func (u *app) addImage(data []byte) {
+	b, err := model.Prepare(data, u.c.ImageLimit)
+	if err != nil {
+		u.show(err.Error())
+		return
+	}
+	key := fmt.Sprintf("[Image #%d]", len(u.images)+1)
+	u.images[key] = model.DataURL(b)
+	u.editor.Insert(key + " ")
+}
+
+var imageName = regexp.MustCompile(`(?i)'[^'\n]+?\.(?:png|jpe?g|gif|webp)'|"[^"\n]+?\.(?:png|jpe?g|gif|webp)"|(?:[^\s'"\\]|\\.)+?\.(?:png|jpe?g|gif|webp)\b`)
+var imageMarker = regexp.MustCompile(`\[Image #\d+\]`)
+
+func (u *app) imagePath(raw string) string {
+	p := strings.Trim(strings.TrimSpace(raw), "\"'")
+	if strings.HasPrefix(p, "~/") {
+		p = filepath.Join(os.Getenv("HOME"), p[2:])
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(u.c.Dir, p)
+	}
+	if files.Exists(p) {
+		return p
+	}
+	p = strings.ReplaceAll(p, `\ `, " ")
+	if files.Exists(p) {
+		return p
+	}
+	p = strings.NewReplacer(" AM.", "\u202fAM.", " PM.", "\u202fPM.").Replace(p)
+	if files.Exists(p) {
+		return p
+	}
+	return ""
+}
+
+func (u *app) compose(v string) agent.Message {
+	m := agent.Message{Text: v}
+	seen := map[string]bool{}
+	add := func(url string) {
+		if len(m.Images) == 8 {
+			u.show("Only 8 images can be attached per message.")
+			return
+		}
+		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
+	}
+	for _, marker := range imageMarker.FindAllString(v, -1) {
+		if url := u.images[marker]; url != "" && !seen[marker] {
+			add(url)
+			seen[marker] = true
+		}
+	}
+	for _, raw := range imageName.FindAllString(v, -1) {
+		path := u.imagePath(raw)
+		if path == "" || seen[path] {
+			continue
+		}
+		seen[path] = true
+		b, err := model.ReadImage(path, model.ImageMax)
+		if err == nil {
+			b, err = model.Prepare(b, u.c.ImageLimit)
+		}
+		if err != nil {
+			u.say(raw + " was not attached (" + err.Error() + ")")
+			continue
+		}
+		add(model.DataURL(b))
+		if len(m.Images) == 8 {
+			break
+		}
+	}
+	return m
+}
+
+func (u *app) pasteImage() {
+	ctx, cancel := context.WithTimeout(u.ctx, 6*time.Second)
+	defer cancel()
+	var b []byte
+	if runtime.GOOS == "darwin" {
+		f, err := os.CreateTemp("", "clipboard-*.png")
+		if err != nil {
+			u.error(err)
+			return
+		}
+		f.Close()
+		defer os.Remove(f.Name())
+		exec.CommandContext(ctx, "osascript", "-e", fmt.Sprintf("set f to open for access POSIX file %q with write permission\ntry\nwrite (the clipboard as «class PNGf») to f\nend try\nclose access f", f.Name())).Run()
+		b, _ = os.ReadFile(f.Name())
+	} else if os.Getenv("WAYLAND_DISPLAY") != "" {
+		b, _ = exec.CommandContext(ctx, "wl-paste", "--type", "image/png").Output()
+	} else {
+		b, _ = exec.CommandContext(ctx, "xclip", "-selection", "clipboard", "-t", "image/png", "-o").Output()
+	}
+	if len(b) > 0 {
+		u.addImage(b)
+	} else {
+		u.show("No image on the clipboard (Cmd+V pastes text)")
+	}
+}
+
+func (u *app) copyText(data string) {
+	cmd := exec.Command("pbcopy")
+	if runtime.GOOS != "darwin" {
+		if os.Getenv("WAYLAND_DISPLAY") != "" {
+			cmd = exec.Command("wl-copy")
+		} else {
+			cmd = exec.Command("xclip", "-selection", "clipboard")
+		}
+	}
+	cmd.Stdin = strings.NewReader(data)
+	if err := cmd.Run(); err != nil {
+		fmt.Print("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(data)) + "\a")
+	}
+	u.show("Copied")
+}
+
+func (u *app) edit(path string) error {
+	ed := os.Getenv("VISUAL")
+	if ed == "" {
+		ed = os.Getenv("EDITOR")
+	}
+	if ed == "" {
+		ed = "vi"
+	}
+	cmd := exec.Command("sh", "-c", ed+` "$1"`, "editor", path)
+	cmd.Dir = u.c.Dir
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	u.screen.Close()
+	err := cmd.Run()
+	if restart := u.screen.Start(); restart != nil {
+		u.quit()
+		return restart
+	}
+	return err
+}
+
+func (u *app) editDraft() {
+	f, err := os.CreateTemp("", "gohand-*.md")
+	if err != nil {
+		u.error(err)
+		return
+	}
+	defer os.Remove(f.Name())
+	f.WriteString(u.editor.Text)
+	f.Close()
+	if err := u.edit(f.Name()); err != nil {
+		u.error(err)
+		return
+	}
+	u.editor.Set(strings.TrimRight(files.Text(f.Name()), "\r\n"))
+}
