@@ -150,13 +150,27 @@ func (u *app) shortcutRows() []string {
 	return rows
 }
 
-// Shrink the context bar before hiding the cost, the shortcut hint, and
-// finally the percentage. A transient message takes precedence over all three.
+// Keep whole presets short without rounding a custom window to a different size.
+func windowLabel(tokens int) string {
+	switch {
+	case tokens%1000 != 0:
+		return strconv.Itoa(tokens)
+	case tokens >= 1_000_000:
+		return strconv.FormatFloat(float64(tokens)/1e6, 'f', -1, 64) + "M"
+	default:
+		return strconv.Itoa(tokens/1000) + "K"
+	}
+}
+
+// Shrink the bar before hiding the cost and shortcut hint. Transient
+// messages and the paid speed badge take priority on small screens.
 func (u *app) footer() string {
 	w := u.screen.Width
-	left := "  " + text(u.c.Model) + " · " + text(u.c.Effort)
+	model := "  " + text(u.c.Model)
+	left := model + " · " + text(u.c.Effort)
+	badge := ""
 	if u.c.Accelerated() {
-		badge := fastColor + "⚡"
+		badge = fastColor + "⚡"
 		if u.c.Speed() == "ultrafast" {
 			badge = ultraColor + "🚀"
 		}
@@ -191,14 +205,15 @@ func (u *app) footer() string {
 		cost = u.s.Cost()
 	}
 	ratio := 0.0
-	percent := ""
+	size, percent := "", ""
 	bar := 0
 	used := m.Context
 	if u.estimate > 0 {
 		used = u.estimate
 	}
-	if window := u.c.Window; window > 0 && used > 0 {
-		ratio = min(1., float64(used)/float64(window))
+	if window := u.c.Window; window > 0 {
+		size = windowLabel(window)
+		ratio = min(1., float64(max(0, used))/float64(window))
 		percent = fmt.Sprintf("%.0f%%", ratio*100)
 		switch {
 		case w >= 140:
@@ -220,20 +235,33 @@ func (u *app) footer() string {
 		if pass < 2 {
 			rhs = cost
 		}
-		if percent != "" {
+		if size != "" {
 			if rhs != "" {
 				rhs = "   " + rhs
 			}
 			label := fmt.Sprintf(" %4s", percent)
-			room := w - 4 - ansi.StringWidth(lhs+"context "+label+rhs)
+			room := w - 4 - ansi.StringWidth(lhs+size+" "+label+rhs)
 			if n := min(room, bar); pass == 0 && n >= 8 {
 				on := int(float64(n)*ratio + .5)
 				if ratio >= .005 {
 					on = max(1, on)
 				}
-				rhs = "context " + accent + strings.Repeat("━", on) + rule + strings.Repeat("━", n-on) + reset + " " + dim + label[1:] + rhs
+				rhs = size + " " + accent + strings.Repeat("━", on) + rule + strings.Repeat("━", n-on) + reset + " " + dim + label[1:] + rhs
 			} else {
-				rhs = percent + " context" + rhs
+				rhs = size + " · " + percent + rhs
+			}
+		}
+		// On narrow screens drop effort before truncating the model name.
+		if pass == 3 && !keepHint && size != "" && ansi.StringWidth(lhs+rhs) > w-4 {
+			room := w - 4 - ansi.StringWidth(badge+rhs)
+			if room < 4 {
+				rhs = size
+				room = w - 4 - ansi.StringWidth(badge+rhs)
+			}
+			if room < 4 {
+				lhs = strings.TrimPrefix(badge, " · ")
+			} else {
+				lhs = ansi.Truncate(model, room, "…") + badge
 			}
 		}
 		if gap := w - 2 - ansi.StringWidth(lhs+rhs); gap >= 2 {

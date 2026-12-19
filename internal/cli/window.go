@@ -81,5 +81,5 @@ func (u *app) setWindow(name string) {
 		u.error(err)
 		return
 	}
-	u.show(fmt.Sprintf("Context window: %dK · %s", c.Window/1000, name))
+	u.flash = "" // The footer shows the new size immediately.
 }

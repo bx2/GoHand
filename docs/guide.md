@@ -52,7 +52,9 @@ Enter `/window` between turns to choose how much conversation GoHand can keep be
 | GPT-6.3 Astra | 272K | 500K | 872K |
 | GPT-6.2 Sol | 500K | — | 872K |
 
-Enter `/status` to see the current size and usage. A larger window doesn't raise your account's input limit or restore messages already summarized. [Longer requests can cost more](https://developers.openai.com/api/docs/pricing).
+The bottom bar shows the window size and the percentage in use. On narrow screens, `872K · 17%` means you’ve used 17% of an 872,000-token window. Enter `/status` for token counts.
+
+A larger window doesn't raise your account's input limit or restore messages already summarized. [Longer requests can cost more](https://developers.openai.com/api/docs/pricing).
 
 **Switch to a smaller window.** Enter `/window default` or choose a smaller preset. GoHand checks the estimated conversation size plus space for the reply (16,384 tokens by default). For example, 490K tokens plus that reserve won't fit in 500K. GoHand keeps the larger window without dropping messages or calling the model. To make room, enter `/compact` while the larger window is active, then try again. Summarizing uses model tokens.
 

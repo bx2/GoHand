@@ -140,7 +140,7 @@ func TestScrolledFrameWithDraft(t *testing.T) {
 	u.c.Window = 200000
 	u.observe("usage", Item{"context": 90000, "auth": "chatgpt"})
 	rows, x, y := u.frame()
-	want := "  ↓ 141 newer lines · scroll down, PgDn or End\n\n" + strings.Repeat("─", 82) + "\n› ok so the cli doesnt look visually like the original version: left is original,\n  right is new\n" + strings.Repeat("─", 82) + "\n  gpt-6.3-astra · persistent   ? for shortcuts     context ━━━━━━━━━━━━━━━━  45%"
+	want := "  ↓ 141 newer lines · scroll down, PgDn or End\n\n" + strings.Repeat("─", 82) + "\n› ok so the cli doesnt look visually like the original version: left is original,\n  right is new\n" + strings.Repeat("─", 82) + "\n  gpt-6.3-astra · persistent   ? for shortcuts        200K ━━━━━━━━━━━━━━━━  45%"
 	if got := visibleLines(rows[28:]); got != want || x != 14 || y != 32 {
 		t.Fatalf("cursor %d,%d, got:\n%s\nwant:\n%s", x, y, got, want)
 	}
@@ -166,6 +166,35 @@ func TestScrolledFrameWithDraft(t *testing.T) {
 	after, x, y = u.frame()
 	if x != 2 || y != 32 || u.scroll != 0 || !strings.Contains(after[32], "Ask anything · / commands · @ files") {
 		t.Fatal(visibleLines(after))
+	}
+}
+
+func TestWindowFooter(t *testing.T) {
+	u := screenApp(t)
+	u.c.Provider, u.c.Tier = config.Responses, "fast"
+	for _, tc := range []struct {
+		window int
+		size   string
+	}{{272000, "272K"}, {500000, "500K"}, {872000, "872K"}, {1050000, "1.05M"}, {2226, "2226"}} {
+		u.observe("context_window", Item{"window": tc.window})
+		if got := u.footer(); !strings.Contains(got, dim+tc.size+" "+accent+rule) || !strings.HasSuffix(ansi.Strip(got), "  0%") {
+			t.Errorf("empty window: %q", got)
+		}
+	}
+	u.c.Window = 872000
+	u.s.State.Context = 151000
+	for w := 10; w <= 160; w++ {
+		u.screen.Width = w
+		line := ansi.Strip(u.footer())
+		if ansi.StringWidth(line) > w || !strings.Contains(line, "⚡") || !strings.Contains(line, "872K") || strings.Contains(line, "context") {
+			t.Fatalf("width %d: %q", w, line)
+		}
+		if w >= 30 && !strings.HasSuffix(line, "17%") {
+			t.Errorf("missing percentage at width %d: %q", w, line)
+		}
+		if w >= 30 && w < 72 && !strings.HasSuffix(line, "872K · 17%") || w >= 80 && !strings.Contains(line, "872K ━") {
+			t.Errorf("width %d: %q", w, line)
+		}
 	}
 }
 
@@ -197,7 +226,7 @@ func TestDisplayUsesResolvedWindow(t *testing.T) {
 		t.Fatal(u.footer())
 	}
 	u.c.Model, u.c.Window = "not-a-known-model", 0
-	if strings.Contains(u.footer(), "context") {
+	if strings.Contains(u.footer(), "%") || strings.Contains(u.footer(), "200K") {
 		t.Fatal("invented a context window")
 	}
 }

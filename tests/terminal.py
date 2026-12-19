@@ -21,6 +21,7 @@ from fake_ws import FakeResponsesWS
 from pty_driver import Pty
 
 brand = import_module(f"{MODULE}.brand")
+SCREEN_WINDOW = 2226  # The fixture's 1,000 input tokens fill 45% of this window.
 
 
 def banner_text(match):
@@ -55,6 +56,15 @@ def screen(term, cols, rows):
             view = tmux("capture-pane", "-pe")
             if term.proc.args[0] != BINARY:
                 view = view.replace(brand.NAME, "GoHand").replace(brand.SLOGAN, "Terminal agent")
+                # GoHand right-aligns the window size in place of the reference
+                # label. Compare the rest of the meter, including ANSI styles.
+                size = str(SCREEN_WINDOW)
+                view = re.sub(
+                    r"(\x1b\[[0-9;]*m)context (?=\x1b\[[0-9;]*m━)",
+                    " " * (len("context") - len(size)) + rf"\g<1>{size} ", view,
+                )
+            # The projects version their banners independently (see TestWelcome).
+            view = re.sub(r"(GoHand(?:\x1b\[[0-9;]*m)*  v)\d+\.\d+\.\d+", r"\g<1>VERSION", view, count=1)
             view = re.sub(
                 r"(?m)^(  (?:[ \u2800-\u28ff]|\x1b\[[0-9;]*m)*[\u2800-\u28ff]\x1b\[39m)(.*)$",
                 banner_text, view, count=len(brand.MARK),
@@ -246,7 +256,7 @@ class Terminal(unittest.TestCase):
             turn,
             cols=cols,
             rows=rows,
-            settings={"context_window": 2226, "reasoning_effort": "persistent"},
+            settings={"context_window": SCREEN_WINDOW, "reasoning_effort": "persistent"},
         )
         self.maxDiff = None
         for original, port in zip(*frames):
@@ -281,7 +291,7 @@ class Terminal(unittest.TestCase):
             turn,
             cols=cols,
             rows=rows,
-            settings={"theme": "light", "context_window": 2226, "reasoning_effort": "persistent"},
+            settings={"theme": "light", "context_window": SCREEN_WINDOW, "reasoning_effort": "persistent"},
         )
         self.maxDiff = None
         self.assertIn("28 newer lines", frames[0][0])
