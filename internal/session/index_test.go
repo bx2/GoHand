@@ -239,3 +239,23 @@ func TestConcurrentIndexReaders(t *testing.T) {
 		}
 	}
 }
+
+func TestModelCallIndexCutoff(t *testing.T) {
+	s := newSession(t)
+	at := time.Unix(12345, 500)
+	for _, d := range []time.Duration{0, -time.Second, -1, 1} {
+		if err := appendEvent(s.File(HistoryFile), Event{"type": "model_call", "timestamp": at.Add(d), "model": "test"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		fresh, err := Open(s.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		if err = fresh.ModelCalls(at, func(string, Usage, bool) { calls++ }); err != nil || calls != 2 {
+			t.Fatal(err, calls)
+		}
+	}
+}
