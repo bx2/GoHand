@@ -47,6 +47,9 @@ func Prompt(interactive bool) string {
 type Message struct {
 	Text   string
 	Images []Item
+	// Prefix is for the model only. Resolve it after refreshing the session
+	// under the writer lock, never from a terminal's cached first-turn state.
+	Prefix func(first bool) string
 }
 type Outcome struct{ Status, Summary string }
 
@@ -251,16 +254,18 @@ func (a *Agent) flush() {
 	}
 }
 
-func (a *Agent) add(m Message, first, queued bool) {
-	parts := append([]Item{model.Input(m.Text)}, m.Images...)
-	a.appendUser(parts)
-	text := m.Text
-	if first {
-		if _, tail, ok := strings.Cut(text, "</context>\n\n"); ok {
-			text = strings.TrimSuffix(tail, "\n")
+func (a *Agent) add(m Message, queued bool) {
+	input := m.Text
+	if m.Prefix != nil {
+		first := a.First()
+		input = m.Prefix(first) + input
+		if first {
+			m.Text = strings.TrimSuffix(m.Text, "\n")
 		}
 	}
-	d := Item{"text": text, "images": len(m.Images), "queued": queued}
+	parts := append([]Item{model.Input(input)}, m.Images...)
+	a.appendUser(parts)
+	d := Item{"text": m.Text, "images": len(m.Images), "queued": queued}
 	if len(m.Images) > 0 {
 		d["attachments"] = m.Images
 	}
@@ -349,7 +354,7 @@ func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcom
 			return failed(err)
 		}
 	}
-	a.add(m, a.First(), false)
+	a.add(m, false)
 	a.Session.State.Fresh = false
 	if err = a.save("running"); err != nil {
 		return failed(err)

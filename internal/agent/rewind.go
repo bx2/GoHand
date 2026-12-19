@@ -110,7 +110,8 @@ func (a *Agent) RewindChecked(users int, checkpoints []string, restoreFiles func
 		}
 	}
 	a.items = items
-	a.Session.State.Fresh = users == 0 && len(items) == 0
+	// Shared context may already exist before the first actual prompt.
+	a.Session.State.Fresh = users == 0
 	a.notes = nil
 	a.Estimate = 0
 	s := &a.Session.State

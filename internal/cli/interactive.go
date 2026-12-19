@@ -408,9 +408,7 @@ func (u *app) startTurn(m agent.Message) {
 	a, c := u.a, u.c
 	label := m.Text
 	u.work("Thinking", func(ctx context.Context) func() {
-		if a.First() {
-			m.Text = firstContext(c) + m.Text
-		}
+		m.Prefix = contextPrefix(c)
 		store := snapshot.New(c.Dir)
 		a.BeginSnapshot = func() func() {
 			before, err := store.Capture()
