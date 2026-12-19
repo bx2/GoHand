@@ -532,6 +532,8 @@ func (u *app) observe(kind string, d Item) {
 	case "compaction":
 		u.estimate = d.Int("estimated_tokens_after")
 		u.say("Summarized earlier messages · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens")
+	case "snapshot_failed":
+		u.say("No file checkpoint for this turn. /undo may show an earlier turn. " + d.String("error"))
 	case "compaction_failed":
 		u.say("Could not summarize: " + d.String("error"))
 	case "reasoning_summary":

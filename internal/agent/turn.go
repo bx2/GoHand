@@ -101,20 +101,35 @@ func (a *Agent) beginTurn(t Turn) error {
 	return a.save("running")
 }
 
+// A normal final capture gets the same budget as the initial capture. If
+// interrupted before or during capture, a tool may already have changed
+// files. Give it one bounded cleanup attempt under the writer lock.
+func captureAfterTurn(ctx context.Context, capture func(context.Context) (string, error)) (string, error) {
+	if ctx.Err() == nil {
+		if id, err := capture(ctx); err == nil || ctx.Err() == nil {
+			return id, err
+		}
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return capture(cleanup)
+}
+
 // File checkpoints are best effort: the model can still work without Git.
 func (a *Agent) captureFiles(ctx context.Context, label string) func() {
 	store := snapshot.New(a.Session.Dir)
 	before, err := store.CaptureContext(ctx)
 	if err != nil {
+		a.notify("snapshot_failed", Item{"error": err.Error()})
 		return nil
 	}
 	return func() {
-		// Even an interrupted tool may have modified files. Allow the
-		// final checkpoint a limited cleanup window under the writer lock.
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if after, err := store.CaptureContext(cleanup); err == nil {
-			_ = a.Session.Append("snapshot", Item{"before": before, "after": after, "label": obj.Clip(label, 4000)})
+		after, err := captureAfterTurn(ctx, store.CaptureContext)
+		if err == nil {
+			err = a.Session.Append("snapshot", Item{"before": before, "after": after, "label": obj.Clip(label, 4000)})
+		}
+		if err != nil {
+			a.notify("snapshot_failed", Item{"error": err.Error()})
 		}
 	}
 }
