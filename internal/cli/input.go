@@ -713,4 +713,5 @@ func (u *app) editDraft() {
 		return
 	}
 	u.editor.Set(strings.TrimRight(files.Text(f.Name()), "\r\n"))
+	u.refreshMenu()
 }
