@@ -1,6 +1,6 @@
 # GoHand
 
-GoHand (`gohand`) is a Go port of the FreeHand terminal and command-line harness. It connects to GPT with a ChatGPT subscription or OpenAI API key, or to OpenRouter. The executable doesn't need Python or a FreeHand installation.
+GoHand (`gohand`) is a standalone coding agent for the terminal. It connects to GPT with a ChatGPT subscription or OpenAI API key, or to OpenRouter. The executable doesn’t require Python.
 
 ## Build and start
 
@@ -45,4 +45,10 @@ export FREEHAND_SOURCE="$(cd ../FreeHand && pwd)"
 
 For another checkout, set `FREEHAND_SOURCE` to its absolute path. Use `GOHAND_BINARY` to test a different build. The tests use temporary homes and local servers. They compare requests, tool results, context files, CLI events, and terminal interactions, allowing for generated IDs, paths, and elapsed time. The Go-specific storage and Pi configuration checks also run without real provider credentials.
 
-See the [license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+## License
+
+GoHand is an independent Go project based on Microsoft’s [FreeHand](https://github.com/microsoft/FreeHand).
+
+Run `gohand license` to read the [MIT license](LICENSE) or `gohand license --third-party` to read the [third-party notices](THIRD_PARTY_NOTICES.md). Both commands work offline without signing in.
+
+When packaging a release, include `LICENSE` and `THIRD_PARTY_NOTICES.md` alongside the executable.

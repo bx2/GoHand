@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"embed"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,5 +35,5 @@ func TestFixtureCLI(t *testing.T) {
 		t.Fatal("expected loopback test server")
 	}
 	http.DefaultTransport = fixtureTransport{target}
-	os.Exit(Run(t.Context(), os.Args[3:]))
+	os.Exit(Run(t.Context(), os.Args[3:], embed.FS{}))
 }
