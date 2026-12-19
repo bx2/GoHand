@@ -76,9 +76,13 @@ func stats(o options) int {
 		g.unpriced = g.unpriced || !known && u.Input > 0
 	}
 	for _, s := range session.List("", false) {
-		if !s.Updated.Before(since) {
-			c, _ := s.Config()
-			add("GoHand", s.ID, c.Model, s.State.Usage, s.State.Known)
+		if s.Updated.Before(since) {
+			continue
+		}
+		if err := s.ModelCalls(since, func(model string, u session.Usage, known bool) {
+			add("GoHand", s.ID, model, u, known)
+		}); err != nil {
+			return problem(err)
 		}
 	}
 	home, _ := os.UserHomeDir()

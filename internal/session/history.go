@@ -163,6 +163,40 @@ func (s Session) Events() ([]Event, error) {
 	return events, err
 }
 
+// ModelCalls returns only calls made in this session. Forks copy their
+// parent's log, including any earlier fork markers; rewinds do not undo costs.
+func (s Session) ModelCalls(since time.Time, add func(model string, usage Usage, known bool)) error {
+	type record struct {
+		Type, Model string
+		Timestamp   time.Time
+		Usage
+		Price *float64 `json:"cost_usd"`
+	}
+	var calls []record
+	err := visit(s.Path, func(e record) {
+		switch e.Type {
+		case "fork":
+			calls = nil
+		case "model_call":
+			if !e.Timestamp.Before(since) {
+				calls = append(calls, e)
+			}
+		}
+	})
+	if err != nil {
+		return err
+	}
+	for _, call := range calls {
+		u := call.Usage
+		u.Calls = 1
+		if call.Price != nil {
+			u.Cost = *call.Price
+		}
+		add(call.Model, u, call.Price != nil)
+	}
+	return nil
+}
+
 func (s Session) Visible() []Event {
 	var events []Event
 	var users []int
