@@ -39,6 +39,29 @@ func DiscoveryError(err error) string {
 	return "Could not get the list of models. Check the API address and your connection, or enter a model ID manually."
 }
 
+// DiscoverPlanModels keeps account discovery separate from public catalog
+// sync. Never automatically probe API-key providers or custom endpoints.
+func DiscoverPlanModels(ctx context.Context, c config.Config) <-chan struct{} {
+	if c.Provider != config.Responses || strings.TrimRight(c.Base, "/") != config.OpenAI {
+		return nil
+	}
+	store, err := auth.Read()
+	if err != nil || !store.HasPlan() || store.Kind(c) != "chatgpt" {
+		return nil
+	}
+	if age := time.Since(time.Unix(config.Cached().PlanFetched, 0)); age >= 0 && age < 24*time.Hour {
+		return nil
+	}
+	ready := make(chan struct{})
+	go func() {
+		defer close(ready)
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, _ = Models(ctx, c) // Best effort: offline sessions retain their cached limits.
+	}()
+	return ready
+}
+
 func Models(ctx context.Context, c config.Config) ([]Model, error) {
 	cl := NewClient()
 	cl.HTTP.Timeout = 10 * time.Second
@@ -95,7 +118,10 @@ func Models(ctx context.Context, c config.Config) ([]Model, error) {
 				name = id
 			}
 			meta := Item{}
-			window := max(row.Int("context_length"), row.Int("context_window"))
+			window := row.Int("context_window")
+			if window <= 0 {
+				window = row.Int("context_length")
+			}
 			if window > 0 {
 				meta["context_window"] = window
 			}
@@ -115,11 +141,14 @@ func Models(ctx context.Context, c config.Config) ([]Model, error) {
 			}
 			result = append(result, Model{id, name, meta})
 		}
+		if kind == "chatgpt" && len(result) > 0 {
+			_ = cachePlanModels(result)
+		}
 		return result, nil
 	}
 }
 
-func CacheModels(models []Model) error {
+func cachePlanModels(models []Model) error {
 	return files.Update(config.Path("models.json"), func(o Item) error {
 		m := o.Get("models")
 		if m == nil {
@@ -129,6 +158,7 @@ func CacheModels(models []Model) error {
 		for _, r := range models {
 			m[r.ID] = m.Get(r.ID).With(r.Meta)
 		}
+		o["plan_fetched"] = time.Now().Unix()
 		return nil
 	})
 }

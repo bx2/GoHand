@@ -15,8 +15,9 @@ import (
 var catalogData []byte
 
 type Catalog struct {
-	Models  map[string]obj.Object        `json:"models"`
-	Efforts map[string]map[string]string `json:"efforts"`
+	PlanFetched int64                        `json:"plan_fetched,omitempty"`
+	Models      map[string]obj.Object        `json:"models"`
+	Efforts     map[string]map[string]string `json:"efforts"`
 }
 
 var catalog Catalog
@@ -63,6 +64,26 @@ func Window(name string) int {
 		}
 	}
 	return 0
+}
+
+// RefreshWindow picks up catalog changes without overwriting a configured
+// window. A saved session predating model_defaults may have an explicit limit.
+func (c *Config) RefreshWindow() {
+	if c.Window > 0 {
+		if c.Defaults == nil {
+			return
+		}
+		limit := c.Defaults.Int("context_window")
+		if opts := c.ModelOptions.Get(c.Model); opts["context_window"] != nil {
+			limit = opts.Int("context_window")
+		}
+		if limit > 0 {
+			return
+		}
+	}
+	if window := Window(c.Model); window > 0 {
+		c.Window = window
+	}
 }
 
 func (c Config) Rates(in int) obj.Object {

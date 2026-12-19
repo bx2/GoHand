@@ -292,6 +292,7 @@ func (u *app) connected(s service, msg string, err error) {
 	}
 	u.c = c
 	u.signIn = signInLabel(c)
+	u.a.RefreshModels(u.ctx)
 	u.opts.flags = Item{}
 	u.pending(true)
 }

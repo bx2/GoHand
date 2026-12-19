@@ -75,6 +75,7 @@ type Agent struct {
 	wake                   chan struct{}
 	reasoning, partial     strings.Builder
 	compacting             bool
+	catalogReady           <-chan struct{}
 }
 
 func New(s session.Session, c config.Config) (*Agent, error) {
@@ -125,7 +126,37 @@ func (a *Agent) load() error {
 }
 
 func (a *Agent) Start(ctx context.Context) {
+	a.RefreshModels(ctx)
 	shell.Hook(ctx, "on_session_start", a.Config.Dir, a.Session.ID, nil)
+}
+
+func (a *Agent) RefreshModels(ctx context.Context) {
+	a.catalogReady = model.DiscoverPlanModels(ctx, a.Config)
+}
+
+// ApplyCatalog runs only on the current owner of the agent. The background
+// lookup writes the cache, never the active session or its configuration.
+func (a *Agent) ApplyCatalog(ctx context.Context, wait bool) bool {
+	if a.catalogReady == nil {
+		return false
+	}
+	if wait {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-a.catalogReady:
+		}
+	} else {
+		select {
+		case <-a.catalogReady:
+		default:
+			return false
+		}
+	}
+	a.catalogReady = nil
+	previous := a.Config.Window
+	a.Config.RefreshWindow()
+	return previous != a.Config.Window
 }
 
 func (a *Agent) Items() []Item { return slices.Clone(a.items) }

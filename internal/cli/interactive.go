@@ -256,6 +256,10 @@ func (u *app) run() {
 		if u.quitting && !u.busy() {
 			break
 		}
+		if !u.busy() && u.a != nil && u.a.ApplyCatalog(u.ctx, false) {
+			u.c = u.a.Config
+			dirty = true
+		}
 		if u.output != "" && time.Since(lastTail) > 200*time.Millisecond {
 			lastTail = time.Now()
 			if tail := strings.TrimPrefix(readTail(u.output), "$ "+u.running+"\n"); tail != u.tail {
@@ -455,6 +459,8 @@ func (u *app) observe(kind string, d Item) {
 	switch kind {
 	case "login_url":
 		u.say("Open this link to continue with ChatGPT:\n" + d.String("url"))
+	case "context_window":
+		u.c.Window = d.Int("window")
 	case "usage":
 		u.s.State.Context = d.Int("context")
 		u.s.State.Cost = d.Number("cost")

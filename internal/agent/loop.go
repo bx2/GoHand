@@ -99,6 +99,12 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if stop := a.costStop(); stop != "" {
 			return Outcome{"stopped_max_cost", stop}
 		}
+		if a.ApplyCatalog(ctx, a.Config.Window == 0) {
+			a.notify("context_window", Item{"window": a.Config.Window})
+		}
+		if ctx.Err() != nil {
+			return failed(ctx.Err())
+		}
 		a.reload("before the call")
 		a.flush()
 		for _, msg := range a.TakePending() {

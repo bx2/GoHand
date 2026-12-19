@@ -10,7 +10,6 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"gohand/internal/config"
 	"gohand/internal/obj"
 )
 
@@ -149,13 +148,6 @@ func (u *app) shortcutRows() []string {
 	return rows
 }
 
-func (u *app) displayWindow() int {
-	if u.c.Window == 0 && u.c.Model == config.PersistentModel && (u.s.State.Auth == "chatgpt" || u.c.Base == config.OpenAI) {
-		return 272000
-	}
-	return u.c.Window
-}
-
 // Shrink the context bar before hiding the cost, the shortcut hint, and
 // finally the percentage. A transient message takes precedence over all three.
 func (u *app) footer() string {
@@ -194,7 +186,7 @@ func (u *app) footer() string {
 	if u.estimate > 0 {
 		used = u.estimate
 	}
-	if window := u.displayWindow(); window > 0 && used > 0 {
+	if window := u.c.Window; window > 0 && used > 0 {
 		ratio = min(1., float64(used)/float64(window))
 		percent = fmt.Sprintf("%.0f%%", ratio*100)
 		switch {

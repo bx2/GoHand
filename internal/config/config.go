@@ -181,6 +181,7 @@ func Read(path string) (Config, error) {
 		return c, err
 	}
 	c.Provider = Provider(c.Provider)
+	c.RefreshWindow()
 	return c, c.Check()
 }
 

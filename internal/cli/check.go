@@ -89,9 +89,6 @@ func modelCommand(ctx context.Context, o options) int {
 		if err != nil {
 			return failure(errors.New(model.DiscoveryError(err)))
 		}
-		if store.Kind(c) == "chatgpt" {
-			_ = model.CacheModels(rows)
-		}
 		for _, m := range rows {
 			label := ""
 			if m.Name != m.ID {

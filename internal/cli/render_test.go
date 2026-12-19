@@ -85,7 +85,8 @@ func TestScrolledFrameWithDraft(t *testing.T) {
 	}
 	u.scroll = 141
 	u.editor.Set("ok so the cli doesnt look visually like the original version: left is original, right is new")
-	u.observe("usage", Item{"context": 122400, "auth": "chatgpt"})
+	u.c.Window = 200000
+	u.observe("usage", Item{"context": 90000, "auth": "chatgpt"})
 	rows, x, y := u.frame()
 	want := "  ↓ 141 newer lines · scroll down, PgDn or End\n\n" + strings.Repeat("─", 82) + "\n› ok so the cli doesnt look visually like the original version: left is original,\n  right is new\n" + strings.Repeat("─", 82) + "\n  gpt-6.3-astra · persistent   ? for shortcuts     context ━━━━━━━━━━━━━━━━  45%"
 	if got := visibleLines(rows[28:]); got != want || x != 14 || y != 32 {
@@ -116,13 +117,21 @@ func TestScrolledFrameWithDraft(t *testing.T) {
 	}
 }
 
-func TestDisplayUsageIsIndependent(t *testing.T) {
+func TestDisplayUsesResolvedWindow(t *testing.T) {
 	u := screenApp(t)
+	t.Setenv("GOHAND_HOME", t.TempDir())
 	u.observe("usage", Item{"context": 136000, "auth": "chatgpt"})
-	if !strings.HasSuffix(ansi.Strip(u.footer()), "50%") || u.c.Window != 0 {
-		t.Fatal(u.footer(), u.c.Window)
+	if strings.Contains(u.footer(), "%") || strings.Contains(u.footer(), "context") {
+		t.Fatal("display invented a context window:", u.footer())
+	}
+	u.slash("/usage", "")
+	if got := visibleLines(u.conversation()); !strings.Contains(got, "Context "+count(136000)) || strings.Contains(got, " / ") {
+		t.Fatal(got)
 	}
 	u.c.Window = 200000
+	if !strings.HasSuffix(ansi.Strip(u.footer()), "68%") {
+		t.Fatal(u.footer())
+	}
 	u.observe("context_edit", Item{"tokens_after_est": 40000})
 	if !strings.HasSuffix(ansi.Strip(u.footer()), "20%") || u.s.State.Context != 136000 {
 		t.Fatal(u.footer())

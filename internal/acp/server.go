@@ -238,6 +238,7 @@ func (s *server) open(p item, load bool) item {
 	a.Notify = c.event
 	s.sessions[c.id] = c
 	if load {
+		a.RefreshModels(s.ctx)
 		c.replay()
 		return success(item{})
 	}

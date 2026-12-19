@@ -105,7 +105,11 @@ func (u *app) slash(cmd, arg string) bool {
 			}
 		}
 		m := u.s.State
-		u.say(fmt.Sprintf("%d model calls · %d tool calls · %s in (%s cached) · %s out · %s\nContext %s / %s", m.Calls, m.Tools, count(m.Input), count(m.Cached), count(m.Output), u.s.Cost(), count(m.Context), count(u.displayWindow())))
+		used := count(m.Context)
+		if u.c.Window > 0 {
+			used += " / " + count(u.c.Window)
+		}
+		u.say(fmt.Sprintf("%d model calls · %d tool calls · %s in (%s cached) · %s out · %s\nContext %s", m.Calls, m.Tools, count(m.Input), count(m.Cached), count(m.Output), u.s.Cost(), used))
 		if m.Auth == "chatgpt" {
 			u.say("ChatGPT plan · " + auth.UsageURL)
 		}
@@ -357,6 +361,10 @@ func (u *app) modelPicker() {
 			if len(rows) == 0 {
 				show(config.ModelNames(c))
 				return
+			}
+			if store.Kind(c) == "chatgpt" {
+				u.a.Config.RefreshWindow()
+				u.c = u.a.Config
 			}
 			var values []string
 			for _, r := range rows {
