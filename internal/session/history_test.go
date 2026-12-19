@@ -114,3 +114,17 @@ func TestSelfContainedExport(t *testing.T) {
 		}
 	}
 }
+
+func TestForkKeepsNumericEventFields(t *testing.T) {
+	s := newSession(t)
+	if err := s.Append("notice", Event{"value": int64(9007199254740993)}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Fork()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(files.Text(b.File(HistoryFile)), "9007199254740993") {
+		t.Fatal("changed event")
+	}
+}
