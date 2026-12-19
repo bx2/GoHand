@@ -9,6 +9,7 @@ import (
 
 	"gohand/internal/files"
 	"gohand/internal/model"
+	"gohand/internal/session"
 )
 
 // A rewind can cross an edit or compaction. Snapshot the actual context,
@@ -34,7 +35,7 @@ func (a *Agent) checkpoint() (string, error) {
 	}
 	point := rewindPoint{Provider: a.Config.Provider, Items: a.items}
 	if a.Session.State.Pending {
-		items, err := a.recoveryContext()
+		items, err := recoveryContext(a.Session)
 		if err != nil {
 			return "", err
 		}
@@ -106,7 +107,7 @@ type RewindPreview struct {
 }
 
 func (a *Agent) PreviewRewind() (RewindPreview, error) {
-	raw, err := os.ReadFile(a.Session.File("transcript.json"))
+	raw, err := os.ReadFile(a.Session.File(session.TranscriptFile))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return RewindPreview{}, err
 	}
@@ -164,7 +165,7 @@ func (a *Agent) rewind(users int, opts RewindOptions) error {
 		}
 	}
 	if point.Recovery != nil {
-		if err := files.WriteJSON(a.Session.File(".last-good.json"), Item{"items": point.Recovery}); err != nil {
+		if err := files.WriteJSON(a.Session.File(session.RecoveryFile), Item{"items": point.Recovery}); err != nil {
 			return err
 		}
 	}

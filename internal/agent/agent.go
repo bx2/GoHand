@@ -57,29 +57,26 @@ func (o Outcome) OK() bool     { return o.Status == "replied" || o.Status == "do
 func failed(err error) Outcome { return Outcome{"error", err.Error()} }
 
 type Agent struct {
-	trace                  session.Recorder
-	checkpointID           string
-	previousPoint          rewindBase
-	Session                session.Session
-	Config                 config.Config
-	Client                 *model.Client
-	Notify                 model.Listener
-	Terminal               bool
-	BeginSnapshot          func() (finish func())
-	items                  []Item
-	recoveryInputs         []Item
-	tools                  []Item
-	prompt                 string
-	notes                  []string
-	saved, bytes, Estimate int
-	hash                   string
-	issue                  error
-	inboxMu                sync.Mutex
-	inbox                  []Message
-	wake                   chan struct{}
-	reasoning, partial     strings.Builder
-	compacting             bool
-	catalogReady           <-chan struct{}
+	trace        session.Recorder
+	checkpointID string
+	transcript
+	Session            session.Session
+	Config             config.Config
+	Client             *model.Client
+	Notify             model.Listener
+	Terminal           bool
+	BeginSnapshot      func() (finish func())
+	tools              []Item
+	prompt             string
+	notes              []string
+	Estimate           int
+	issue              error
+	inboxMu            sync.Mutex
+	inbox              []Message
+	wake               chan struct{}
+	reasoning, partial strings.Builder
+	compacting         bool
+	catalogReady       <-chan struct{}
 }
 
 func New(s session.Session, c config.Config) (*Agent, error) {
@@ -105,14 +102,20 @@ func New(s session.Session, c config.Config) (*Agent, error) {
 			a.record("trace_response", Item{"status": status})
 		}
 	}
-	if err := a.load(); err != nil {
+	if err := a.load(s); err != nil {
 		return nil, err
 	}
 	return a, nil
 }
 
-func (a *Agent) load() error {
-	raw, err := os.ReadFile(a.Session.File("prompt.md"))
+// Publish the prompt, editable transcript and matching session metadata together.
+// On failure a retry must still see the previous hash and try the full load again.
+func (a *Agent) load(s session.Session) error {
+	raw, err := os.ReadFile(s.File("prompt.md"))
+	if err != nil {
+		return err
+	}
+	t, err := readTranscript(s)
 	if err != nil {
 		return err
 	}
@@ -121,14 +124,15 @@ func (a *Agent) load() error {
 		part = "an image_url part"
 	}
 	a.prompt = strings.NewReplacer(
-		"{transcript_path}", a.Session.File("transcript.json"), "{image_part}", part,
+		"{transcript_path}", s.File(session.TranscriptFile), "{image_part}", part,
 		// Sessions created before parallel keep a copy of the old tool list.
 		"\nTool: bash.\n", "\nTools: bash and parallel.\n",
 	).Replace(string(raw))
 	if a.Config.Progress {
 		a.prompt += prompts["progress"]
 	}
-	return a.loadTranscript()
+	a.Session, a.transcript = s, t
+	return nil
 }
 
 func (a *Agent) Start(ctx context.Context) {
@@ -313,10 +317,7 @@ func (a *Agent) refresh(fresh session.Session) error {
 	}
 	previous := a.Session
 	if fresh.State.Hash != previous.State.Hash {
-		a.Session = fresh
-		if err := a.load(); err != nil {
-			// Never mark a failed refresh as loaded; a retry must reload too.
-			a.Session = previous
+		if err := a.load(fresh); err != nil {
 			return err
 		}
 		a.Estimate = 0
@@ -431,7 +432,7 @@ func (a *Agent) update(c config.Config) error {
 		a.reload("between turns")
 		a.items = model.Convert(model.Capture(old, a.Session.Path, a.items), c.Provider)
 		if len(a.items) > 0 {
-			a.notes = append(a.notes, fmt.Sprintf("[harness] the person switched the model from %s to %s. %s was converted to the %s API format; earlier reasoning could not be carried over.", old.Model, c.Model, a.Session.File("transcript.json"), c.Provider))
+			a.notes = append(a.notes, fmt.Sprintf("[harness] the person switched the model from %s to %s. %s was converted to the %s API format; earlier reasoning could not be carried over.", old.Model, c.Model, a.Session.File(session.TranscriptFile), c.Provider))
 		}
 		a.Session.State.Pending = false
 		a.Config = c
@@ -443,7 +444,7 @@ func (a *Agent) update(c config.Config) error {
 		return err
 	}
 	a.Config = c
-	return a.load()
+	return a.load(a.Session)
 }
 
 func (a *Agent) Update(c config.Config) error {
@@ -477,8 +478,6 @@ func (a *Agent) Wait(ctx context.Context, ms any) string {
 		}
 	}
 }
-
-var errBadTranscript = errors.New(`expected {"items": [ {...}, ... ]}`)
 
 // Unqueue retracts the last matching message, unless the transport could
 // already have sent it to the model. A shared shell result may follow it.

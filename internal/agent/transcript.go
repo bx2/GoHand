@@ -12,10 +12,24 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"gohand/internal/config"
 	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/obj"
+	"gohand/internal/session"
 )
+
+// transcript owns the editable context, its disk baseline and unsaved recovery
+// inputs. Its hash tracks the last file seen, even for an unaccepted edit;
+// Session.State.Hash is the version recorded by the last checkpoint.
+type transcript struct {
+	items, recoveryInputs []Item
+	saved, bytes          int
+	hash                  string
+	previousPoint         rewindBase
+}
+
+var errBadTranscript = errors.New(`expected {"items": [ {...}, ... ]}`)
 
 func sum(b []byte) string      { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 func fingerprint(v any) string { return sum([]byte(obj.Compact(v))) }
@@ -40,37 +54,38 @@ func parse(raw []byte) ([]Item, error) {
 	return items, nil
 }
 
-func (a *Agent) loadTranscript() error {
-	path := a.Session.File("transcript.json")
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) && a.Session.State.Hash == "" {
-		a.items = []Item{}
-		a.recoveryInputs = nil
-		a.saved, a.bytes, a.hash = 0, 0, ""
-		return nil
+func readTranscript(s session.Session) (transcript, error) {
+	raw, err := os.ReadFile(s.File(session.TranscriptFile))
+	if errors.Is(err, os.ErrNotExist) && s.State.Hash == "" {
+		return transcript{items: []Item{}}, nil
 	}
 	if err != nil {
-		return err
+		return transcript{}, err
 	}
 	hash := sum(raw)
-	items, e := parse(raw)
-	if e != nil || a.Session.State.Hash != "" && hash != a.Session.State.Hash {
+	items, err := parse(raw)
+	if err != nil || s.State.Hash != "" && hash != s.State.Hash {
 		// Compare an offline edit with the last known context, never with the history.
-		if good, readErr := os.ReadFile(a.Session.File(".last-good.json")); readErr == nil {
-			if older, parseErr := parse(good); parseErr == nil {
-				raw, items, e, hash = good, older, nil, sum(good)
-			}
+		if good, readErr := readRecovery(s); readErr == nil {
+			return good, nil
 		}
 	}
-	if e != nil {
-		return fmt.Errorf("transcript.json: %w", e)
+	if err != nil {
+		return transcript{}, fmt.Errorf("transcript.json: %w", err)
 	}
-	a.items = items
-	a.recoveryInputs = nil
-	a.saved = len(items)
-	a.bytes = len(raw)
-	a.hash = hash
-	return nil
+	return transcript{items: items, saved: len(items), bytes: len(raw), hash: hash}, nil
+}
+
+func readRecovery(s session.Session) (transcript, error) {
+	raw, err := os.ReadFile(s.File(session.RecoveryFile))
+	if err != nil {
+		return transcript{}, err
+	}
+	items, err := parse(raw)
+	if err != nil {
+		return transcript{}, err
+	}
+	return transcript{items: items, saved: len(items), bytes: len(raw), hash: sum(raw)}, nil
 }
 
 // A provider can reject an edit after more user input arrives. Keep those
@@ -86,55 +101,58 @@ func (a *Agent) appendUser(parts []Item) {
 	a.items = append(a.items, input)
 }
 
-func (a *Agent) recoveryContext() ([]Item, error) {
-	raw, err := os.ReadFile(a.Session.File(".last-good.json"))
+func recoveryContext(s session.Session) ([]Item, error) {
+	good, err := readRecovery(s)
 	if errors.Is(err, os.ErrNotExist) {
 		return []Item{}, nil // An edit can precede the very first prompt.
 	}
-	if err != nil {
-		return nil, err
-	}
-	return parse(raw)
+	return good.items, err
 }
 
-func (a *Agent) saveRecoveryInputs() error {
-	items, err := a.recoveryContext()
+// A rewind can supply its own last accepted context (including an empty one).
+// For an ordinary edit, append only the pending user inputs to the old fallback.
+func (t *transcript) persist(s session.Session, c config.Config, fallback []Item) error {
+	items := model.Capture(c, s.Path, t.items)
+	raw, err := obj.JSON(Item{"items": items}, " ")
 	if err != nil {
 		return err
 	}
-	return files.WriteJSON(a.Session.File(".last-good.json"), Item{"items": append(items, a.recoveryInputs...)})
+	hash := sum(raw)
+	if fallback == nil && s.State.Pending && len(t.recoveryInputs) > 0 {
+		previous, err := recoveryContext(s)
+		if err != nil {
+			return fmt.Errorf("saving inputs for transcript recovery: %w", err)
+		}
+		fallback = append(previous, t.recoveryInputs...)
+	}
+	if hash != t.hash {
+		if err := files.Write(s.File(session.TranscriptFile), raw); err != nil {
+			return err
+		}
+	}
+	switch {
+	case fallback != nil:
+		err = files.WriteJSON(s.File(session.RecoveryFile), Item{"items": fallback})
+	case !s.State.Pending && hash != s.State.Hash:
+		err = files.Write(s.File(session.RecoveryFile), raw)
+	}
+	if err != nil {
+		return err
+	}
+	t.items, t.recoveryInputs = items, nil
+	t.hash, t.saved, t.bytes = hash, len(items), len(raw)
+	return nil
 }
 
 func (a *Agent) save(status string) error {
 	if a.issue != nil {
 		return a.issue
 	}
-	a.items = model.Capture(a.Config, a.Session.Path, a.items)
-	raw, err := obj.JSON(Item{"items": a.items}, " ")
-	if err != nil {
+	if err := a.transcript.persist(a.Session, a.Config, nil); err != nil {
 		return err
 	}
-	hash := sum(raw)
-	if hash != a.hash {
-		if err = files.Write(a.Session.File("transcript.json"), raw); err != nil {
-			return err
-		}
-	}
-	if a.Session.State.Pending && len(a.recoveryInputs) > 0 {
-		if err = a.saveRecoveryInputs(); err != nil {
-			return fmt.Errorf("saving inputs for transcript recovery: %w", err)
-		}
-	} else if !a.Session.State.Pending && hash != a.Session.State.Hash {
-		if err = files.Write(a.Session.File(".last-good.json"), raw); err != nil {
-			return err
-		}
-	}
-	a.recoveryInputs = nil
-	a.hash = hash
-	a.Session.State.Hash = hash
+	a.Session.State.Hash = a.hash
 	a.Session.Status = status
-	a.bytes = len(raw)
-	a.saved = len(a.items)
 	return a.Session.Append("checkpoint", Item{"state": a.Session.State, "status": status})
 }
 
@@ -158,7 +176,7 @@ func textSize(items []Item) (int, int) {
 }
 
 func (a *Agent) reload(when string) {
-	raw, err := os.ReadFile(a.Session.File("transcript.json"))
+	raw, err := os.ReadFile(a.Session.File(session.TranscriptFile))
 	if err != nil {
 		return
 	}
@@ -201,15 +219,11 @@ func (a *Agent) reload(when string) {
 }
 
 func (a *Agent) revert(e *model.Failure) bool {
-	raw, err := os.ReadFile(a.Session.File(".last-good.json"))
+	good, err := readRecovery(a.Session)
 	if err != nil {
 		return false
 	}
-	items, err := parse(raw)
-	if err != nil {
-		return false
-	}
-	a.items = items
+	a.items = good.items
 	reason := "stream validation"
 	if e.Status != 200 {
 		reason = fmt.Sprintf("HTTP %d", e.Status)
