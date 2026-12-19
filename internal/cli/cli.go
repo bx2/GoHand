@@ -273,6 +273,15 @@ func (o options) resolved(s session.Session) (config.Config, error) {
 	if err != nil {
 		return c, err
 	}
+	// A saved permission is an upper bound, not a grant. The terminal
+	// can outlive a change to the personal settings, including on /fork.
+	if c.Project {
+		settings, err := config.Load()
+		if err != nil {
+			return c, err
+		}
+		c.Project, _ = config.Trust(settings, c.Dir)
+	}
 	if name := o.flags.String("model"); name != "" {
 		if err = c.SetModel(name); err != nil {
 			return c, err

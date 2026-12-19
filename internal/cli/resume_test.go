@@ -1,8 +1,14 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"gohand/internal/agent"
+	"gohand/internal/config"
+	"gohand/internal/session"
 )
 
 func TestResumeRequiresID(t *testing.T) {
@@ -65,6 +71,50 @@ func TestNoResumeSlashCommand(t *testing.T) {
 		u.submit(text)
 		if u.busy() || u.panel != nil || u.editor.Text != text || !strings.Contains(u.log[len(u.log)-1].String("text"), "No command /resume") {
 			t.Errorf("expected unknown command for %q", text)
+		}
+	}
+}
+
+func TestResumeAndForkRecheckTrust(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	c := u.c
+	c.Project = true
+	if err := config.SetTrust(c.Dir, true); err != nil {
+		t.Fatal(err)
+	}
+	s, err := session.Create(c, true, agent.Prompt(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Append("user", Item{"text": "saved"}); err != nil {
+		t.Fatal(err)
+	}
+	u.opts.settings, err = config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The saved session belongs to a different project than the current cwd.
+	u.opts.dir = t.TempDir()
+	if got, err := u.opts.resolved(s); err != nil || !got.Project {
+		t.Fatal("still-trusted session lost access", err)
+	}
+	if err = config.SetTrust(c.Dir, false); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(c.Dir, ".gohand", "commands")
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(dir, "project-only.md"), []byte("new local instructions"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, fork := range []bool{false, true} {
+		u.open(s, fork, false)
+		if (u.s.ID != s.ID) != fork || u.c.Dir != c.Dir {
+			t.Fatal("session did not open", u.flash)
+		}
+		if got, ok := config.Expand(u.c, "/project-only"); ok || u.c.Project || u.a.Config.Project {
+			t.Errorf("fork=%t: loaded revoked project command: %s", fork, got)
 		}
 	}
 }
