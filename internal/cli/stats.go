@@ -88,6 +88,10 @@ func stats(o options) int {
 		return problem(err)
 	}
 	groups := map[string]*totals{}
+	// Resolve each model once per report, including missing prices. Lookup
+	// can read the entire synced catalog. Keep the full rate table so each
+	// call still selects its own short or long context price.
+	prices := map[string]config.Config{}
 	add := func(tool, id, model string, u session.Usage, known bool) {
 		if *byModel {
 			if model == "" {
@@ -106,7 +110,15 @@ func stats(o options) int {
 		g.Cached += u.Cached
 		g.Output += u.Output
 		if !known {
-			u.Cost, known = config.Config{Model: model}.Cost(u.Input, u.Cached, u.Written, u.Output)
+			price, ok := prices[model]
+			if !ok {
+				price.Model = model
+				price.Pricing = price.Rates(0)
+				prices[model] = price
+			}
+			if len(price.Pricing) != 0 {
+				u.Cost, known = price.Cost(u.Input, u.Cached, u.Written, u.Output)
+			}
 		}
 		g.Cost += u.Cost
 		g.unpriced = g.unpriced || !known && u.Input > 0
