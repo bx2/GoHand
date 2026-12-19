@@ -352,9 +352,7 @@ func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcom
 	}
 	result := a.loop(ctx, headlessTask)
 	if ctx.Err() != nil {
-		for _, id := range model.Open(a.items) {
-			a.items = append(a.items, model.ToolResult(a.Config.Provider, id, "[interrupted by the user before this finished]"))
-		}
+		a.items, _ = model.Pair(a.Config.Provider, a.items, "[interrupted by the user before this finished]")
 		if cut := strings.TrimSpace(a.partial.String()); cut != "" {
 			a.record("assistant", Item{"text": cut, "partial": true})
 			a.items = append(a.items, model.Assistant(a.Config.Provider, cut))

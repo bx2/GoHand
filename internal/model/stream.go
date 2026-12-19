@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -213,9 +214,9 @@ func (s *chatStream) result() (Item, error) {
 	msg := Item{"role": "assistant", "content": s.text.String()}
 	if len(s.calls) > 0 {
 		calls := ordered(s.calls)
-		for i, c := range calls {
+		for _, c := range calls {
 			if c.String("id") == "" {
-				c["id"] = "call_" + obj.Compact(i)
+				c["id"] = "call_" + files.ID(12)
 			}
 		}
 		msg["tool_calls"] = calls

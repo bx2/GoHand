@@ -220,3 +220,51 @@ func TestMalformedStreamRejectsWholeResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestFallbackCallIDsAreDistinct(t *testing.T) {
+	var previous string
+	for range 2 {
+		s := chatStream{done: true}
+		s.mergeCalls([]Item{{"function": Item{"name": "bash"}}, {"id": "supplied", "function": Item{"name": "bash"}}})
+		data, err := s.result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := Calls(data.Get("output"))
+		if len(calls) != 2 || calls[0].ID == previous || calls[1].ID != "supplied" {
+			t.Fatalf("bad call IDs: %+v, previous=%q", calls, previous)
+		}
+		previous = calls[0].ID
+	}
+}
+
+func TestRepairOnlyUnansweredOccurrences(t *testing.T) {
+	for _, provider := range []string{config.Chat, config.Responses} {
+		call := Item{"type": "function_call", "call_id": "call_0", "name": "bash"}
+		if provider == config.Chat {
+			call = Item{"role": "assistant", "tool_calls": []Item{{"id": "call_0", "function": Item{"name": "bash"}}}}
+		}
+		user := User(provider, []Item{Input("next")})
+		answered := ToolResult(provider, "call_0", "done")
+		for _, items := range [][]Item{{call, answered, user, call}, {call, user, call, answered}} {
+			if ids := Open(items); len(ids) != 1 || ids[0] != "call_0" {
+				t.Fatalf("%s: %v", provider, ids)
+			}
+			repaired, n := Pair(provider, items, "missing")
+			if n != 1 || len(repaired) != 5 || len(Open(repaired)) != 0 || AnswerID(repaired[1]) != "call_0" || AnswerID(repaired[4]) != "call_0" {
+				t.Fatalf("%s repaired %d: %+v", provider, n, repaired)
+			}
+			if reflect.DeepEqual(items[1], answered) != reflect.DeepEqual(repaired[1], answered) {
+				t.Fatal("wrong occurrence repaired")
+			}
+		}
+	}
+}
+
+func TestRepairMissingLegacyCallIDOnce(t *testing.T) {
+	items := []Item{{"type": "function_call", "name": "bash"}}
+	repaired, n := Pair(config.Responses, items, "missing")
+	if n != 1 || len(Open(repaired)) != 0 {
+		t.Fatal(n, repaired)
+	}
+}
