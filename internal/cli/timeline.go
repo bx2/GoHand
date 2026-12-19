@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	md "charm.land/glamour/v2/ansi"
 	"github.com/charmbracelet/x/ansi"
 
 	"gohand/internal/auth"
@@ -233,7 +234,65 @@ func (t *timeline) note(body, color string) {
 
 func (u *app) conversation() []string { return u.layout().rows }
 
+// The event log is append-only except for parallel progress and history
+// replacement. Those two paths explicitly discard the completed layout.
+// Keys exclude draft, selection and scroll state: none affect the transcript.
+type layoutKey struct {
+	width, height, events                               int
+	expanded, thinking, previews                        bool
+	session, model, effort, provider, dir, signIn, tail string
+	styles                                              *md.StyleConfig
+}
+type layoutCache struct {
+	key             layoutKey
+	base            timeline
+	live, reasoning string
+	frame           timeline
+}
+
 func (u *app) layout() timeline {
+	key := layoutKey{width: u.screen.Width, height: u.screen.Height, events: len(u.log),
+		expanded: u.expanded, thinking: u.opts.settings["thinking"] == "full", previews: u.previewsEnabled(),
+		session: u.s.ID, model: u.c.Model, effort: u.c.Effort, provider: u.c.Provider, dir: u.c.Dir, signIn: u.signIn, styles: replyStyles}
+	if key.expanded {
+		key.tail = u.tail
+	}
+	reasoning := ""
+	if key.thinking {
+		reasoning = u.reasoning
+	}
+	c := &u.layoutCache
+	if c.key != key {
+		*c = layoutCache{key: key, base: u.layoutHistory()}
+	} else if c.live == u.live && c.reasoning == reasoning {
+		return c.frame
+	}
+	// The completed prefix is immutable. New frames may reuse the backing
+	// space after it for the transient reply. Paint copies visible rows.
+	t := c.base
+	// Selection compares previously painted runs with the next frame.
+	// Do not overwrite that suffix while a comparison is pending.
+	if _, _, active := u.selection.bounds(); active || u.selection.dragging {
+		t.runs = t.runs[:len(t.runs):len(t.runs)]
+	}
+	if reasoning != "" {
+		t.showReasoning(reasoning)
+	}
+	if u.live != "" {
+		t.reply(u.markdown.streaming(len(u.log), u.live, t.width-4))
+	}
+	c.base.rows = t.rows[:len(c.base.rows)]
+	c.base.runs = t.runs[:len(c.base.runs)]
+	c.live, c.reasoning, c.frame = u.live, reasoning, t
+	return t
+}
+
+func (t *timeline) showReasoning(body string) {
+	prefix := rule + pipe + " "
+	t.content(prefix+dim+italic, prefix+dim+italic, text(body))
+}
+
+func (u *app) layoutHistory() timeline {
 	w := u.screen.Width
 	t := timeline{width: w}
 	if !u.expanded {
@@ -251,12 +310,6 @@ func (u *app) layout() timeline {
 		t.rows = u.welcome(w)
 	}
 	var started time.Time
-	showReasoning := func(body string) {
-		if u.opts.settings["thinking"] == "full" && body != "" {
-			prefix := rule + pipe + " "
-			t.content(prefix+dim+italic, prefix+dim+italic, text(body))
-		}
-	}
 	links := linkCommands(u.log)
 	for pos := 0; pos < len(u.log); pos++ {
 		e := u.log[pos]
@@ -300,7 +353,9 @@ func (u *app) layout() timeline {
 				t.rows = append(t.rows, rule+lead+bad+fmt.Sprintf("exit %d", exit))
 			}
 		case "reasoning":
-			showReasoning(body)
+			if u.opts.settings["thinking"] == "full" && body != "" {
+				t.showReasoning(body)
+			}
 		case "receipt":
 			t.close(good + "✓ " + dim + text(body))
 		case "finish":
@@ -353,10 +408,6 @@ func (u *app) layout() timeline {
 		case "notice":
 			t.note(body, dim)
 		}
-	}
-	showReasoning(u.reasoning)
-	if u.live != "" {
-		t.reply(u.markdown.lines(len(u.log), u.live, w-4))
 	}
 	return t
 }

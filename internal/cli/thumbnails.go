@@ -168,6 +168,9 @@ func (u *app) loadThumbnail(image *previewImage) {
 		case events <- event{done: func() {
 			image.thumb = thumb
 			image.failed = thumb == nil
+			if image.failed {
+				u.layoutCache = layoutCache{}
+			}
 			u.loadingThumbnail = false
 		}}:
 		case <-ctx.Done():

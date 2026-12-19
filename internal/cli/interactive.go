@@ -35,32 +35,35 @@ type queuedMessage struct {
 }
 
 type app struct {
-	running             string
-	preview             Item
-	phase               time.Time
-	streamed            int
-	titling             string
-	signIn              string
-	estimate            int
-	viewport, bodyLines int
-	activityRow         int
-	match, matches      int
-	moving              bool
-	hit                 searchHit
-	ctx                 context.Context
-	opts                options
-	screen              termui.Terminal
-	thumbnails          map[string]*previewImage
-	sentImages          map[int][]*previewImage
-	loadingThumbnail    bool
-	imageTemp           string
-	placements          []termui.Placement
-	markdown            markdownCache
-	outputs             outputCache
-	commandKinds        map[string]int
-	editor              termui.Editor
-	panel               *termui.Panel
-	a                   *agent.Agent
+	running                   string
+	preview                   Item
+	phase                     time.Time
+	streamed                  int
+	replyBuffer, reasonBuffer strings.Builder
+	headingDone               bool
+	titling                   string
+	signIn                    string
+	estimate                  int
+	viewport, bodyLines       int
+	activityRow               int
+	match, matches            int
+	moving                    bool
+	hit                       searchHit
+	ctx                       context.Context
+	opts                      options
+	screen                    termui.Terminal
+	thumbnails                map[string]*previewImage
+	sentImages                map[int][]*previewImage
+	loadingThumbnail          bool
+	imageTemp                 string
+	placements                []termui.Placement
+	markdown                  markdownCache
+	layoutCache               layoutCache
+	outputs                   outputCache
+	commandKinds              map[string]int
+	editor                    termui.Editor
+	panel                     *termui.Panel
+	a                         *agent.Agent
 	// The worker has exclusive access to mutable Agent state until it posts
 	// its completion. Rendering and non-blocking commands use this snapshot.
 	c         config.Config
@@ -188,7 +191,8 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.estimate, u.bodyLines = a.Estimate, 0
 	u.signIn = signInLabel(c)
 	u.reloadHistory()
-	u.live, u.reasoning, u.output, u.tail, u.flash = "", "", "", "", ""
+	u.resetStreams()
+	u.output, u.tail, u.flash = "", "", ""
 	u.queued = nil
 	u.panel = nil
 	u.searching = false
@@ -339,6 +343,7 @@ func (u *app) reloadHistory() {
 	u.historyAt = len(u.history)
 	u.savedDraft = ""
 	u.sentImages = nil
+	u.layoutCache = layoutCache{}
 	u.markdown = markdownCache{}
 	u.outputs = outputCache{}
 	u.commandKinds = nil
@@ -384,6 +389,7 @@ func (u *app) startTurn(m agent.Message) {
 			case result.Status == "interrupted":
 				if u.live != "" {
 					u.push("assistant", u.live)
+					u.replyBuffer.Reset()
 					u.live = ""
 				}
 				u.push("interrupt", "Interrupted · tell the model what to do instead")
@@ -403,6 +409,13 @@ func (u *app) startTurn(m agent.Message) {
 			return restoreDraft
 		}
 	})
+}
+
+func (u *app) resetStreams() {
+	u.replyBuffer.Reset()
+	u.reasonBuffer.Reset()
+	u.live, u.reasoning = "", ""
+	u.headingDone = false
 }
 
 func (u *app) observe(kind string, d Item) {
@@ -427,20 +440,38 @@ func (u *app) observe(kind string, d Item) {
 		u.s.State.Auth = d.String("auth")
 		u.estimate = d.Int("estimate")
 	case "model_call":
-		u.live = ""
-		u.reasoning = ""
+		u.resetStreams()
 		u.activity = "Thinking"
 	case "text":
-		u.live += d.String("delta")
+		if u.replyBuffer.Len() != len(u.live) {
+			u.replyBuffer.Reset()
+			u.replyBuffer.WriteString(u.live)
+		}
+		u.replyBuffer.WriteString(d.String("delta"))
+		u.live = u.replyBuffer.String()
 		u.stream(d.String("delta"))
 		u.activity = "Writing"
 	case "reasoning":
-		u.reasoning += d.String("delta")
-		u.stream(d.String("delta"))
-		if heading, _, ok := strings.Cut(strings.TrimPrefix(u.reasoning, "**"), "**"); ok && !strings.Contains(heading, "\n") {
-			u.activity = heading
+		delta := d.String("delta")
+		u.reasonBuffer.WriteString(delta)
+		u.reasoning = u.reasonBuffer.String()
+		u.stream(delta)
+		// Only a new '*' can complete the first heading. Check across
+		// fragment boundaries without searching the entire growing reply.
+		if !u.headingDone {
+			heading := strings.TrimPrefix(u.reasoning, "**")
+			start := max(0, len(heading)-len(delta)-1)
+			if i := strings.Index(heading[start:], "**"); i >= 0 {
+				u.headingDone = true
+				if title := heading[:start+i]; !strings.Contains(title, "\n") {
+					u.activity = title
+				}
+			} else if strings.Contains(delta, "\n") {
+				u.headingDone = true
+			}
 		}
 	case "assistant":
+		u.replyBuffer.Reset()
 		u.live = ""
 		u.push("assistant", d.String("text"))
 	case "tool_start":
@@ -455,6 +486,7 @@ func (u *app) observe(kind string, d Item) {
 	case "parallel_progress":
 		if i, ok := linkCommands(u.log).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {
 			u.log[i]["progress"] = d["results"]
+			u.layoutCache = layoutCache{}
 			u.activity = fmt.Sprintf("Running in parallel · %d/%d done", d.Int("done"), len(d.Objects("results")))
 		}
 	case "tool_end":
@@ -467,6 +499,7 @@ func (u *app) observe(kind string, d Item) {
 		u.estimate = d.Int("tokens_after_est")
 		u.log = append(u.log, d.With(Item{"type": "context_edit"}))
 	case "retry":
+		u.replyBuffer.Reset()
 		u.live = ""
 		u.activity = "Retrying · " + d.String("reason")
 		u.say(u.activity)
@@ -501,7 +534,9 @@ func (u *app) observe(kind string, d Item) {
 		u.say("Could not summarize: " + d.String("error"))
 	case "reasoning_summary":
 		u.push("reasoning", d.String("text"))
+		u.reasonBuffer.Reset()
 		u.reasoning = ""
+		u.headingDone = false
 	}
 }
 
