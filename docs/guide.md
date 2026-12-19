@@ -87,15 +87,17 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 **Switch to a smaller window.** Enter `/window default` or choose a smaller preset. GoHand checks the estimated conversation size plus space for the reply (16,384 tokens by default). For example, 490K tokens plus that reserve won't fit in 500K. GoHand keeps the larger window without dropping messages or calling the model. To make room, enter `/compact` while the larger window is active, then try again. Summarizing uses model tokens.
 
-**Resume a session.** `gohand -c` and `gohand --resume ID` restore the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model. To set the window for just one session, use `gohand --model gpt-6.3-astra --window extended` or `gohand -c --window maximum`.
+**Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model. To set the window for just one session, use `gohand --model gpt-6.3-astra --window extended` or `gohand --resume ID --window maximum`.
 
 ## Resume, branch, or rewind
 
+Run `gohand` to start a new conversation. To return to a saved conversation, run the `gohand --resume ID` command printed when you quit. You can also find the ID with `/status` before you quit.
+
 | To | Run |
 | --- | --- |
-| Continue the latest interactive session in this folder | `gohand -c` |
-| Pick a conversation | `gohand --resume` |
+| Find session IDs in this folder | `gohand sessions` |
 | Find session IDs across folders | `gohand sessions --all` |
+| Resume a conversation | `gohand --resume ID` |
 | Continue a copy | `gohand --resume ID --fork` |
 | Export a conversation | `gohand sessions export ID -o notes.md` |
 | Check recorded model requests | `gohand trace ID --verify` |
@@ -116,10 +118,10 @@ Editing context isn't a way to erase sensitive information. History, traces, sna
 ```sh
 gohand -p "Summarize the changes in this folder"
 printf '%s\n' 'List the test commands' | gohand -p -
-gohand --json -c -p "Which of those tests cover the CLI?"
+gohand --json --resume ID -p "Which of those tests cover the CLI?"
 ```
 
-Plain output sends the answer to standard output and activity to standard error. `--json` emits one event per line, ending with a `result` containing the status and summary. A headless run doesn't prompt for folder trust. Start `gohand` interactively in the folder first if you want to enable its instructions.
+In the last example, replace `ID` with the session ID from the previous command. Plain output sends the answer to standard output and activity to standard error. `--json` emits one event per line, ending with a `result` containing the status and summary. A headless run doesn't prompt for folder trust. Start `gohand` interactively in the folder first if you want to enable its instructions.
 
 ## Connect Pi MCP servers
 

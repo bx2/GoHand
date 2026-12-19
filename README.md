@@ -45,7 +45,7 @@ ghd-update
 ghd --version
 ```
 
-You should see `gohand` and a version number. Run `gohand` or `ghd` from any folder. Both accept the same arguments, such as `ghd --resume`.
+You should see `gohand` and a version number. Run `gohand` or `ghd` from any folder. Both accept the same arguments, such as `ghd sessions`.
 
 After changing the code or merging a branch, run `ghd-update` from any folder. It rebuilds the installed command from that checkout, including uncommitted changes. It doesn’t pull from Git or replace `./gohand` in the repository. Restart GoHand to use the new build.
 

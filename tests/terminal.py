@@ -165,7 +165,10 @@ class Terminal(unittest.TestCase):
                 self.assertNotIn("DATA RACE", term.text)
                 if script:
                     self.assertIn("Session saved", term.text)
-                    self.assertIn("--resume ", term.text)
+                    if not python:
+                        (session,) = (home / "sessions").iterdir()
+                        self.assertIn(f"gohand --resume {session.name}", term.text)
+                        self.assertNotIn("gohand -c", term.text)
                     after = re.sub(
                         r"\x1b\[[0-9;?]*[@-~]",
                         "",

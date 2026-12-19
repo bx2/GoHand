@@ -110,6 +110,9 @@ class Parity(unittest.TestCase):
                 prepare(cwd, home)
             results = []
             for args in runs:
+                if "{session}" in args:
+                    session_id = results[-1]["out"][0]["id"]
+                    args = [session_id if arg == "{session}" else arg for arg in args]
                 p = subprocess.run(
                     [*cli, *args],
                     cwd=cwd,
@@ -140,13 +143,19 @@ class Parity(unittest.TestCase):
             )
             self.assertEqual(len(server.requests), len(script))
             contexts = [json.loads((d / "transcript.json").read_text()) for d in paths]
-            # Keep comparing the compaction estimate exactly, removing only
-            # the additional prompt and schema cost from the original request.
+            # The two CLIs release independently. Each session event must
+            # identify the binary that actually created or resumed it.
+            version = subprocess.check_output(
+                [*cli, "--version"], cwd=cwd, env=env, text=True, timeout=5
+            ).split()[-1]
             for run in results:
                 if not isinstance(run["out"], list):
                     continue
                 for event in run["out"]:
+                    if event["type"] == "session":
+                        self.assertEqual(event.pop("version"), version)
                     if event["type"] == "compaction":
+                        # Compare the estimate without the extra prompt and schema cost.
                         req = server.requests[0]
                         prompt, tools = req["instructions"], req["tools"]
                         event["estimated_tokens_after"] -= (
@@ -201,7 +210,7 @@ class Parity(unittest.TestCase):
                 [say("Done")],
                 [say("Next")],
             ],
-            [["--json", "-p", "check"], ["--json", "-c", "-p", "continue"]],
+            [["--json", "-p", "check"], ["--json", "--resume", "{session}", "-p", "continue"]],
         )
 
     def test_persistent(self):
@@ -232,7 +241,7 @@ class Parity(unittest.TestCase):
             ],
             [
                 ["--json", "--persistent", "-p", "-"],
-                ["--json", "--effort", "high", "-c", "-p", "continue"],
+                ["--json", "--effort", "high", "--resume", "{session}", "-p", "continue"],
             ],
         )
 
@@ -312,7 +321,7 @@ class Parity(unittest.TestCase):
     def test_fork(self):
         self.compare(
             [[say("yes")], [say("Next")]],
-            [["--json", "-p", "ask"], ["--json", "-c", "--fork", "-p", "continue"]],
+            [["--json", "-p", "ask"], ["--json", "--resume", "{session}", "--fork", "-p", "continue"]],
         )
 
     def test_personal(self):
@@ -328,14 +337,14 @@ class Parity(unittest.TestCase):
 
         self.compare(
             [[say("ok")], [say("ok")]],
-            [["--json", "-p", "/do things"], ["--json", "-c", "-p", "/sample now"]],
+            [["--json", "-p", "/do things"], ["--json", "--resume", "{session}", "-p", "/sample now"]],
             prepare=setup,
         )
 
     def test_compact_resume(self):
         self.compare(
             [[say("first answer " * 500)], [say("short summary")], [say("Done")]],
-            [["--json", "-p", "first"], ["--json", "-c", "-p", "next"]],
+            [["--json", "-p", "first"], ["--json", "--resume", "{session}", "-p", "next"]],
             settings={
                 "compaction": {
                     "enabled": True,

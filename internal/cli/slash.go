@@ -29,7 +29,6 @@ var builtins = []choice{
 	{Label: "/thinking", Hint: "show the model's reasoning summaries (full) or leave them out"},
 	{Label: "/export", Hint: "save this session as a web page (or Markdown: /export notes.md)"},
 	{Label: "/new", Hint: "start a new session in this directory"},
-	{Label: "/resume", Hint: "switch to an earlier session (ctrl+a: every folder's; ctrl+r renames, ctrl+d deletes)"},
 	{Label: "/rename", Hint: "give this session a title"},
 	{Label: "/status", Hint: "model, credentials, context and cost of this session"},
 	{Label: "/quit", Hint: "leave (Ctrl-D also works)"},
@@ -72,7 +71,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 8: "Session", 13: "Model", 18: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 8: "Session", 12: "Model", 17: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
@@ -83,17 +82,6 @@ func (u *app) slash(cmd, arg string) bool {
 		u.open(session.Session{}, false, false)
 	case "/fork":
 		u.open(u.s, true, false)
-	case "/resume":
-		if arg != "" {
-			s, err := session.Find(arg)
-			if err != nil {
-				u.error(err)
-			} else {
-				u.open(s, false, false)
-			}
-		} else {
-			u.pickSession(false)
-		}
 	case "/rename":
 		if arg == "" {
 			u.ask("Rename this session", "", u.s.Title, false, u.rename)
@@ -272,68 +260,6 @@ func (u *app) rename(s string) {
 	}
 	u.a.Session.Title = u.s.Title
 	u.show("Renamed · " + u.s.Title)
-}
-
-func (u *app) pickSession(initial bool) { u.pickFrom(initial, false) }
-func (u *app) pickFrom(initial, all bool) {
-	dir := u.opts.dir
-	if u.s.Dir != "" {
-		dir = u.s.Dir
-	}
-	if all {
-		dir = ""
-	}
-	list := session.List(dir, true)
-	if len(list) == 0 {
-		if initial {
-			u.open(session.Session{}, false, true)
-		} else {
-			u.say("No earlier sessions in this directory.")
-		}
-		return
-	}
-	rows := make([]choice, len(list))
-	for i, s := range list {
-		rows[i] = choice{Label: text(s.Title), Hint: s.Asked.Format("Jan 02 15:04") + " · " + s.ID + " · " + text(s.Dir)}
-	}
-	u.choose("Resume a session", "ctrl+a: all folders · ctrl+r: rename · ctrl+d: delete", rows, 0, func(i int, _ string) {
-		if i < 0 {
-			if initial {
-				u.quit()
-			}
-			return
-		}
-		u.open(list[i], initial && u.opts.fork, initial)
-	})
-	u.panel.Filter = true
-	u.panel.Extra = func(k string, i int) bool {
-		if k == "\x01" {
-			u.pickFrom(initial, !all)
-			return true
-		}
-		if i < 0 {
-			return false
-		}
-		s := list[i]
-		switch k {
-		case "\x12":
-			u.ask("Rename session", s.ID, s.Title, false, func(v string) { u.error(s.Rename(v)); u.pickFrom(initial, all) })
-		case "\x04":
-			if s.ID == u.s.ID {
-				u.show("This session is open")
-				return true
-			}
-			u.choose("Move this session to the trash?", s.Title, choices([]string{"Cancel", "Delete session"}), 0, func(i int, _ string) {
-				if i == 1 {
-					u.error(s.Remove(true))
-				}
-				u.pickFrom(initial, all)
-			})
-		default:
-			return false
-		}
-		return true
-	}
 }
 
 func (u *app) setModel(value string) {

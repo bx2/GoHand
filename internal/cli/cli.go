@@ -33,8 +33,7 @@ Usage: gohand [options] ["first message"]
 
   -p, --print TASK       run without the terminal UI; - reads from stdin
       --json             with -p: emit one JSON event per line
-  -c, --continue         continue the most recent session in this folder
-      --resume [ID]      pick a session, or use a unique ID prefix
+      --resume ID        open a saved session by ID or unique prefix
       --fork             resume a copy, leaving the original alone
       --model ID         override the session model
       --effort LEVEL     none, low, medium, high, xhigh, max, persistent
@@ -66,10 +65,10 @@ Commands:
 Commands run with your permissions, without a sandbox or approval prompts.`
 
 type options struct {
-	dir, task, first, id, command                  string
-	args                                           []string
-	print, json, cont, resume, fork, version, help bool
-	flags, settings                                Item
+	dir, task, first, id, command    string
+	args                             []string
+	print, json, fork, version, help bool
+	flags, settings                  Item
 }
 
 func flags(name string) *pflag.FlagSet {
@@ -94,17 +93,10 @@ scan:
 	for i := 0; i < len(args); i++ {
 		v := args[i]
 		switch v {
-		case "--resume":
-			o.resume = true
-			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && !subcommand(args[i+1]) {
-				i++
-				o.id = args[i]
-			}
-			continue
 		case "--":
 			top = append(top, args[i:]...)
 			break scan
-		case "-p", "--print", "--provider", "--model", "--effort", "--speed", "--window", "--api-base", "--api-key-env":
+		case "--resume", "-p", "--print", "--provider", "--model", "--effort", "--speed", "--window", "--api-base", "--api-key-env":
 			if i+1 < len(args) {
 				top = append(top, v, args[i+1])
 				i++
@@ -125,10 +117,15 @@ scan:
 	f := flags("gohand")
 	f.StringVarP(&o.task, "print", "p", "", "")
 	f.BoolVar(&o.json, "json", false, "")
-	f.BoolVarP(&o.cont, "continue", "c", false, "")
 	f.BoolVar(&o.fork, "fork", false, "")
 	f.BoolVar(&o.fork, "fork-session", false, "")
-	f.StringVar(&o.id, "resume", o.id, "")
+	f.Func("resume", "", func(id string) error {
+		if strings.TrimSpace(id) == "" || strings.HasPrefix(id, "-") || subcommand(id) {
+			return errors.New("expected a session ID (see `gohand sessions --all`)")
+		}
+		o.id = id
+		return nil
+	})
 	f.BoolVarP(&o.help, "help", "h", false, "")
 	f.BoolVar(&o.version, "version", false, "")
 	persistent := f.Bool("persistent", false, "")
@@ -139,7 +136,6 @@ scan:
 	if err = f.Parse(top); err != nil {
 		return
 	}
-	o.resume = o.resume || f.Changed("resume")
 	o.print = f.Changed("print")
 	o.first = f.Arg(0)
 	if f.NArg() > 1 {
@@ -254,13 +250,6 @@ func Run(ctx context.Context, args []string, licenses embed.FS) int {
 func (o options) earlier() (session.Session, error) {
 	if o.id != "" {
 		return session.Find(o.id)
-	}
-	if o.cont || o.resume {
-		found := session.List(o.dir, !o.print)
-		if len(found) > 0 {
-			return found[0], nil
-		}
-		fmt.Fprintln(os.Stderr, "No earlier session in this directory; starting a new one.")
 	}
 	return session.Session{}, nil
 }

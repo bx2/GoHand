@@ -92,6 +92,10 @@ func terminal(ctx context.Context, o options) int {
 	if !term.IsTerminal(0) {
 		return problem(errors.New(`The interactive session needs a terminal; use gohand -p "<task>" for scripts.`))
 	}
+	s, err := o.earlier()
+	if err != nil {
+		return problem(err)
+	}
 	u := &app{ctx: ctx, opts: o, events: make(chan event, 512)}
 	u.screen.Mouse = o.settings["mouse"] != false
 	if err := u.screen.Start(); err != nil {
@@ -99,16 +103,7 @@ func terminal(ctx context.Context, o options) int {
 	}
 	defer u.screen.Close()
 	u.appearance()
-	if o.resume && o.id == "" && !o.cont {
-		u.pickSession(true)
-	} else {
-		s, err := o.earlier()
-		if err != nil {
-			u.screen.Close()
-			return problem(err)
-		}
-		u.open(s, o.fork, true)
-	}
+	u.open(s, o.fork, true)
 	u.run()
 	u.screen.Close()
 	if u.a != nil {
@@ -125,7 +120,7 @@ func terminal(ctx context.Context, o options) int {
 				used += u.s.Cost() + " · "
 			}
 		}
-		fmt.Printf("Session saved · %sgohand -c resumes it here (or --resume %s)\n", used, u.s.ID)
+		fmt.Printf("Session saved · %sgohand --resume %s\n", used, u.s.ID)
 	} else if u.flash != "" {
 		return problem(errors.New(u.flash))
 	}

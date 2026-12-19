@@ -196,7 +196,7 @@ func TestWindowRestartAndDowngrade(t *testing.T) {
 		t.Fatal(prefs, err)
 	}
 	// Personal settings and a refreshed plan catalog must not replace a
-	// session's own window. Exercise the same -c path used after quitting.
+	// session's own window. Resume by ID as shown on exit.
 	if err := config.Save(Item{"model_options": Item{config.PersistentModel: Item{"context_window": 272000}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestWindowRestartAndDowngrade(t *testing.T) {
 	}
 	restart := func(args ...string) (*agent.Agent, error) {
 		t.Helper()
-		o, err := parse(append([]string{"-c"}, args...))
+		o, err := parse(append([]string{"--resume", u.s.ID}, args...))
 		if err != nil {
 			t.Fatal(err)
 		}

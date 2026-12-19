@@ -15,7 +15,6 @@ type Panel struct {
 	Index                                                   int
 	Input                                                   Editor
 	Complete                                                func(index int, text string)
-	Extra                                                   func(key string, index int) bool
 }
 
 func (p *Panel) filtered() []int {
@@ -42,9 +41,6 @@ func (p *Panel) Key(key string) bool {
 	if count > 0 {
 		p.Index = max(0, min(p.Index, count-1))
 		at = list[p.Index]
-	}
-	if p.Extra != nil && p.Extra(key, at) {
-		return true
 	}
 	switch key {
 	case Esc, "\x03", "\x04":
