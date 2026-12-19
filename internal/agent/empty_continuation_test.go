@@ -17,6 +17,8 @@ func TestEmptyOutputLimitRetries(t *testing.T) {
 		continues                bool
 	}{
 		{"chat", config.Chat, `{"choices":[{"message":{"content":null},"finish_reason":"length"}],"usage":{"completion_tokens":16}}`, false},
+		{"unsent chat reasoning", config.Chat, `{"choices":[{"message":{"reasoning_content":"thought"},"finish_reason":"length"}],"usage":{"completion_tokens":16}}`, false},
+		{"resumable chat reasoning", config.Chat, `{"choices":[{"message":{"reasoning_details":[{"type":"reasoning.text","text":"thought"}]},"finish_reason":"length"}]}`, true},
 		{"responses", config.Responses, `{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[],"usage":{"output_tokens":16}}`, false},
 		{"partial text", config.Responses, `{"status":"incomplete","output":[{"type":"message","content":[{"type":"output_text","text":"partial"}]}]}`, true},
 		{"reasoning", config.Responses, `{"status":"incomplete","output":[{"type":"reasoning","encrypted_content":"more"}]}`, true},
@@ -27,6 +29,10 @@ func TestEmptyOutputLimitRetries(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if calls.Add(1) == 4 && tc.continues {
+					if tc.provider == config.Chat {
+						fmt.Fprint(w, `{"choices":[{"message":{"content":"answer"},"finish_reason":"stop"}]}`)
+						return
+					}
 					fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"answer"}]}]}`)
 					return
 				}

@@ -162,23 +162,33 @@ var interleaved = regexp.MustCompile(`^(deepseek-|kimi-|glm-|minimax-|qwen)`)
 var fill = regexp.MustCompile(`^(deepseek-(reasoner|r\d|v[4-9])|kimi-k[2-9]|glm-)`)
 var gpt = regexp.MustCompile(`^(o1|o3|o4|gpt-[56])`)
 
+// SendsChatReasoning also lets the agent check whether an incomplete reply
+// can actually be continued, before appending it to the transcript.
+func SendsChatReasoning(c config.Config, groups ...[]Item) bool {
+	switch fmt.Sprint(c.SendReasoning) {
+	case "false", "off", "never":
+		return false
+	case "true", "on", "always":
+		return true
+	}
+	if Router(c) || interleaved.MatchString(strings.ToLower(config.BaseModel(c.Model))) {
+		return true
+	}
+	for _, items := range groups {
+		for _, it := range items {
+			if len(it.Objects("reasoning_details")) != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (r Request) chat(skipOptions bool) Item {
 	c := r.Config
 	router := Router(c)
 	slug := strings.ToLower(config.BaseModel(c.Model))
-	send := router || interleaved.MatchString(slug)
-	for _, it := range r.Items {
-		if len(it.Objects("reasoning_details")) != 0 {
-			send = true
-			break
-		}
-	}
-	switch fmt.Sprint(c.SendReasoning) {
-	case "false", "off", "never":
-		send = false
-	case "true", "on", "always":
-		send = true
-	}
+	send := SendsChatReasoning(c, r.Items)
 	messages := []Item{{"role": "system", "content": r.Prompt}}
 	for _, it := range Outgoing(c.Provider, r.Home, r.Items) {
 		m := maps.Clone(it)
