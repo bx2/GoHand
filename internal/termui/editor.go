@@ -50,7 +50,7 @@ func (e *Editor) edit(start, end int, s string) {
 func (e *Editor) Insert(s string)         { e.edit(e.At, e.At, s) }
 func (e *Editor) Replace(n int, s string) { e.edit(e.At-n, e.At, s) }
 
-var marker = regexp.MustCompile(`\[(Pasted text #\d+ \+\d+ lines|Image #\d+)\]`)
+var marker = regexp.MustCompile(`^\[(Pasted text #\d+ \+\d+ lines|Image #\d+)\]`)
 
 func next(s string) int {
 	if s == "" {
@@ -91,11 +91,25 @@ func previous(s string) int {
 func (e *Editor) word(dir int) int {
 	start := e.At
 	if dir < 0 {
-		for start > 0 && space(e.Text[previous(e.Text[:start]):]) {
-			start = previous(e.Text[:start])
-		}
-		for start > 0 && !space(e.Text[previous(e.Text[:start]):]) {
-			start = previous(e.Text[:start])
+		// A backwards grapheme step may scan the entire line. Instead
+		// find the last word start in a single forward pass. Skip whole
+		// whitespace-only lines without scanning the rest of the draft.
+		for start > 0 {
+			line := strings.LastIndexByte(e.Text[:start], '\n') + 1
+			word, blank := -1, true
+			for i := line; i < start; {
+				rest := e.Text[i:start]
+				isSpace := space(rest)
+				if blank && !isSpace {
+					word = i
+				}
+				blank = isSpace
+				i += next(rest)
+			}
+			if word >= 0 {
+				return word
+			}
+			start = max(0, line-1)
 		}
 	} else {
 		for start < len(e.Text) && !space(e.Text[start:]) {
@@ -126,9 +140,11 @@ func (e *Editor) moveRow(dir int) bool {
 		newStart = e.At + n + 1
 	}
 	e.At = newStart
+	width := 0
 	for e.At < len(e.Text) && e.Text[e.At] != '\n' {
 		step := next(e.After())
-		if uniseg.StringWidth(e.Text[newStart:e.At+step]) > col {
+		width += uniseg.StringWidth(e.Text[e.At : e.At+step])
+		if width > col {
 			break
 		}
 		e.At += step
