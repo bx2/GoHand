@@ -99,6 +99,10 @@ func SessionServers(path string, servers Servers) error {
 	if err != nil {
 		return reconnect
 	}
+	return applySessionServers(data, servers)
+}
+
+func applySessionServers(data Item, servers Servers) error {
 	for name, on := range data.Get("servers") {
 		if !ValidName.MatchString(name) {
 			return reconnect
@@ -132,11 +136,24 @@ type Broker struct {
 }
 
 func Bind(path string, servers Servers) (*Broker, error) {
-	lock, err := files.Lock(filepath.Join(path, ".acp.lock"), false)
-	if err != nil {
-		return nil, err
+	return BindEditor(path, servers, Servers{}, nil)
+}
+
+// BindEditor publishes a complete server list and transfers the exclusive
+// lease only on success. The caller owns the idle previous broker until then
+// and closes it after the swap. Never read the marker back after committing it.
+func BindEditor(path string, servers, global Servers, previous *Broker) (*Broker, error) {
+	b := &Broker{slots: map[string]*slot{}}
+	lease := filepath.Join(path, ".acp.lock")
+	if previous == nil {
+		lock, err := files.Lock(lease, false)
+		if err != nil {
+			return nil, err
+		}
+		b.lease = lock
+	} else if previous.lease == nil || previous.lease.Name() != lease {
+		return nil, reconnect
 	}
-	b := &Broker{lease: lock, slots: map[string]*slot{}}
 	ok := false
 	defer func() {
 		if !ok {
@@ -168,9 +185,16 @@ func Bind(path string, servers Servers) (*Broker, error) {
 		}
 	}
 	if len(known) > 0 {
-		if err := files.WriteJSON(filepath.Join(path, marker), Item{"socket": socket, "servers": known}); err != nil {
+		routes := Item{"socket": socket, "servers": known}
+		if err := applySessionServers(routes, global); err != nil {
 			return nil, err
 		}
+		if err := files.WriteJSON(filepath.Join(path, marker), routes); err != nil {
+			return nil, err
+		}
+	}
+	if previous != nil {
+		b.lease, previous.lease = previous.lease, nil
 	}
 	if b.listener != nil {
 		b.workers.Go(b.serve)
@@ -208,7 +232,9 @@ func (b *Broker) Close() {
 	if b.root != "" {
 		os.RemoveAll(b.root)
 	}
-	b.lease.Close()
+	if b.lease != nil {
+		b.lease.Close()
+	}
 }
 
 func (b *Broker) serve() {

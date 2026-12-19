@@ -19,6 +19,7 @@ import (
 	"gohand/internal/agent"
 	"gohand/internal/auth"
 	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/mcp"
 	"gohand/internal/obj"
 	"gohand/internal/session"
@@ -181,31 +182,16 @@ func (s *server) open(p item, load bool) item {
 		return invalid()
 	}
 	var sess session.Session
-	var cfg config.Config
 	if load {
 		if !mcp.ValidName.MatchString(sid) {
 			return invalid()
 		}
-		sess, err = session.Open(config.Path("sessions", sid))
-		if err != nil || sess.Dir != dir {
+		sess.Path = config.Path("sessions", sid)
+		if info, err := os.Lstat(sess.Path); err != nil || !info.IsDir() {
 			return invalid()
-		}
-		cfg, err = sess.Config()
-		if err != nil || cfg.Dir != dir {
-			return invalid()
-		}
-		if old := s.sessions[sid]; old != nil {
-			old.mu.Lock()
-			busy := old.cancel != nil
-			old.mu.Unlock()
-			if busy {
-				return problem(-32000, "Cannot load a session while a prompt is running.")
-			}
-			old.close()
-			delete(s.sessions, sid)
 		}
 	} else {
-		cfg, err = config.New(dir, true, settings, s.flags)
+		cfg, err := config.New(dir, true, settings, s.flags)
 		if err != nil {
 			return invalid()
 		}
@@ -215,23 +201,49 @@ func (s *server) open(p item, load bool) item {
 			return internalError()
 		}
 	}
-	l, err := sess.Lock()
-	if err != nil {
+	var result item
+	err = sess.WithWriter(func(fresh session.Session) error {
+		result = s.attach(fresh, dir, load, provided, global)
+		return nil
+	})
+	if errors.Is(err, files.ErrBusy) {
 		return problem(-32000, "Session is running in another GoHand process.")
 	}
-	defer l.Close()
+	if err != nil {
+		return invalid()
+	}
+	return result
+}
+
+// The reader owns the table and the writer lock protects the session on disk.
+// Keep the old conversation usable through every fallible step of a reload.
+func (s *server) attach(sess session.Session, dir string, load bool, provided, global mcp.Servers) item {
+	cfg, err := sess.Config()
+	if err != nil || sess.Dir != dir || cfg.Dir != dir {
+		return invalid()
+	}
+	old := s.sessions[sess.ID]
+	var previous *mcp.Broker
+	if old != nil {
+		old.mu.Lock()
+		busy := old.cancel != nil
+		old.mu.Unlock()
+		if busy {
+			return problem(-32000, "Cannot load a session while a prompt is running.")
+		}
+		previous = old.broker
+	}
 	a, err := agent.New(sess, cfg)
 	if err != nil {
 		return internalError()
 	}
 	a.Terminal = true
-	broker, err := mcp.Bind(sess.Path, provided)
+	broker, err := mcp.BindEditor(sess.Path, provided, global, previous)
 	if err != nil {
 		return invalid()
 	}
-	if err = mcp.SessionServers(sess.Path, global); err != nil {
-		broker.Close()
-		return invalid()
+	if old != nil {
+		old.close()
 	}
 	names := global.Names()
 	c := &conversation{agent: a, s: s, id: sess.ID, broker: broker, note: mcp.NamesNote(names), refresh: load && !a.First()}
