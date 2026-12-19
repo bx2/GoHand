@@ -94,3 +94,34 @@ func TestWindowDoesNotChangeOtherProvider(t *testing.T) {
 		t.Fatal(loaded, settings, err)
 	}
 }
+
+func TestWindowDoesNotChangeOtherEndpoint(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	dir := t.TempDir()
+	settings := obj.Object{"model": PersistentModel, "model_options": obj.Object{
+		PersistentModel: obj.Object{"context_window": 272000},
+	}}
+	if err := Save(settings); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(dir, true, settings, obj.Object{"api_base": "https://different.example/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetWindow("maximum"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SaveWindow(settings); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, defaults := range []obj.Object{loaded, settings} {
+		fresh, err := New(dir, true, defaults, nil)
+		if err != nil || c.Window != 872000 || fresh.Window != 272000 {
+			t.Fatalf("session %s: %d; next session %s: %d; %v", c.Base, c.Window, fresh.Base, fresh.Window, err)
+		}
+	}
+}

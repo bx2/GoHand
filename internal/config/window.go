@@ -5,7 +5,6 @@ import (
 	"maps"
 	"strings"
 
-	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -64,17 +63,13 @@ func (c *Config) SetWindow(name string) error {
 // Save only this model's window, preserving edits made outside this session.
 func (c Config) SaveWindow(settings obj.Object) error {
 	var changes obj.Object
-	err := files.Update(Path("config.json"), func(o obj.Object) error {
-		if Provider(o.String("provider")) != c.Provider {
-			return nil
-		}
+	saved, err := c.updateEndpoint(func(o obj.Object) {
 		models := o.Get("model_options")
 		opts := models.Get(c.Model).With(obj.Object{"context_window": c.Window})
 		o["model_options"] = models.With(obj.Object{c.Model: opts})
 		changes = o.Pick("model_options")
-		return nil
 	})
-	if err == nil && settings != nil {
+	if saved && settings != nil && c.MatchesEndpoint(settings) {
 		maps.Copy(settings, changes)
 	}
 	return err

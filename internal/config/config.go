@@ -83,19 +83,23 @@ func (c Config) MatchesEndpoint(settings obj.Object) bool {
 
 // Check under the settings lock: another terminal can change the default
 // provider while this conversation continues on its original endpoint.
-func (c Config) SaveDefaultModel() (bool, error) {
+func (c Config) updateEndpoint(edit func(obj.Object)) (bool, error) {
 	other := errors.New("different default endpoint")
 	err := files.Update(Path("config.json"), func(o obj.Object) error {
 		if !c.MatchesEndpoint(o) {
 			return other
 		}
-		o["model"] = c.Model
+		edit(o)
 		return nil
 	})
 	if errors.Is(err, other) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func (c Config) SaveDefaultModel() (bool, error) {
+	return c.updateEndpoint(func(o obj.Object) { o["model"] = c.Model })
 }
 
 type ShellPolicy struct {
