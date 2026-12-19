@@ -9,6 +9,7 @@ import (
 	"gohand/internal/agent"
 	"gohand/internal/config"
 	"gohand/internal/files"
+	"gohand/internal/session"
 )
 
 func TestLoginAndSecondWriterKeepSessionProvider(t *testing.T) {
@@ -61,6 +62,57 @@ func TestLoginAndSecondWriterKeepSessionProvider(t *testing.T) {
 			}
 			if err := u.a.AddContext("new owner's context"); err != nil {
 				t.Error(err)
+			}
+		})
+	}
+}
+
+func TestModelPreferenceStaysWithEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, base, model string
+		save                        bool
+	}{
+		{"provider override", config.Chat, config.OpenRouter, "vendor/other", false},
+		{"endpoint override", config.Responses, "http://127.0.0.1:1/v1", "custom-only", false},
+		{"same endpoint", config.Responses, config.OpenAI + "/", config.PersistentModel, true},
+		{"other terminal changed default", config.Responses, config.OpenAI, config.PersistentModel, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := sessionApp(t, tc.base)
+			u.opts.settings["model"] = config.DefaultModel
+			if err := config.Save(u.opts.settings); err != nil {
+				t.Fatal(err)
+			}
+			u.opts.flags["provider"] = tc.provider
+			u.open(session.Session{}, false, true)
+			if u.c.Base != tc.base || u.c.Provider != tc.provider {
+				t.Fatal("wrong active endpoint", u.c.Base, u.c.Provider)
+			}
+			want := config.DefaultModel
+			if tc.save {
+				want = tc.model
+			}
+			if tc.name == "other terminal changed default" {
+				if err := services[2].defaults(); err != nil {
+					t.Fatal(err)
+				}
+				want = config.RouterModel
+			}
+			u.submit("/model " + tc.model)
+			saved, err := u.s.Config()
+			if err != nil || saved.Model != tc.model || u.c.Model != tc.model {
+				t.Fatal(saved.Model, u.c.Model, err)
+			}
+			settings, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			fresh, err := config.New(u.c.Dir, true, settings, nil)
+			if err != nil || fresh.Model != want {
+				t.Errorf("next startup: %s %s %s, expected %s: %v", fresh.Provider, fresh.Base, fresh.Model, want, err)
+			}
+			if !tc.save && (u.opts.flags["model"] == tc.model || u.opts.settings["model"] == tc.model) {
+				t.Error("model leaked into /new")
 			}
 		})
 	}

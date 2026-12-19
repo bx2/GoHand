@@ -65,6 +65,39 @@ func Save(changes obj.Object) error {
 	return files.Update(Path("config.json"), func(o obj.Object) error { maps.Copy(o, changes); return nil })
 }
 
+// A resumed session or command-line override can use a different model
+// namespace than new sessions. Resolve omitted bases as in New.
+func (c Config) MatchesEndpoint(settings obj.Object) bool {
+	if Provider(settings.String("provider")) != c.Provider {
+		return false
+	}
+	base := settings.String("api_base")
+	if base == "" {
+		base = OpenAI
+		if c.Provider == Chat {
+			base = OpenRouter
+		}
+	}
+	return strings.TrimRight(base, "/") == strings.TrimRight(c.Base, "/")
+}
+
+// Check under the settings lock: another terminal can change the default
+// provider while this conversation continues on its original endpoint.
+func (c Config) SaveDefaultModel() (bool, error) {
+	other := errors.New("different default endpoint")
+	err := files.Update(Path("config.json"), func(o obj.Object) error {
+		if !c.MatchesEndpoint(o) {
+			return other
+		}
+		o["model"] = c.Model
+		return nil
+	})
+	if errors.Is(err, other) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 type ShellPolicy struct {
 	Inherit       string         `json:"inherit"`
 	IgnoreDefault *bool          `json:"ignore_default_excludes"`

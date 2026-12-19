@@ -286,8 +286,18 @@ func (u *app) setModel(value string) {
 		return
 	}
 	u.useModel(c)
-	u.save("model", c.Model)
-	u.opts.flags["model"] = c.Model
+	saved, err := c.SaveDefaultModel()
+	if err != nil {
+		u.error(err)
+		return
+	}
+	if saved && c.MatchesEndpoint(u.opts.settings) {
+		u.opts.settings["model"] = c.Model
+		// An explicit startup model otherwise shadows the new preference.
+		if c.MatchesEndpoint(u.opts.settings.With(u.opts.flags)) {
+			delete(u.opts.flags, "model")
+		}
+	}
 	u.show("Model: " + c.Model + " · " + c.Effort)
 }
 
