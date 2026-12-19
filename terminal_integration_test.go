@@ -343,32 +343,50 @@ func headlessTTY(t *testing.T, s *sandbox) {
 	if got := events[len(events)-1].String("summary"); got != raw {
 		t.Errorf("changed JSON: %q", got)
 	}
+	const plain = "before red after\nnext\tline"
+	if got := s.terminalOutput(t, "-p", "terminal"); got != plain+"\n" {
+		t.Errorf("terminal reply: %q", got)
+	}
+	for _, format := range []string{"--html=false", "--html"} {
+		args := []string{"sessions", "export", events[0].String("id"), format}
+		piped := s.output(t, args...)
+		if !strings.Contains(piped, raw) {
+			t.Fatalf("changed redirected export: %q", piped)
+		}
+		if got := s.terminalOutput(t, args...); got != strings.ReplaceAll(piped, raw, plain) {
+			t.Errorf("terminal export %s: %q", format, got)
+		}
+	}
+}
+
+func (s *sandbox) terminalOutput(t *testing.T, args ...string) string {
+	t.Helper()
 	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer master.Close()
 	defer slave.Close()
-	cmd := s.command(t, "-p", "terminal")
+	cmd := s.command(t, args...)
 	cmd.Stdout = slave
+	// Keep the slave open while reading: macOS discards unread bytes on close.
+	// Use a sentinel since HTML need not end with a newline.
+	data := make(chan string, 1)
+	go func() {
+		text, _ := bufio.NewReader(master).ReadString(0)
+		data <- text
+	}()
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	// Keep the slave open while reading: macOS discards unread bytes on close.
-	lines := make(chan string, 1)
-	go func() {
-		r := bufio.NewReader(master)
-		first, _ := r.ReadString('\n')
-		second, _ := r.ReadString('\n')
-		lines <- first + second
-	}()
-	var data string
+	if _, err := slave.Write([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
 	select {
-	case data = <-lines:
+	case text := <-data:
+		return strings.ReplaceAll(strings.TrimSuffix(text, "\x00"), "\r\n", "\n")
 	case <-time.After(3 * time.Second):
 		t.Fatal("terminal output missing")
-	}
-	if got := strings.ReplaceAll(data, "\r\n", "\n"); got != "before red after\nnext\tline\n" {
-		t.Fatalf("terminal reply: %q", got)
+		return ""
 	}
 }

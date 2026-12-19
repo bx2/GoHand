@@ -183,6 +183,15 @@ func safe(s string) string {
 	}, s)
 }
 
+// Keep redirected replies and exports byte-for-byte, but never let model
+// text or tool results send control sequences to a terminal.
+func stdoutText(s string) string {
+	if term.IsTerminal(int(os.Stdout.Fd())) {
+		return safe(ansi.Strip(s))
+	}
+	return s
+}
+
 func headless(ctx context.Context, o options) int {
 	if strings.TrimSpace(o.task) == "-" {
 		raw, err := io.ReadAll(os.Stdin)
@@ -256,10 +265,7 @@ func headless(ctx context.Context, o options) int {
 		fmt.Fprintf(os.Stderr, "%s · %s · session %s\n", status(a.Config, s), out.Status, s.Path)
 		if out.Summary != "" {
 			if rc == 0 {
-				if term.IsTerminal(int(os.Stdout.Fd())) {
-					out.Summary = safe(ansi.Strip(out.Summary))
-				}
-				fmt.Println(out.Summary)
+				fmt.Println(stdoutText(out.Summary))
 			} else {
 				fmt.Fprintln(os.Stderr, safe(out.Summary))
 			}
