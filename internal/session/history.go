@@ -92,6 +92,9 @@ func (s Session) record(kind string, fields Event) Event {
 }
 
 func (s Session) Append(kind string, fields Event) error {
+	if kind == "trace_request" {
+		fields = s.storeTrace(fields)
+	}
 	return appendEvent(s.File(HistoryFile), s.record(kind, fields))
 }
 
@@ -201,7 +204,7 @@ func scan(path string, fn func([]byte)) error {
 
 func (s Session) Events() ([]Event, error) {
 	var events []Event
-	err := visit(s.Path, func(e Event) { events = append(events, e) })
+	err := s.visitEvents(func(e Event) { events = append(events, e) })
 	return events, err
 }
 
