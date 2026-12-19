@@ -32,9 +32,6 @@ func Home() string {
 	if path := os.Getenv("GOHAND_HOME"); path != "" {
 		return path
 	}
-	if path := os.Getenv("FREEHAND_HOME"); path != "" {
-		return path
-	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".gohand")
 }

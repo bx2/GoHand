@@ -1,9 +1,10 @@
-"""Run with FreeHand's venv Python, after `go build -o gohand .`.
+"""Run with the reference checkout’s virtual environment, after `go build -o gohand .`.
 
 Each test starts independent local providers and homes for the two real CLIs.
 No API keys, internet, or project settings are required.
 """
 
+import base64
 import difflib
 import json
 import os
@@ -12,22 +13,38 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-REFERENCE = Path(os.environ.get("FREEHAND_SOURCE", ROOT.parent / "FreeHand")).resolve()
+REFERENCE = Path(os.environ.get("GOHAND_REFERENCE", Path(sys.prefix).parent)).resolve()
+if not (REFERENCE / "tests" / "fakes.py").is_file():
+    raise ImportError("Set GOHAND_REFERENCE to the Python reference checkout (see README.md).")
 BINARY = os.environ.get("GOHAND_BINARY", str(ROOT / "gohand"))
 sys.path[:0] = [str(REFERENCE / "tests"), str(REFERENCE / "src")]
 import fakes
 from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from pty_driver import environment
-from freehand.runtime.compaction import estimate
+
+# Use the same package and environment as the reference’s own test fixtures.
+MODULE = fakes.PKG.name
+REFERENCE_CLI = [sys.executable, "-m", MODULE]
+REFERENCE_SESSION = MODULE.upper() + "_SESSION"
+estimate = import_module(f"{MODULE}.runtime.compaction").estimate
+
+
+def edit_transcript(items):
+    # Each CLI exports its own session directory for tools. Use the same command
+    # on both so the resulting tool calls and context can be compared verbatim.
+    target = '${GOHAND_SESSION:-$' + REFERENCE_SESSION + '}/transcript.json'
+    body = json.dumps({"items": items}, separators=(",", ":"))
+    return call("bash", 1, command=f"echo '{body}' > \"{target}\"")
 
 
 def shared_tools(tools):
-    # FreeHand has no explicit parallel tool. Compare every other tool as-is.
+    # The reference has no explicit parallel tool. Compare every other tool as-is.
     return [t for t in tools if t.get("function", t).get("name") != "parallel"]
 
 
@@ -68,7 +85,7 @@ def setup(root, settings):
         XDG_CONFIG_HOME=str(root / ".config"),
         PI_CODING_AGENT_DIR=str(root / ".pi" / "agent"),
     )
-    for key in ("GOHAND_SESSION", "FREEHAND_SESSION", "GIT_DIR", "GIT_WORK_TREE"):
+    for key in ("GOHAND_SESSION", REFERENCE_SESSION, "GIT_DIR", "GIT_WORK_TREE"):
         env.pop(key, None)
     return cwd, home, env
 
@@ -151,7 +168,7 @@ class Parity(unittest.TestCase):
             py, go = root / "py", root / "go"
             py.mkdir()
             go.mkdir()
-            a = run(py, [sys.executable, "-m", "freehand"])
+            a = run(py, REFERENCE_CLI)
             b = run(go, [BINARY])
 
             def lines(x):
@@ -163,7 +180,7 @@ class Parity(unittest.TestCase):
                 self.fail(
                     "\n".join(
                         difflib.unified_diff(
-                            lines(a), lines(b), "freehand", "gohand", n=1
+                            lines(a), lines(b), "reference", "gohand", n=1
                         )
                     )[:6500]
                 )
@@ -236,18 +253,42 @@ class Parity(unittest.TestCase):
 
     def test_edit(self):
         self.compare(
-            [
-                [
-                    call(
-                        "bash",
-                        1,
-                        command='echo \'{"items":[]}\' > "$FREEHAND_SESSION/transcript.json"',
-                    )
-                ],
-                [say("after edit")],
-            ],
+            [[edit_transcript([])], [say("after edit")]],
             [["--json", "-p", "go"]],
         )
+
+    def test_resume_legacy_image(self):
+        # Earlier builds used the reference snapshot format. Generate an actual
+        # link and blob with its writer, without retaining a source image file.
+        imagefiles = import_module(f"{MODULE}.runtime.imagefiles")
+        encoded = (
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlE"
+            "QVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+        )
+        server = FakeResponses([[say("first")], [say("resumed")]])
+        self.addCleanup(server.close)
+        with tempfile.TemporaryDirectory() as d:
+            cwd, home, env = setup(
+                Path(d).resolve(), {"api_base": server.url, "api_key_env": "TEST_TOKEN"}
+            )
+
+            def run(*args):
+                subprocess.run(
+                    [BINARY, *args], cwd=cwd, env=env, capture_output=True,
+                    timeout=10, check=True,
+                )
+
+            run("-p", "first")
+            (session,) = (home / "sessions").iterdir()
+            path = session / "transcript.json"
+            saved = json.loads(path.read_text())
+            url = imagefiles._store(session, base64.b64decode(encoded))
+            saved["items"][0]["content"].append({"type": "input_image", "image_url": url})
+            path.write_text(json.dumps(saved))
+            run("--resume", session.name, "-p", "again")
+            image = server.requests[1]["input"][0]["content"][-1]
+            self.assertEqual(image["image_url"], "data:image/png;base64," + encoded)
+            run("trace", session.name, "--verify")
 
     def test_plain_tools(self):
         self.compare(
@@ -315,10 +356,9 @@ class Parity(unittest.TestCase):
                 )
             real(handler, events)
 
-        cmd = 'echo \'{"items":[{"type":"bad_edit"}]}\' > "$FREEHAND_SESSION/transcript.json"'
         with patch.object(fakes, "send_sse", reject):
             self.compare(
-                [[call("bash", 1, command=cmd)], [], [say("recovered")]],
+                [[edit_transcript([{"type": "bad_edit"}])], [], [say("recovered")]],
                 [["--json", "-p", "go"]],
             )
 

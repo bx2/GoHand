@@ -35,15 +35,15 @@ go vet ./...
 go test -race ./...
 ```
 
-The integration suite uses the FreeHand fork's Python environment, scripted model providers, OAuth server, MCP fixtures, and pseudo-terminal driver. With the fork next to this directory:
+The optional comparison tests use the [original project](#license) as a reference. Set `GOHAND_REFERENCE` to the absolute path of a checkout with its Python environment and test fixtures installed. Install `tmux` to include screen comparisons.
 
 ```sh
 go build -o gohand .
-export FREEHAND_SOURCE="$(cd ../FreeHand && pwd)"
-"$FREEHAND_SOURCE/.venv/bin/python" -m unittest discover -s tests -p '*.py' -v
+export GOHAND_REFERENCE=/path/to/reference-checkout
+"$GOHAND_REFERENCE/.venv/bin/python" -m unittest discover -s tests -p '*.py' -v
 ```
 
-For another checkout, set `FREEHAND_SOURCE` to its absolute path. Use `GOHAND_BINARY` to test a different build. The tests use temporary homes and local servers. They compare requests, tool results, context files, CLI events, and terminal interactions, allowing for generated IDs, paths, and elapsed time. The Go-specific storage and Pi configuration checks also run without real provider credentials.
+The tests use temporary homes and local servers. They compare model requests, tool results, context files, CLI events, and terminal interactions without real credentials. Set `GOHAND_BINARY` to the absolute path of another build to test it instead.
 
 ## License
 

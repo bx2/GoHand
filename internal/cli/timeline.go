@@ -69,7 +69,7 @@ func (u *app) welcome(w int) []string {
 	if n := ansi.StringWidth(dir); n > room {
 		dir = "…" + ansi.TruncateLeft(dir, n-room+1, "")
 	}
-	rows := []string{"", bold + "GoHand" + reset + dim + "  v" + config.Version, italic + dim + "Give the model a freehand!", "", dim + text(strings.Join(parts, " · ")), dim + dir}
+	rows := []string{"", bold + "GoHand" + reset + dim + "  v" + config.Version, italic + dim + "Terminal agent", "", dim + text(strings.Join(parts, " · ")), dim + dir}
 	for i, line := range rows {
 		prefix := "  "
 		if drawn {

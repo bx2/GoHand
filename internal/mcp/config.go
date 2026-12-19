@@ -1,4 +1,4 @@
-// Package mcp implements the FreeHand bash-to-MCP bridge. Merely loading or
+// Package mcp implements the Bash-to-MCP bridge. Merely loading or
 // listing servers never runs a command or expands credentials.
 package mcp
 

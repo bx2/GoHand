@@ -46,7 +46,7 @@ Replace `ID` with a session ID or unique prefix. Forking copies the conversation
 
 Use `/diff` to review file changes and `/undo` to restore files from the last turn. To go back to an earlier message, press **Esc** twice with an empty input and choose what to restore. A rewind doesn't undo usage already charged to your account.
 
-GoHand normally stores sessions in `~/.gohand/sessions/ID/`. Set `GOHAND_HOME` to use another directory. If it's unset, GoHand also honors `FREEHAND_HOME` before falling back to `~/.gohand`. Use a separate directory from your Python sessions.
+GoHand stores sessions in `~/.gohand/sessions/ID/`. Set `GOHAND_HOME` to change the directory that holds your settings and sessions. Commands the model runs can use `GOHAND_SESSION` to find the current session folder.
 
 - `session.jsonl` is append-only. It records the conversation, tools, usage, and request trace. A rewind adds a boundary instead of deleting old entries.
 - `transcript.json` is the model's editable context. `/context` opens it in your editor. Keep the `{"items": [...]}` structure. `/compact` uses the model to summarize earlier context. Neither operation rewrites the conversation you see on resume or export.
@@ -81,4 +81,4 @@ For Streamable HTTP, use `"type": "http"` with `"url"` instead of `"command"` an
 
 1. Run `gohand mcp list` to check the names without starting servers.
 2. Run `gohand mcp tools docs` to connect and list tools. Substitute your server's name.
-3. Start a new session to tell the model about the servers. The model reaches them through `gohand mcp` in Bash, as in FreeHand.
+3. Start a new session to tell the model about the servers. The model reaches them through `gohand mcp` in Bash.

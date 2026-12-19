@@ -1,4 +1,4 @@
-// Context compaction adapts the Pi policy used in FreeHand. Only old items
+// Context compaction adapts the pi-mono policy. Only old items
 // become text; the retained suffix never goes through a lossy conversion.
 package agent
 

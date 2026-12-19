@@ -33,6 +33,30 @@ func visibleLines(rows []string) string {
 	return strings.Join(lines, "\n")
 }
 
+func TestWelcome(t *testing.T) {
+	u := screenApp(t)
+	u.c.Dir = "/project"
+	for _, light := range []bool{false, true} {
+		palette(light)
+		rows := u.welcome(82)
+		want := []string{"  ⣠⣴⣶⣦⣄", "⢠⣾⠟⠉⠉⠉⠻⠃", "⣼⡏", "⢻⣇  ⠸⠿⠿⣿⡟", "⠘⢿⣦⣀⣀⣀⣴⡿⠃", "  ⠙⠻⠿⠟⠋"}
+		if len(rows) != len(want) {
+			t.Fatal(rows)
+		}
+		for i, line := range want {
+			if !strings.HasPrefix(ansi.Strip(rows[i]), "  "+line) || ansi.StringWidth(mark[i]) != 9 {
+				t.Errorf("unexpected mark on row %d: %q", i, rows[i])
+			}
+		}
+		for _, w := range []int{32, 82} {
+			view := visibleLines(u.welcome(w))
+			if !strings.Contains(view, "GoHand  v"+config.Version) || !strings.Contains(view, "Terminal agent") || strings.Contains(view, "⣼⡏") != (w == 82) {
+				t.Fatal(view)
+			}
+		}
+	}
+}
+
 func TestThreadedTimeline(t *testing.T) {
 	u := screenApp(t)
 	u.push("user", "Check the files")

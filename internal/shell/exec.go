@@ -20,7 +20,7 @@ import (
 	"gohand/internal/obj"
 )
 
-var core = strings.Fields("HOME LANG LC_ALL LC_CTYPE LOGNAME PATH SHELL TERM TMPDIR USER TZ FREEHAND_HOME FREEHAND_SESSION GOHAND_HOME GOHAND_SESSION")
+var core = strings.Fields("HOME LANG LC_ALL LC_CTYPE LOGNAME PATH SHELL TERM TMPDIR USER TZ GOHAND_HOME GOHAND_SESSION")
 
 func matches(name string, patterns []string) bool {
 	for _, pattern := range patterns {
@@ -61,7 +61,6 @@ func Env(policy *config.ShellPolicy, home string) []string {
 	}
 	if home != "" {
 		env["GOHAND_SESSION"] = home
-		env["FREEHAND_SESSION"] = home
 	}
 	out := make([]string, 0, len(env))
 	for k, v := range env {

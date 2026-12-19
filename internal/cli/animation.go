@@ -26,7 +26,7 @@ func activityPalette(light bool, colors paletteColors) {
 			}
 		}
 	}
-	// FreeHand's dot ranges from a muted tint to the accent. The moving
+	// The activity dot ranges from a muted tint to the accent. The moving
 	// highlight goes toward white on dark backgrounds and ink on light ones.
 	if light {
 		ramp(&activityDot, rgb{101, 97, 153}, rgb{107, 63, 242}, 60, colors.accent)

@@ -135,7 +135,7 @@ func TestEditAndResume(t *testing.T) {
 }
 
 func TestBadEditRollback(t *testing.T) {
-	cmd := `echo once >> count; echo '{"items":[{"type":"bad_edit"}]}' > "$FREEHAND_SESSION/transcript.json"`
+	cmd := `echo once >> count; echo '{"items":[{"type":"bad_edit"}]}' > "$GOHAND_SESSION/transcript.json"`
 	a, req := conversation(t, nil, []Item{call("c1", cmd)}, nil, []Item{say("fixed")})
 	submit(t, a, "question")
 	after, restored := obj.Compact((*req)[1]["input"]), obj.Compact((*req)[2]["input"])

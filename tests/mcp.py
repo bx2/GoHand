@@ -1,4 +1,4 @@
-"""CLI parity against the fork's stdio server, with Pi configuration checks."""
+"""CLI parity against the reference stdio server, with Pi configuration checks."""
 
 import ast
 import json
@@ -8,12 +8,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from parity import BINARY, setup
-from parity import REFERENCE as FORK
+from parity import BINARY, MODULE, REFERENCE, REFERENCE_CLI, setup
 
 
 def fixture(module, name):
-    tree = ast.parse((FORK / "tests" / (module + ".py")).read_text())
+    tree = ast.parse((REFERENCE / "tests" / (module + ".py")).read_text())
     return next(
         ast.literal_eval(s.value)
         for s in tree.body
@@ -44,7 +43,7 @@ class MCP(unittest.TestCase):
             timeout=12,
         )
         self.assertEqual(p.returncode, code, (p.stdout, p.stderr))
-        return p.stdout.replace("freehand mcp", "gohand mcp"), p.stderr
+        return p.stdout.replace(f"{MODULE} mcp", "gohand mcp"), p.stderr
 
     def test_compare(self):
         def scenario(cli):
@@ -67,7 +66,7 @@ class MCP(unittest.TestCase):
                 self.cli(cli, "remove", "test"),
             ]
 
-        py = scenario([sys.executable, "-m", "freehand"])
+        py = scenario(REFERENCE_CLI)
         self.assertEqual(py, scenario([BINARY]))
         self.assertIn("hello | roots: -32601 | token: fake-secret", py[3][0])
 

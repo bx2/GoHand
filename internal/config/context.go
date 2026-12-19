@@ -118,7 +118,7 @@ func Skills(dir string, project bool) []Skill {
 	roots := []string{filepath.Join(os.Getenv("HOME"), ".agents", "skills"), Path("skills")}
 	if project {
 		for _, base := range ProjectDirs(dir) {
-			for _, d := range []string{".agents", ".freehand", ".gohand"} {
+			for _, d := range []string{".agents", ".gohand"} {
 				roots = append(roots, filepath.Join(base, d, "skills"))
 			}
 		}
@@ -222,9 +222,7 @@ func Commands(c Config) map[string]Command {
 	roots := []string{Path("commands")}
 	if c.Project {
 		for _, base := range ProjectDirs(c.Dir) {
-			for _, d := range []string{".freehand", ".gohand"} {
-				roots = append(roots, filepath.Join(base, d, "commands"))
-			}
+			roots = append(roots, filepath.Join(base, ".gohand", "commands"))
 		}
 	}
 	for _, root := range roots {

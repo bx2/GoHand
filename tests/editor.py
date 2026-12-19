@@ -1,4 +1,4 @@
-"""The fork's ACP peer and real streamable HTTP MCP fixture, on both CLIs."""
+"""Use the reference ACP peer and real streamable HTTP MCP fixture, on both CLIs."""
 
 import ast
 import contextlib
@@ -18,7 +18,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from mcp import STDIO_SERVER
-from parity import BINARY, REFERENCE, FakeResponses, call, clean, say, setup
+from parity import (
+    BINARY,
+    MODULE,
+    REFERENCE,
+    REFERENCE_CLI,
+    REFERENCE_SESSION,
+    FakeResponses,
+    call,
+    clean,
+    say,
+    setup,
+)
 
 
 def load(name, file):
@@ -79,7 +90,7 @@ class Editor(unittest.TestCase):
     def compare(self, method):
         with tempfile.TemporaryDirectory() as d:
             answers = []
-            for i, cli in enumerate(([sys.executable, "-m", "freehand"], [BINARY])):
+            for i, cli in enumerate((REFERENCE_CLI, [BINARY])):
                 root = Path(d).resolve() / str(i)
                 root.mkdir()
                 cwd, home, env = setup(root, {})
@@ -101,7 +112,7 @@ class Editor(unittest.TestCase):
                 raw = json.dumps(
                     clean(result, root), ensure_ascii=False, sort_keys=True, indent=2
                 )
-                for name in (BINARY, sys.executable + " -m freehand", "freehand"):
+                for name in (BINARY, shlex.join(REFERENCE_CLI), MODULE):
                     raw = raw.replace(name + " mcp ", "CLI mcp ")
                 answers.append(json.loads(raw))
             if answers[0] != answers[1]:
@@ -266,10 +277,11 @@ class Editor(unittest.TestCase):
                     "FAKE_TOKEN", (home / "sessions" / sid / "config.json").read_text()
                 )
             path = str(home / "sessions" / sid)
+            session_key = REFERENCE_SESSION if cli == REFERENCE_CLI else "GOHAND_SESSION"
             p = subprocess.run(
                 [*cli, "mcp", "tools", "host"],
                 cwd=cwd,
-                env=dict(env, GOHAND_SESSION=path, FREEHAND_SESSION=path),
+                env={**env, session_key: path},
                 capture_output=True,
                 timeout=5,
             )

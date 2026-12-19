@@ -14,14 +14,25 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from parity import BINARY, ROOT, FakeChat, FakeResponses, call, clean, fakes, say, setup
+from parity import (
+    BINARY,
+    MODULE,
+    ROOT,
+    FakeChat,
+    FakeResponses,
+    call,
+    clean,
+    fakes,
+    say,
+    setup,
+)
 
-PYTHON = [sys.executable, "-u", "-m", "freehand"]
+PYTHON = [sys.executable, "-u", "-m", MODULE]
 # Redirect *after* the reference has chosen the credential and built the body.
-ROUTE = """
+ROUTE = f"""
 import os, re, sys
-from freehand import cli
-from freehand.runtime import providers
+from {MODULE} import cli
+from {MODULE}.runtime import providers
 original = providers._post
 def local(agent, url, *args):
     url = re.sub(r'^https://(api.openai.com|openrouter.ai)/', os.environ['GOHAND_TEST_ENDPOINT']+'/',url)
@@ -120,7 +131,7 @@ class Accounts(unittest.TestCase):
         adapter = self.adapter if go else [sys.executable, "-c", ROUTE]
         auth = fakes.FakeAuth(rotate_refresh_tokens=True)
         self.addCleanup(auth.close)
-        env.update(FREEHAND_AUTH_BASE=auth.url, GOHAND_AUTH_BASE=auth.url)
+        env["GOHAND_AUTH_BASE" if go else MODULE.upper() + "_AUTH_BASE"] = auth.url
         path = home / "auth.json"
         if router:
             run(

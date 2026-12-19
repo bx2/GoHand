@@ -28,10 +28,10 @@ var mark [6]string
 
 func palette(light bool) {
 	colors := paletteColors{141, 247, 240, 78, 203, 215, 111, 204, 235}
-	sunset := [...]int{204, 203, 203, 204, 203, 169, 208, 208, 214, 214, 214, 69, 69, 39, 39, 39, 39, 63, 69, 69, 63, 99}
+	gradient := [...]int{214, 208, 204, 169, 141, 69}
 	if light {
 		colors = paletteColors{63, 242, 249, 29, 160, 94, 26, 161, 254}
-		sunset = [...]int{203, 203, 203, 168, 166, 169, 166, 166, 172, 172, 172, 32, 32, 32, 32, 38, 38, 63, 32, 32, 63, 98}
+		gradient = [...]int{172, 166, 203, 168, 98, 32}
 	}
 	noColor := os.Getenv("NO_COLOR") != ""
 	color := func(role, index int) string {
@@ -47,19 +47,15 @@ func palette(light bool) {
 		activityPalette(light, colors)
 	}
 	replyStyles = markdownStyles(colors, light, noColor)
-	pos := 0
-	for i, line := range []string{"   ⢰⠋⢳", "   ⢸ ⡼", "   ⣼⠞⠁", "⣠⠴⠚⣇⣠⠤⠖⠒⠂", " ⡴⢋⡇", " ⢧⡼"} {
-		var b strings.Builder
-		for _, ch := range line {
-			if ch != ' ' {
-				b.WriteString(color(38, sunset[pos]))
-				pos++
-			} else {
-				b.WriteString(reset)
-			}
-			b.WriteRune(ch)
-		}
-		mark[i] = b.String() + reset + strings.Repeat(" ", 9-ansi.StringWidth(line))
+	for i, line := range [...]string{
+		"  ⣠⣴⣶⣦⣄",
+		"⢠⣾⠟⠉⠉⠉⠻⠃",
+		"⣼⡏",
+		"⢻⣇  ⠸⠿⠿⣿⡟",
+		"⠘⢿⣦⣀⣀⣀⣴⡿⠃",
+		"  ⠙⠻⠿⠟⠋",
+	} {
+		mark[i] = color(38, gradient[i]) + line + reset + strings.Repeat(" ", 9-ansi.StringWidth(line))
 	}
 }
 

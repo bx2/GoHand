@@ -2,14 +2,13 @@
 
 import json
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from parity import BINARY, setup
+from parity import BINARY, REFERENCE_CLI, setup
 
 
 class Catalog(unittest.TestCase):
@@ -92,6 +91,4 @@ class Catalog(unittest.TestCase):
             go = root / "go"
             py.mkdir()
             go.mkdir()
-            self.assertEqual(
-                scenario(py, [sys.executable, "-m", "freehand"]), scenario(go, [BINARY])
-            )
+            self.assertEqual(scenario(py, REFERENCE_CLI), scenario(go, [BINARY]))

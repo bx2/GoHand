@@ -1,4 +1,4 @@
-"""Use FreeHand's real PTY driver; substitute only the executable under test."""
+"""Use the reference PTY driver with each executable."""
 
 import difflib
 import json
@@ -9,14 +9,26 @@ import subprocess
 import tempfile
 import time
 import unittest
+from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
-from parity import BINARY, FakeResponses, call, clean, say, setup
+from parity import BINARY, MODULE, REFERENCE_CLI, FakeResponses, call, clean, say, setup
 
+# isort: split
 # parity adds the reference test directory to the import path.
 from fake_ws import FakeResponsesWS
 from pty_driver import Pty
+
+brand = import_module(f"{MODULE}.brand")
+
+
+def banner_text(match):
+    # The marks use different braille cells and colors. Preserve the starting
+    # column and all styling of the text beside them. Go tests check the mark.
+    mark, text = match.groups()
+    width = len(re.sub(r"\x1b\[[0-9;]*m", "", mark))
+    return " " * width + text if text else ""
 
 
 def screen(term, cols, rows):
@@ -40,7 +52,13 @@ def screen(term, cols, rows):
             else:
                 raise AssertionError("tmux did not finish drawing the frame")
             cursor = tmux("display-message", "-p", "#{cursor_x},#{cursor_y}")
-            view = tmux("capture-pane", "-pe").replace("Freehand", "GoHand")
+            view = tmux("capture-pane", "-pe")
+            if term.proc.args[0] != BINARY:
+                view = view.replace(brand.NAME, "GoHand").replace(brand.SLOGAN, "Terminal agent")
+            view = re.sub(
+                r"(?m)^(  (?:[ \u2800-\u28ff]|\x1b\[[0-9;]*m)*[\u2800-\u28ff]\x1b\[39m)(.*)$",
+                banner_text, view, count=len(brand.MARK),
+            )
             view = re.sub(r"Worked for \d+s", "Worked for Ns", view)
             view = re.sub(r"\d+\.\d+s", "N.Ns", view)
             return cursor + view
@@ -98,7 +116,7 @@ class Terminal(unittest.TestCase):
                 from contextlib import closing
 
                 with closing(FakeResponses([[say("start")]])) as first:
-                    cli = [os.sys.executable, "-m", "freehand"] if python else [BINARY]
+                    cli = REFERENCE_CLI if python else [BINARY]
                     proc = subprocess.run(
                         [*cli, "--api-base", first.url, "--json", "-p", "init"],
                         env=env,
@@ -119,7 +137,7 @@ class Terminal(unittest.TestCase):
             def start(argv, **kwargs):
                 if python:
                     return popen(argv, **kwargs)
-                self.assertEqual(argv[1:3], ["-m", "freehand"])
+                self.assertEqual(argv[:3], REFERENCE_CLI)
                 return popen([BINARY, *argv[3:]], **kwargs)
 
             with patch("subprocess.Popen", start):
@@ -184,7 +202,7 @@ class Terminal(unittest.TestCase):
                 self.fail(
                     "\n".join(
                         difflib.unified_diff(
-                            lines(a), lines(b), "freehand", "gohand", n=1
+                            lines(a), lines(b), "reference", "gohand", n=1
                         )
                     )[:5500]
                 )
@@ -196,7 +214,13 @@ class Terminal(unittest.TestCase):
 
         def turn(term, srv, cwd):
             def capture():
-                frame = screen(term, cols, rows)
+                # The receipt can precede the final idle redraw. Check the
+                # rendered screen, not the initial prompt in the PTY history.
+                for _ in range(5):
+                    frame = screen(term, cols, rows)
+                    if "Ask anything" in frame:
+                        break
+                self.assertIn("Ask anything", frame)
                 self.assertIn("gpt-6.3-astra", frame)
                 return frame
 

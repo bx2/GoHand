@@ -27,10 +27,8 @@ const dynamicClient = "dynamic_agent_client"
 const callback = "/auth/callback"
 
 func base() string {
-	for _, key := range []string{"GOHAND_AUTH_BASE", "FREEHAND_AUTH_BASE"} {
-		if s := os.Getenv(key); s != "" {
-			return strings.TrimRight(s, "/")
-		}
+	if s := os.Getenv("GOHAND_AUTH_BASE"); s != "" {
+		return strings.TrimRight(s, "/")
 	}
 	return "https://auth.openai.com"
 }

@@ -22,11 +22,14 @@ import (
 	"gohand/internal/files"
 )
 
-const blobPrefix = "freehand-image:"
 const ImageMax = 20000000
 
 var urlScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 var digestName = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// Read both generations of snapshot URLs so old transcripts and trace entries
+// still resolve against their original blobs. Only write the current scheme.
+var snapshotScheme = regexp.MustCompile(`^(?:go|free)hand-image:`)
 
 func MIME(b []byte) string {
 	switch {
@@ -215,17 +218,18 @@ func Capture(c config.Config, home string, items []Item) []Item {
 				return "", err
 			}
 		}
-		return blobPrefix + hash, nil
+		return "gohand-image:" + hash, nil
 	})
 }
 
 func Outgoing(provider, home string, items []Item) []Item {
 	cache := map[string]string{}
 	return replaceImages(provider, items, func(raw string) (string, error) {
-		hash, ok := strings.CutPrefix(raw, blobPrefix)
-		if !ok {
+		prefix := snapshotScheme.FindString(raw)
+		if prefix == "" {
 			return "", nil
 		}
+		hash := raw[len(prefix):]
 		if link := cache[hash]; link != "" {
 			return link, nil
 		}

@@ -138,7 +138,7 @@ func modelCommand(ctx context.Context, o options) int {
 	if err != nil {
 		return failure(err)
 	}
-	result := a.Submit(ctx, agent.Message{Text: "This is a connectivity check of the Freehand harness. Call the bash tool with command 'echo freehand-check && cat check_token.txt' right now, then reply with its output."}, true)
+	result := a.Submit(ctx, agent.Message{Text: "This is a GoHand connectivity check. Call the bash tool with command 'echo gohand-check && cat check_token.txt' right now, then reply with its output."}, true)
 	if !result.OK() {
 		return failure(errors.New(result.Summary))
 	}
