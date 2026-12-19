@@ -98,6 +98,10 @@ func (u *app) restoreFiles(pairs []snapshot.Pair) ([]string, error) {
 		return nil, err
 	}
 	defer lock.Close()
+	return u.restoreFilesLocked(pairs)
+}
+
+func (u *app) restoreFilesLocked(pairs []snapshot.Pair) ([]string, error) {
 	entries := snapshot.Entries(u.s)
 	if !slices.Equal(entries[max(0, len(entries)-len(pairs)):], pairs) {
 		return nil, fmt.Errorf("checkpoints changed since the preview; try again")
@@ -111,10 +115,11 @@ func (u *app) restoreFiles(pairs []snapshot.Pair) ([]string, error) {
 
 func (u *app) rewind() {
 	var rows []choice
-	var drafts []string
+	var drafts, checkpoints []string
 	for _, e := range u.s.Visible() {
 		if e["type"] == "user" && !e.Bool("queued") && !e.Bool("context_only") {
 			drafts = append(drafts, e.String("text"))
+			checkpoints = append(checkpoints, e.String("checkpoint"))
 			rows = append(rows, choice{Label: obj.Clip(strings.Join(strings.Fields(e.String("text")), " "), 80)})
 		}
 	}
@@ -144,19 +149,24 @@ func (u *app) rewind() {
 			if len(choices) == 1 {
 				i = 1
 			}
-			if i != 1 {
+			if i == 2 {
 				names, err := u.restoreFiles(pairs)
 				if err != nil {
 					u.error(err)
 					return
 				}
-				if i == 2 {
-					u.a.Inform("the user restored the files to how they were before “" + label + "”.")
-					u.say(fmt.Sprintf("Restored %d %s. The model will be told with your next message.", len(names), pluralFiles(len(names))))
-					return
+				u.a.Inform("the user restored the files to how they were before “" + label + "”.")
+				u.say(fmt.Sprintf("Restored %d %s. The model will be told with your next message.", len(names), pluralFiles(len(names))))
+				return
+			}
+			var restore func() error
+			if i == 0 {
+				restore = func() error {
+					_, err := u.restoreFilesLocked(pairs)
+					return err
 				}
 			}
-			if err := u.a.Rewind(index); err != nil {
+			if err := u.a.RewindChecked(index, checkpoints, restore); err != nil {
 				u.error(err)
 				return
 			}

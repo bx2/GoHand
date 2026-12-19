@@ -81,18 +81,33 @@ func (a *Agent) restoreContext(id string) ([]Item, error) {
 // Rewind appends a boundary to history without rewriting any old event. Keep
 // cumulative usage: rewinding messages doesn't undo charges on the account.
 func (a *Agent) Rewind(users int) error {
+	return a.RewindChecked(users, nil, nil)
+}
+
+// RewindChecked validates the exact messages offered in the picker. Load the
+// full context chain before touching files, and hold the session lock across
+// both restores so a new turn cannot slip between them.
+func (a *Agent) RewindChecked(users int, checkpoints []string, restoreFiles func() error) error {
 	f, err := a.lock()
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	history := slices.DeleteFunc(a.Session.Visible(), func(e Item) bool { return e["type"] != "user" || e.Bool("context_only") || e.Bool("queued") })
+	if checkpoints != nil && !slices.EqualFunc(history, checkpoints, func(e Item, id string) bool { return e.String("checkpoint") == id }) {
+		return errors.New("conversation changed since the preview; try again")
+	}
 	if users < 0 || users >= len(history) {
 		return errors.New("no such message")
 	}
 	items, err := a.restoreContext(history[users].String("checkpoint"))
 	if err != nil {
 		return err
+	}
+	if restoreFiles != nil {
+		if err := restoreFiles(); err != nil {
+			return err
+		}
 	}
 	a.items = items
 	a.Session.State.Fresh = users == 0 && len(items) == 0
