@@ -1,0 +1,154 @@
+package cli
+
+import (
+	"strings"
+
+	md "charm.land/glamour/v2/ansi"
+	"charm.land/lipgloss/v2"
+	"charm.land/lipgloss/v2/table"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	gfm "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/renderer"
+	gmtext "github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
+)
+
+// Use Glamour's parser and ANSI elements, but lay out GFM tables before
+// rendering the document: Glamour forces its tables to full width without edges.
+type replyRenderer struct {
+	parser parser.Parser
+	blocks renderer.Renderer
+	inline *md.ANSIRenderer
+	ctx    md.RenderContext
+	width  int
+	border lipgloss.Style
+}
+
+func newReplyRenderer(width int, styles *md.StyleConfig) *replyRenderer {
+	markdown := goldmark.New(goldmark.WithExtensions(extension.GFM, extension.DefinitionList),
+		goldmark.WithParserOptions(parser.WithAutoHeadingID()))
+	opts := md.Options{WordWrap: width, Styles: *styles, InlineTableLinks: true}
+	ar := md.NewRenderer(opts)
+	r := &replyRenderer{
+		parser: markdown.Parser(),
+		blocks: renderer.NewRenderer(renderer.WithNodeRenderers(util.Prioritized(ar, 1000))),
+		inline: ar,
+		ctx:    md.NewRenderContext(opts),
+		width:  width,
+	}
+	if color := styles.HorizontalRule.Color; color != nil {
+		r.border = lipgloss.NewStyle().Foreground(lipgloss.Color(*color))
+	}
+	return r
+}
+
+func (r *replyRenderer) Render(source string) (string, error) {
+	src := []byte(source)
+	doc := r.parser.Parse(gmtext.NewReader(src))
+	var tables []*gfm.Table
+	if strings.Contains(source, "|") {
+		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+			if t, ok := n.(*gfm.Table); ok && entering {
+				tables = append(tables, t)
+				return ast.WalkSkipChildren, nil
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+	for _, t := range tables {
+		grid, err := r.grid(t, src)
+		if err != nil {
+			return "", err
+		}
+		// Glamour decodes entities and backslash escapes in text nodes. The
+		// cells have already gone through that step, so keep them literal.
+		start := len(src)
+		src = append(src, '\n')
+		src = append(src, literalGrid.Replace(grid)...)
+		src = append(src, '\n')
+		parent := t.Parent()
+		parent.ReplaceChild(parent, t, ast.NewTextSegment(gmtext.NewSegment(start, len(src))))
+	}
+	var out strings.Builder
+	out.Grow(len(src))
+	err := r.blocks.Render(&out, src, doc)
+	return out.String(), err
+}
+
+var literalGrid = strings.NewReplacer(`\`, `\\`, "&", "&amp;")
+
+func (r *replyRenderer) grid(t *gfm.Table, src []byte) (string, error) {
+	width := r.width
+	for p := t.Parent(); p != nil; p = p.Parent() {
+		switch p.Kind() {
+		case ast.KindBlockquote, ast.KindListItem:
+			width -= 2
+		}
+	}
+	width = max(1, width)
+	var rows [][]string
+	for row := t.FirstChild(); row != nil; row = row.NextSibling() {
+		cells := make([]string, 0, len(t.Alignments))
+		for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
+			value, err := r.cell(cell, src)
+			if err != nil {
+				return "", err
+			}
+			cells = append(cells, value)
+		}
+		rows = append(rows, cells)
+	}
+	// Leave room for each column's border, padding and a wide character.
+	// Below that minimum, show the fields vertically rather than losing cells.
+	if width < 1+5*len(t.Alignments) {
+		var lines []string
+		for _, row := range rows[1:] {
+			if len(lines) > 0 {
+				lines = append(lines, "")
+			}
+			for i, value := range row {
+				label := rows[0][i]
+				if lipgloss.Width(label) >= width {
+					lines = append(lines, wrapStyled(bold+label+reset, width)...)
+					lines = append(lines, wrapStyled(value, width)...)
+				} else {
+					lines = append(lines, wrapStyled(label+": "+value, width)...)
+				}
+			}
+		}
+		if len(lines) == 0 {
+			lines = rows[0]
+		}
+		return strings.Join(lines, "\n"), nil
+	}
+	cellStyle := lipgloss.NewStyle().Padding(0, 1)
+	grid := table.New().Width(width).FitContent().BorderRow(true).BorderStyle(r.border).
+		StyleFunc(func(row, col int) lipgloss.Style {
+			if row == table.HeaderRow {
+				return cellStyle.Bold(true).Align(lipgloss.Center)
+			}
+			switch t.Alignments[col] {
+			case gfm.AlignCenter:
+				return cellStyle.Align(lipgloss.Center)
+			case gfm.AlignRight:
+				return cellStyle.Align(lipgloss.Right)
+			}
+			return cellStyle
+		})
+	return grid.Headers(rows[0]...).Rows(rows[1:]...).String(), nil
+}
+
+func (r *replyRenderer) cell(cell ast.Node, src []byte) (string, error) {
+	var content strings.Builder
+	for child := cell.FirstChild(); child != nil; child = child.NextSibling() {
+		if element := r.inline.NewElement(child, src).Renderer; element != nil {
+			if err := element.Render(&content, r.ctx); err != nil {
+				return "", err
+			}
+		}
+	}
+	return markdownLine(content.String()), nil
+}

@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"charm.land/glamour/v2"
 	md "charm.land/glamour/v2/ansi"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -62,7 +61,7 @@ type renderedReply struct {
 type markdownCache struct {
 	width    int
 	styles   *md.StyleConfig
-	renderer *glamour.TermRenderer
+	renderer *replyRenderer
 	replies  map[int]renderedReply
 }
 
@@ -81,15 +80,7 @@ func (m *markdownCache) lines(pos int, source string, width int) []string {
 
 func (m *markdownCache) render(source string) []string {
 	if m.renderer == nil {
-		var err error
-		m.renderer, err = glamour.NewTermRenderer(
-			glamour.WithWordWrap(m.width),
-			glamour.WithStyles(*m.styles),
-			glamour.WithTableWrap(true),
-		)
-		if err != nil {
-			return wrapStyled(source, m.width)
-		}
+		m.renderer = newReplyRenderer(m.width, m.styles)
 	}
 	out, err := m.renderer.Render(source)
 	if err != nil {

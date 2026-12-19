@@ -24,29 +24,65 @@ Next paragraph.`
 
 func TestMarkdownTable(t *testing.T) {
 	u := screenApp(t)
+	u.push("assistant", `| Event | Occurrences |
+|---|---:|
+| Manual compaction | 1 |
+| Automatic compaction | 0 |
+| Model context edits | 0 |
+| User context edits | 0 |`)
+	const want = ` ├─ ┌──────────────────────┬─────────────┐
+ │  │        Event         │ Occurrences │
+ │  ├──────────────────────┼─────────────┤
+ │  │ Manual compaction    │           1 │
+ │  ├──────────────────────┼─────────────┤
+ │  │ Automatic compaction │           0 │
+ │  ├──────────────────────┼─────────────┤
+ │  │ Model context edits  │           0 │
+ │  ├──────────────────────┼─────────────┤
+ │  │ User context edits   │           0 │
+ │  └──────────────────────┴─────────────┘`
+	for _, theme := range []string{"dark", "light", "plain"} {
+		if theme == "plain" {
+			t.Setenv("NO_COLOR", "1")
+		}
+		palette(theme == "light")
+		rows := u.conversation()
+		if got := visibleLines(rows); got != want {
+			t.Fatalf("%s:\n%s\nwant:\n%s", theme, got, want)
+		}
+		if !strings.Contains(rows[1], bold) || !strings.Contains(rows[0], rule+"┌") || !strings.Contains(rows[3], rule+"│") {
+			t.Fatalf("table styles: %q", rows)
+		}
+		if theme == "plain" && strings.Contains(strings.Join(rows, ""), "[38;") {
+			t.Fatalf("colored table under NO_COLOR: %q", rows)
+		}
+	}
+}
+
+func TestMarkdownTableWrap(t *testing.T) {
+	u := screenApp(t)
 	u.push("assistant", effortTable)
 	for _, width := range []int{82, 44, 82} {
 		u.screen.Width = width
 		rows := u.conversation()
 		view := visibleLines(rows)
-		if !strings.HasPrefix(view, " ├─ Implementation effort\n │\n │   Component") || !strings.HasSuffix(view, " │\n │  Next paragraph.") || strings.ContainsAny(view, "|*#") {
+		if !strings.HasPrefix(view, " ├─ Implementation effort\n │\n │  ┌") || !strings.HasSuffix(view, "┘\n │\n │  Next paragraph.") || strings.ContainsAny(view, "|*#") {
 			t.Fatal(view)
 		}
-		header, _, ok := strings.Cut(strings.TrimPrefix(ansi.Strip(rows[2]), rest), "│")
-		if !ok || !strings.Contains(rows[3], "┼") || !strings.Contains(rows[len(rows)-3], bold+"Total") {
+		if strings.Count(view, "┼") != 7 || !strings.Contains(strings.Join(rows, ""), bold+"Total") {
 			t.Fatal(view)
 		}
 		var components, estimates []string
-		for _, line := range rows[4 : len(rows)-2] {
-			left, right, ok := strings.Cut(strings.TrimPrefix(ansi.Strip(line), rest), "│")
-			if !ok || ansi.StringWidth(left) != ansi.StringWidth(header) || ansi.StringWidth(line) > width {
-				t.Fatal(view)
+		for _, line := range rows[2 : len(rows)-2] {
+			if ansi.StringWidth(line) > width || ansi.StringWidth(line) != ansi.StringWidth(rows[2]) {
+				t.Fatalf("misaligned row: %q\n%s", line, view)
 			}
-			if strings.TrimSpace(right) != "" && ansi.StringWidth(line) != width-1 {
-				t.Errorf("misaligned estimate: %q", line)
+			cols := strings.Split(strings.TrimPrefix(ansi.Strip(line), rest), "│")
+			if len(cols) != 4 || strings.Contains(cols[1], "Component") {
+				continue
 			}
-			components = append(components, strings.Fields(left)...)
-			estimates = append(estimates, strings.Fields(right)...)
+			components = append(components, strings.Fields(cols[1])...)
+			estimates = append(estimates, strings.Fields(cols[2])...)
 		}
 		if !strings.Contains(strings.Join(components, " "), "Cancellation, timeouts and error handling") || strings.Join(estimates, " ") != "30 min 1–2h 1–2h 1h 2–3h 1–2h ~1 engineering day" {
 			t.Fatal(view)
@@ -159,5 +195,54 @@ func BenchmarkMarkdownTable(b *testing.B) {
 				m.lines(0, effortTable, 78)
 			}
 		})
+	}
+}
+
+func TestMarkdownTableCells(t *testing.T) {
+	u := screenApp(t)
+	source := "Before.\n\n| Left | Middle | Right |\n|:---|:---:|---:|\n" +
+		"| a\\|b | 月 | **100%** |\n| `a\\*b` | 🌐 | 2 |\n\n" +
+		"Between.\n\n| Link | Value |\n|---|---|\n" +
+		"| [Docs](https://example.test) | &amp;lt; |\n" +
+		"| &#27;[2Jsafe | end |\n\nAfter."
+	u.push("assistant", source)
+	rows := u.conversation()
+	view := visibleLines(rows)
+	for _, part := range []string{"Before.\n │\n │  ┌", "│ a|b  │   月   │  100% │", `│ a\*b │   🌐   │     2 │`, "┘\n │\n │  Between.\n │\n │  ┌", "Docs (https://example.test)", "&lt;", "safe", "┘\n │\n │  After."} {
+		if !strings.Contains(view, part) {
+			t.Errorf("missing %q in:\n%s", part, view)
+		}
+	}
+	if got := strings.Join(rows, "\n"); !strings.Contains(got, bold+"100%") || strings.ContainsAny(sgr.ReplaceAllString(got, ""), "\x1b\a\r") {
+		t.Fatalf("unexpected cell styling: %q", got)
+	}
+	if u.log[0].String("text") != source {
+		t.Fatal("renderer changed the stored response")
+	}
+}
+
+func TestMarkdownTableTinyWidths(t *testing.T) {
+	u := screenApp(t)
+	u.push("assistant", "| Step | Count | Status |\n|---|---:|---|\n| Read | 123 | Done |\n| Test | 42 | OK |")
+	for _, width := range []int{10, 14, 17, 24, 32, 82} {
+		u.screen.Width = width
+		rows := u.conversation()
+		for _, row := range rows {
+			if ansi.StringWidth(row) > width {
+				t.Fatalf("overflow at width %d:\n%s", width, visibleLines(rows))
+			}
+		}
+		if width <= 17 {
+			view := strings.Join(strings.Fields(strings.ReplaceAll(visibleLines(rows), rest, " ")), " ")
+			status := "Status: "
+			if width == 10 {
+				status = "Status "
+			}
+			for _, part := range []string{"Step: Read", "Count: 123", status + "Done", "Step: Test", "Count: 42", status + "OK"} {
+				if !strings.Contains(view, part) {
+					t.Fatalf("missing %q at width %d:\n%s", part, width, visibleLines(rows))
+				}
+			}
+		}
 	}
 }
