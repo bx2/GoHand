@@ -192,6 +192,23 @@ func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) 
 	}
 }
 
+func parallelStatus(w, number int, command Item, done, ok bool) string {
+	color, status := accent, "running"
+	if ok {
+		color, status = good, "done"
+	} else if done {
+		color, status = bad, "failed"
+	}
+	label := strings.Join(strings.Fields(text(command.String("description"))), " ")
+	if label == "" {
+		label = fmt.Sprintf("Command %d", number)
+	}
+	if color == "" {
+		label = status + ": " + label
+	}
+	return header(w, rule+indent+color+label, "")
+}
+
 func (t *timeline) parallel(events []Item, expanded bool) int {
 	call := events[0]
 	commands := call.Get("args").Objects("commands")
@@ -211,25 +228,28 @@ func (t *timeline) parallel(events []Item, expanded bool) int {
 		}
 	}
 	failed := 0
+	var progress []string
 	detail := timeline{width: t.width}
 	for i, command := range commands {
-		if i >= len(results) || results[i] == nil {
-			if expanded {
-				detail.expandedCommand(command, "", pending, false)
-			}
-			continue
-		}
-		body, state, ok := shell.Parts(results[i].String("result"))
-		meta := dim + text(state)
-		if !ok {
-			failed++
-			meta = bad + text(state)
-			if !expanded && failed <= 3 {
-				detail.failure(command, body, state)
+		done := i < len(results) && results[i] != nil
+		var body, state string
+		var ok bool
+		meta := pending
+		if done {
+			body, state, ok = shell.Parts(results[i].String("result"))
+			meta = dim + text(state)
+			if !ok {
+				failed++
+				meta = bad + text(state)
+				if !expanded && failed <= 3 {
+					detail.failure(command, body, state)
+				}
 			}
 		}
 		if expanded {
-			detail.expandedCommand(command, body, meta, true)
+			detail.expandedCommand(command, body, meta, done)
+		} else if len(events) == 1 {
+			progress = append(progress, parallelStatus(t.width, i+1, command, done, ok))
 		}
 	}
 	title := fmt.Sprintf("%s %d commands in parallel", verb, len(commands))
@@ -237,6 +257,7 @@ func (t *timeline) parallel(events []Item, expanded bool) int {
 		title += bad + fmt.Sprintf(" · %d failed", failed)
 	}
 	t.gutter(rule+branch+reset, rule+rest+reset, title)
+	t.rows = append(t.rows, progress...)
 	t.rows = append(t.rows, detail.rows...)
 	return n
 }
