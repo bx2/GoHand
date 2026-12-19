@@ -41,6 +41,7 @@ type app struct {
 	signIn              string
 	estimate            int
 	viewport, bodyLines int
+	activityRow         int
 	match, matches      int
 	moving              bool
 	hit                 searchHit
@@ -232,7 +233,7 @@ func (u *app) run() {
 	defer signal.Stop(resize)
 	dirty := true
 	var lastTail time.Time
-	var shownSecond int
+	var shownSecond, x, y int
 	for !u.quitting || u.busy() {
 		if u.ctx.Err() != nil || u.quitting {
 			u.quit()
@@ -266,17 +267,32 @@ func (u *app) run() {
 			u.flash = ""
 			dirty = true
 		}
-		if u.busy() {
+		if u.busy() && (accent == "" || u.running != "") {
 			if sec := int(time.Since(u.started) / time.Second); sec != shownSecond {
 				shownSecond = sec
 				dirty = true
 			}
 		}
 		if dirty {
-			u.draw()
+			u.rows, x, y = u.frame()
+		} else if i := u.activityRow; i >= 0 && accent != "" {
+			// Paint retains the last frame for comparison. Only replace the
+			// status row between events, without laying out the transcript.
+			if line := u.activityLine(time.Now()); line != u.rows[i] {
+				u.rows = slices.Clone(u.rows)
+				u.rows[i] = line
+				dirty = true
+			}
+		}
+		if dirty {
+			u.screen.Paint(u.rows, x, y)
 			dirty = false
 		}
-		keys, err := u.screen.Read(25)
+		timeout := 25
+		if u.activityRow >= 0 && accent != "" {
+			timeout = 1000 / 30
+		}
+		keys, err := u.screen.Read(timeout)
 		if err != nil {
 			u.quit()
 			continue

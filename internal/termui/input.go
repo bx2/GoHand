@@ -185,8 +185,7 @@ func decode(b []byte) (string, int) {
 	return string(b[:2]), 2
 }
 
-// Paint touches only rows that actually changed. No periodic animation or
-// progress redraws: a resize, keystroke or new model output drives the screen.
+// Paint touches only changed rows and retains the frame for the next comparison.
 func (t *Terminal) Paint(rows []string, x, y int) {
 	var out strings.Builder
 	out.WriteString("\x1b[?25l")

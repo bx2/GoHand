@@ -65,3 +65,76 @@ func TestActivityAndFooter(t *testing.T) {
 		u.flash = ""
 	}
 }
+
+func TestActivityAnimation(t *testing.T) {
+	u := screenApp(t)
+	u.started = time.Unix(0, 0)
+	u.observe("model_call", nil)
+	for _, light := range []bool{false, true} {
+		palette(light)
+		at := func(ms int) string {
+			return u.progress(u.started.Add(time.Duration(ms) * time.Millisecond))[0]
+		}
+		first, later := at(0), at(650)
+		if plain := ansi.Strip(first); plain != " ● Thinking…  0s · esc to interrupt" || ansi.Strip(later) != plain {
+			t.Fatalf("unstable status: %q, %q", first, later)
+		}
+		if !strings.HasPrefix(later, activityDot[100]+" ● ") || !strings.HasPrefix(at(1950), activityDot[0]+" ● ") {
+			t.Fatalf("expected the dot to pulse: %q, %q", later, at(1950))
+		}
+		if !strings.Contains(at(706), activityLight[100]+"T") || !strings.Contains(at(1412), activityLight[100]+"k") {
+			t.Fatalf("expected a left-to-right sweep: %q, %q", at(706), at(1412))
+		}
+		if !strings.HasSuffix(later, dim+"  0s · esc to interrupt") {
+			t.Fatalf("clock or interrupt hint shimmered: %q", later)
+		}
+	}
+	u.observe("compaction_start", nil)
+	start, later := u.progress(u.started)[0], u.progress(u.started.Add(750 * time.Millisecond))[0]
+	if ansi.Strip(start) != " ● Summarizing earlier messages…  0s · esc to interrupt" || ansi.Strip(later) != ansi.Strip(start) || later == start {
+		t.Fatalf("expected animated compaction: %q, %q", start, later)
+	}
+}
+
+func TestActivityAnimationText(t *testing.T) {
+	u := screenApp(t)
+	u.started = time.Unix(0, 0)
+	u.activity = "e\u0301 👩‍💻 読み込み中"
+	line := u.progress(u.started.Add(800 * time.Millisecond))[0]
+	if !strings.Contains(line, "e\u0301") || !strings.Contains(line, "👩‍💻") || ansi.Strip(line) != " ● "+u.activity+"…  0s · esc to interrupt" {
+		t.Fatalf("split grapheme: %q", line)
+	}
+	t.Setenv("NO_COLOR", "1")
+	palette(false)
+	first := u.progress(u.started)[0]
+	if first != u.progress(u.started.Add(time.Second / 2))[0] || strings.Contains(first, "[38;") || ansi.Strip(first) != ansi.Strip(line) {
+		t.Fatalf("NO_COLOR must keep a static label: %q", first)
+	}
+}
+
+func TestActivityRowVisibility(t *testing.T) {
+	u := screenApp(t)
+	u.cancel = func() {}
+	u.started = time.Now()
+	u.observe("model_call", nil)
+	check := func(visible bool) {
+		t.Helper()
+		rows, _, _ := u.frame()
+		i := u.activityRow
+		if (i >= 0) != visible || i >= len(rows) || visible && !strings.Contains(ansi.Strip(rows[i]), " ● Thinking…") {
+			t.Fatalf("activity row %d, want visible=%v:\n%s", i, visible, visibleLines(rows))
+		}
+	}
+	check(true)
+	u.screen.Height = 6 // Only the connector is clipped.
+	check(true)
+	u.screen.Height = 5
+	check(false)
+	u.screen.Height = 24
+	u.ask("Enter a name", "", "", false, nil)
+	check(false)
+	u.panel = nil
+	check(true)
+	u.cancel = nil
+	check(false)
+}

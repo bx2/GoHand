@@ -44,6 +44,9 @@ func palette(light bool) {
 	accent, dim, rule = color(38, colors.accent), color(38, colors.dim), color(38, colors.rule)
 	good, bad, warn = color(38, colors.good), color(38, colors.bad), color(38, colors.warn)
 	shellColor, band = color(38, colors.shell), color(48, colors.band)
+	if !noColor {
+		activityPalette(light, colors)
+	}
 	replyStyles = markdownStyles(colors, light, noColor)
 	pos := 0
 	for i, line := range []string{"   ⢰⠋⢳", "   ⢸ ⡼", "   ⣼⠞⠁", "⣠⠴⠚⣇⣠⠤⠖⠒⠂", " ⡴⢋⡇", " ⢧⡼"} {
@@ -339,6 +342,7 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 }
 
 func (u *app) bottom() (rows []string, x, y int) {
+	u.activityRow = -1
 	w, h := u.screen.Width, u.screen.Height
 	if p := u.panel; p != nil {
 		rows, x, y = p.Rows(w, h, accent, dim, band)
@@ -371,6 +375,10 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = append(rows, u.shortcutRows()...)
 	default:
 		rows = append(rows, u.footer())
+	}
+	if u.busy() {
+		// The activity follows the connector. A negative row is clipped offscreen.
+		u.activityRow = h - len(rows) + 1
 	}
 	if len(rows) > h {
 		y -= len(rows) - h
@@ -409,12 +417,6 @@ func (u *app) frame() ([]string, int, int) {
 		y += n
 	}
 	return rows, min(x, w-1), y
-}
-
-func (u *app) draw() {
-	rows, x, y := u.frame()
-	u.rows = rows
-	u.screen.Paint(rows, x, y)
 }
 
 func (u *app) messageJump(down bool) {

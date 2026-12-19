@@ -12,7 +12,6 @@ import (
 	"gohand/internal/shell"
 )
 
-// The clock is informational. There are no frame counters or animated timers.
 func elapsed(d time.Duration) string {
 	s := int(d.Seconds())
 	switch {
@@ -25,9 +24,9 @@ func elapsed(d time.Duration) string {
 	}
 }
 
-func (u *app) progress(now time.Time) []string {
+func (u *app) activityLine(now time.Time) string {
 	w := u.screen.Width
-	label := strings.TrimSuffix(text(u.activity), "…")
+	label := strings.TrimSuffix(strings.ReplaceAll(text(u.activity), "\n", " "), "…")
 	if u.closing {
 		label = "Stopping"
 	}
@@ -42,7 +41,12 @@ func (u *app) progress(now time.Time) []string {
 		suffix += " · esc to interrupt"
 	}
 	label = ansi.Truncate(label, max(1, w-5-ansi.StringWidth(suffix)), "")
-	rows := []string{accent + " ● " + reset + label + "…" + dim + suffix}
+	return ansi.Truncate(animatedActivity(label+"…", now.Sub(u.started))+dim+suffix, w, "…")
+}
+
+func (u *app) progress(now time.Time) []string {
+	w := u.screen.Width
+	rows := []string{u.activityLine(now)}
 	if u.running != "" {
 		since := " · " + elapsed(now.Sub(u.phase))
 		rows = append(rows, rule+" │  "+shellColor+"$ "+reset+ansi.Truncate(text(u.running), max(1, w-8-ansi.StringWidth(since)), "…")+dim+since)
