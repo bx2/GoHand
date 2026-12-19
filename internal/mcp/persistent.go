@@ -74,6 +74,13 @@ func connected(conn *net.UnixConn) bool {
 	return err == nil && live
 }
 
+// One request per socket. The handler closes conn on return, which also
+// unblocks the watcher after a successful exchange.
+func cancelOnDisconnect(conn *net.UnixConn, cancel context.CancelFunc) {
+	_, _ = io.Copy(io.Discard, conn)
+	cancel()
+}
+
 func Serve(ctx context.Context, name string, s Server) error {
 	if !s.Bool("persistent") || s.String("command") == "" {
 		return errors.New("not a persistent stdio server")
@@ -160,10 +167,7 @@ func Serve(ctx context.Context, name string, s Server) error {
 		// The initial socket deadline is for parsing, not long-running tools.
 		conn.SetDeadline(time.Time{})
 		run, cancel := context.WithCancel(ctx)
-		go func() {
-			_, _ = io.Copy(io.Discard, conn)
-			cancel()
-		}()
+		go cancelOnDisconnect(conn, cancel)
 		if c == nil {
 			c, err = Open(run, s, timeout)
 		}

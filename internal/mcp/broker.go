@@ -123,7 +123,7 @@ type slot struct {
 type Broker struct {
 	lease    *os.File
 	root     string
-	listener net.Listener
+	listener *net.UnixListener
 	slots    map[string]*slot
 	workers  sync.WaitGroup
 	mu       sync.Mutex
@@ -158,7 +158,7 @@ func Bind(path string, servers Servers) (*Broker, error) {
 			return nil, err
 		}
 		socket = filepath.Join(b.root, "mcp.sock")
-		b.listener, err = net.Listen("unix", socket)
+		b.listener, err = net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 		if err != nil {
 			return nil, err
 		}
@@ -214,7 +214,7 @@ func (b *Broker) Close() {
 func (b *Broker) serve() {
 	capacity := make(chan struct{}, 32)
 	for {
-		conn, err := b.listener.Accept()
+		conn, err := b.listener.AcceptUnix()
 		if err != nil {
 			return
 		}
@@ -241,22 +241,28 @@ func (b *Broker) serve() {
 				return
 			}
 			s := b.slots[req.String("server")]
-			if s == nil || !s.mu.TryLock() {
+			if s == nil || ctx.Err() != nil || !connected(conn) || !s.mu.TryLock() {
 				return
 			}
 			defer s.mu.Unlock()
 			timeout := min(s.spec.Timeout(), time.Duration(req.Number("timeout")*float64(time.Second)))
+			if timeout <= 0 {
+				return
+			}
 			run, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
+			conn.SetDeadline(time.Now().Add(timeout))
+			go cancelOnDisconnect(conn, cancel)
 			var err error
 			if s.client == nil {
 				s.client, err = Open(run, s.spec, timeout)
 			}
 			var result Item
-			if err == nil {
+			if err == nil && run.Err() == nil {
+				s.client.timeout = timeout
 				result, err = execute(run, s.client, req)
 			}
-			if err != nil {
+			if err != nil || run.Err() != nil {
 				if s.client != nil {
 					s.client.Close()
 					s.client = nil
@@ -269,7 +275,8 @@ func (b *Broker) serve() {
 }
 
 func remote(ctx context.Context, path, name string, req Item, timeout time.Duration) (Item, error) {
-	conn, err := net.DialTimeout("unix", path, time.Second)
+	dialer := net.Dialer{Timeout: time.Second}
+	conn, err := dialer.DialContext(ctx, "unix", path)
 	if err != nil {
 		return nil, reconnect
 	}
