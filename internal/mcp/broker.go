@@ -122,7 +122,7 @@ func applySessionServers(data Item, servers Servers) error {
 type slot struct {
 	spec   Server
 	client *Client
-	mu     sync.Mutex
+	busy   chan struct{}
 }
 type Broker struct {
 	lease    *os.File
@@ -180,7 +180,7 @@ func BindEditor(path string, servers, global Servers, previous *Broker) (*Broker
 			return nil, err
 		}
 		for name, spec := range servers {
-			b.slots[name] = &slot{spec: spec}
+			b.slots[name] = &slot{spec: spec, busy: make(chan struct{}, 1)}
 			known[name] = true
 		}
 	}
@@ -267,18 +267,36 @@ func (b *Broker) serve() {
 				return
 			}
 			s := b.slots[req.String("server")]
-			if s == nil || ctx.Err() != nil || !connected(conn) || !s.mu.TryLock() {
+			if s == nil || ctx.Err() != nil || !connected(conn) {
 				return
 			}
-			defer s.mu.Unlock()
 			timeout := min(s.spec.Timeout(), time.Duration(req.Number("timeout")*float64(time.Second)))
 			if timeout <= 0 {
 				return
 			}
-			run, cancel := context.WithTimeout(ctx, timeout)
+			deadline := time.Now().Add(timeout)
+			if expires := req.Int("expires_us"); expires > 0 {
+				if at := time.UnixMicro(int64(expires)); at.Before(deadline) {
+					deadline = at
+				}
+			}
+			run, cancel := context.WithDeadline(ctx, deadline)
 			defer cancel()
-			conn.SetDeadline(time.Now().Add(timeout))
+			conn.SetDeadline(deadline)
 			go cancelOnDisconnect(conn, cancel)
+			// The client and stdio stream are single-owner. Waiting for the
+			// previous operation consumes this request's original deadline.
+			select {
+			case s.busy <- struct{}{}:
+				defer func() { <-s.busy }()
+			case <-run.Done():
+				return
+			}
+			// Both cases may have become ready together, and the disconnect
+			// watcher may not have observed a closed peer yet.
+			if run.Err() != nil || !time.Now().Before(deadline) || !connected(conn) {
+				return
+			}
 			var err error
 			if s.client == nil {
 				s.client, err = Open(run, s.spec, timeout)
@@ -309,9 +327,13 @@ func remote(ctx context.Context, path, name string, req Item, timeout time.Durat
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	conn.SetDeadline(time.Now().Add(timeout))
+	deadline := time.Now().Add(timeout)
+	if at, ok := ctx.Deadline(); ok && at.Before(deadline) {
+		deadline = at
+	}
+	conn.SetDeadline(deadline)
 	var out Item
-	if err = json.NewEncoder(conn).Encode(req.With(Item{"server": name, "timeout": timeout.Seconds()})); err != nil {
+	if err = json.NewEncoder(conn).Encode(req.With(Item{"server": name, "timeout": timeout.Seconds(), "expires_us": deadline.UnixMicro()})); err != nil {
 		return nil, reconnect
 	}
 	if err = json.NewDecoder(io.LimitReader(conn, 16<<20)).Decode(&out); err != nil {
