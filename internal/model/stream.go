@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"gohand/internal/config"
 	"gohand/internal/obj"
@@ -265,8 +266,10 @@ func decode(r io.Reader, provider string, sse bool, l Listener) (Item, error) {
 				return false
 			}
 			var chunk Item
-			if json.Unmarshal([]byte(text), &chunk) != nil || chunk == nil {
-				return true
+			// Skipping a corrupt delta can silently change tool arguments.
+			if !utf8.ValidString(text) || json.Unmarshal([]byte(text), &chunk) != nil || chunk == nil {
+				streamErr = errMalformed
+				return false
 			}
 			if provider == config.Chat {
 				if chunk["error"] != nil {

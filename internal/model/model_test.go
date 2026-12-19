@@ -202,3 +202,21 @@ func TestSteering(t *testing.T) {
 		t.Fatal(string(b), err)
 	}
 }
+
+func TestMalformedStreamRejectsWholeResponse(t *testing.T) {
+	// The fragments on either side of the bad event are valid together. They
+	// must not be mistaken for the provider's complete tool arguments.
+	prefix := `{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"label","arguments":"{\"text\":\"first"}}]}}]}`
+	suffix := `{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"last\"}"}}]},"finish_reason":"tool_calls"}]}`
+	for _, tc := range []struct{ provider, before, after string }{
+		{config.Chat, prefix, suffix + "\n\ndata: [DONE]"},
+		{config.Responses, `{"type":"response.output_item.done","item":{"type":"function_call","name":"label","arguments":"{}"}}`, `{"type":"response.completed","response":{"status":"completed"}}`},
+	} {
+		for _, bad := range []string{`{"arguments":"middle"`, `null`, `[]`, "\xff"} {
+			body := "data: " + tc.before + "\n\ndata: " + bad + "\n\ndata: " + tc.after + "\n\n"
+			if result, err := decode(strings.NewReader(body), tc.provider, true, nil); err != errMalformed || result != nil {
+				t.Fatalf("%s: wanted a rejected stream, got %v, %v", tc.provider, result, err)
+			}
+		}
+	}
+}
