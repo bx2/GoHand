@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -56,6 +57,25 @@ func TestCLI(t *testing.T) {
 	run("EditorReload", editorReload)
 	run("MCPHTTP", mcpHTTP)
 	run("Catalog", catalogSync)
+	t.Run("ThirdPartyNotices", func(t *testing.T) {
+		info, err := buildinfo.ReadFile(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(info.Deps) == 0 {
+			t.Fatal("no dependency information in executable")
+		}
+		b, err := os.ReadFile("THIRD_PARTY_NOTICES.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		notices := string(b)
+		for _, dep := range info.Deps {
+			if !strings.Contains(notices, "`"+dep.Path+"`") {
+				t.Errorf("add %s %s to THIRD_PARTY_NOTICES.md", dep.Path, dep.Version)
+			}
+		}
+	})
 }
 
 type sandbox struct{ bin, dir, home string }

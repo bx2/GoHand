@@ -1,6 +1,6 @@
 # Third-party notices
 
-For the MIT license covering the original Microsoft code and GoHand’s changes, see [LICENSE](LICENSE) or run `gohand license`.
+For the MIT license covering the original Microsoft code and GoHand’s changes, see [LICENSE](LICENSE).
 
 ## models.dev
 

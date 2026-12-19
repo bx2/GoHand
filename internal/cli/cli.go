@@ -4,7 +4,6 @@ package cli
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"io"
@@ -60,7 +59,6 @@ Commands:
   gc                                  reclaim disk space
   update                              show how to update the source build
   check                               test a provider with a small task
-  license [--third-party]             show the MIT license or third-party notices
 
 Commands run with your permissions, without a sandbox or approval prompts.`
 
@@ -80,7 +78,7 @@ func flags(name string) *pflag.FlagSet {
 
 func subcommand(name string) bool {
 	switch name {
-	case "login", "logout", "status", "models", "sessions", "trace", "skills", "mcp", "stats", "doctor", "gc", "check", "acp", "update", "license":
+	case "login", "logout", "status", "models", "sessions", "trace", "skills", "mcp", "stats", "doctor", "gc", "check", "acp", "update":
 		return true
 	}
 	return false
@@ -185,29 +183,7 @@ scan:
 
 func problem(err error) int { fmt.Fprintln(os.Stderr, err); return 2 }
 
-func licenseCommand(args []string, licenses embed.FS) int {
-	const usage = "usage: gohand license [--third-party]"
-	name := "LICENSE"
-	switch {
-	case slices.Equal(args, []string{"--third-party"}):
-		name = "THIRD_PARTY_NOTICES.md"
-	case slices.Equal(args, []string{"-h"}), slices.Equal(args, []string{"--help"}):
-		fmt.Println(usage)
-		return 0
-	case len(args) != 0:
-		return problem(errors.New(usage))
-	}
-	data, err := licenses.ReadFile(name)
-	if err != nil {
-		return failure(err)
-	}
-	if _, err := os.Stdout.Write(data); err != nil {
-		return failure(err)
-	}
-	return 0
-}
-
-func Run(ctx context.Context, args []string, licenses embed.FS) int {
+func Run(ctx context.Context, args []string) int {
 	o, err := parse(args)
 	if err != nil {
 		return problem(err)
@@ -219,9 +195,6 @@ func Run(ctx context.Context, args []string, licenses embed.FS) int {
 	if o.version {
 		fmt.Println("gohand", config.Version)
 		return 0
-	}
-	if o.command == "license" {
-		return licenseCommand(o.args, licenses)
 	}
 	if err = config.Init(); err != nil {
 		return problem(err)

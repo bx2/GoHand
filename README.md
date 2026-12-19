@@ -64,6 +64,4 @@ The Go test suite builds the CLI and runs it in temporary folders with local tes
 
 GoHand is an independent Go project based on Microsoft’s [FreeHand](https://github.com/microsoft/FreeHand).
 
-Run `gohand license` to read the [MIT license](LICENSE) or `gohand license --third-party` to read the [third-party notices](THIRD_PARTY_NOTICES.md). Both commands work offline without signing in.
-
-When packaging a release, include `LICENSE` and `THIRD_PARTY_NOTICES.md` alongside the executable.
+When packaging a release, include the [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md) alongside the executable.
