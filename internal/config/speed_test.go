@@ -65,7 +65,7 @@ func TestSpeedPrices(t *testing.T) {
 	}
 }
 
-func TestSaveSpeedRespectsModelOverrides(t *testing.T) {
+func TestSessionSpeedLeavesModelDefaultsAlone(t *testing.T) {
 	t.Setenv("GOHAND_HOME", t.TempDir())
 	dir := t.TempDir()
 	settings := obj.Object{"service_tier": "fast", "model_options": obj.Object{
@@ -81,9 +81,6 @@ func TestSaveSpeedRespectsModelOverrides(t *testing.T) {
 	if err = c.SetSpeed("standard"); err != nil {
 		t.Fatal(err)
 	}
-	if err = c.SaveSpeed(settings); err != nil {
-		t.Fatal(err)
-	}
 	if err = c.SetModel(PersistentModel); err != nil || c.Speed() != "fast" {
 		t.Fatal("changed another model's speed", c.Speed(), err)
 	}
@@ -96,7 +93,7 @@ func TestSaveSpeedRespectsModelOverrides(t *testing.T) {
 	}
 	for _, opts := range []obj.Object{settings, saved} {
 		got, err := New(dir, true, opts, nil)
-		if err != nil || got.Tier != "default" || got.Effort != "low" || opts["service_tier"] != "fast" {
+		if err != nil || got.Tier != "ultrafast" || got.Effort != "low" || opts["service_tier"] != "fast" {
 			t.Fatal(opts, err)
 		}
 	}

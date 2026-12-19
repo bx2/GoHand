@@ -271,7 +271,10 @@ func (c *Config) SetModel(name string) error {
 }
 
 func (c *Config) SetEffort(effort string) error {
-	offered := c.Efforts()
+	return c.SetOfferedEffort(effort, c.Efforts())
+}
+
+func (c *Config) SetOfferedEffort(effort string, offered []string) error {
 	if !slices.Contains(offered, effort) {
 		if effort == "persistent" {
 			return errors.New(PersistentRequirement)

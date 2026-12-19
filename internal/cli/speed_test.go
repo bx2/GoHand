@@ -20,6 +20,7 @@ func TestSpeedControls(t *testing.T) {
 		if u.c.Speed() != speed || u.a.Config.Speed() != speed || u.c.Effort != "high" || u.editor.Text != "draft" {
 			t.Fatalf("wanted %s; UI=%s agent=%s effort=%s draft=%q", speed, u.c.Speed(), u.a.Config.Speed(), u.c.Effort, u.editor.Text)
 		}
+		u.finishLevelSave()
 		saved, err := u.s.Config()
 		if err != nil || saved.Speed() != speed {
 			t.Fatalf("saved speed=%s, err=%v", saved.Speed(), err)
@@ -61,7 +62,7 @@ func TestSpeedControls(t *testing.T) {
 		t.Fatal(visibleLines(u.conversation()))
 	}
 	settings, err := config.Load()
-	if err != nil || settings["service_tier"] != "ultrafast" {
+	if err != nil || settings["service_tier"] != nil {
 		t.Fatal(settings, err)
 	}
 	u.submit("/speed standard")
@@ -148,8 +149,8 @@ func TestSpeedFlagAndResume(t *testing.T) {
 		}
 	}
 	u.submit("/new")
-	if u.c.Speed() != "fast" {
-		t.Fatalf("/new lost saved speed: %s", u.c.Speed())
+	if u.c.Speed() != "standard" {
+		t.Fatalf("/new inherited previous speed: %s", u.c.Speed())
 	}
 	u.submit("/model " + config.PersistentModel)
 	u.submit("/speed")

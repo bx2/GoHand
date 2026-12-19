@@ -22,6 +22,7 @@ func sessionApp(t *testing.T, base string) *app {
 	settings := Item{"projects": Item{config.ProjectKey(dir): "untrusted"}, "session_titles": "off"}
 	u := &app{ctx: t.Context(), events: make(chan event, 32), opts: options{dir: dir, settings: settings, flags: Item{"auth": "none", "api_base": base}}}
 	u.open(session.Session{}, false, true)
+	t.Cleanup(func() { u.finishLevelSave() })
 	if u.a == nil || u.panel != nil {
 		t.Fatal("could not open session", u.flash, u.panel)
 	}

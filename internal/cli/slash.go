@@ -287,12 +287,7 @@ func (u *app) setModel(value string) {
 	}
 	u.useModel(c)
 	u.save("model", c.Model)
-	u.save("reasoning_effort", c.Effort)
-	if speed := u.opts.flags.String("speed"); speed != "" && speed != c.Speed() {
-		delete(u.opts.flags, "speed")
-	}
 	u.opts.flags["model"] = c.Model
-	u.opts.flags["reasoning_effort"] = c.Effort
 	u.show("Model: " + c.Model + " · " + c.Effort)
 }
 

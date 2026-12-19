@@ -25,7 +25,7 @@ cp -n config.example.json ~/.gohand/config.json
 
 Don't overwrite an existing file. GoHand also saves folder trust, provider choices, and preferences you change in the terminal there. Delete a key to restore its current default. Copying the full example pins explicit values, including the model and API address.
 
-**New and resumed sessions.** New sessions read your personal settings. A matching entry in `model_options` overrides the general model settings. You can override effort, speed, and window for one session with command-line options. Resuming restores the session's saved provider, model settings, and folder trust. The terminal reads your current display and connection preferences even on resume. The `config.json` inside a session folder is a snapshot, not a template for personal settings.
+**New and resumed sessions.** New sessions read your personal settings. A matching entry in `model_options` overrides the general model settings. You can override effort, speed, and window for one session with command-line options. Changing effort or speed in the terminal leaves your personal defaults unchanged. Resuming restores the session's saved provider, model, effort, speed, and folder trust. The terminal reads your current display and connection preferences even on resume. The `config.json` inside a session folder is a snapshot, not a template for personal settings.
 
 ## Choose what to send before Enter
 

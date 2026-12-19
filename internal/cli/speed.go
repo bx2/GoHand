@@ -48,17 +48,6 @@ func (u *app) setSpeed(speed string) {
 		u.error(err)
 		return
 	}
-	if err := u.a.Update(c); err != nil {
-		u.error(err)
-		return
-	}
-	u.c = c
-	if err := c.SaveSpeed(u.opts.settings); err != nil {
-		u.error(err)
-		return
-	}
-	if u.opts.flags["speed"] != nil {
-		u.opts.flags["speed"] = speed
-	}
+	u.changeLevel(c, "service_tier")
 	u.flash = ""
 }

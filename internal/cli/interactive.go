@@ -61,10 +61,11 @@ type app struct {
 	a                   *agent.Agent
 	// The worker has exclusive access to mutable Agent state until it posts
 	// its completion. Rendering and non-blocking commands use this snapshot.
-	c       config.Config
-	efforts []string
-	s       session.Session
-	events  chan event
+	c         config.Config
+	efforts   []string
+	levelSave func() error
+	s         session.Session
+	events    chan event
 	foreground
 	quitting                                bool
 	log                                     []Item
@@ -175,9 +176,11 @@ func (u *app) open(s session.Session, fork, initial bool) {
 			_ = u.s.DiscardEmpty()
 		}
 	}
-	// A startup window belongs to the selected session and model. /new
-	// may start with a different model and uses the saved preferences.
+	// Startup levels and window apply only to the initial session. /new
+	// uses the personal defaults, even after changing the active session.
 	delete(u.opts.flags, "window")
+	delete(u.opts.flags, "speed")
+	delete(u.opts.flags, "reasoning_effort")
 	u.a, u.s = a, a.Session
 	u.useModel(c)
 	u.estimate, u.bodyLines = a.Estimate, 0
@@ -309,7 +312,7 @@ func (u *app) run() {
 		}
 		if dirty {
 			u.screen.Paint(u.rows, x, y, u.cursorStyle(), u.placements)
-			dirty = false
+			dirty = u.finishLevelSave()
 		}
 		timeout := 25
 		if u.activityRow >= 0 && accent != "" {
@@ -328,6 +331,7 @@ func (u *app) run() {
 }
 
 func (u *app) quit() {
+	u.finishLevelSave()
 	u.quitting = true
 	u.interrupt()
 }
@@ -577,23 +581,6 @@ func effortLabel(e string, offered []string) string {
 		return "on"
 	}
 	return e
-}
-
-func (u *app) setEffort(e string) {
-	c := u.c
-	if err := c.SetEffort(e); err != nil {
-		u.error(err)
-		return
-	}
-	if err := u.a.Update(c); err != nil {
-		u.error(err)
-		return
-	}
-	u.c = c
-	u.save("reasoning_effort", e)
-	if u.opts.flags["reasoning_effort"] != nil {
-		u.opts.flags["reasoning_effort"] = e
-	}
 }
 
 func (u *app) autoTitle() {

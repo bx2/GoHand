@@ -2,12 +2,10 @@ package config
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
 
-	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -112,29 +110,6 @@ func (c *Config) SetSpeed(speed string) error {
 		c.Defaults = c.Defaults.With(obj.Object{"service_tier": c.Tier})
 	}
 	return nil
-}
-
-// SaveSpeed uses the current personal settings, not the possibly older
-// model options of a resumed session. Don't change another provider's defaults.
-func (c Config) SaveSpeed(settings obj.Object) error {
-	var changes obj.Object
-	err := files.Update(Path("config.json"), func(o obj.Object) error {
-		if Provider(o.String("provider")) != c.Provider {
-			return nil
-		}
-		if opts := o.Get("model_options").Get(c.Model); opts["service_tier"] != nil {
-			opts["service_tier"] = c.Tier
-			changes = o.Pick("model_options")
-		} else {
-			o["service_tier"] = c.Tier
-			changes = o.Pick("service_tier")
-		}
-		return nil
-	})
-	if err == nil && settings != nil {
-		maps.Copy(settings, changes)
-	}
-	return err
 }
 
 func (c Config) acceleratedRates(in int) obj.Object {

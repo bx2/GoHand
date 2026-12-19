@@ -55,6 +55,7 @@ func (u *app) handleKeys(keys []string) {
 }
 
 func (u *app) key(k string) {
+	u.finishLevelSave()
 	if strings.HasPrefix(k, "\x1b]") {
 		u.background(k)
 		return
@@ -419,6 +420,7 @@ func indexFiles(dir string) []string {
 }
 
 func (u *app) submit(raw string) {
+	u.finishLevelSave()
 	v := strings.TrimSpace(raw)
 	if v == "" {
 		return

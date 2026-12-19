@@ -29,6 +29,7 @@ func TestWindowControls(t *testing.T) {
 	u.s.State.Context = 136000
 	check := func(want int, notice string) {
 		t.Helper()
+		u.finishLevelSave()
 		saved, err := u.s.Config()
 		if err != nil || saved.Window != want || u.c.Window != want || u.a.Config.Window != want || !u.c.Persistent() || u.c.Speed() != "fast" || u.editor.Text != "draft" {
 			t.Fatalf("wanted %d; saved=%d UI=%d agent=%d effort=%s speed=%s draft=%q err=%v", want, saved.Window, u.c.Window, u.a.Config.Window, u.c.Effort, u.c.Speed(), u.editor.Text, err)

@@ -35,6 +35,7 @@ func TestEffortIcons(t *testing.T) {
 		if line := ansi.Strip(u.footer()); !strings.HasPrefix(line, "  gpt-6.1-terra · "+icon+" · ⚡   ") {
 			t.Errorf("%s: %q", level, line)
 		}
+		u.finishLevelSave()
 		saved, err := u.s.Config()
 		if err != nil || u.c.Effort != level || u.a.Config.Effort != level || saved.Effort != level {
 			t.Fatalf("expected %s, got UI %q, agent %q, saved %q: %v", level, u.c.Effort, u.a.Config.Effort, saved.Effort, err)
