@@ -13,6 +13,8 @@ Use Go 1.26.5 or later, Bash or `sh`, and a Unix terminal. Install Git if you wa
    ./gohand --version
    ```
 
+   Alternatively, [install with Fish](#install-and-update-with-fish) and use `gohand` instead of `./gohand` in the following steps.
+
 2. Choose **one** sign-in method. The first opens a browser. The others read a key without displaying it.
 
    ```sh
@@ -26,7 +28,28 @@ Use Go 1.26.5 or later, Bash or `sh`, and a Unix terminal. Install Git if you wa
 
 **GoHand runs commands with your permissions, without a sandbox or approval prompts.** Only run it where you're comfortable letting the model execute commands. Folder trust controls which project instructions and servers load, not what a command can do.
 
-To use `gohand` in other folders, run `go install .` and put Go's binary directory on your `PATH`. See [Use GoHand](docs/guide.md) for tasks, persistent mode, sessions, and Pi MCP servers.
+See [Use GoHand](docs/guide.md) for tasks, persistent mode, sessions, and Pi MCP servers.
+
+## Install and update with Fish
+
+This setup installs `gohand` in `~/.local/bin` so it stays on your `PATH` when you switch Go versions. It sets `GOBIN` only for this install.
+
+Run these commands once in Fish. If your checkout is elsewhere, replace `$HOME/Projects/GoHand` with its path. Choose different shortcut names if you already use `ghd` or `ghd-update`.
+
+```fish
+mkdir -p "$HOME/.local/bin"
+fish_add_path "$HOME/.local/bin"
+alias --save ghd gohand
+alias --save ghd-update 'env GOBIN="$HOME/.local/bin" go -C "$HOME/Projects/GoHand" install .'
+ghd-update
+ghd --version
+```
+
+You should see `gohand` and a version number. Run `gohand` or `ghd` from any folder. Both accept the same arguments, such as `ghd --resume`.
+
+After changing the code or merging a branch, run `ghd-update` from any folder. It rebuilds the installed command from that checkout, including uncommitted changes. It doesn’t pull from Git or replace `./gohand` in the repository. Restart GoHand to use the new build.
+
+For other shells, add `~/.local/bin` to your `PATH` and run `env GOBIN="$HOME/.local/bin" go install .` from the repository to install or update GoHand.
 
 ## Verify the build
 
