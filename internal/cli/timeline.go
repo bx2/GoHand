@@ -108,17 +108,6 @@ func (t *timeline) gutter(first, next, body string) {
 	}
 }
 
-// child keeps the outer timeline open and returns the gutter for this child's details.
-func (t *timeline) child(label string, last bool) string {
-	const parent = pipe + " "
-	first, next := parent+branch, parent+rest
-	if last {
-		first, next = parent+closing, parent+"    "
-	}
-	t.gutter(rule+first, rule+next, label)
-	return next + "  "
-}
-
 func (t *timeline) message(body string, user bool) {
 	body = text(body)
 	if !user {
@@ -248,10 +237,8 @@ func (u *app) conversation() []string {
 		case "tool_call":
 			t.gap("tool")
 			switch e.String("name") {
-			case "bash":
+			case "bash", "parallel":
 				pos += t.commands(u.log[pos:], u.expanded, u.tail) - 1
-			case "parallel":
-				pos += t.parallel(u.log[pos:], u.expanded) - 1
 			default:
 				label := bold + text(e.String("name")) + reset + "(" + text(obj.Spaced(e.Get("args"))) + ")"
 				t.rows = append(t.rows, header(w, rule+branch+reset+label, ""))

@@ -3,63 +3,48 @@ package cli
 import (
 	"strings"
 	"testing"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
-func TestParallelProgress(t *testing.T) {
+func TestParallelCommandSummary(t *testing.T) {
 	u := screenApp(t)
-	call := Item{"name": "parallel", "id": "batch", "args": Item{"commands": []Item{
+	u.observe("tool_start", Item{"name": "bash", "id": "before", "args": Item{"command": "cat a"}})
+	u.observe("tool_end", Item{"id": "before", "result": "first\n[exit 0, 0.1s]"})
+	u.observe("tool_start", Item{"name": "parallel", "id": "batch", "args": Item{"commands": []Item{
+		{"command": "head b", "description": "Read another file"},
+		{"command": "ls -la", "description": "List files"},
 		{"command": "go test ./...", "description": "Run tests"},
-		{"command": "git status", "description": "Check\n\x1b[31mworking tree\x1b[0m"},
-	}}}
-	u.observe("tool_start", call)
-	const children = `
- │  ├─ Run tests
- │  ╰─ Check working tree`
-	check := func(verb, first, second string) {
-		t.Helper()
-		rows := u.conversation()
-		if visibleLines(rows) != " ├─ "+verb+" 2 commands in parallel"+children || !strings.Contains(rows[1], first+"Run tests") || !strings.Contains(rows[2], second+"Check working tree") {
-			t.Fatalf("progress: %q", rows)
-		}
-	}
-	check("Running", accent, accent)
-	done := Item{"result": "nothing to commit\n[exit 0, 0.1s]"}
-	u.observe("parallel_progress", Item{"id": "batch", "done": 1, "results": []Item{nil, done}})
-	check("Running", accent, good)
-	palette(true)
-	check("Running", accent, good)
-	u.expanded = true
-	if got := visibleLines(u.conversation()); !strings.Contains(got, " │  ├─ Run tests\n │  │    $ go test ./...") || !strings.Contains(got, " │  ╰─ Check working tree\n │       $ git status") || !strings.Contains(got, " │         nothing to commit") {
+	}}})
+	if got := visibleLines(u.conversation()); got != " ├─ Reading 2 files, listing 1 directory, running 1 shell command…" {
 		t.Fatal(got)
+	}
+	listed := Item{"result": "listing\n[exit 0, 0.1s]"}
+	u.observe("parallel_progress", Item{"id": "batch", "done": 1, "results": []Item{nil, listed, nil}})
+	u.expanded = true
+	if got := visibleLines(u.conversation()); strings.Count(got, "running") != 2 || !strings.Contains(got, "$ ls -la") || !strings.Contains(got, "listing") || !strings.Contains(u.activity, "1/3 done") {
+		t.Fatal(u.activity, got)
 	}
 	u.expanded = false
-	u.observe("tool_end", call.With(Item{"results": []Item{{"result": "pass\n[exit 0, 1.0s]"}, done}}))
-	check("Ran", good, good)
-	u.push("assistant", "All done.")
-	if got := visibleLines(u.conversation()); !strings.Contains(got, children+"\n\n ├─ All done.") {
-		t.Fatal(got)
-	}
-}
-
-func TestParallelProgressNoColor(t *testing.T) {
-	u := screenApp(t)
-	t.Setenv("NO_COLOR", "1")
-	palette(false)
-	u.observe("tool_start", Item{"name": "parallel", "id": "batch", "args": Item{"commands": []Item{
-		{"description": "Build"}, {"description": "Test"}, {"description": "Lint"},
-	}}})
-	u.observe("parallel_progress", Item{"id": "batch", "done": 2, "results": []Item{
-		{"result": "[exit 0, 0.1s]"}, nil, {"result": "[exit 2, 0.1s]"},
+	u.observe("tool_end", Item{"id": "batch", "results": []Item{
+		{"result": "second\n[exit 0, 0.2s]"}, listed, {"result": "pass\n[exit 0, 0.3s]"},
 	}})
+	u.observe("tool_start", Item{"name": "bash", "id": "after", "args": Item{"command": "git status"}})
+	u.observe("tool_end", Item{"id": "after", "result": "clean\n[exit 0, 0.1s]"})
+	const want = " ├─ Read 2 files, listed 1 directory, ran 2 shell commands"
 	rows := u.conversation()
-	if got := strings.Join(rows, "\n"); strings.Contains(got, "[38;") || !strings.Contains(got, " │  ├─ done: Build\n │  ├─ running: Test\n │  ╰─ failed: Lint") {
-		t.Fatalf("plain progress: %q", rows)
+	if visibleLines(rows) != want || !strings.Contains(rows[0], dim+"Read "+bold+"2") {
+		t.Fatalf("folded: %q", rows)
 	}
-	u.push("interrupt", "")
-	if got := visibleLines(u.conversation()); !strings.Contains(got, " │  ├─ done: Build\n │  ├─ stopped: Test\n │  ╰─ failed: Lint") || strings.Contains(got, "running:") {
+	u.expanded = true
+	got := visibleLines(u.conversation())
+	if strings.Count(got, " ├─ $ ") != 5 || strings.Contains(got, "Read another file") {
 		t.Fatal(got)
+	}
+	for _, part := range []string{"$ cat a", "first", "$ head b", "second", "$ ls -la", "listing", "$ go test ./...", "pass", "$ git status", "clean"} {
+		_, rest, found := strings.Cut(got, part)
+		if !found {
+			t.Fatalf("missing or out of order %q in %s", part, got)
+		}
+		got = rest
 	}
 }
 
@@ -70,7 +55,7 @@ func TestParallelActivity(t *testing.T) {
 	failed := Item{"result": "broken\n[exit 2, 0.1s]"}
 	u.observe("tool_start", call)
 	u.observe("parallel_progress", Item{"id": "batch", "done": 1, "results": []Item{nil, failed}})
-	if got := strings.Join(u.conversation(), "\n"); !strings.Contains(got, accent+"Command 1") || !strings.Contains(got, bad+"Command 2") || !strings.Contains(got, "broken") {
+	if got := view(); !strings.HasPrefix(got, " ├─ Reading 1 file, running 1 shell command… · 1 failed\n │    $ build") || !strings.Contains(got, "broken") {
 		t.Fatal(got)
 	}
 	u.expanded = true
@@ -79,46 +64,47 @@ func TestParallelActivity(t *testing.T) {
 	}
 	u.observe("tool_end", call.With(Item{"results": []Item{{"result": "hello\n[exit 0, 0.2s]"}, failed}}))
 	u.expanded = false
-	if got := view(); !strings.Contains(got, "Ran 2 commands in parallel · 1 failed") || !strings.Contains(got, " │  ╰─ Command 2\n │       $ build") || !strings.Contains(got, "broken") || strings.Contains(got, "hello") {
+	if got := view(); !strings.HasPrefix(got, " ├─ Read 1 file, ran 1 shell command · 1 failed\n │    $ build") || !strings.Contains(got, "broken") || strings.Contains(got, "hello") {
 		t.Fatal(got)
 	}
 	u.expanded = true
 	if got := view(); !strings.Contains(got, "cat file") || !strings.Contains(got, "hello") || strings.Count(got, "broken") != 1 || strings.Index(got, "hello") > strings.Index(got, "broken") {
 		t.Fatal(got)
 	}
-	u.observe("tool_start", call)
-	u.observe("tool_end", call.With(Item{"result": "invalid batch"}))
 	u.expanded = false
 	u.observe("tool_start", call)
+	u.observe("tool_end", call.With(Item{"result": "invalid batch"}))
+	u.observe("tool_start", call)
 	u.push("interrupt", "")
-	if got := view(); !strings.Contains(got, "invalid batch") || !strings.Contains(got, "Stopped 2 commands") || strings.Count(got, "Command 1") != 2 {
+	if got := view(); !strings.Contains(got, " ├─ invalid batch") || !strings.Contains(got, "Read 1 file, ran 1 shell command · stopped") || strings.Count(got, "Read 1 file") != 2 {
 		t.Fatal(got)
 	}
 }
 
 func TestParallelSavedTimeline(t *testing.T) {
 	u := screenApp(t)
-	u.screen.Width = 38
+	t.Setenv("NO_COLOR", "1")
+	palette(false)
 	u.log = []Item{
 		{"type": "user", "text": "Check the project"},
 		{"type": "tool_call", "name": "parallel", "id": "batch", "args": Item{"commands": []any{
-			Item{"command": "make", "description": "Build the project and check all dependencies"},
-			Item{"command": "go test", "description": "Run tests"},
+			Item{"command": "make"}, Item{"command": "go test"},
 		}}},
 		{"type": "tool_result", "id": "batch", "results": []any{
 			Item{"result": "broken\n[exit 2, 0.1s]"}, Item{"result": "pass\n[exit 0, 0.3s]"},
 		}},
 		{"type": "assistant", "text": "Build failed."},
+		{"type": "tool_call", "name": "parallel", "id": "next", "args": Item{"commands": []any{
+			Item{"command": "rg error"}, Item{"command": "ls"},
+		}}},
+		{"type": "tool_result", "id": "next", "results": []any{
+			Item{"result": "[exit 0, 0.1s]"}, Item{"result": "[exit 0, 0.1s]"},
+		}},
 		{"type": "finish", "outcome": "replied"},
 	}
 	rows := u.conversation()
-	for _, row := range rows {
-		if ansi.StringWidth(row) > u.screen.Width {
-			t.Fatalf("too wide: %q", row)
-		}
-	}
 	got := visibleLines(rows)
-	if !strings.Contains(got, " │  ├─ Build the project and check all\n │  │  dependencies\n │  │    $ make") || !strings.Contains(got, " │  │      broken\n │  ╰─ Run tests\n │\n ├─ Build failed.\n │\n ╰─ ✓ Done") {
+	if !strings.Contains(got, " ├─ Ran 2 shell commands · 1 failed\n │    $ make") || !strings.Contains(got, " │      broken\n │\n ├─ Build failed.\n │\n ├─ Searched for 1 pattern, listed 1 directory\n │\n ╰─ ✓ Done") || strings.Contains(strings.Join(rows, ""), "[38;") {
 		t.Fatal(got)
 	}
 }

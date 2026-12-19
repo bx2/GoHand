@@ -167,8 +167,8 @@ func (t *timeline) output(body, lead string, keep int) {
 	}
 }
 
-func (t *timeline) failure(lead string, args Item, body, meta string) {
-	t.rows = append(t.rows, bashLine(t.width, lead, args, meta))
+func (t *timeline) failure(args Item, body, state string) {
+	t.rows = append(t.rows, bashLine(t.width, indent, args, bad+text(state)))
 	if body == "" {
 		return
 	}
@@ -181,131 +181,89 @@ func (t *timeline) failure(lead string, args Item, body, meta string) {
 		lines[len(lines)-8] = fmt.Sprintf("… +%d earlier lines%s", len(lines)-7, hint)
 		lines = lines[len(lines)-8:]
 	}
-	lead += "  "
-	room := max(1, t.width-ansi.StringWidth(lead)-1)
 	for _, line := range lines {
-		t.rows = append(t.rows, rule+lead+dim+ansi.Truncate(line, room, "…"))
+		t.rows = append(t.rows, rule+indent+"  "+dim+ansi.Truncate(line, max(1, t.width-9), "…"))
 	}
 }
 
-func (t *timeline) expandedCommand(lead, next string, args Item, body, meta string, finished bool) {
-	t.rows = append(t.rows, bashLine(t.width, lead, args, meta))
+func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) {
+	t.rows = append(t.rows, bashLine(t.width, branch, args, meta))
 	for _, line := range strings.Split(strings.TrimSpace(text(args.String("command"))), "\n")[1:] {
-		t.rows = append(t.rows, rule+next+reset+ansi.Truncate(line, max(1, t.width-ansi.StringWidth(next)-1), "…"))
+		t.rows = append(t.rows, rule+indent+reset+ansi.Truncate(line, max(1, t.width-7), "…"))
 	}
 	if body != "" || finished {
-		t.output(body, next, 500)
+		t.output(body, indent, 500)
 	}
 }
 
-func parallelLabel(command Item, number int, color, status string) string {
-	label := strings.Join(strings.Fields(text(command.String("description"))), " ")
-	if label == "" {
-		label = fmt.Sprintf("Command %d", number)
-	}
-	if color == "" {
-		label = status + ": " + label
-	}
-	return color + label
-}
-
-func (t *timeline) parallel(events []Item, expanded bool) int {
-	call := events[0]
-	commands := call.Get("args").Objects("commands")
-	results := call.Objects("progress")
-	n := 1
-	verb := "Running"
-	if len(events) > 1 {
-		if next := events[1]; next["type"] == "tool_result" && next["id"] == call["id"] {
-			results = next.Objects("results")
-			if len(results) == 0 {
-				t.gutter(rule+branch, rule+rest, bad+text(next.String("result")))
-				return 2
-			}
-			n, verb = 2, dim+"Ran"
-		} else {
-			verb = dim + "Stopped"
-		}
-	}
-	failed := 0
-	detail := timeline{width: t.width}
-	for i, command := range commands {
-		color, status := accent, "running"
-		done := i < len(results) && results[i] != nil
-		var body, meta string
-		var ok bool
-		if done {
-			var state string
-			body, state, ok = shell.Parts(results[i].String("result"))
-			if ok {
-				color, status = good, "done"
-				meta = dim + text(state)
-			} else {
-				failed++
-				color, status = bad, "failed"
-				meta = bad + text(state)
-			}
-		} else {
-			if len(events) > 1 {
-				color, status = dim, "stopped"
-			}
-			meta = color + status
-		}
-		lead := detail.child(parallelLabel(command, i+1, color, status), i == len(commands)-1)
-		if expanded {
-			detail.expandedCommand(lead, lead+"  ", command, body, meta, done)
-		} else if done && !ok && failed <= 3 {
-			detail.failure(lead, command, body, meta)
-		}
-	}
-	title := fmt.Sprintf("%s %d commands in parallel", verb, len(commands))
-	if failed > 0 {
-		title += bad + fmt.Sprintf(" · %d failed", failed)
-	}
-	t.gutter(rule+branch+reset, rule+rest+reset, title)
-	t.rows = append(t.rows, detail.rows...)
-	return n
-}
-
+// Fold adjacent shell calls together, counting each command inside a batch.
 func (t *timeline) commands(events []Item, expanded bool, tail string) int {
 	var counts [len(kinds)]int
 	n, failed := 0, 0
 	running, stopped := false, false
-	var failures timeline
-	failures.width = t.width
+	failures := timeline{width: t.width}
 	for n < len(events) {
 		call := events[n]
-		if call["type"] != "tool_call" || call["name"] != "bash" {
+		if call["type"] != "tool_call" || (call["name"] != "bash" && call["name"] != "parallel") {
 			break
 		}
-		n++
+		var result Item
+		used := 1
+		if n+1 < len(events) {
+			if next := events[n+1]; next["type"] == "tool_result" && next["id"] == call["id"] {
+				result, used = next, 2
+			}
+		}
 		args := call.Get("args")
-		command := args.String("command")
-		counts[commandKind(command)]++
-		body, meta := "", dim+"stopped"
-		if n < len(events) && events[n]["type"] == "tool_result" && events[n]["id"] == call["id"] {
-			output, state, ok := shell.Parts(events[n].String("result"))
-			n++
-			body = output
-			meta = dim + text(state)
-			if !ok {
-				meta = bad + text(state)
-				failed++
-				if !expanded && failed <= 3 {
-					failures.failure(indent, args, body, meta)
+		commands, results := []Item{args}, []Item{result}
+		if call["name"] == "parallel" {
+			commands, results = args.Objects("commands"), call.Objects("progress")
+			if result != nil {
+				results = result.Objects("results")
+				if len(results) == 0 {
+					// A rejected batch ran nothing. Show the error outside the group.
+					if n > 0 {
+						break
+					}
+					t.gutter(rule+branch, rule+rest, bad+text(result.String("result")))
+					return used
 				}
 			}
-		} else if n == len(events) {
-			running = true
-			body = tail
-			meta = accent + "running"
-		} else {
-			stopped = true
 		}
-		if expanded {
-			t.expandedCommand(branch, indent, args, body, meta, !running && !stopped)
-			return n
+		for i, command := range commands {
+			counts[commandKind(command.String("command"))]++
+			done := i < len(results) && results[i] != nil
+			body, meta := "", dim+"stopped"
+			if done {
+				output, state, ok := shell.Parts(results[i].String("result"))
+				body, meta = output, dim+text(state)
+				if !ok {
+					meta = bad + text(state)
+					failed++
+					if !expanded && failed <= 3 {
+						failures.failure(command, body, state)
+					}
+				}
+			} else if n+1 == len(events) {
+				running = true
+				meta = accent + "running"
+				if call["name"] == "bash" {
+					body = tail
+				}
+			} else {
+				stopped = true
+			}
+			if expanded {
+				if n > 0 || i > 0 {
+					t.gap("tool")
+				}
+				t.expandedCommand(command, body, meta, done)
+			}
 		}
+		n += used
+	}
+	if expanded {
+		return n
 	}
 	var parts []string
 	for i, c := range counts {
