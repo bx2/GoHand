@@ -448,14 +448,8 @@ func (s Session) fork() (branch Session, err error) {
 			}
 		}
 	}
-	var writeErr error
-	err = visit(s.Path, func(e Event) {
-		if writeErr == nil && e != nil && e.String("type") != "session" && !strings.HasPrefix(e.String("type"), "trace_") {
-			writeErr = appendEvent(branch.File(HistoryFile), e)
-		}
-	})
-	if err != nil || writeErr != nil {
-		return branch, errors.Join(err, writeErr)
+	if err = s.copyHistory(branch); err != nil {
+		return branch, err
 	}
 	branch.State = s.State
 	branch.State.Deadline = 0
@@ -473,4 +467,29 @@ func (s Session) fork() (branch Session, err error) {
 		return branch, err
 	}
 	return Open(branch.Path)
+}
+
+// Hold the destination log lock across the copy. The caller removes the
+// new branch on any failure. Preserve raw JSON, including integer precision.
+func (s Session) copyHistory(branch Session) error {
+	f, err := os.OpenFile(branch.File(HistoryFile), os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return err
+	}
+	w := bufio.NewWriterSize(f, 64<<10)
+	err = s.conversation(func(line []byte) {
+		var header struct{ Type string }
+		if json.Unmarshal(line, &header) != nil || header.Type == "" || header.Type == "session" || strings.HasPrefix(header.Type, "trace_") {
+			return
+		}
+		w.Write(line)
+		if line[len(line)-1] != '\n' {
+			w.WriteByte('\n')
+		}
+	})
+	return errors.Join(err, w.Flush(), f.Close())
 }
