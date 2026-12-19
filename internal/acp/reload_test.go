@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"gohand/internal/config"
 	"gohand/internal/mcp"
 )
 
@@ -99,5 +100,33 @@ func TestFailedReloadKeepsOpenSession(t *testing.T) {
 	if next, err := mcp.Bind(path, nil); err == nil {
 		next.Close()
 		t.Fatal("replacement lost the exclusive editor lock")
+	}
+}
+
+func TestReloadDropsRevokedProjectTrust(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	if err := config.SetTrust(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{ctx: t.Context(), ready: true, send: func(item) {}, sessions: map[string]*conversation{}, flags: item{"auth": "none", "api_base": "http://127.0.0.1:1"}}
+	defer func() {
+		for _, c := range s.sessions {
+			c.close()
+		}
+	}()
+	p := item{"cwd": dir, "mcpServers": []any{}}
+	created := s.dispatch("session/new", 1, p)
+	id := created.Get("result").String("sessionId")
+	if s.sessions[id] == nil || !s.sessions[id].agent.Config.Project {
+		t.Fatal(created)
+	}
+	if err := config.SetTrust(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	p["sessionId"] = id
+	if r := s.dispatch("session/load", 2, p); r.Get("error") != nil || s.sessions[id].agent.Config.Project {
+		t.Fatal("revoked trust retained on editor reload", r)
 	}
 }
