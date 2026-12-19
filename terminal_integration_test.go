@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -328,5 +329,46 @@ func terminalTransport(t *testing.T, s *sandbox, refuse bool) {
 	}
 	if !slices.Equal(saved.Prompts(), want) {
 		t.Error("lost or duplicated steer")
+	}
+}
+
+func headlessTTY(t *testing.T, s *sandbox) {
+	const raw = "before \x1b[31mred\x1b[0m\x07 after\nnext\tline"
+	step := reply(answer(raw))
+	s.provider(t, nil, step, step, step)
+	if got := s.output(t, "-p", "pipe"); got != raw+"\n" {
+		t.Errorf("changed piped text: %q", got)
+	}
+	events := s.task(t, "-p", "json")
+	if got := events[len(events)-1].String("summary"); got != raw {
+		t.Errorf("changed JSON: %q", got)
+	}
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	defer slave.Close()
+	cmd := s.command(t, "-p", "terminal")
+	cmd.Stdout = slave
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the slave open while reading: macOS discards unread bytes on close.
+	lines := make(chan string, 1)
+	go func() {
+		r := bufio.NewReader(master)
+		first, _ := r.ReadString('\n')
+		second, _ := r.ReadString('\n')
+		lines <- first + second
+	}()
+	var data string
+	select {
+	case data = <-lines:
+	case <-time.After(3 * time.Second):
+		t.Fatal("terminal output missing")
+	}
+	if got := strings.ReplaceAll(data, "\r\n", "\n"); got != "before red after\nnext\tline\n" {
+		t.Fatalf("terminal reply: %q", got)
 	}
 }
