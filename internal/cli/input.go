@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"gohand/internal/agent"
 	"gohand/internal/auth"
 	"gohand/internal/config"
@@ -39,6 +37,7 @@ func (u *app) key(k string) {
 		u.mouse(k)
 		return
 	}
+	u.selection.clear()
 	if u.panel != nil {
 		u.panel.Key(k)
 		return
@@ -282,49 +281,6 @@ func (u *app) key(k string) {
 		}
 	}
 	u.refreshMenu()
-}
-
-func (u *app) mouse(k string) {
-	var code, x, y int
-	if _, err := fmt.Sscanf(k, "\x1b[<%d;%d;%d", &code, &x, &y); err != nil {
-		return
-	}
-	x--
-	y--
-	switch code {
-	case 64:
-		u.scroll += 3
-	case 65:
-		u.scroll -= 3
-	case 0:
-		if strings.HasSuffix(k, "M") {
-			u.dragX, u.dragY = x, y
-			return
-		}
-		if y < 0 || y >= len(u.rows) || u.dragY < 0 || u.dragY >= len(u.rows) {
-			return
-		}
-		a, b := u.dragX, u.dragY
-		if b > y || b == y && a > x {
-			a, x = x, a
-			b, y = y, b
-		}
-		if a == x && b == y {
-			return
-		}
-		var lines []string
-		for i := b; i <= y; i++ {
-			s := ansi.Strip(u.rows[i])
-			if i == y {
-				s = ansi.Truncate(s, max(0, x+1), "")
-			}
-			if i == b {
-				s = ansi.TruncateLeft(s, max(0, a), "")
-			}
-			lines = append(lines, strings.TrimRight(s, " "))
-		}
-		u.copyText(strings.Join(lines, "\n"))
-	}
 }
 
 func (u *app) resetMenu() {

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	md "charm.land/glamour/v2/ansi"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -56,6 +57,7 @@ func syntaxStyles(light bool) *md.Chroma {
 type renderedReply struct {
 	source string
 	rows   []string
+	runs   textRuns
 }
 
 type markdownCache struct {
@@ -65,41 +67,62 @@ type markdownCache struct {
 	replies  map[int]renderedReply
 }
 
-func (m *markdownCache) lines(pos int, source string, width int) []string {
+func (m *markdownCache) lines(pos int, source string, width int) renderedReply {
 	width = max(1, width)
 	if m.width != width || m.styles != replyStyles {
 		*m = markdownCache{width: width, styles: replyStyles, replies: make(map[int]renderedReply)}
 	}
 	if cached, ok := m.replies[pos]; ok && cached.source == source {
-		return cached.rows
+		return cached
 	}
-	rows := m.render(text(source))
-	m.replies[pos] = renderedReply{source, rows}
-	return rows
+	reply := m.render(text(source))
+	reply.source = source
+	m.replies[pos] = reply
+	return reply
 }
 
-func (m *markdownCache) render(source string) []string {
+func (m *markdownCache) render(source string) renderedReply {
 	if m.renderer == nil {
 		m.renderer = newReplyRenderer(m.width, m.styles)
 	}
-	out, err := m.renderer.Render(source)
+	out, grids, err := m.renderer.Render(source)
 	if err != nil {
 		m.renderer = nil
-		return wrapStyled(source, m.width)
+		out = source
 	}
-	var rows []string
-	end := 0
-	for line := range strings.SplitSeq(out, "\n") {
+	var reply renderedReply
+	for line := range strings.SplitSeq(strings.Trim(out, "\n"), "\n") {
 		line = markdownLine(strings.TrimRight(line, " "))
-		if line == "" && len(rows) == 0 {
+		if line == "" && len(reply.rows) == 0 {
 			continue
 		}
-		rows = append(rows, line)
-		if line != "" {
-			end = len(rows)
+		prefix := ""
+		for strings.HasPrefix(line, "▌ ") {
+			prefix += "▌ "
+			line = strings.TrimPrefix(line, "▌ ")
+		}
+		row, col := len(reply.rows), ansi.StringWidth(prefix)
+		if len(grids) > 0 && grids[0].consume(&reply.runs, row, col, line) {
+			if len(grids[0].lines) == 0 {
+				grids = grids[1:]
+			}
+			reply.rows = append(reply.rows, prefix+line)
+			continue
+		}
+		lines := []string{line}
+		if room := max(1, m.width-col); ansi.StringWidth(line) > room {
+			lines = strings.Split(lipgloss.Wrap(line, room, ""), "\n")
+		}
+		reply.runs.wrapped(row, col, line, lines)
+		for _, part := range lines {
+			reply.rows = append(reply.rows, prefix+part)
 		}
 	}
-	return rows[:end]
+	for len(reply.rows) > 0 && reply.rows[len(reply.rows)-1] == "" {
+		reply.rows = reply.rows[:len(reply.rows)-1]
+	}
+	reply.runs = reply.runs[:reply.runs.from(len(reply.rows))]
+	return reply
 }
 
 func markdownLine(line string) string {

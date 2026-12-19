@@ -12,6 +12,12 @@ Type `/` for commands or press `?` in an empty input for shortcuts. Use `@` to f
 
 While the model is working, send a follow-up to queue it. Press **Up** with an empty input to take back a message that hasn't been sent yet. **Esc** stops the current turn. Enter `/quit` or press **Ctrl+D** with an empty input to exit.
 
+## Copy conversation text
+
+Drag across a message, code block, table, or command output. GoHand highlights the text and copies it when you release the mouse button. Double-click to copy a word. To select beyond the visible conversation, hold the pointer at the top or bottom edge while dragging.
+
+GoHand leaves out menus, the input area, the status line, and timeline decorations. It rejoins lines that wrap to fit the terminal and keeps line breaks in code. To use your terminal’s own selection instead, enter `/mouse`. Enter it again to restore GoHand’s mouse controls.
+
 ## Run independent commands together
 
 GoHand can run 2 to 8 Bash commands at once with the `parallel` tool. For example, ask it to “Run the backend and frontend tests in parallel.” The model decides when to use the tool. Ordinary Bash calls still run one at a time.

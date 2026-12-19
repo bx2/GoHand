@@ -131,7 +131,8 @@ func header(w int, label, meta string) string {
 	return label + strings.Repeat(" ", max(2, edge-ansi.StringWidth(label+meta))) + meta
 }
 
-func bashLine(w int, lead string, args Item, meta string) string {
+func (t *timeline) bashLine(lead string, args Item, meta string) {
+	w := t.width
 	lines := strings.Split(strings.TrimSpace(text(args.String("command"))), "\n")
 	note := ""
 	if n := len(lines) - 1; n > 0 {
@@ -144,36 +145,67 @@ func bashLine(w int, lead string, args Item, meta string) string {
 		note += " · timeout " + elapsed(time.Duration(n*float64(time.Second)))
 	}
 	room := min(w, 110) - 1 - ansi.StringWidth(lead+"$ "+note+meta) - 2
-	label := rule + lead + shellColor + "$ " + reset + ansi.Truncate(lines[0], max(1, room), "…")
+	prefix := rule + lead + shellColor + "$ " + reset
+	label := prefix + t.clippedText(prefix, lines[0], room)
 	if note != "" {
 		label += dim + note + reset
 	}
-	return header(w, label, meta)
+	t.rows = append(t.rows, header(w, label, meta))
+}
+
+// Register the visible part only. Truncation markers, command metadata and
+// output-omission hints are not part of the command or its output.
+func (t *timeline) clippedText(prefix, line string, room int) string {
+	shown := ansi.Truncate(line, max(1, room), "…")
+	plain := ansi.Strip(shown)
+	if shown != line {
+		plain = strings.TrimSuffix(plain, "…")
+	}
+	t.runs = append(t.runs, textRun{row: len(t.rows), col: ansi.StringWidth(prefix), text: strings.TrimRight(plain, " "), before: "\n"})
+	return shown
+}
+
+func (t *timeline) outputLine(prefix, line string, room int) {
+	t.rows = append(t.rows, prefix+t.clippedText(prefix, line, room))
 }
 
 func (t *timeline) output(body, lead string, keep int) {
 	lines := strings.Split(strings.TrimRight(text(body), "\n"), "\n")
+	hint := -1
 	if len(lines) == 1 && lines[0] == "" {
+		hint = 0
 		lines[0] = "(no output)"
 	}
 	if len(lines) > keep {
 		head := keep / 2
+		hint = head
 		omitted := len(lines) - keep + 1
 		lines[head] = fmt.Sprintf("… +%d lines (ctrl+o for all of it)", omitted)
 		lines = append(lines[:head+1], lines[head+omitted:]...)
 	}
-	for _, line := range lines {
-		t.rows = append(t.rows, rule+lead+dim+ansi.Truncate(line, max(1, t.width-len([]rune(lead))-1), "…"))
+	t.outputLines(lines, rule+lead+dim, hint)
+}
+
+func (t *timeline) outputLines(lines []string, prefix string, hint int) {
+	room := max(1, t.width-ansi.StringWidth(prefix)-1)
+	for i, line := range lines {
+		if i == hint {
+			t.rows = append(t.rows, prefix+ansi.Truncate(line, room, "…"))
+			continue
+		}
+		t.outputLine(prefix, line, room)
 	}
 }
 
 func (t *timeline) failure(args Item, body, state string) {
-	t.rows = append(t.rows, bashLine(t.width, indent, args, bad+text(state)))
+	t.bashLine(indent, args, bad+text(state))
 	if body == "" {
 		return
 	}
 	lines := strings.Split(strings.TrimRight(text(body), "\n"), "\n")
+	omitted := -1
 	if len(lines) > 8 {
+		omitted = 0
 		hint := " (ctrl+o for all of it)"
 		if t.width < 56 {
 			hint = " (ctrl+o)"
@@ -181,15 +213,13 @@ func (t *timeline) failure(args Item, body, state string) {
 		lines[len(lines)-8] = fmt.Sprintf("… +%d earlier lines%s", len(lines)-7, hint)
 		lines = lines[len(lines)-8:]
 	}
-	for _, line := range lines {
-		t.rows = append(t.rows, rule+indent+"  "+dim+ansi.Truncate(line, max(1, t.width-9), "…"))
-	}
+	t.outputLines(lines, rule+indent+"  "+dim, omitted)
 }
 
 func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) {
-	t.rows = append(t.rows, bashLine(t.width, branch, args, meta))
+	t.bashLine(branch, args, meta)
 	for _, line := range strings.Split(strings.TrimSpace(text(args.String("command"))), "\n")[1:] {
-		t.rows = append(t.rows, rule+indent+reset+ansi.Truncate(line, max(1, t.width-7), "…"))
+		t.outputLine(rule+indent+reset, line, t.width-7)
 	}
 	if body != "" || finished {
 		t.output(body, indent, 500)
@@ -260,7 +290,7 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 					if n > 0 {
 						break
 					}
-					t.gutter(rule+branch, rule+rest, bad+text(result.String("result")))
+					t.content(rule+branch+bad, rule+rest+bad, text(result.String("result")))
 					return used
 				}
 			}
@@ -331,6 +361,7 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 		title += dim + " · stopped"
 	}
 	t.gutter(rule+branch+reset, rule+rest+reset, title)
+	t.runs.appendAt(failures.runs, len(t.rows), 0)
 	t.rows = append(t.rows, failures.rows...)
 	if failed > 3 {
 		t.gutter(rule+indent, rule+indent, dim+fmt.Sprintf("… and %d more failed (ctrl+o for every command)", failed-3))

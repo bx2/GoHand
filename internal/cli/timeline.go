@@ -86,6 +86,7 @@ func (u *app) welcome(w int) []string {
 type timeline struct {
 	width  int
 	rows   []string
+	runs   textRuns
 	inTurn bool
 	last   string
 }
@@ -108,28 +109,50 @@ func (t *timeline) gutter(first, next, body string) {
 	}
 }
 
+// content, unlike gutter, exposes only the text after the prefix for copying.
+func (t *timeline) content(first, next, body string) {
+	col := ansi.StringWidth(first)
+	for source := range strings.SplitSeq(body, "\n") {
+		lines := wrapStyled(source, t.width-col)
+		t.runs.wrapped(len(t.rows), col, source, lines)
+		for _, line := range lines {
+			t.rows = append(t.rows, first+line)
+			first = next
+		}
+	}
+}
+
 func (t *timeline) message(body string, user bool) {
 	body = text(body)
 	if !user {
 		t.gap("command")
-		t.gutter(accent+bold+" › "+reset, "   ", body)
+		t.content(accent+bold+" › "+reset, "   ", body)
 		return
 	}
 	t.gap("user")
 	t.inTurn = true
 	lines := strings.Split(body, "\n")
+	omitted := -1
 	if len(lines) > 12 {
+		omitted = 6
 		lines = append(append(lines[:6:6], fmt.Sprintf("… %d more lines", len(lines)-9)), lines[len(lines)-3:]...)
 	}
 	prefix := band + accent + bold + " › " + reset + band
-	for _, line := range wrapStyled(strings.Join(lines, "\n"), t.width-3) {
-		padding := strings.Repeat(" ", max(0, t.width-3-ansi.StringWidth(line)))
-		t.rows = append(t.rows, prefix+bold+line+reset+band+padding+reset)
-		prefix = band + "   "
+	for i, source := range lines {
+		wrapped := wrapStyled(source, t.width-3)
+		if i != omitted {
+			t.runs.wrapped(len(t.rows), 3, source, wrapped)
+		}
+		for _, line := range wrapped {
+			padding := strings.Repeat(" ", max(0, t.width-3-ansi.StringWidth(line)))
+			t.rows = append(t.rows, prefix+bold+line+reset+band+padding+reset)
+			prefix = band + "   "
+		}
 	}
 }
 
-func (t *timeline) reply(lines []string) {
+func (t *timeline) reply(reply renderedReply) {
+	lines := reply.rows
 	if len(lines) == 0 {
 		return
 	}
@@ -138,6 +161,7 @@ func (t *timeline) reply(lines []string) {
 		prefix = rest
 	}
 	t.gap("reply")
+	t.runs.appendAt(reply.runs, len(t.rows), 4)
 	t.inTurn = true
 	for _, line := range lines {
 		if line == "" {
@@ -205,7 +229,9 @@ func (t *timeline) note(body, color string) {
 	t.gutter(prefix, prefix, color+text(body))
 }
 
-func (u *app) conversation() []string {
+func (u *app) conversation() []string { return u.layout().rows }
+
+func (u *app) layout() timeline {
 	w := u.screen.Width
 	t := timeline{width: w}
 	if u.s.ID != "" {
@@ -215,7 +241,7 @@ func (u *app) conversation() []string {
 	showReasoning := func(body string) {
 		if u.opts.settings["thinking"] == "full" && body != "" {
 			prefix := rule + pipe + " "
-			t.gutter(prefix, prefix, dim+italic+text(body))
+			t.content(prefix+dim+italic, prefix+dim+italic, text(body))
 		}
 	}
 	links := linkCommands(u.log)
@@ -242,7 +268,7 @@ func (u *app) conversation() []string {
 				pos += t.commands(u.log, pos, links, u.expanded, u.tail) - 1
 			default:
 				label := bold + text(e.String("name")) + reset + "(" + text(obj.Spaced(e.Get("args"))) + ")"
-				t.rows = append(t.rows, header(w, rule+branch+reset+label, ""))
+				t.outputLine(rule+branch+reset, label, min(w, 110)-5)
 			}
 		case "tool_result":
 			if _, rendered := links.results[pos]; !rendered {
@@ -250,7 +276,7 @@ func (u *app) conversation() []string {
 			}
 		case "shell":
 			t.gap("shell")
-			t.gutter(shellColor+bold+" ! "+reset, shellColor+"   ", shellColor+text(e.String("command")))
+			t.content(shellColor+bold+" ! "+reset+shellColor, shellColor+"   "+shellColor, text(e.String("command")))
 			lead := "      "
 			if t.inTurn {
 				lead = indent
@@ -295,15 +321,20 @@ func (u *app) conversation() []string {
 				if t.inTurn {
 					lead = rule + indent
 				}
-				t.gutter(lead, lead, color+line)
+				t.content(lead+color, lead+color, line)
 			}
 		case "interrupt":
 			t.close(bad + "Interrupted" + dim + " · tell the model what to do instead")
 		case "error":
 			if t.inTurn {
-				t.close(bad + text(body))
+				t.gap("done")
+				t.content(rule+closing+reset+bad, "    "+bad, text(body))
+				t.inTurn = false
 			} else {
-				t.note(body, bad)
+				if t.last != "command" {
+					t.gap("notice")
+				}
+				t.content("  "+bad, "  "+bad, text(body))
 			}
 		case "notice":
 			t.note(body, dim)
@@ -313,5 +344,5 @@ func (u *app) conversation() []string {
 	if u.live != "" {
 		t.reply(u.markdown.lines(len(u.log), u.live, w-4))
 	}
-	return t.rows
+	return t
 }

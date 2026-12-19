@@ -381,10 +381,11 @@ func (u *app) bottom() (rows []string, x, y int) {
 
 func (u *app) frame() ([]string, int, int) {
 	w, h := u.screen.Width, u.screen.Height
-	body := u.conversation()
+	t := u.layout()
+	body := t.rows
 	bottom, x, y := u.bottom()
 	n := max(0, h-len(bottom))
-	if u.scroll > 0 && u.bodyLines > 0 && !u.searching {
+	if (u.scroll > 0 || u.selection.dragging && u.bodyLines >= u.viewport) && u.bodyLines > 0 && !u.searching {
 		u.scroll += len(body) - u.bodyLines
 	}
 	u.viewport, u.bodyLines = n, len(body)
@@ -398,9 +399,12 @@ func (u *app) frame() ([]string, int, int) {
 			rows[i] = u.highlight(rows[i], start+i)
 		}
 	}
+	visible := end - start
 	if u.scroll > 0 && n > 0 {
+		visible--
 		rows[n-1] = dim + fmt.Sprintf("  ↓ %d newer lines · scroll down, PgDn or End", u.scroll)
 	}
+	u.selection.paint(rows[:visible], t.runs, start, w)
 	copy(rows[n:], bottom)
 	for i, row := range rows {
 		rows[i] = ansi.Truncate(strings.ReplaceAll(row, "\n", " "), w, "…")

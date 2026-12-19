@@ -78,7 +78,7 @@ type app struct {
 	queued                                  []queuedMessage
 	files                                   []string
 	rows                                    []string
-	dragX, dragY                            int
+	selection                               selection
 }
 
 func terminal(ctx context.Context, o options) int {
@@ -277,6 +277,9 @@ func (u *app) run() {
 				dirty = true
 			}
 		}
+		if u.scrollSelection(time.Now()) {
+			dirty = true
+		}
 		if dirty {
 			u.rows, x, y = u.frame()
 		} else if i := u.activityRow; i >= 0 && accent != "" {
@@ -332,6 +335,7 @@ func (u *app) error(err error) {
 }
 
 func (u *app) reloadHistory() {
+	u.selection = selection{}
 	u.log = u.s.Visible()
 	u.markdown = markdownCache{}
 }
@@ -342,6 +346,7 @@ func (u *app) show(text string)       { u.flash = text; u.flashUntil = time.Now(
 func (u *app) choose(title, sub string, choices []choice, index int, done func(int, string)) {
 	p := &termui.Panel{Title: title, Subtitle: sub, Choices: choices, Index: max(index, 0)}
 	p.Complete = func(i int, s string) { u.panel = nil; done(i, s) }
+	u.selection = selection{}
 	u.panel = p
 }
 
