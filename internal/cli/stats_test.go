@@ -2,8 +2,10 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gohand/internal/config"
 	"gohand/internal/session"
@@ -54,6 +56,14 @@ func TestStatsUsesLocalCallsByTimeAndModel(t *testing.T) {
 	if _, err = fork.Fork(); err != nil {
 		t.Fatal(err)
 	}
+	got := statsByModel(t)
+	if strings.Count(got, "GoHand ·") != 2 || !strings.Contains(got, "GoHand · first-model 1 1 0.01M 25% 0.001M $0.25") || !strings.Contains(got, "GoHand · last-model 2 2 0.02M 25% 0.002M $1.25") {
+		t.Fatal(got)
+	}
+}
+
+func statsByModel(t *testing.T) string {
+	t.Helper()
 	out, err := os.CreateTemp(t.TempDir(), "stats")
 	if err != nil {
 		t.Fatal(err)
@@ -69,8 +79,41 @@ func TestStatsUsesLocalCallsByTimeAndModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := strings.Join(strings.Fields(string(b)), " ")
-	if strings.Count(got, "GoHand ·") != 2 || !strings.Contains(got, "GoHand · first-model 1 1 0.01M 25% 0.001M $0.25") || !strings.Contains(got, "GoHand · last-model 2 2 0.02M 25% 0.002M $1.25") {
-		t.Fatal(string(b))
+	return strings.Join(strings.Fields(string(b)), " ")
+}
+
+func TestStatsFiltersExternalCallsByTimeAndModel(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	write := func(name, data string) {
+		t.Helper()
+		path := filepath.Join(home, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		data = strings.ReplaceAll(data, "TODAY", time.Now().UTC().Format(time.RFC3339Nano))
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".codex/sessions/rollout-example.jsonl", `{"type":"turn_context","payload":{"model":"expired"}}
+{"timestamp":"2001-01-01T00:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":5000000,"cached_input_tokens":1000000,"output_tokens":10000}}}}
+{"type":"turn_context","payload":{"model":"first"}}
+{"timestamp":"TODAY","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":6000000,"cached_input_tokens":1250000,"output_tokens":12000}}}}
+{"type":"turn_context","payload":{"model":"second"}}
+{"timestamp":"TODAY","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":6000000,"cached_input_tokens":1250000,"output_tokens":12000}}}}
+{"timestamp":"TODAY","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":6500000,"cached_input_tokens":1250000,"output_tokens":15000}}}}`)
+	write(".claude/projects/project/example.jsonl", `{"type":"assistant","timestamp":"2001-01-01T00:00:00Z","message":{"id":"a","model":"expired","usage":{"input_tokens":5000000}}}
+{"type":"assistant","timestamp":"TODAY","message":{"id":"b","model":"current","usage":{"input_tokens":500000,"cache_read_input_tokens":500000}}}
+{"type":"assistant","timestamp":"TODAY","message":{"id":"b","model":"current","usage":{"input_tokens":500000,"cache_read_input_tokens":500000}}}`)
+	got := statsByModel(t)
+	if strings.Contains(got, "expired") {
+		t.Fatal(got)
+	}
+	for _, want := range []string{"Codex · first 1 1 1.00M 25% 0.002M", "Codex · second 1 1 0.50M 0% 0.003M", "Claude Code · current 1 1 1.00M 50%"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("want %q in %s", want, got)
+		}
 	}
 }
