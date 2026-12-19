@@ -137,12 +137,29 @@ func TestEditAndResume(t *testing.T) {
 }
 
 func TestBadEditRollback(t *testing.T) {
-	cmd := `echo once >> count; echo '{"items":[{"type":"bad_edit"}]}' > "$GOHAND_SESSION/transcript.json"`
-	a, req := conversation(t, nil, []Item{call("c1", cmd)}, nil, []Item{say("fixed")})
+	cmd := `echo '{"items":[{"type":"bad_edit"}]}' > "$GOHAND_SESSION/transcript.json"`
+	a, req := conversation(t, nil, []Item{call("c1", `echo once >> count; echo first`), call("c2", cmd)}, nil, []Item{say("fixed")})
 	submit(t, a, "question")
-	after, restored := obj.Compact((*req)[1]["input"]), obj.Compact((*req)[2]["input"])
-	if !strings.Contains(after, "bad_edit") || !strings.Contains(after, "function_call_output") || !strings.Contains(restored, "question") || strings.Contains(restored, "bad_edit") || !strings.Contains(restored, "last accepted") {
+	after, restored := (*req)[1].Objects("input"), (*req)[2].Objects("input")
+	if after[0].String("type") != "bad_edit" || !strings.Contains(obj.Compact(restored), "question") || !strings.Contains(obj.Compact(restored), "last accepted") {
 		t.Fatal(after, restored)
+	}
+	// The command itself contains the rejected JSON; check actual items,
+	// not substrings of the shell script in its arguments.
+	var ids []string
+	for _, it := range restored {
+		if it.String("type") == "bad_edit" {
+			t.Fatal("rejected edit survived")
+		}
+		if id := it.String("call_id"); id != "" {
+			ids = append(ids, id)
+		}
+		if model.AnswerID(it) == "c1" && !strings.Contains(it.String("output"), "first") {
+			t.Fatal(it)
+		}
+	}
+	if strings.Join(ids, ",") != "c1,c2,c1,c2" || len(model.Open(restored)) != 0 {
+		t.Fatalf("missing tool pairs on retry: %v", restored)
 	}
 	if !strings.Contains(a.Session.Report(false), "count") || files.Text(a.Config.Dir+"/count") != "once\n" {
 		t.Fatal("missing tool in history or command rerun")
@@ -499,5 +516,18 @@ func TestAccountUsesServedTier(t *testing.T) {
 		if !a.Session.State.Known || a.Session.State.Cost != tc.want || a.Config.Tier != "fast" {
 			t.Fatalf("served=%q total=%g requested=%s", tc.served, a.Session.State.Cost, a.Config.Tier)
 		}
+	}
+}
+
+func TestMidTurnRecoveryUsesNewlyAcceptedEdit(t *testing.T) {
+	a, req := conversation(t, nil, []Item{say("old")}, []Item{call("edit", `echo '{"items":[{"type":"bad_edit"}]}' > "$GOHAND_SESSION/transcript.json"`)}, nil, []Item{say("recovered")})
+	submit(t, a, "before")
+	if err := files.WriteJSON(a.Session.File(session.TranscriptFile), Item{"items": []Item{say("accepted edit")}}); err != nil {
+		t.Fatal(err)
+	}
+	submit(t, a, "next")
+	restored := obj.Compact((*req)[3]["input"])
+	if !strings.Contains(restored, "accepted edit") || strings.Count(restored, "function_call_output") != 1 || strings.Count(restored, "next") != 1 || strings.Contains(restored, "before") {
+		t.Fatal(restored)
 	}
 }
