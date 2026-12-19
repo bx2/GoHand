@@ -160,6 +160,7 @@ func (t *tail) String() string {
 type process struct {
 	cmd        *exec.Cmd
 	in         io.WriteCloser
+	out        io.ReadCloser
 	messages   chan Item
 	stop, done chan struct{}
 	log        tail
@@ -183,19 +184,23 @@ func newProcess(ctx context.Context, s Server) (*process, error) {
 	}
 	p := &process{cmd: cmd, stop: make(chan struct{}), done: make(chan struct{}), messages: make(chan Item, 32)}
 	cmd.Stderr = &p.log
+	// A detached helper can keep the stderr copy goroutine alive after
+	// the server exits. WaitDelay bounds that drain once Wait starts.
+	cmd.WaitDelay = 300 * time.Millisecond
 	p.in, err = cmd.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
+	p.out, err = cmd.StdoutPipe()
 	if err != nil {
+		p.in.Close()
 		return nil, err
 	}
 	if err = cmd.Start(); err != nil {
 		return nil, fmt.Errorf("could not start `%s` (%w)", s.Describe(), err)
 	}
 	go func() {
-		scanner := bufio.NewScanner(out)
+		scanner := bufio.NewScanner(p.out)
 		scanner.Buffer(make([]byte, 64<<10), 128<<20)
 		for scanner.Scan() {
 			var v Item
@@ -222,7 +227,13 @@ func (p *process) close() {
 	case <-p.done:
 	case <-time.After(300 * time.Millisecond):
 		syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-		<-p.done
+		// The scanner must finish before calling Wait. A child in another
+		// process group may still hold stdout, so don't depend on EOF.
+		p.out.Close()
+		select {
+		case <-p.done:
+		case <-time.After(time.Second): // The reader still owns reaping the server.
+		}
 	}
 }
 
