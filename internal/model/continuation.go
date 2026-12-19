@@ -17,6 +17,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -24,17 +25,18 @@ import (
 // active exchange writes to the socket, including queued steers. An ID is
 // never valid on another connection (including after a credential refresh).
 type socketSession struct {
-	conn     *websocket.Conn
-	events   chan Item
-	done     chan struct{}
-	close    func()
-	key      socketKey
-	expires  time.Time
-	timer    *time.Timer
-	capacity int
-	previous string
-	count    int
-	prefix   []byte
+	conn      *websocket.Conn
+	events    chan Item
+	done      chan struct{}
+	close     func()
+	key       socketKey
+	expires   time.Time
+	timer     *time.Timer
+	capacity  int
+	previous  string
+	count     int
+	prefix    []byte
+	snapshots map[string]files.Version
 }
 
 // An unused socket is bound to the handshake only. Once we send a request,
@@ -83,11 +85,22 @@ func (cl *Client) takeSocket(key socketKey) *socketSession {
 	return nil
 }
 
+// Only pool writers of exactly one size. A larger first frame gets its
+// own connection-local buffer and must not receive a smaller pooled one.
+const pooledWriteSize = 1 << 20
+
+var socketWriters sync.Pool
+
 func dialSocket(ctx context.Context, key socketKey, headers http.Header, timeout time.Duration, size int) (*socketSession, error) {
 	dialer := *websocket.DefaultDialer
 	// Leave room for tool results and send response.create as one frame,
 	// including a large initial transcript. Grow by reconnecting if needed.
-	dialer.WriteBufferSize = max(128<<10, size+1)
+	dialer.WriteBufferSize = max(pooledWriteSize, size+1)
+	if dialer.WriteBufferSize == pooledWriteSize {
+		dialer.WriteBufferPool = &socketWriters
+	} else {
+		dialer.WriteBufferSize += 256 << 10
+	}
 	dialer.HandshakeTimeout = min(30*time.Second, timeout)
 	// Gorilla applies the deadline but a cancelled context alone doesn't
 	// interrupt a blocked HTTP upgrade after the TCP connection is open.
@@ -170,6 +183,18 @@ func (r Request) socketCreate(scope socketScope) (Item, socketKey, error) {
 	return create, key, nil
 }
 
+// Only skip verified snapshots still present at the same file version. A
+// changed or unavailable blob takes the normal full validation and replay path.
+func (s *socketSession) unchanged(home string) bool {
+	for hash, v := range s.snapshots {
+		path, err := snapshotPath(home, hash)
+		if err != nil || !v.Matches(path) {
+			return false
+		}
+	}
+	return true
+}
+
 // Hash the normalized input, not pointers into an editable transcript. Extend
 // the same hash with the output the caller will append; no second copy of the
 // conversation (or its images) needs to survive the request.
@@ -188,9 +213,9 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 	history := json.NewEncoder(h)
 	history.SetEscapeHTML(false)
 	for i, it := range input {
-		if s != nil && i == s.count && bytes.Equal(s.prefix, h.Sum(nil)) {
+		if s != nil && i == s.count && bytes.Equal(s.prefix, h.Sum(nil)) && s.unchanged(r.Home) {
 			create["previous_response_id"] = s.previous
-			create["input"] = input[i:]
+
 		}
 		if err := history.Encode(it); err != nil {
 			if s != nil {
@@ -200,10 +225,18 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 		}
 	}
 	for {
-		if s == nil && create["previous_response_id"] != nil {
-			create = create.Without("previous_response_id")
-			create["input"] = input
+		refs := make(map[string]files.Version)
+		send := input
+		if s != nil && create["previous_response_id"] != nil {
+			refs = s.snapshots
+			if refs == nil {
+				refs = make(map[string]files.Version)
+			}
+			send = input[s.count:]
+		} else {
+			delete(create, "previous_response_id")
 		}
+		create["input"] = outgoing(r.Config.Provider, r.Home, send, refs)
 		payload, err := obj.JSON(create, "")
 		if err != nil {
 			if s != nil {
@@ -253,6 +286,7 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 		}
 		s.count = len(input) + len(output)
 		s.prefix = h.Sum(nil)
+		s.snapshots = refs
 		s.timer = time.AfterFunc(min(idle(r.Config), time.Until(s.expires)), s.close)
 		cl.idleSocket = s
 		return result, nil

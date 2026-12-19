@@ -68,6 +68,7 @@ func (r Request) Body(plan, skipOptions bool) Item {
 		return r.chat(skipOptions)
 	}
 	body, reminder := r.responses(plan)
+	body["input"] = Outgoing(r.Config.Provider, r.Home, body.Objects("input"))
 	if reminder != "" {
 		body["input"] = append(body.Objects("input"), Note(r.Config.Provider, reminder))
 	}
@@ -79,7 +80,8 @@ func (r Request) Body(plan, skipOptions bool) Item {
 func (r Request) responseInput(plan bool) []Item {
 	c := r.Config
 	items := make([]Item, 0, len(r.Items)+1)
-	for _, it := range Outgoing(c.Provider, r.Home, r.Items) {
+	// Keep snapshot references compact until the transport selects the sent range.
+	for _, it := range r.Items {
 		switch it.String("type") {
 		case "reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output":
 			if !c.Persistent() || plan {
@@ -190,7 +192,8 @@ func (r Request) chat(skipOptions bool) Item {
 	slug := strings.ToLower(config.BaseModel(c.Model))
 	send := SendsChatReasoning(c, r.Items)
 	messages := []Item{{"role": "system", "content": r.Prompt}}
-	for _, it := range Outgoing(c.Provider, r.Home, r.Items) {
+	// Keep snapshot references compact until the transport selects the sent range.
+	for _, it := range r.Items {
 		m := maps.Clone(it)
 		if blocks := m.Objects("content"); blocks != nil {
 			parts := make([]Item, len(blocks))
