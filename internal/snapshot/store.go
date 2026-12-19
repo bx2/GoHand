@@ -258,7 +258,7 @@ func (s Store) Restore(pairs []Pair, preview bool) ([]string, error) {
 			return nil, fmt.Errorf("files changed after the agent edited them. Nothing was restored: %w", e)
 		}
 	}
-	changed, err := s.git("", "diff", "--cached", "--name-only", "-z", now)
+	changed, err := s.git("", "diff", "--cached", "--no-renames", "--name-only", "-z", now)
 	if err != nil || changed == "" {
 		return nil, err
 	}

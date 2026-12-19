@@ -152,3 +152,33 @@ func TestRestoreRequiresProofOfAbsence(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreShowsBothSidesOfRename(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	dir := t.TempDir()
+	s := New(dir)
+	first, second := filepath.Join(dir, "first"), filepath.Join(dir, "second")
+	if err := os.WriteFile(first, []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.Capture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(first, second); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.Capture()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, preview := range []bool{true, false} {
+		paths, err := s.Restore([]Pair{{Before: before, After: after}}, preview)
+		if err != nil || strings.Join(paths, ",") != "first,second" {
+			t.Fatalf("preview=%t, paths=%v, err=%v", preview, paths, err)
+		}
+		if _, err := os.Stat(second); preview && err != nil || !preview && !os.IsNotExist(err) {
+			t.Fatalf("unexpected rename result: preview=%t, err=%v", preview, err)
+		}
+	}
+}
