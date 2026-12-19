@@ -221,6 +221,10 @@ func Capture(c config.Config, home string, items []Item) []Item {
 }
 
 func Outgoing(provider, home string, items []Item) []Item {
+	return outgoing(provider, home, items, nil)
+}
+
+func outgoing(provider, home string, items []Item, refs map[string]files.Version) []Item {
 	cache := map[string]string{}
 	return replaceImages(provider, items, func(_ Item, raw string) (string, error) {
 		hash, ok := snapshotHash(raw)
@@ -230,8 +234,17 @@ func Outgoing(provider, home string, items []Item) []Item {
 		if link := cache[hash]; link != "" {
 			return link, nil
 		}
+		// Record the version *before* validation. A failed read or concurrent
+		// change must not let an omitted image masquerade as an accepted one.
+		if refs != nil {
+			path, _ := snapshotPath(home, hash)
+			refs[hash] = files.FileVersion(path)
+		}
 		b, _, err := snapshot(home, hash)
 		if err != nil {
+			if refs != nil {
+				refs[hash] = files.Version{}
+			}
 			return "", err
 		}
 		cache[hash] = DataURL(b)

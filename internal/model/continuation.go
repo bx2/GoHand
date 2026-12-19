@@ -17,6 +17,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -24,17 +25,18 @@ import (
 // active exchange writes to the socket, including queued steers. An ID is
 // never valid on another connection (including after a credential refresh).
 type socketSession struct {
-	conn     *websocket.Conn
-	events   chan Item
-	done     chan struct{}
-	close    func()
-	key      socketKey
-	expires  time.Time
-	timer    *time.Timer
-	capacity int
-	previous string
-	count    int
-	prefix   []byte
+	conn      *websocket.Conn
+	events    chan Item
+	done      chan struct{}
+	close     func()
+	key       socketKey
+	expires   time.Time
+	timer     *time.Timer
+	capacity  int
+	previous  string
+	count     int
+	prefix    []byte
+	snapshots map[string]files.Version
 }
 
 // An unused socket is bound to the handshake only. Once we send a request,
@@ -170,6 +172,18 @@ func (r Request) socketCreate(scope socketScope) (Item, socketKey, error) {
 	return create, key, nil
 }
 
+// Only skip verified snapshots still present at the same file version. A
+// changed or unavailable blob takes the normal full validation and replay path.
+func (s *socketSession) unchanged(home string) bool {
+	for hash, v := range s.snapshots {
+		path, err := snapshotPath(home, hash)
+		if err != nil || !v.Matches(path) {
+			return false
+		}
+	}
+	return true
+}
+
 // Hash the normalized input, not pointers into an editable transcript. Extend
 // the same hash with the output the caller will append; no second copy of the
 // conversation (or its images) needs to survive the request.
@@ -188,9 +202,9 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 	history := json.NewEncoder(h)
 	history.SetEscapeHTML(false)
 	for i, it := range input {
-		if s != nil && i == s.count && bytes.Equal(s.prefix, h.Sum(nil)) {
+		if s != nil && i == s.count && bytes.Equal(s.prefix, h.Sum(nil)) && s.unchanged(r.Home) {
 			create["previous_response_id"] = s.previous
-			create["input"] = input[i:]
+
 		}
 		if err := history.Encode(it); err != nil {
 			if s != nil {
@@ -200,10 +214,18 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 		}
 	}
 	for {
-		if s == nil && create["previous_response_id"] != nil {
-			create = create.Without("previous_response_id")
-			create["input"] = input
+		refs := make(map[string]files.Version)
+		send := input
+		if s != nil && create["previous_response_id"] != nil {
+			refs = s.snapshots
+			if refs == nil {
+				refs = make(map[string]files.Version)
+			}
+			send = input[s.count:]
+		} else {
+			delete(create, "previous_response_id")
 		}
+		create["input"] = outgoing(r.Config.Provider, r.Home, send, refs)
 		payload, err := obj.JSON(create, "")
 		if err != nil {
 			if s != nil {
@@ -253,6 +275,7 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 		}
 		s.count = len(input) + len(output)
 		s.prefix = h.Sum(nil)
+		s.snapshots = refs
 		s.timer = time.AfterFunc(min(idle(r.Config), time.Until(s.expires)), s.close)
 		cl.idleSocket = s
 		return result, nil

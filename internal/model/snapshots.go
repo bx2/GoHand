@@ -44,10 +44,10 @@ func imageHash(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 // Keep the same link format and read existing extensionless blobs too.
 func imageSuffix(data []byte) string { return "." + strings.TrimPrefix(MIME(data), "image/") }
 
-func snapshot(home, hash string) ([]byte, string, error) {
+func snapshotPath(home, hash string) (string, error) {
 	dir := filepath.Join(home, "image-blobs")
 	if home == "" || !digestName.MatchString(hash) || symlink(dir) {
-		return nil, "", errors.New("invalid image snapshot.")
+		return "", errors.New("invalid image snapshot.")
 	}
 	for _, suffix := range []string{".png", ".jpeg", ".gif", ".webp", ""} {
 		path := filepath.Join(dir, hash+suffix)
@@ -56,18 +56,26 @@ func snapshot(home, hash string) ([]byte, string, error) {
 			continue
 		}
 		if err != nil || !info.Mode().IsRegular() {
-			return nil, "", errors.New("invalid image snapshot.")
+			return "", errors.New("invalid image snapshot.")
 		}
-		b, err := ReadImage(path, ImageMax)
-		if err != nil {
-			return nil, "", err
-		}
-		if imageHash(b) != hash || suffix != "" && suffix != imageSuffix(b) {
-			return nil, "", errors.New("image snapshot has changed.")
-		}
-		return b, path, nil
+		return path, nil
 	}
-	return nil, "", os.ErrNotExist
+	return "", os.ErrNotExist
+}
+
+func snapshot(home, hash string) ([]byte, string, error) {
+	path, err := snapshotPath(home, hash)
+	if err != nil {
+		return nil, "", err
+	}
+	b, err := ReadImage(path, ImageMax)
+	if err != nil {
+		return nil, "", err
+	}
+	if suffix := filepath.Ext(path); imageHash(b) != hash || suffix != "" && suffix != imageSuffix(b) {
+		return nil, "", errors.New("image snapshot has changed.")
+	}
+	return b, path, nil
 }
 
 // Attachment reads only inline image data or a verified session snapshot.
