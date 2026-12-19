@@ -33,6 +33,26 @@ func UUIDHex() string {
 
 func Write(path string, b []byte) error { return write(path, b, os.Rename) }
 
+// WriteVersion associates the just-written bytes with the published file.
+// A concurrent replacement or modification invalidates the cache key.
+func WriteVersion(path string, b []byte) (Version, error) {
+	var v Version
+	err := write(path, b, func(tmp, dst string) error {
+		before := FileVersion(tmp)
+		if err := os.Rename(tmp, dst); err != nil {
+			return err
+		}
+		after := FileVersion(dst)
+		// Rename may update ctime, but not the file identity, mtime or size.
+		before.changed = after.changed
+		if before == after {
+			v = after
+		}
+		return nil
+	})
+	return v, err
+}
+
 // WriteNew publishes a complete file only if no entry already has that name.
 func WriteNew(path string, b []byte) error { return write(path, b, os.Link) }
 

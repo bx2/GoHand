@@ -28,12 +28,17 @@ type transcript struct {
 	saved, bytes          int
 	hash                  string
 	previousPoint         rewindBase
+	version               files.Version
+	encoded               inputDigests
 }
 
 var errBadTranscript = errors.New(`expected {"items": [ {...}, ... ]}`)
 
-func sum(b []byte) string      { return fmt.Sprintf("%x", sha256.Sum256(b)) }
-func fingerprint(v any) string { return sum([]byte(obj.Compact(v))) }
+func sum(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+func fingerprint(v any) string {
+	raw, _ := obj.JSON(v, "")
+	return sum(bytes.TrimSuffix(raw, []byte("\n")))
+}
 func parse(raw []byte) ([]Item, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) > 0 && raw[0] == '{' {
@@ -110,11 +115,61 @@ func recoveryContext(s session.Session) ([]Item, error) {
 	return good.items, err
 }
 
+// Hash the measured prefix and the entire input during the same encoding
+// pass used for persistence. The hashes remain compatible with older sessions.
+type inputDigests struct {
+	count        int
+	prefix, full string
+}
+
+func encodeTranscript(items []Item, count int) ([]byte, inputDigests, error) {
+	d := inputDigests{count: count}
+	split := count > 0 && count < len(items)
+	first := items
+	if split {
+		first = items[:count]
+	}
+	data, err := obj.JSON(first, "")
+	if err != nil {
+		return nil, d, err
+	}
+	data = bytes.TrimSuffix(data, []byte("\n"))
+	if split {
+		d.prefix = sum(data)
+		tail, err := obj.JSON(items[count:], "")
+		if err != nil {
+			return nil, d, err
+		}
+		// Join the two nonempty compact arrays at their matching brackets.
+		data[len(data)-1] = ','
+		data = append(data, tail[1:len(tail)-1]...)
+	}
+	d.full = sum(data)
+	if count == len(items) {
+		d.prefix = d.full
+	}
+	var out bytes.Buffer
+	out.Grow(len(data) + 128*len(items) + 32)
+	out.WriteString("{\n \"items\": ")
+	if err = json.Indent(&out, data, " ", " "); err != nil {
+		return nil, d, err
+	}
+	out.WriteString("\n}\n")
+	return out.Bytes(), d, nil
+}
+
+func (t *transcript) inputFingerprint() string {
+	if len(t.items) == t.saved && t.encoded.full != "" {
+		return t.encoded.full
+	}
+	return fingerprint(t.items)
+}
+
 // A rewind can supply its own last accepted context (including an empty one).
 // Otherwise retain newly accepted work and any subsequent user inputs.
 func (t *transcript) persist(s session.Session, c config.Config, fallback []Item) error {
 	items := model.Capture(c, s.Path, t.items)
-	raw, err := obj.JSON(Item{"items": items}, " ")
+	raw, encoded, err := encodeTranscript(items, s.State.Count)
 	if err != nil {
 		return err
 	}
@@ -130,7 +185,8 @@ func (t *transcript) persist(s session.Session, c config.Config, fallback []Item
 		fallback = append(previous, t.recoveryInputs...)
 	}
 	if hash != t.hash {
-		if err := files.Write(s.File(session.TranscriptFile), raw); err != nil {
+		t.version, err = files.WriteVersion(s.File(session.TranscriptFile), raw)
+		if err != nil {
 			return err
 		}
 	}
@@ -145,6 +201,7 @@ func (t *transcript) persist(s session.Session, c config.Config, fallback []Item
 	}
 	t.items, t.recoveryInputs, t.accepted = items, nil, nil
 	t.hash, t.saved, t.bytes = hash, len(items), len(raw)
+	t.encoded = encoded
 	return nil
 }
 
@@ -184,15 +241,22 @@ func textSize(items []Item) (int, int) {
 }
 
 func (a *Agent) reload(when string) {
-	raw, err := os.ReadFile(a.Session.File(session.TranscriptFile))
+	path := a.Session.File(session.TranscriptFile)
+	version := files.FileVersion(path)
+	if version != (files.Version{}) && a.version == version {
+		return
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
+	a.version = version
 	hash := sum(raw)
 	if hash == a.hash {
 		return
 	}
 	a.hash = hash
+	a.encoded = inputDigests{}
 	next, err := parse(raw)
 	if err != nil {
 		a.notes = append(a.notes, fmt.Sprintf("[harness] transcript.json was edited but could not be loaded (%s); the previous transcript is used.", err))
@@ -237,6 +301,7 @@ func (a *Agent) revert(e *model.Failure) bool {
 	if err != nil {
 		return false
 	}
+	a.encoded = inputDigests{}
 	a.items = good.items
 	reason := "stream validation"
 	if e.Status != 200 {

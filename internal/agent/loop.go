@@ -195,7 +195,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			return failed(a.issue)
 		}
 		a.notify("model_call", Item{"turn": m.Turn})
-		count, prefix, request := len(a.items), fingerprint(a.items), a.signature()
+		count, prefix, request := len(a.items), a.inputFingerprint(), a.signature()
 		a.partial.Reset()
 		r, err := a.call(ctx)
 		if err != nil {
