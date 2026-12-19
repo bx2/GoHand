@@ -89,7 +89,27 @@ func (cl *Client) takeSocket(key socketKey) *socketSession {
 // own connection-local buffer and must not receive a smaller pooled one.
 const pooledWriteSize = 1 << 20
 
-var socketWriters sync.Pool
+// Keep at most one spare buffer across sockets. The exchange moves
+// between goroutines and cores; a per-P sync.Pool can allocate a new
+// megabyte on a small follow-up after the reader wakes up the writer.
+type writerPool chan any
+
+func (p writerPool) Get() any {
+	select {
+	case b := <-p:
+		return b
+	default:
+		return nil
+	}
+}
+func (p writerPool) Put(b any) {
+	select {
+	case p <- b:
+	default:
+	}
+}
+
+var socketWriters = make(writerPool, 1)
 
 func dialSocket(ctx context.Context, key socketKey, headers http.Header, timeout time.Duration, size int) (*socketSession, error) {
 	dialer := *websocket.DefaultDialer
@@ -97,7 +117,7 @@ func dialSocket(ctx context.Context, key socketKey, headers http.Header, timeout
 	// including a large initial transcript. Grow by reconnecting if needed.
 	dialer.WriteBufferSize = max(pooledWriteSize, size+1)
 	if dialer.WriteBufferSize == pooledWriteSize {
-		dialer.WriteBufferPool = &socketWriters
+		dialer.WriteBufferPool = socketWriters
 	} else {
 		dialer.WriteBufferSize += 256 << 10
 	}
