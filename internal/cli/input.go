@@ -211,7 +211,6 @@ func (u *app) key(k string) {
 		u.editDraft()
 		return
 	case "\x12":
-		u.loadHistory()
 		var values []choice
 		for i := len(u.history) - 1; i >= 0; i-- {
 			values = append(values, choice{Label: strings.ReplaceAll(u.history[i], "\n", " ")})
@@ -305,7 +304,6 @@ func (u *app) key(k string) {
 	} else if !ed.Key(k) {
 		switch k {
 		case termui.Up, "\x10":
-			u.loadHistory()
 			if u.historyAt == len(u.history) {
 				u.savedDraft = ed.Text
 			}

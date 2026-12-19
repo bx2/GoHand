@@ -80,7 +80,6 @@ type app struct {
 	history                                 []string
 	savedDraft                              string
 	historyAt                               int
-	historyLoaded                           bool
 	pastes, images                          map[string]string
 	commands                                []choice
 	menu                                    []choice
@@ -199,9 +198,6 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.files = nil
 	u.resetMenu()
 	u.scroll = 0
-	u.history = nil
-	u.historyLoaded = false
-	u.historyAt = len(u.history)
 	a.Notify = func(k string, d Item) { u.events <- event{kind: k, data: d} }
 	a.Start(u.ctx)
 	if s.ID != "" {
@@ -215,31 +211,6 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	} else if auth.Problem(c) != nil {
 		u.login()
 	}
-}
-
-// Opening a session should not scan every other conversation just in case
-// a person later presses Up or searches their inputs.
-func (u *app) loadHistory() {
-	if u.historyLoaded {
-		return
-	}
-	u.historyLoaded = true
-	u.history = nil
-	c := u.c
-	history := session.List("", true)
-	slices.SortStableFunc(history, func(a, b session.Session) int {
-		if (a.Dir == c.Dir) == (b.Dir == c.Dir) {
-			return 0
-		}
-		if a.Dir == c.Dir {
-			return -1
-		}
-		return 1
-	})
-	for _, entry := range slices.Backward(history) {
-		u.history = append(u.history, entry.Prompts()...)
-	}
-	u.historyAt = len(u.history)
 }
 
 func (u *app) run() {
@@ -351,7 +322,9 @@ func (u *app) error(err error) {
 
 func (u *app) reloadHistory() {
 	u.selection = selection{}
-	u.log = u.s.Visible()
+	u.log, u.history = u.s.VisibleWithPrompts()
+	u.historyAt = len(u.history)
+	u.savedDraft = ""
 	u.sentImages = nil
 	u.markdown = markdownCache{}
 	u.outputs = outputCache{}

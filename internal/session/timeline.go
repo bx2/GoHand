@@ -46,8 +46,15 @@ func (t Timeline) SameConversation(other Timeline) bool {
 }
 
 func (s Session) Visible() []Event {
+	events, _ := s.VisibleWithPrompts()
+	return events
+}
+
+// VisibleWithPrompts returns the conversation and its input history from
+// the same log scan, with the same rewind boundaries.
+func (s Session) VisibleWithPrompts() ([]Event, []string) {
 	t, _ := s.readTimeline(true)
-	return t.visible
+	return t.visible, t.prompts
 }
 
 // Prompts includes queued messages but not shell output shared with the model.
