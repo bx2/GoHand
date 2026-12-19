@@ -298,6 +298,15 @@ func (a *Agent) lock() (*os.File, error) {
 	}
 	a.issue = nil
 	fresh, err := session.Open(a.Session.Path)
+	if err == nil {
+		// Model and effort can be overridden on resume. The endpoint and
+		// native transcript format, however, belong to the saved session.
+		var saved config.Config
+		saved, err = fresh.Config()
+		if err == nil && (saved.Provider != a.Config.Provider || saved.Base != a.Config.Base) {
+			err = errors.New("the session provider changed; reopen the session before continuing")
+		}
+	}
 	if err == nil && fresh.LastRequest != a.Session.LastRequest {
 		// Trace deltas refer to the preceding request on disk, which may
 		// belong to a different process even after a conversation rewind.
@@ -313,7 +322,7 @@ func (a *Agent) lock() (*os.File, error) {
 		} else {
 			a.Estimate = 0
 		}
-	} else if err == nil && fresh.State.Hash != "" {
+	} else if err == nil && (fresh.State.Hash != "" || !fresh.Empty()) {
 		// Rewind can restore identical context without undoing later charges.
 		a.Session = fresh
 	}
@@ -411,6 +420,10 @@ func (a *Agent) update(c config.Config) error {
 		return err
 	}
 	old := a.Config
+	// Login may have started before another writer sent the first message.
+	if !a.Session.Empty() && (old.Provider != c.Provider || old.Base != c.Base) {
+		return errors.New("this conversation stays on its current provider; start a new one with /new")
+	}
 	if old.Provider != c.Provider {
 		a.reload("between turns")
 		a.items = model.Convert(model.Capture(old, a.Session.Path, a.items), c.Provider)

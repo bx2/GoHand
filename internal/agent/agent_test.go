@@ -184,8 +184,11 @@ type transport func(r *http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestSubscriptionClock(t *testing.T) {
 	a, _ := conversation(t, Item{"model": config.PersistentModel, "reasoning_effort": "persistent"})
-	a.Config.Base = config.OpenAI
-	a.Config.Steering = false
+	c := a.Config
+	c.Base, c.Steering = config.OpenAI, false
+	if err := a.Update(c); err != nil {
+		t.Fatal(err)
+	}
 	a.Client.Credentials = func(context.Context, config.Config, string) (string, string, error) {
 		return "subscription-token", "chatgpt", nil
 	}
