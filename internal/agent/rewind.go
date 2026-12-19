@@ -98,8 +98,27 @@ func (a *Agent) Rewind(users int) error {
 	return a.RewindChecked(users, RewindOptions{})
 }
 
+// A manual edit does not produce a history event until the next turn.
+// Compare the actual file as well as the visible events at confirmation.
+type RewindPreview struct {
+	History    []Item
+	transcript string
+}
+
+func (a *Agent) PreviewRewind() (RewindPreview, error) {
+	raw, err := os.ReadFile(a.Session.File("transcript.json"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return RewindPreview{}, err
+	}
+	preview := RewindPreview{History: a.Session.Visible()}
+	if err == nil {
+		preview.transcript = sum(raw)
+	}
+	return preview, nil
+}
+
 type RewindOptions struct {
-	Preview      []Item
+	Preview      *RewindPreview
 	RestoreFiles func() error
 	FilesOnly    bool
 }
@@ -113,13 +132,19 @@ func (a *Agent) RewindChecked(users int, opts RewindOptions) error {
 		return err
 	}
 	defer f.Close()
-	history := a.Session.Visible()
-	if opts.Preview != nil && !slices.EqualFunc(history, opts.Preview, func(x, y Item) bool {
-		return x.String("type") == y.String("type") && x.String("timestamp") == y.String("timestamp") && x.String("checkpoint") == y.String("checkpoint")
-	}) {
-		return errors.New("conversation changed since the preview; try again")
+	current, err := a.PreviewRewind()
+	if err != nil {
+		return err
 	}
-	history = slices.DeleteFunc(history, func(e Item) bool { return e["type"] != "user" || e.Bool("context_only") || e.Bool("queued") })
+	if shown := opts.Preview; shown != nil {
+		sameEvent := func(x, y Item) bool {
+			return x.String("type") == y.String("type") && x.String("timestamp") == y.String("timestamp") && x.String("checkpoint") == y.String("checkpoint")
+		}
+		if shown.transcript != current.transcript || !slices.EqualFunc(shown.History, current.History, sameEvent) {
+			return errors.New("conversation changed since the preview; try again")
+		}
+	}
+	history := slices.DeleteFunc(current.History, func(e Item) bool { return e["type"] != "user" || e.Bool("context_only") || e.Bool("queued") })
 	if users < 0 || users >= len(history) {
 		return errors.New("no such message")
 	}
@@ -144,6 +169,7 @@ func (a *Agent) RewindChecked(users int, opts RewindOptions) error {
 			return err
 		}
 	}
+	a.hash = current.transcript
 	a.items = point.Items
 	// Shared context may already exist before the first actual prompt.
 	a.Session.State.Fresh = users == 0

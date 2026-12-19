@@ -117,8 +117,12 @@ func (u *app) restoreFilesLocked(pairs []snapshot.Pair) ([]string, error) {
 func (u *app) rewind() {
 	var rows []choice
 	var drafts []string
-	preview := u.s.Visible()
-	for _, e := range preview {
+	preview, err := u.a.PreviewRewind()
+	if err != nil {
+		u.error(err)
+		return
+	}
+	for _, e := range preview.History {
 		if e["type"] == "user" && !e.Bool("queued") && !e.Bool("context_only") {
 			drafts = append(drafts, e.String("text"))
 			rows = append(rows, choice{Label: obj.Clip(strings.Join(strings.Fields(e.String("text")), " "), 80)})
@@ -150,7 +154,7 @@ func (u *app) rewind() {
 			if len(choices) == 1 {
 				i = 1
 			}
-			opts := agent.RewindOptions{Preview: preview, FilesOnly: i == 2}
+			opts := agent.RewindOptions{Preview: &preview, FilesOnly: i == 2}
 			var names []string
 			if i != 1 {
 				opts.RestoreFiles = func() error {

@@ -175,3 +175,17 @@ func TestCodeOnlyRewindAfterTitleKeepsConversation(t *testing.T) {
 		t.Fatalf("file-only restore failed: err=%v prompts=%v", err, u.s.Prompts())
 	}
 }
+
+func TestConversationRewindChecksConcurrentManualEdit(t *testing.T) {
+	u, path := previewCombinedRewind(t)
+	// The other editor finishes between the preview and confirmation. Edits to
+	// transcript.json aren't recorded in history until the next model turn.
+	transcript := u.s.File("transcript.json")
+	if err := files.WriteJSON(transcript, Item{"items": []Item{{"type": "message", "role": "user", "content": "manual edit after preview"}}}); err != nil {
+		t.Fatal(err)
+	}
+	u.key(termui.Enter)
+	if !strings.Contains(files.Text(transcript), "manual edit after preview") || files.Text(path) != "contents" || len(u.s.Prompts()) != 1 {
+		t.Fatalf("stale confirmation lost manual edit: transcript=%q file=%q prompts=%v", files.Text(transcript), files.Text(path), u.s.Prompts())
+	}
+}
