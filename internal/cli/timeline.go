@@ -84,12 +84,13 @@ func (u *app) welcome(w int) []string {
 }
 
 type timeline struct {
-	width  int
-	rows   []string
-	runs   textRuns
-	strips []timelineStrip
-	inTurn bool
-	last   string
+	width   int
+	rows    []string
+	runs    textRuns
+	strips  []timelineStrip
+	outputs map[string]timeline
+	inTurn  bool
+	last    string
 }
 
 func (t *timeline) gap(kind string) {
@@ -235,6 +236,14 @@ func (u *app) conversation() []string { return u.layout().rows }
 func (u *app) layout() timeline {
 	w := u.screen.Width
 	t := timeline{width: w}
+	if !u.expanded {
+		u.outputs = outputCache{}
+	} else {
+		if prefix := rule + indent + dim; u.outputs.width != w || u.outputs.prefix != prefix {
+			u.outputs = outputCache{width: w, prefix: prefix, blocks: make(map[string]timeline)}
+		}
+		t.outputs = u.outputs.blocks
+	}
 	if u.s.ID != "" {
 		t.rows = u.welcome(w)
 	}
