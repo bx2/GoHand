@@ -391,6 +391,11 @@ func (u *app) work(label string, work func(context.Context) func()) {
 			if done != nil {
 				done()
 			}
+			// A cancelled worker or one opening a picker may have no safe
+			// next turn. Restore any unconsumed input rather than stranding it.
+			if !u.busy() {
+				u.pending(false)
+			}
 			u.live, u.reasoning = "", ""
 		}}
 	}()
@@ -453,7 +458,10 @@ func (u *app) pending(send bool) {
 	}
 	text := strings.Join(lines, "\n\n")
 	if !send {
-		u.editor.Set(text + u.editor.Text)
+		if u.editor.Text != "" {
+			text += "\n\n" + u.editor.Text
+		}
+		u.editor.Set(text)
 		return
 	}
 	u.push("user", text)

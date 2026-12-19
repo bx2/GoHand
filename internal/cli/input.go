@@ -455,6 +455,9 @@ func (u *app) userShell(s string) {
 				u.log = append(u.log, item.With(Item{"type": "shell"}))
 			}
 			if !share {
+				if active && !u.busy() {
+					u.pending(true)
+				}
 				return
 			}
 			msg := fmt.Sprintf("I ran this command myself:\n$ %s\n%s\n[exit %d]", command, strings.TrimRight(out, " \r\n\t"), r.Code)

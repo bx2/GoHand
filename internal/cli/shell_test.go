@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,68 @@ func TestDelayedShellStaysInOriginSession(t *testing.T) {
 			}
 			if shared && shells != 1 || !shared && shells != 0 {
 				t.Fatalf("unexpected shell history: %d entries", shells)
+			}
+		})
+	}
+}
+
+func TestForegroundWorkSettlesQueuedInput(t *testing.T) {
+	for _, tc := range []struct {
+		name, command string
+		send          bool
+	}{
+		{"private", "!!printf private", true},
+		{"cancelled", "!!sleep 30", false},
+		{"picker", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOHAND_HOME", t.TempDir())
+			u := screenApp(t)
+			u.ctx, u.events = t.Context(), make(chan event, 32)
+			u.opts = options{dir: t.TempDir()}
+			c, err := config.New(u.opts.dir, true, nil, Item{"auth": "none", "api_base": "http://127.0.0.1:1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := u.opts.start(session.Session{}, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.a, u.s, u.c = a, a.Session, c
+			if tc.command == "" {
+				u.work("Reading models", func(context.Context) func() { return func() { u.choose("Model", "", nil, 0, nil) } })
+			} else {
+				u.userShell(tc.command)
+			}
+			u.submit("queued prompt")
+			u.editor.Set("new draft")
+			if tc.name == "cancelled" {
+				u.cancel()
+			}
+			wait := func() {
+				t.Helper()
+				select {
+				case e := <-u.events:
+					e.done()
+				case <-time.After(5 * time.Second):
+					t.Fatal("worker timed out")
+				}
+			}
+			wait()
+			if u.busy() != tc.send || len(u.queued) != 0 {
+				t.Fatalf("busy=%t queued=%v", u.busy(), u.queued)
+			}
+			if tc.send {
+				u.cancel()
+				wait()
+				if u.editor.Text != "new draft" || len(u.log) < 2 || u.log[len(u.log)-2].String("text") != "queued prompt" {
+					t.Fatal(u.editor.Text, u.log)
+				}
+			} else if u.editor.Text != "queued prompt\n\nnew draft" {
+				t.Fatalf("lost draft: %q", u.editor.Text)
+			}
+			if len(a.TakePending()) != 0 || strings.Contains(files.Text(u.s.File("transcript.json")), "printf private") {
+				t.Fatal("stale message or private shell output leaked")
 			}
 		})
 	}
