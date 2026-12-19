@@ -4,7 +4,7 @@ GoHand (`gohand`) is a standalone coding agent for the terminal. It connects to 
 
 ## Build and start
 
-Use Go 1.26.5 or later, Bash or `sh`, and a Unix terminal. Install Git if you want file snapshots, `/diff`, and `/undo`.
+Use Go 1.27.5 or later, Bash or `sh`, and a Unix terminal. Install Git if you want file snapshots, `/diff`, and `/undo`.
 
 1. From this directory, build the executable:
 
