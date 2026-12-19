@@ -20,6 +20,7 @@ type Editor struct {
 	count       int
 	undo        []draft
 	redo        []draft
+	dropped     bool
 }
 type draft struct {
 	text string
@@ -29,6 +30,7 @@ type draft struct {
 func (e *Editor) Before() string { return e.Text[:e.At] }
 func (e *Editor) After() string  { return e.Text[e.At:] }
 func (e *Editor) Set(s string) {
+	e.dropped = true
 	e.Text = s
 	e.At = len(s)
 	e.undo = nil
@@ -40,8 +42,11 @@ func (e *Editor) Set(s string) {
 func (e *Editor) edit(start, end int, s string) {
 	e.undo = append(e.undo, draft{e.Text, e.At})
 	if len(e.undo) > 200 {
+		e.dropped = e.dropped || strings.Contains(e.undo[0].text, "[")
+		e.undo[0] = draft{}
 		e.undo = e.undo[1:]
 	}
+	e.dropped = e.dropped || len(e.redo) != 0
 	e.redo = nil
 	e.Text = e.Text[:start] + s + e.Text[end:]
 	e.At = start + len(s)
@@ -243,6 +248,24 @@ func (e *Editor) Key(k string) bool {
 			return false
 		}
 		e.Insert(k)
+	}
+	return true
+}
+
+// VisitRetained lets the caller release external data when the editor
+// discards drafts. A cut can still be yanked after clearing the editor.
+func (e *Editor) VisitRetained(visit func(string)) bool {
+	if !e.dropped {
+		return false
+	}
+	e.dropped = false
+	visit(e.Text)
+	visit(e.cut)
+	for _, d := range e.undo {
+		visit(d.text)
+	}
+	for _, d := range e.redo {
+		visit(d.text)
 	}
 	return true
 }

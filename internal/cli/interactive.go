@@ -83,6 +83,7 @@ type app struct {
 	savedDraft                              string
 	historyAt                               int
 	pastes, images                          map[string]string
+	nextPaste, nextImage                    int
 	commands                                []choice
 	menu                                    []choice
 	menuAt, replace                         int
@@ -194,6 +195,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.searching = false
 	u.find.Set("")
 	u.editor = termui.Editor{Vim: u.opts.settings["editor_mode"] == "vim"}
+	u.nextPaste, u.nextImage = 0, 0
 	u.pastes = map[string]string{}
 	u.images = map[string]string{}
 	u.thumbnails = map[string]*previewImage{}

@@ -55,6 +55,7 @@ func (u *app) handleKeys(keys []string) {
 }
 
 func (u *app) key(k string) {
+	defer u.pruneDrafts()
 	u.finishLevelSave()
 	if strings.HasPrefix(k, "\x1b]") {
 		u.background(k)
@@ -282,6 +283,7 @@ func (u *app) key(k string) {
 		}
 		draft := ed.Text
 		ed.Set("")
+		u.savedDraft = ""
 		u.menu = nil
 		u.historyAt = len(u.history)
 		u.scroll = 0
@@ -544,6 +546,49 @@ func (u *app) userShell(s string) {
 	}
 }
 
+var draftMarker = regexp.MustCompile(`\[(?:Image #\d+|Pasted text #\d+ \+\d+ lines)\]`)
+
+// Collect only at editor eviction boundaries, not on every keystroke.
+// A restored prompt can still name live bindings; unresolved history
+// entries have their own authoritative attachment references instead.
+func (u *app) pruneDrafts() {
+	if len(u.pastes)+len(u.images) == 0 {
+		return
+	}
+	var keep map[string]bool
+	mark := func(text string) {
+		for _, key := range draftMarker.FindAllString(text, -1) {
+			if keep == nil {
+				keep = map[string]bool{}
+			}
+			keep[key] = true
+		}
+	}
+	if !u.editor.VisitRetained(mark) {
+		return
+	}
+	mark(u.savedDraft)
+	for _, m := range u.queued {
+		mark(m.Draft)
+	}
+	for i, h := range u.history {
+		if _, unresolved := u.historyImages[i]; !unresolved && strings.Contains(h, "[Image #") {
+			mark(h)
+		}
+	}
+	for k := range u.images {
+		if !keep[k] {
+			delete(u.images, k)
+			delete(u.thumbnails, k)
+		}
+	}
+	for k := range u.pastes {
+		if !keep[k] {
+			delete(u.pastes, k)
+		}
+	}
+}
+
 func (u *app) paste(data string) {
 	data = strings.ReplaceAll(strings.ReplaceAll(data, "\r\n", "\n"), "\r", "\n")
 	if !strings.Contains(data, "\n") && imageName.MatchString(strings.TrimSpace(data)) {
@@ -556,7 +601,8 @@ func (u *app) paste(data string) {
 	}
 	lines := strings.Count(data, "\n") + 1
 	if len([]rune(data)) > 1500 || lines > 20 {
-		key := fmt.Sprintf("[Pasted text #%d +%d lines]", len(u.pastes)+1, lines)
+		u.nextPaste = max(u.nextPaste, len(u.pastes)) + 1
+		key := fmt.Sprintf("[Pasted text #%d +%d lines]", u.nextPaste, lines)
 		u.pastes[key] = data
 		data = key + " "
 	}
@@ -576,7 +622,8 @@ func (u *app) bindImage(url string) string {
 	if u.images == nil {
 		u.images = map[string]string{}
 	}
-	key := fmt.Sprintf("[Image #%d]", len(u.images)+1)
+	u.nextImage = max(u.nextImage, len(u.images)) + 1
+	key := fmt.Sprintf("[Image #%d]", u.nextImage)
 	u.images[key] = url
 	return key
 }
