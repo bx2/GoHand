@@ -3,11 +3,13 @@
 ## Phase 1: Improve everyday responsiveness
 
 - [x] **Speed controls.** Let users choose Standard, Fast, or Ultrafast independently of reasoning effort. Use the tier OpenAI reports for cost estimates.
+- [x] **Context windows.** Choose a window per model, restore it on resume, and block a smaller window if the conversation and reply reserve won't fit.
+- [x] **Terminal controls.** Adjust effort, speed, and window size independently. Show the selected size beside the usage meter and give feedback at the limits.
 - [x] **1A: Reuse WebSockets.** Send only new input when the previous response is available. Recover from the local transcript when the connection or earlier context changes.
 - [x] **1B: Preview tool calls.** Show Bash and parallel command descriptions as they arrive. Keep previews separate from execution and history. Run commands only after the model finishes the call and GoHand validates the arguments.
-- [ ] **1C: Preconnect.** Open a connection while the user types, without sending the draft.
-- [ ] **1C: Prewarm requests.** Explore preparing instructions and tools without generating a response.
-- [ ] **1C: Offer prompt cache prewarming.** Make this opt-in. Explain what project context would be sent before submission and what cache writes could cost.
+- [ ] **1C.1: Preconnect.** Open a connection while the user types, without sending the draft.
+- [ ] **1C.2: Prewarm requests.** Explore preparing instructions and tools without generating a response.
+- [ ] **1C.3: Offer prompt cache prewarming.** Make this opt-in. Explain what project context would be sent before submission and what cache writes could cost.
 
 ## Phase 2: Optimize long sessions
 
