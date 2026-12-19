@@ -92,7 +92,7 @@ func (a *Agent) costStop() string {
 // A token limit can be exhausted before the model produces any output.
 // Continue a partial reasoning block (or other provider state), but don't
 // let an empty assistant envelope bypass the consecutive empty reply limit.
-func emptyReply(r model.Result) bool {
+func (a *Agent) emptyReply(r model.Result) bool {
 	if len(r.Calls) != 0 || strings.TrimSpace(r.Text) != "" {
 		return false
 	}
@@ -102,7 +102,7 @@ func emptyReply(r model.Result) bool {
 				return false
 			}
 			if it.String("reasoning_content") != "" || len(it.Objects("reasoning_details")) > 0 {
-				return false
+				return !model.SendsChatReasoning(a.Config, a.items, r.Items)
 			}
 		}
 	}
@@ -212,7 +212,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			}
 			return Outcome{"error", "OpenAI's persistent reasoning deadline expired."}
 		}
-		if emptyReply(r) {
+		if a.emptyReply(r) {
 			empty++
 			for _, it := range r.Items {
 				if c.Persistent() || it.String("role") == "user" {
