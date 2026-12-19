@@ -89,6 +89,15 @@ func New(s session.Session, c config.Config) (*Agent, error) {
 	}
 	a := &Agent{Session: s, Config: c, Client: model.NewClient(), tools: model.Tools(userName), wake: make(chan struct{}, 1)}
 	a.Client.Listen = a.listen
+	if err := a.load(s); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// EnableTracing opts this agent into request recording. Leave the callback
+// nil otherwise so the client skips hashing and snapshotting request bodies.
+func (a *Agent) EnableTracing() {
 	a.Client.Trace = func(body Item, status string) {
 		if body != nil {
 			entry := a.trace.Request(a.Session.Path, body)
@@ -98,10 +107,6 @@ func New(s session.Session, c config.Config) (*Agent, error) {
 			a.record("trace_response", Item{"status": status})
 		}
 	}
-	if err := a.load(s); err != nil {
-		return nil, err
-	}
-	return a, nil
 }
 
 // Publish the prompt, editable transcript and matching session metadata together.

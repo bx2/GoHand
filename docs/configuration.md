@@ -79,6 +79,10 @@ For example, increase the window only for GPT-6.3 Astra:
 
 Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `max_output_tokens`, `image_max_bytes`, and `request_extra`. You can also use `/window` and `/speed` in the terminal.
 
+## Record requests for debugging
+
+`trace_requests` defaults to `false`. Set it to `true` and restart to [record and verify model requests](guide.md#record-model-requests-for-debugging) for new and resumed sessions, including scripts and editor connections. Traces can contain messages, images and tool results. The speculative warmups themselves aren't recorded in the request trace.
+
 ## Control retries and timeouts
 
 | Setting | Default | How to use it |

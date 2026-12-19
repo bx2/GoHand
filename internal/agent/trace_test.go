@@ -10,11 +10,13 @@ import (
 func TestTraceAcrossAlternatingWriters(t *testing.T) {
 	for _, rewind := range []bool{false, true} {
 		a, req := conversation(t, nil, []Item{say("first reply")}, []Item{say("second reply")}, []Item{say("third reply")})
+		a.EnableTracing()
 		submit(t, a, "first")
 		other, err := New(a.Session, a.Config)
 		if err != nil {
 			t.Fatal(err)
 		}
+		other.EnableTracing()
 		other.Terminal = true
 		other.Config.Model = "different-model"
 		submit(t, other, "second")

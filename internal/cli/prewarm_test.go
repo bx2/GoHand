@@ -64,6 +64,11 @@ func TestTerminalPrewarm(t *testing.T) {
 			}))
 			defer srv.Close()
 			u := sessionApp(t, srv.URL)
+			wantTraces := 0
+			if tc.request && tc.cache {
+				u.a.EnableTracing()
+				wantTraces = 1
+			}
 			defer u.a.Client.Close()
 			defer u.interrupt()
 			u.c.Steering, u.c.Project = true, tc.trusted
@@ -156,7 +161,7 @@ func TestTerminalPrewarm(t *testing.T) {
 				if !e.Verified() {
 					t.Error("invalid trace")
 				}
-			}); err != nil || traces != 1 {
+			}); err != nil || traces != wantTraces {
 				t.Fatal("warmup in trace", traces, err)
 			}
 		})

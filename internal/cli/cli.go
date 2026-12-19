@@ -51,7 +51,7 @@ Commands:
   status                              show the credentials available
   models                              list models or update the catalog
   sessions                            list, export or remove sessions
-  trace                               inspect or verify model requests
+  trace                               inspect or verify recorded model requests
   skills                              list available skills
   mcp                                 list, add, remove, inspect or call MCP servers
   acp                                 serve ACP v1 on standard input and output
@@ -320,6 +320,9 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 			a.Client.Close()
 			return nil, err
 		}
+	}
+	if o.settings.Bool("trace_requests") {
+		a.EnableTracing()
 	}
 	a.Terminal = !o.print
 	return a, nil

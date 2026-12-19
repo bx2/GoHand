@@ -203,7 +203,7 @@ func (s *server) open(p item, load bool) item {
 	}
 	var result item
 	err = sess.WithWriter(func(fresh session.Session) error {
-		result = s.attach(fresh, dir, load, provided, global)
+		result = s.attach(fresh, dir, load, settings, provided, global)
 		return nil
 	})
 	if errors.Is(err, files.ErrBusy) {
@@ -217,7 +217,7 @@ func (s *server) open(p item, load bool) item {
 
 // The reader owns the table and the writer lock protects the session on disk.
 // Keep the old conversation usable through every fallible step of a reload.
-func (s *server) attach(sess session.Session, dir string, load bool, provided, global mcp.Servers) item {
+func (s *server) attach(sess session.Session, dir string, load bool, settings item, provided, global mcp.Servers) item {
 	cfg, err := sess.Config()
 	if err != nil || sess.Dir != dir || cfg.Dir != dir {
 		return invalid()
@@ -236,6 +236,9 @@ func (s *server) attach(sess session.Session, dir string, load bool, provided, g
 	a, err := agent.New(sess, cfg)
 	if err != nil {
 		return internalError()
+	}
+	if settings.Bool("trace_requests") {
+		a.EnableTracing()
 	}
 	a.Terminal = true
 	broker, err := mcp.BindEditor(sess.Path, provided, global, previous)

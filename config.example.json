@@ -15,6 +15,7 @@
   "model_options": {},
   "model_catalog_url": "https://models.dev/api.json",
 
+  "trace_requests": false,
   "preconnect": true,
   "request_prewarm": false,
   "prompt_cache_prewarm": false,
