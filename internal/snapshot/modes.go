@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,26 +15,44 @@ import (
 
 // A Git tree only records the executable bit. Store the nine permission
 // bits separately, using the same NUL-delimited raw paths as ls-files.
-func (s Store) captureModes() (string, error) {
-	paths, err := s.git("", "ls-files", "-z")
+// Ask for cached and untracked paths together. Without ignore filtering
+// the latter are exactly the exclusions protected during reverse deletion.
+func (s Store) captureMetadata(ctx context.Context) (string, string, error) {
+	paths, err := s.gitContext(ctx, "", "ls-files", "--cached", "--others", "--directory", "--no-empty-directory", "-t", "-z")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	var data strings.Builder
-	for path := range strings.SplitSeq(paths, "\x00") {
-		if path == "" {
+	var excluded, modes strings.Builder
+	for entry := range strings.SplitSeq(paths, "\x00") {
+		if err := ctx.Err(); err != nil {
+			return "", "", err
+		}
+		if entry == "" {
+			continue
+		}
+		kind, path, ok := strings.Cut(entry, " ")
+		if !ok {
+			return "", "", errors.New("malformed snapshot file list")
+		}
+		if kind == "?" {
+			excluded.WriteString(path)
+			excluded.WriteByte(0)
 			continue
 		}
 		info, err := os.Lstat(filepath.Join(s.dir, path))
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if info.Mode().IsRegular() {
-			fmt.Fprintf(&data, "%03o%s\x00", info.Mode().Perm(), path)
+			fmt.Fprintf(&modes, "%03o%s\x00", info.Mode().Perm(), path)
 		}
 	}
-	id, err := s.git(data.String(), "hash-object", "-w", "--stdin")
-	return strings.TrimSpace(id), err
+	blob, err := s.gitContext(ctx, excluded.String(), "hash-object", "-w", "--stdin")
+	if err != nil {
+		return "", "", err
+	}
+	id, err := s.gitContext(ctx, modes.String(), "hash-object", "-w", "--stdin")
+	return strings.TrimSpace(blob), strings.TrimSpace(id), err
 }
 
 type fileModes map[string]os.FileMode

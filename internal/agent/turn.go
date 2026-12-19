@@ -102,14 +102,18 @@ func (a *Agent) beginTurn(t Turn) error {
 }
 
 // File checkpoints are best effort: the model can still work without Git.
-func (a *Agent) captureFiles(label string) func() {
+func (a *Agent) captureFiles(ctx context.Context, label string) func() {
 	store := snapshot.New(a.Session.Dir)
-	before, err := store.Capture()
+	before, err := store.CaptureContext(ctx)
 	if err != nil {
 		return nil
 	}
 	return func() {
-		if after, err := store.Capture(); err == nil {
+		// Even an interrupted tool may have modified files. Allow the
+		// final checkpoint a limited cleanup window under the writer lock.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if after, err := store.CaptureContext(cleanup); err == nil {
 			_ = a.Session.Append("snapshot", Item{"before": before, "after": after, "label": obj.Clip(label, 4000)})
 		}
 	}
@@ -131,7 +135,7 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 		return failed(err)
 	}
 	if turn.CaptureFiles {
-		if finish := a.captureFiles(turn.Text); finish != nil {
+		if finish := a.captureFiles(ctx, turn.Text); finish != nil {
 			defer finish()
 		}
 	}
