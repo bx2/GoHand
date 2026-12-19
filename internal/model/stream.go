@@ -122,18 +122,46 @@ type chatStream struct {
 	listener        Listener
 }
 
+// Keep one-piece fields as strings. Repeated deltas would otherwise copy
+// the entire command or reasoning block on every token. Builders are private
+// to the stream; restore plain strings before handing the result to callers.
+func appendFragment(dst Item, key, piece string) {
+	if dst[key] == nil {
+		dst[key] = piece
+		return
+	}
+	if piece == "" {
+		return
+	}
+	b, _ := dst[key].(*strings.Builder)
+	if b == nil {
+		b = new(strings.Builder)
+		b.WriteString(dst.String(key))
+		dst[key] = b
+	}
+	b.WriteString(piece)
+}
+
+func finishFragments(dst Item) {
+	for k, v := range dst {
+		if b, ok := v.(*strings.Builder); ok {
+			dst[k] = b.String()
+		}
+	}
+}
+
 func (s *chatStream) mergeDetails(details []Item) {
 	for _, d := range details {
 		i := index(d, "index", -1)
 		if i < 0 || i >= len(s.details) || s.details[i]["type"] != d["type"] {
-			s.details = append(s.details, d)
+			s.details = append(s.details, maps.Clone(d))
 			continue
 		}
 		dst := s.details[i]
 		for k, v := range d {
 			switch k {
 			case "text", "summary", "data", "signature":
-				dst[k] = dst.String(k) + d.String(k)
+				appendFragment(dst, k, d.String(k))
 			default:
 				if v != nil {
 					dst[k] = v
@@ -159,7 +187,7 @@ func (s *chatStream) mergeCalls(calls []Item) {
 		}
 		fn := slot.Get("function")
 		for _, k := range []string{"name", "arguments"} {
-			fn[k] = fn.String(k) + tc.Get("function").String(k)
+			appendFragment(fn, k, tc.Get("function").String(k))
 		}
 		for k, v := range tc.Without("index", "id", "type", "function") {
 			if v != nil {
@@ -219,6 +247,7 @@ func (s *chatStream) result() (Item, error) {
 	if len(s.calls) > 0 {
 		calls := ordered(s.calls)
 		for _, c := range calls {
+			finishFragments(c.Get("function"))
 			if c.String("id") == "" {
 				c["id"] = "call_" + files.ID(12)
 			}
@@ -232,6 +261,9 @@ func (s *chatStream) result() (Item, error) {
 		msg["reasoning_content"] = s.reasoning.String()
 	}
 	if len(s.details) > 0 {
+		for _, d := range s.details {
+			finishFragments(d)
+		}
 		msg["reasoning_details"] = s.details
 	}
 	s.listener.emit("response.output_item.done", nil)
