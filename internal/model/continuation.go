@@ -85,11 +85,22 @@ func (cl *Client) takeSocket(key socketKey) *socketSession {
 	return nil
 }
 
+// Only pool writers of exactly one size. A larger first frame gets its
+// own connection-local buffer and must not receive a smaller pooled one.
+const pooledWriteSize = 1 << 20
+
+var socketWriters sync.Pool
+
 func dialSocket(ctx context.Context, key socketKey, headers http.Header, timeout time.Duration, size int) (*socketSession, error) {
 	dialer := *websocket.DefaultDialer
 	// Leave room for tool results and send response.create as one frame,
 	// including a large initial transcript. Grow by reconnecting if needed.
-	dialer.WriteBufferSize = max(128<<10, size+1)
+	dialer.WriteBufferSize = max(pooledWriteSize, size+1)
+	if dialer.WriteBufferSize == pooledWriteSize {
+		dialer.WriteBufferPool = &socketWriters
+	} else {
+		dialer.WriteBufferSize += 256 << 10
+	}
 	dialer.HandshakeTimeout = min(30*time.Second, timeout)
 	// Gorilla applies the deadline but a cancelled context alone doesn't
 	// interrupt a blocked HTTP upgrade after the TCP connection is open.

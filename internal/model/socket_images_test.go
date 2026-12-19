@@ -57,3 +57,26 @@ func TestSocketSnapshotRevalidation(t *testing.T) {
 	check(false, true)
 	check(true, true)
 }
+
+func TestSocketLargeFollowup(t *testing.T) {
+	calls := make(chan Item, 3)
+	srv := socketServer(t, func(n int, req Item) Item {
+		if n != 1 {
+			t.Errorf("reconnected on call %d", n)
+		}
+		calls <- req
+		return completed("r", Assistant(config.Responses, "ok"))
+	})
+	cl, r := socketRequest(t, srv.URL)
+	r.Items = []Item{User(config.Responses, []Item{Input(strings.Repeat("a", 384<<10))})}
+	advance(t, cl, &r)
+	<-calls
+	payload := strings.Repeat("b", 560<<10)
+	r.Items[len(r.Items)-1] = User(config.Responses, []Item{Input(payload)})
+	advance(t, cl, &r)
+	got := <-calls
+	input := got.Objects("input")
+	if got["previous_response_id"] != "r" || len(input) != 1 || Text(input[0]["content"]) != payload {
+		t.Fatal("expected a single continuation item")
+	}
+}
