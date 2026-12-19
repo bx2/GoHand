@@ -120,6 +120,16 @@ func (a *Agent) load(s session.Session) error {
 	if err != nil {
 		return err
 	}
+	// Keep the saved prefix length so a mid-tool edit still replaces only
+	// the editable input. If persist already published a newer recovery
+	// file before the process stopped, don't append the same output twice.
+	if s.HasToolProgress() && t.hash == s.State.Hash {
+		tail, err := s.ToolProgress(a.Config.Provider)
+		if err != nil {
+			return err
+		}
+		t.items = append(t.items, tail...)
+	}
 	part := "an input_image part"
 	if a.Config.Provider == config.Chat {
 		part = "an image_url part"
@@ -265,7 +275,7 @@ func (a *Agent) refresh(fresh session.Session) error {
 		return errors.New("the session provider changed; reopen the session before continuing")
 	}
 	previous := a.Session
-	if fresh.State.Hash != previous.State.Hash {
+	if fresh.State.Hash != previous.State.Hash || fresh.HasToolProgress() || previous.HasToolProgress() {
 		a.Estimate = 0
 		if err := a.load(fresh); err != nil {
 			return err

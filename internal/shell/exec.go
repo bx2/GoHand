@@ -88,7 +88,7 @@ func Run(ctx context.Context, c config.Config, home, command, output string, tim
 	if err = os.MkdirAll(filepath.Dir(output), 0700); err != nil {
 		return r, err
 	}
-	f, err := os.OpenFile(output, os.O_CREATE|os.O_RDWR|os.O_TRUNC|syscall.O_NOFOLLOW, 0600)
+	f, err := os.OpenFile(output, os.O_CREATE|os.O_RDWR|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return r, err
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gohand/internal/files"
+	"gohand/internal/model"
 )
 
 // metadata.json is disposable. Each snapshot describes a complete prefix of
@@ -29,6 +30,7 @@ type historyIndex struct {
 	Boundary         string
 	Session          Session
 	Calls, Traces    []span
+	ToolStart        int64 // start of an uncheckpointed batch; zero between batches
 }
 
 type storedIndex struct {
@@ -46,7 +48,7 @@ func readIndex(path string) *historyIndex {
 		return nil
 	}
 	var index historyIndex
-	if json.Unmarshal(disk.Data, &index) != nil || index.Version != 1 {
+	if json.Unmarshal(disk.Data, &index) != nil || index.Version != 1 || index.ToolStart < 0 || index.ToolStart > index.Offset {
 		return nil
 	}
 	// Never use invalid file offsets for seeking or sizing a buffer.
@@ -145,6 +147,10 @@ func (s Session) indexFor(f *os.File) (*historyIndex, error) {
 		}
 		next.Session.apply(e)
 		switch e.Type {
+		case "tool_batch":
+			next.ToolStart = pos.Start
+		case "checkpoint", "finish":
+			next.ToolStart = 0
 		case "model_call":
 			next.Calls = append(next.Calls, pos)
 		case "fork":
@@ -185,6 +191,38 @@ func readRange(r *bufio.Reader, f *os.File, start, end int64, fn func([]byte)) e
 			return err
 		}
 	}
+}
+
+// Only an interrupted exchange needs replay. Read the same stable prefix
+// as the session metadata, not concurrent appends from a running writer.
+func (s Session) HasToolProgress() bool { return s.index != nil && s.index.ToolStart > 0 }
+
+func (s Session) ToolProgress(provider string) ([]Event, error) {
+	if !s.HasToolProgress() {
+		return nil, nil
+	}
+	f, err := os.Open(s.File(HistoryFile))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var tail []Event
+	err = readRange(bufio.NewReaderSize(nil, 64<<10), f, s.index.ToolStart, s.index.Offset, func(line []byte) {
+		var e Event
+		if json.Unmarshal(line, &e) != nil {
+			return
+		}
+		switch e.String("type") {
+		case "tool_batch":
+			tail = e.Objects("items")
+		case "tool_result":
+			tail = append(tail, model.ToolResult(provider, e.String("id"), e.String("result")))
+		}
+	})
+	if err == nil && len(tail) == 0 {
+		return nil, fmt.Errorf("missing tool batch in session history")
+	}
+	return tail, err
 }
 
 // Skip the diagnostic payloads without changing or copying an old log.
