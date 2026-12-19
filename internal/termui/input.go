@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
@@ -47,12 +48,22 @@ func init() {
 	}
 }
 
+// CursorStyle values are DECSCUSR parameters.
+type CursorStyle int
+
+const (
+	CursorDefault CursorStyle = 0
+	CursorBlock   CursorStyle = 2
+	CursorBar     CursorStyle = 6
+)
+
 type Terminal struct {
 	old           *term.State
 	buf           []byte
 	Mouse         bool
 	Width, Height int
 	prev          []string
+	cursor        CursorStyle
 }
 
 func (t *Terminal) Size() {
@@ -93,7 +104,7 @@ func (t *Terminal) Close() {
 	if t.old == nil {
 		return
 	}
-	fmt.Print("\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
+	fmt.Print(t.setCursorStyle(CursorDefault), "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
 	term.Restore(0, t.old)
 	t.old = nil
 }
@@ -185,10 +196,19 @@ func decode(b []byte) (string, int) {
 	return string(b[:2]), 2
 }
 
+func (t *Terminal) setCursorStyle(style CursorStyle) string {
+	if t.cursor == style {
+		return ""
+	}
+	t.cursor = style
+	return ansi.SetCursorStyle(int(style))
+}
+
 // Paint touches only changed rows and retains the frame for the next comparison.
-func (t *Terminal) Paint(rows []string, x, y int) {
+func (t *Terminal) Paint(rows []string, x, y int, style CursorStyle) {
 	var out strings.Builder
 	out.WriteString("\x1b[?25l")
+	out.WriteString(t.setCursorStyle(style))
 	for i, line := range rows {
 		if i < len(t.prev) && t.prev[i] == line {
 			continue

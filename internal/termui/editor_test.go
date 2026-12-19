@@ -39,6 +39,25 @@ func TestTerminalSequences(t *testing.T) {
 	}
 }
 
+func TestCursorStyleChanges(t *testing.T) {
+	var screen Terminal
+	for _, step := range []struct {
+		style CursorStyle
+		want  string
+	}{
+		{CursorDefault, ""},
+		{CursorBar, "\x1b[6 q"},
+		{CursorBar, ""},
+		{CursorBlock, "\x1b[2 q"},
+		{CursorDefault, "\x1b[0 q"},
+		{CursorDefault, ""},
+	} {
+		if got := screen.setCursorStyle(step.style); got != step.want {
+			t.Errorf("cursor style %d: got %q, want %q", step.style, got, step.want)
+		}
+	}
+}
+
 func TestSecretEntry(t *testing.T) {
 	p := Panel{Title: "OpenAI API key", Prompt: true, Secret: true}
 	p.Key(Paste + "not-for-display")

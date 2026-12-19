@@ -289,7 +289,7 @@ func (u *app) run() {
 			}
 		}
 		if dirty {
-			u.screen.Paint(u.rows, x, y)
+			u.screen.Paint(u.rows, x, y, u.cursorStyle())
 			dirty = false
 		}
 		timeout := 25

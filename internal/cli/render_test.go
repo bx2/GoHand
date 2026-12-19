@@ -101,6 +101,34 @@ func TestThreadedTimeline(t *testing.T) {
 	}
 }
 
+func TestVimCursorFollowsDraftModeAndFocus(t *testing.T) {
+	u := screenApp(t)
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	u.opts.settings = Item{}
+	check := func(want termui.CursorStyle) {
+		t.Helper()
+		if got := u.cursorStyle(); got != want {
+			t.Fatalf("cursor style %d, want %d", got, want)
+		}
+	}
+	check(termui.CursorDefault)
+	u.slash("/vim", "")
+	check(termui.CursorBar)
+	u.key(termui.Esc)
+	check(termui.CursorBlock)
+	u.key("\x06") // Search has its own input.
+	check(termui.CursorDefault)
+	u.key(termui.Esc)
+	check(termui.CursorBlock)
+	u.panel = &termui.Panel{Prompt: true}
+	check(termui.CursorDefault)
+	u.panel = nil
+	u.key("i")
+	check(termui.CursorBar)
+	u.slash("/vim", "")
+	check(termui.CursorDefault)
+}
+
 func TestScrolledFrameWithDraft(t *testing.T) {
 	u := screenApp(t)
 	u.push("user", "Question")

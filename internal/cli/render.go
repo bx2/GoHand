@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"gohand/internal/obj"
+	"gohand/internal/termui"
 )
 
 const (
@@ -258,6 +259,16 @@ func (u *app) menuRows(h int) []string {
 		rows = append(rows, fmt.Sprintf("%s   %d of %d · ↑↓ for more", dim, u.menuAt+1, len(u.menu)))
 	}
 	return rows
+}
+
+func (u *app) cursorStyle() termui.CursorStyle {
+	if !u.editor.Vim || u.searching || u.panel != nil {
+		return termui.CursorDefault
+	}
+	if u.editor.Normal {
+		return termui.CursorBlock
+	}
+	return termui.CursorBar
 }
 
 func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
