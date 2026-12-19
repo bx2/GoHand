@@ -179,7 +179,12 @@ func (s *chatStream) feed(chunk Item, streamed bool) {
 	if len(chunk.Get("usage")) > 0 {
 		s.usage = chunk.Get("usage")
 	}
-	for _, choice := range chunk.Objects("choices") {
+	// request_extra.n can yield interleaved alternatives. Only the first
+	// answer supplies text, finish status and executable calls, as for JSON.
+	for i, choice := range chunk.Objects("choices") {
+		if streamed && index(choice, "index", i) != 0 {
+			continue
+		}
 		d := choice.Get("delta")
 		if !streamed {
 			d = choice.Get("message")
