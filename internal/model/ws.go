@@ -1,11 +1,9 @@
 package model
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"regexp"
 	"strings"
 	"sync"
@@ -14,7 +12,6 @@ import (
 	"github.com/gorilla/websocket"
 
 	"gohand/internal/config"
-	"gohand/internal/obj"
 )
 
 // Steering only forwards messages; the caller owns the inbox. Entries are
@@ -53,39 +50,16 @@ func (cl *Client) fallback(detail string) {
 	cl.Listen.emit("transport_fallback", Item{"message": "Falling back from WebSockets to HTTPS transport.", "detail": detail})
 }
 
-func (cl *Client) socket(ctx context.Context, r Request, endpoint string, headers http.Header, body Item) (Result, error) {
-	create := body.Without("stream", "background")
-	create["type"] = "response.create"
-	payload, err := obj.JSON(create, "")
-	if err != nil {
-		return Result{}, err
-	}
-	dialer := *websocket.DefaultDialer
-	// Like the reference client, send response.create as one text frame,
-	// even when a long conversation exceeds Gorilla's 4 KiB default.
-	dialer.WriteBufferSize = len(payload) + 1
-	dialer.HandshakeTimeout = min(30*time.Second, idle(r.Config))
-	ws, resp, err := dialer.DialContext(ctx, "ws"+strings.TrimPrefix(endpoint, "http"), headers)
-	if err != nil {
-		if resp != nil {
-			defer resp.Body.Close()
-			s := resp.StatusCode
-			if s == 401 || s == 429 || s >= 500 {
-				return Result{}, statusError(resp)
-			}
-			return Result{}, fmt.Errorf("%w (HTTP %d).", errUpgrade, s)
-		}
-		return Result{}, fmt.Errorf("%w: %v", errUpgrade, err)
-	}
-	defer ws.Close()
-	stop := context.AfterFunc(ctx, func() { ws.Close() })
-	defer stop()
-	ws.SetReadLimit(128 << 20)
+func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result, error) {
+	ws := s.conn
+	s.previous = ""
+	var steered bool
 	var pending, accepted, early, consumed []string
 	var output, earlier []Item
 	var last Item
 	var id string
 	steer := func(t string) bool {
+		steered = true
 		if id == "" {
 			early = append(early, t)
 			return true
@@ -101,16 +75,32 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 	defer cl.Steering.set(nil)
 	ws.SetWriteDeadline(time.Now().Add(idle(r.Config)))
 	if err := ws.WriteMessage(websocket.TextMessage, payload); err != nil {
-		return Result{}, err
+		return Result{}, errIdleDisconnect
 	}
 	stream := responseStream{listener: cl.Listen}
 	active := true
+	started := false
+	timeout := idle(r.Config)
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	for {
-		ws.SetReadDeadline(time.Now().Add(idle(r.Config)))
 		var d Item
-		if err := ws.ReadJSON(&d); err != nil {
-			return Result{}, fmt.Errorf("WebSocket: %w", io.ErrUnexpectedEOF)
+		var ok bool
+		select {
+		case d, ok = <-s.events:
+			if !ok {
+				if !started {
+					return Result{}, errIdleDisconnect
+				}
+				return Result{}, fmt.Errorf("WebSocket: %w", io.ErrUnexpectedEOF)
+			}
+			if d == nil {
+				return Result{}, errMalformed
+			}
+		case <-timer.C:
+			return Result{}, errStalled
 		}
+		timer.Reset(timeout)
 		kind := d.String("type")
 		if kind == "response.steer.accepted" || kind == "response.steer.failed" {
 			cl.Steering.mu.Lock()
@@ -141,6 +131,9 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 			}
 			final, err := stream.feed(kind, d)
 			if err != nil {
+				if !started && lostContinuation(err) {
+					return Result{}, fmt.Errorf("%w: %w", errIdleDisconnect, err)
+				}
 				return Result{}, err
 			}
 			if final != nil {
@@ -152,6 +145,7 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 				active = false
 			}
 		}
+		started = true
 		if active {
 			continue
 		}
@@ -175,6 +169,16 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 	result := digest(r.Config, last.With(Item{"output": output}))
 	result.Steered = consumed
 	result.Earlier = earlier
+	// A queued steer may still have acknowledgments or an implicit
+	// continuation in flight when a tool call ends the response. Leave
+	// unconsumed input in the caller's inbox and retire that connection.
+	discardedReasoning := !r.Config.KeepReasoning && len(result.Items) != len(output)
+	if !steered && !discardedReasoning && !result.Refused && result.Status == "completed" && len(result.Items) > 0 {
+		s.previous = last.String("id")
+		if s.previous == "" {
+			s.previous = id
+		}
+	}
 	return result, nil
 }
 

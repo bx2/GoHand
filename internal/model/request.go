@@ -65,10 +65,16 @@ func (r Request) Body(plan, skipOptions bool) Item {
 	if r.Config.Provider == config.Chat {
 		return r.chat(skipOptions)
 	}
-	return r.responses(plan)
+	body, reminder := r.responses(plan)
+	if reminder != "" {
+		body["input"] = append(body.Objects("input"), Note(r.Config.Provider, reminder))
+	}
+	return body
 }
 
-func (r Request) responses(plan bool) Item {
+// Normalize both the full input and a completed response the same way. The
+// raw output from OpenAI has IDs and other fields we don't send back.
+func (r Request) responseInput(plan bool) []Item {
 	c := r.Config
 	items := make([]Item, 0, len(r.Items)+1)
 	for _, it := range Outgoing(c.Provider, r.Home, r.Items) {
@@ -89,6 +95,13 @@ func (r Request) responses(plan bool) Item {
 		}
 		items = append(items, it)
 	}
+	return items
+}
+
+// The ChatGPT clock is request-local, not part of the conversation history.
+func (r Request) responses(plan bool) (Item, string) {
+	c := r.Config
+	var reminder string
 	effort := c.Effort
 	if effort == "" {
 		effort = "medium"
@@ -106,14 +119,13 @@ func (r Request) responses(plan bool) Item {
 			if r.Deadline.IsZero() {
 				r.Deadline = now.Add(24 * time.Hour)
 			}
-			note := "<persistent_mode>Work independently until the task is complete. Check your assumptions, try alternatives if needed, and verify the result before finishing. Use the available time when it helps. Finish early when the goal is met.</persistent_mode>\nThe task deadline is " + UTC(r.Deadline) + ".\n<current_time_reminder>It is " + UTC(now) + ".</current_time_reminder>"
-			items = append(items, Note(c.Provider, note))
+			reminder = "<persistent_mode>Work independently until the task is complete. Check your assumptions, try alternatives if needed, and verify the result before finishing. Use the available time when it helps. Finish early when the goal is met.</persistent_mode>\nThe task deadline is " + UTC(r.Deadline) + ".\n<current_time_reminder>It is " + UTC(now) + ".</current_time_reminder>"
 		} else {
 			reasoning = Item{"experimental": Item{"persistent": Item{"deadline": "24h"}}}
 			tools = append(tools, Item{"type": "clock"})
 		}
 	}
-	body := Item{"model": c.Model, "instructions": r.Prompt, "input": items, "tools": tools, "parallel_tool_calls": c.Parallel, "reasoning": reasoning, "store": false, "include": []string{"reasoning.encrypted_content"}, "stream": c.Stream || plan}
+	body := Item{"model": c.Model, "instructions": r.Prompt, "input": r.responseInput(plan), "tools": tools, "parallel_tool_calls": c.Parallel, "reasoning": reasoning, "store": false, "include": []string{"reasoning.encrypted_content"}, "stream": c.Stream || plan}
 	if c.Summary != "" {
 		reasoning["summary"] = c.Summary
 	}
@@ -131,7 +143,7 @@ func (r Request) responses(plan bool) Item {
 		}
 		body["service_tier"] = tier
 	}
-	return body
+	return body, reminder
 }
 
 func host(base string) string {

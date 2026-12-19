@@ -103,6 +103,7 @@ func terminal(ctx context.Context, o options) int {
 	u.run()
 	u.screen.Close()
 	if u.a != nil {
+		u.a.Client.Close()
 		lines := u.conversation()
 		for _, line := range lines[max(0, len(lines)-5000):] {
 			fmt.Println(line + reset)
@@ -163,8 +164,11 @@ func (u *app) open(s session.Session, fork, initial bool) {
 		u.error(err)
 		return
 	}
-	if u.a != nil && u.s.Empty() && u.s.ID != a.Session.ID {
-		_ = u.s.DiscardEmpty()
+	if u.a != nil {
+		u.a.Client.Close()
+		if u.s.Empty() && u.s.ID != a.Session.ID {
+			_ = u.s.DiscardEmpty()
+		}
 	}
 	u.a, u.c, u.s = a, c, a.Session
 	u.estimate, u.bodyLines = a.Estimate, 0

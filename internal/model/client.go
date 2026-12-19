@@ -29,6 +29,7 @@ type Client struct {
 	Credentials            func(context.Context, config.Config, string) (string, string, error)
 	Kind                   string
 	Steering               Steering
+	idleSocket             *socketSession
 	wsOff, noStreamOptions bool
 }
 
@@ -120,7 +121,27 @@ func (cl *Client) post(ctx context.Context, r Request, endpoint string, headers 
 	return digest(r.Config, data), nil
 }
 
-func (cl *Client) once(ctx context.Context, r Request, token string) (result Result, issue error) {
+// Trace the actual request body, including a WebSocket continuation or a
+// full-context replay, never handshake headers or credentials.
+func (cl *Client) traced(body Item, send func() (Result, error)) (Result, error) {
+	if cl.Trace == nil {
+		return send()
+	}
+	cl.Trace(body, "")
+	result, err := send()
+	status := result.Status
+	if err != nil {
+		status = "failed"
+		var e *Failure
+		if errors.As(err, &e) {
+			status = fmt.Sprintf("HTTP %d", e.Status)
+		}
+	}
+	cl.Trace(nil, status)
+	return result, err
+}
+
+func (cl *Client) once(ctx context.Context, r Request, token string) (Result, error) {
 	c := r.Config
 	endpoint := strings.TrimRight(c.Base, "/")
 	headers := make(http.Header)
@@ -140,29 +161,16 @@ func (cl *Client) once(ctx context.Context, r Request, token string) (result Res
 			headers.Set("session_id", files.UUID(r.ID))
 		}
 	}
-	body := r.Body(cl.Kind == "chatgpt", cl.noStreamOptions)
-	if cl.Trace != nil {
-		cl.Trace(body, "")
-		defer func() {
-			status := result.Status
-			if issue != nil {
-				status = "failed"
-				var e *Failure
-				if errors.As(issue, &e) {
-					status = fmt.Sprintf("HTTP %d", e.Status)
-				}
-			}
-			cl.Trace(nil, status)
-		}()
-	}
 	if cl.useWS(r) {
-		out, err := cl.socket(ctx, r, endpoint, headers, body)
+		out, err := cl.socket(ctx, r, endpoint, headers)
 		if !errors.Is(err, errUpgrade) || ctx.Err() != nil {
 			return out, err
 		}
 		cl.fallback(err.Error())
 	}
-	return cl.post(ctx, r, endpoint, headers, body)
+	cl.Close()
+	body := r.Body(cl.Kind == "chatgpt", cl.noStreamOptions)
+	return cl.traced(body, func() (Result, error) { return cl.post(ctx, r, endpoint, headers, body) })
 }
 
 func connectionFailure(err error) bool {

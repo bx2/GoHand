@@ -12,6 +12,8 @@ Type `/` for commands or press `?` in an empty input for shortcuts. Use `@` to f
 
 While the model is working, send a follow-up to queue it. Press **Up** with an empty input to take back a message that hasn't been sent yet. **Esc** stops the current turn. Enter `/quit` or press **Ctrl+D** with an empty input to exit.
 
+In interactive sessions with supported OpenAI models, GoHand reuses the connection between tool calls and messages. When the earlier context matches, GoHand sends only new input, such as a tool result, along with the previous response ID. If the connection drops or you change earlier context, GoHand sends the current context from your local transcript. You don't need to select a faster speed, and sending less data doesn't necessarily reduce billed tokens.
+
 ## Copy conversation text
 
 Drag across a message, code block, table, or command output. GoHand highlights the text and copies it when you release the mouse button. Double-click to copy a word. To select beyond the visible conversation, hold the pointer at the top or bottom edge while dragging.

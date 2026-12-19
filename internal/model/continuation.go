@@ -1,0 +1,232 @@
+package model
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gorilla/websocket"
+
+	"gohand/internal/obj"
+)
+
+// A client has one conversation owner and at most one idle socket. Only the
+// active exchange exposes a concurrent writer, through Steering. An ID is
+// never valid on another connection (including after a credential refresh).
+type socketSession struct {
+	conn     *websocket.Conn
+	events   chan Item
+	done     chan struct{}
+	close    func()
+	key      socketKey
+	expires  time.Time
+	timer    *time.Timer
+	capacity int
+	previous string
+	count    int
+	prefix   []byte
+}
+
+type socketKey struct {
+	endpoint, session, kind string
+	keepReasoning           bool
+	auth, settings          [sha256.Size]byte
+}
+
+// Close releases the idle connection. The owner calls it between requests;
+// cancelling the request context interrupts an in-flight exchange instead.
+func (cl *Client) Close() {
+	if s := cl.idleSocket; s != nil {
+		cl.idleSocket = nil
+		s.timer.Stop()
+		s.close()
+	}
+}
+
+func (cl *Client) takeSocket(key socketKey) *socketSession {
+	s := cl.idleSocket
+	cl.idleSocket = nil
+	if s == nil {
+		return nil
+	}
+	if s.timer.Stop() && s.key == key && time.Now().Before(s.expires) {
+		select {
+		case <-s.events: // Closed or unsolicited data, not a clean boundary.
+		default:
+			return s
+		}
+	}
+	s.close()
+	return nil
+}
+
+func dialSocket(ctx context.Context, key socketKey, headers http.Header, timeout time.Duration, size int) (*socketSession, error) {
+	dialer := *websocket.DefaultDialer
+	// Leave room for tool results and send response.create as one frame,
+	// including a large initial transcript. Grow by reconnecting if needed.
+	dialer.WriteBufferSize = max(128<<10, size+1)
+	dialer.HandshakeTimeout = min(30*time.Second, timeout)
+	ws, resp, err := dialer.DialContext(ctx, "ws"+strings.TrimPrefix(key.endpoint, "http"), headers)
+	if err != nil {
+		if resp != nil {
+			defer resp.Body.Close()
+			s := resp.StatusCode
+			if s == 401 || s == 429 || s >= 500 {
+				return nil, statusError(resp)
+			}
+			return nil, fmt.Errorf("%w (HTTP %d).", errUpgrade, s)
+		}
+		return nil, fmt.Errorf("%w: %v", errUpgrade, err)
+	}
+	ws.SetReadLimit(128 << 20)
+	// OpenAI closes the connection after 60 minutes. Don't start a new
+	// response on a connection about to expire.
+	s := &socketSession{
+		conn: ws, key: key, capacity: dialer.WriteBufferSize,
+		expires: time.Now().Add(59 * time.Minute),
+		events:  make(chan Item), done: make(chan struct{}),
+	}
+	s.close = sync.OnceFunc(func() { close(s.done); ws.Close() })
+	go s.read()
+	return s, nil
+}
+
+// Gorilla handles pings and peer closes only while reading. Keep a single
+// reader alive even while a tool runs, but never call the UI from it.
+func (s *socketSession) read() {
+	defer close(s.events)
+	defer s.close()
+	for {
+		_, data, err := s.conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		// A corrupt event is not a stale connection: it must go through
+		// normal stream error handling, even on the first frame.
+		var event Item
+		if !utf8.Valid(data) || json.Unmarshal(data, &event) != nil {
+			event = nil
+		}
+		select {
+		case s.events <- event:
+		case <-s.done:
+			return
+		}
+	}
+}
+
+// Hash the normalized input, not pointers into an editable transcript. Extend
+// the same hash with the output the caller will append; no second copy of the
+// conversation (or its images) needs to survive the request.
+func (cl *Client) socket(ctx context.Context, r Request, endpoint string, headers http.Header) (Result, error) {
+	plan := cl.Kind == "chatgpt"
+	body, reminder := r.responses(plan)
+	input := body.Objects("input")
+	create := body.Without("stream", "background", "input")
+	create["type"] = "response.create"
+	settings, err := obj.JSON(create, "")
+	if err != nil {
+		return Result{}, err
+	}
+	key := socketKey{
+		endpoint: endpoint, session: r.ID, kind: cl.Kind, keepReasoning: r.Config.KeepReasoning,
+		auth:     sha256.Sum256([]byte(headers.Get("Authorization"))),
+		settings: sha256.Sum256(settings),
+	}
+	if reminder != "" {
+		// Instructions, unlike developer input items, are replaced on every
+		// continuation. Never carry an old clock or task deadline forward.
+		create["instructions"] = r.Prompt + "\n\n" + reminder
+	}
+	s := cl.takeSocket(key)
+	h := sha256.New()
+	history := json.NewEncoder(h)
+	history.SetEscapeHTML(false)
+	create["input"] = input
+	for i, it := range input {
+		if s != nil && i == s.count && bytes.Equal(s.prefix, h.Sum(nil)) {
+			create["previous_response_id"] = s.previous
+			create["input"] = input[i:]
+		}
+		if err := history.Encode(it); err != nil {
+			if s != nil {
+				s.close()
+			}
+			return Result{}, err
+		}
+	}
+	for {
+		if s == nil && create["previous_response_id"] != nil {
+			create = create.Without("previous_response_id")
+			create["input"] = input
+		}
+		payload, err := obj.JSON(create, "")
+		if err != nil {
+			if s != nil {
+				s.close()
+			}
+			return Result{}, err
+		}
+		reused := s != nil
+		if reused && len(payload) >= s.capacity {
+			s.close()
+			s = nil
+			continue
+		}
+		if !reused {
+			s, err = dialSocket(ctx, key, headers, idle(r.Config), len(payload))
+			if err != nil {
+				return Result{}, err
+			}
+		}
+		stop := context.AfterFunc(ctx, s.close)
+		result, err := cl.traced(create, func() (Result, error) { return cl.exchange(r, s, payload) })
+		if !stop() || ctx.Err() != nil {
+			s.close()
+			return Result{}, ctx.Err()
+		}
+		if err != nil {
+			s.close()
+			// At most one transparent reconnect. Never replay a partial stream
+			// here: the ordinary retry and HTTPS fallback policy handles that.
+			if reused && errors.Is(err, errIdleDisconnect) {
+				s = nil
+				continue
+			}
+			return Result{}, err
+		}
+		if s.previous == "" {
+			s.close()
+			return result, nil
+		}
+		r.Items = result.Items
+		output := r.responseInput(plan)
+		for _, it := range output {
+			if err := history.Encode(it); err != nil {
+				s.close()
+				return result, nil
+			}
+		}
+		s.count = len(input) + len(output)
+		s.prefix = h.Sum(nil)
+		s.timer = time.AfterFunc(min(idle(r.Config), time.Until(s.expires)), s.close)
+		cl.idleSocket = s
+		return result, nil
+	}
+}
+
+var errIdleDisconnect = fmt.Errorf("idle WebSocket closed: %w", io.ErrUnexpectedEOF)
+
+func lostContinuation(err error) bool {
+	var e *Failure
+	return errors.As(err, &e) && (e.Code == "previous_response_not_found" || e.Code == "websocket_connection_limit_reached")
+}

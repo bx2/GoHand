@@ -39,6 +39,7 @@ func (c *conversation) close() {
 	}
 	c.mu.Unlock()
 	c.worker.Wait()
+	c.agent.Client.Close()
 	c.broker.Close()
 }
 
