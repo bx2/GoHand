@@ -356,7 +356,7 @@ func (u *app) layout() timeline {
 	}
 	showReasoning(u.reasoning)
 	if u.live != "" {
-		t.reply(u.markdown.lines(len(u.log), u.live, w-4))
+		t.reply(u.markdown.streaming(len(u.log), u.live, w-4))
 	}
 	return t
 }

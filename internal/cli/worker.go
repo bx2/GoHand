@@ -56,7 +56,7 @@ func (u *app) work(label string, run func(context.Context) completion) {
 	}
 	u.activity, u.started = label, time.Now()
 	u.streamed, u.scroll = 0, 0
-	u.live, u.reasoning = "", ""
+	u.resetStreams()
 	u.foreground.start(u.ctx, u.events, run, u.finishWork)
 }
 
@@ -68,7 +68,7 @@ func (u *app) finishWork(done completion, interrupted bool) {
 	if done != nil {
 		action = done()
 	}
-	u.live, u.reasoning = "", ""
+	u.resetStreams()
 	if interrupted {
 		action = restoreDraft
 	}

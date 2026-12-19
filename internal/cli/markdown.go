@@ -67,6 +67,25 @@ type markdownCache struct {
 	replies  map[int]renderedReply
 }
 
+// Highlight short replies immediately. For longer unfinished replies keep
+// the text selectable but defer parsing and syntax highlighting until the
+// authoritative assistant event. Never put a preview in the final cache.
+func (m *markdownCache) streaming(pos int, source string, width int) renderedReply {
+	if len(source) <= 2048 {
+		return m.lines(pos, source, width)
+	}
+	var preview renderedReply
+	for line := range strings.SplitSeq(text(source), "\n") {
+		lines := []string{line}
+		if len(line) > width/2 && ansi.StringWidth(line) > width {
+			lines = wrapStyled(line, width)
+		}
+		preview.runs.wrapped(len(preview.rows), 0, line, lines)
+		preview.rows = append(preview.rows, lines...)
+	}
+	return preview
+}
+
 func (m *markdownCache) lines(pos int, source string, width int) renderedReply {
 	width = max(1, width)
 	if m.width != width || m.styles != replyStyles {
