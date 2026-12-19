@@ -368,7 +368,13 @@ func (s *Session) Rename(title string) error {
 	return nil
 }
 
-func (s Session) Remove(trash bool) error {
+func (s Session) Remove(trash bool) error { return s.remove(trash, false) }
+
+// DiscardEmpty retires an unused terminal session. A second process can have
+// saved a turn since the terminal last read it, so check under the writer lock.
+func (s Session) DiscardEmpty() error { return s.remove(true, true) }
+
+func (s Session) remove(trash, onlyEmpty bool) error {
 	if s.ID == "" || filepath.Base(s.ID) != s.ID || !filepath.IsLocal(s.ID) || s.ID == "." || s.Path != config.Path("sessions", s.ID) {
 		return errors.New("invalid session location")
 	}
@@ -377,6 +383,19 @@ func (s Session) Remove(trash bool) error {
 		return err
 	}
 	defer lock.Close()
+	if onlyEmpty {
+		fresh, err := Open(s.Path)
+		if err != nil {
+			return err
+		}
+		if !fresh.Empty() || fresh.Named {
+			return nil
+		}
+		// Shared shell context and manual edits can predate the first prompt.
+		if _, err := os.Lstat(s.File("transcript.json")); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	if !trash {
 		return os.RemoveAll(s.Path)
 	}
@@ -396,6 +415,10 @@ func (s Session) Fork() (branch Session, err error) {
 		return branch, err
 	}
 	defer lock.Close()
+	s, err = Open(s.Path)
+	if err != nil {
+		return branch, err
+	}
 	c, err := s.Config()
 	if err != nil {
 		return branch, err

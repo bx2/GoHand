@@ -166,7 +166,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 		return
 	}
 	if u.a != nil && u.s.Empty() && u.s.ID != a.Session.ID {
-		_ = u.s.Remove(false)
+		_ = u.s.DiscardEmpty()
 	}
 	u.a, u.c, u.s = a, c, a.Session
 	u.estimate, u.bodyLines = a.Estimate, 0
