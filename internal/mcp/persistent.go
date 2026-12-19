@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,10 +21,19 @@ import (
 	"gohand/internal/obj"
 )
 
-// A persistent stdio connection belongs to exactly one server definition and
-// working directory. Credentials are expanded only by the server process.
+// A stdio server inherits the caller's environment in addition to the
+// configured mappings. Hash both the inherited values and the templates:
+// this covers ${NAME} expansion without putting secrets in the socket path.
 func socketPath(name string, s Server) (string, error) {
-	hash := sha256.Sum256([]byte(obj.Compact([]any{config.Home(), name, s.Dir, s.Item})))
+	env := os.Environ()
+	slices.Sort(env)
+	h := sha256.New()
+	h.Write([]byte(obj.Compact([]any{config.Home(), name, s.Dir, s.Item, s.Pi})))
+	for _, entry := range env {
+		h.Write([]byte{0})
+		h.Write([]byte(entry))
+	}
+	hash := h.Sum(nil)
 	dir := config.Path("mcp")
 	if len(dir) > 64 {
 		dir = fmt.Sprintf("/tmp/gohand-mcp-%d", os.Getuid())
@@ -246,6 +257,7 @@ func connect(ctx context.Context, name string, s Server) (net.Conn, error) {
 	}
 	cmd := exec.Command(bin, "mcp", "_daemon", name)
 	cmd.Dir = s.Dir
+	cmd.Env = os.Environ() // keep PWD identical to the environment hashed above
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err = cmd.Start(); err != nil {
 		return nil, err
@@ -264,6 +276,19 @@ func connect(ctx context.Context, name string, s Server) (net.Conn, error) {
 	return nil, errors.New("the persistent MCP server did not start")
 }
 
+// Pi command substitutions can change even with identical environment
+// variables. Resolve them once per invocation, never in a reused process.
+func (s Server) dynamicEnv() bool {
+	if s.Pi && !s.Bool("_literal") {
+		for _, value := range s.Get("env") {
+			if strings.HasPrefix(fmt.Sprint(value), "!") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func Run(ctx context.Context, name string, s Server, timeout time.Duration, req Item) (Item, error) {
 	if timeout <= 0 {
 		timeout = s.Timeout()
@@ -271,7 +296,7 @@ func Run(ctx context.Context, name string, s Server, timeout time.Duration, req 
 	if path := s.String("_socket"); path != "" {
 		return remote(ctx, path, name, req, timeout)
 	}
-	if !s.Bool("persistent") || s.String("url") != "" {
+	if !s.Bool("persistent") || s.String("url") != "" || s.dynamicEnv() {
 		c, err := Open(ctx, s, timeout)
 		if err != nil {
 			return nil, err
