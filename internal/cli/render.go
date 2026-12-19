@@ -158,7 +158,7 @@ func (u *app) footer() string {
 	if u.c.Accelerated() {
 		badge := fastColor + "⚡"
 		if u.c.Speed() == "ultrafast" {
-			badge = ultraColor + "⚡⚡"
+			badge = ultraColor + "🚀"
 		}
 		badge = " · " + badge + reset
 		// Keep the paid speed visible even when the model name is long.

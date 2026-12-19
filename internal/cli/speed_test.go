@@ -72,14 +72,14 @@ func TestSpeedControls(t *testing.T) {
 func TestSpeedFooter(t *testing.T) {
 	u := screenApp(t)
 	u.c.Provider, u.c.Model, u.c.Effort = config.Responses, config.DefaultModel, "high"
-	if strings.Contains(ansi.Strip(u.footer()), "⚡") {
+	if strings.ContainsAny(ansi.Strip(u.footer()), "⚡🚀") {
 		t.Fatal("unexpected speed badge on startup")
 	}
 	for _, noColor := range []string{"", "1"} {
 		t.Setenv("NO_COLOR", noColor)
 		for _, light := range []bool{false, true} {
 			palette(light)
-			for speed, badge := range map[string]string{"fast": fastColor + "⚡", "ultrafast": ultraColor + "⚡⚡"} {
+			for speed, badge := range map[string]string{"fast": fastColor + "⚡", "ultrafast": ultraColor + "🚀"} {
 				u.c.Tier = speed
 				for _, width := range []int{10, 20, 40, 80, 120} {
 					u.screen.Width = width
