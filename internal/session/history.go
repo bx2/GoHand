@@ -65,6 +65,7 @@ type State struct {
 }
 
 type Session struct {
+	index                                 *historyIndex
 	Path, ID, CacheID, Dir, Title, Status string
 	LastRequest                           string
 	Interactive, Named                    bool
@@ -208,40 +209,6 @@ func (s Session) Events() ([]Event, error) {
 	return events, err
 }
 
-// ModelCalls returns only calls made in this session. Forks copy their
-// parent's log, including any earlier fork markers; rewinds do not undo costs.
-func (s Session) ModelCalls(since time.Time, add func(model string, usage Usage, known bool)) error {
-	type record struct {
-		Type, Model string
-		Timestamp   time.Time
-		Usage
-		Price *float64 `json:"cost_usd"`
-	}
-	var calls []record
-	err := visit(s.Path, func(e record) {
-		switch e.Type {
-		case "fork":
-			calls = nil
-		case "model_call":
-			if !e.Timestamp.Before(since) {
-				calls = append(calls, e)
-			}
-		}
-	})
-	if err != nil {
-		return err
-	}
-	for _, call := range calls {
-		u := call.Usage
-		u.Calls = 1
-		if call.Price != nil {
-			u.Cost = *call.Price
-		}
-		add(call.Model, u, call.Price != nil)
-	}
-	return nil
-}
-
 func clipTitle(text string) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	r := []rune(line)
@@ -265,49 +232,71 @@ type metadata struct {
 	State                              *State
 }
 
-func Open(path string) (Session, error) {
-	s := Session{Path: path, State: State{Known: true}}
-	info, err := os.Lstat(path)
+func (s *Session) apply(e metadata) {
+	if !e.Timestamp.IsZero() {
+		s.Updated = e.Timestamp
+	}
+	switch e.Type {
+	case "session":
+		s.ID, s.CacheID, s.Dir = e.ID, e.CacheID, e.CWD
+		s.Created, s.Interactive = e.Timestamp, e.Interactive
+	case "user":
+		if !e.ContextOnly {
+			s.Asked = e.Timestamp
+			if s.Title == "" {
+				s.Title = clipTitle(e.Text)
+			}
+		}
+	case "rename":
+		s.Named, s.Title = true, e.Title
+	case "auto_title":
+		if !s.Named {
+			s.Named, s.Title = true, e.Title
+		}
+	case "trace_request":
+		s.LastRequest = e.RequestHash
+	case "checkpoint", "finish", "fork":
+		if e.State != nil {
+			s.State = *e.State
+		}
+		s.Status = e.Status
+	}
+}
+
+func Open(path string) (Session, error) { return (Session{Path: path}).refresh("", false) }
+
+// List can disqualify an unrelated session from its first line, even when
+// that session doesn't have an index yet. Read the log, not mutable config.
+func (s Session) refresh(dir string, interactive bool) (Session, error) {
+	info, err := os.Lstat(s.Path)
 	if err != nil {
-		return s, err
+		return Session{}, err
 	}
 	if !info.IsDir() {
-		return s, errors.New("not a session directory")
+		return Session{}, errors.New("not a session directory")
 	}
-	err = visit(path, func(e metadata) {
-		if !e.Timestamp.IsZero() {
-			s.Updated = e.Timestamp
-		}
-		switch e.Type {
-		case "session":
-			s.ID, s.CacheID, s.Dir = e.ID, e.CacheID, e.CWD
-			s.Created, s.Interactive = e.Timestamp, e.Interactive
-		case "user":
-			if !e.ContextOnly {
-				s.Asked = e.Timestamp
-				if s.Title == "" {
-					s.Title = clipTitle(e.Text)
-				}
-			}
-		case "rename":
-			s.Named, s.Title = true, e.Title
-		case "auto_title":
-			if !s.Named {
-				s.Named, s.Title = true, e.Title
-			}
-		case "trace_request":
-			s.LastRequest = e.RequestHash
-		case "checkpoint", "finish", "fork":
-			if e.State != nil {
-				s.State = *e.State
-			}
-			s.Status = e.Status
-		}
-	})
-	if err == nil && (s.ID == "" || s.ID != filepath.Base(path) || s.Dir == "" || s.CacheID == "") {
-		err = errors.New("invalid session header")
+	f, err := os.Open(s.File(HistoryFile))
+	if err != nil {
+		return Session{}, err
 	}
-	return s, err
+	defer f.Close()
+	if dir != "" || interactive {
+		line, _ := bufio.NewReader(f).ReadBytes('\n')
+		var h metadata
+		if json.Unmarshal(line, &h) == nil && h.Type == "session" && (dir != "" && h.CWD != dir || interactive && !h.Interactive) {
+			return Session{}, nil
+		}
+	}
+	x, err := s.indexFor(f)
+	if err != nil {
+		return Session{}, err
+	}
+	fresh := x.Session
+	if fresh.ID == "" || fresh.ID != filepath.Base(s.Path) || fresh.Dir == "" || fresh.CacheID == "" {
+		return Session{}, errors.New("invalid session header")
+	}
+	fresh.Path, fresh.index = s.Path, x
+	return fresh, nil
 }
 
 func List(dir string, interactive bool) []Session {
@@ -318,7 +307,7 @@ func List(dir string, interactive bool) []Session {
 		if !entry.IsDir() {
 			continue
 		}
-		s, err := Open(filepath.Join(root, entry.Name()))
+		s, err := (Session{Path: filepath.Join(root, entry.Name())}).refresh(dir, interactive)
 		if err != nil || s.Empty() || interactive && !s.Interactive || dir != "" && dir != s.Dir {
 			continue
 		}

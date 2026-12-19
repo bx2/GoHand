@@ -1,0 +1,248 @@
+package session
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"time"
+
+	"gohand/internal/files"
+)
+
+// metadata.json is disposable. Each snapshot describes a complete prefix of
+// the append-only log. Keep the snapshot immutable: a Session is copied to the
+// UI while the worker advances a separate copy of the active conversation.
+const indexFile = "metadata.json"
+
+type span struct{ Start, End int64 }
+
+type historyIndex struct {
+	Version          int
+	Device, Inode    uint64
+	Offset, Modified int64
+	Boundary         string
+	Session          Session
+	Calls, Traces    []span
+}
+
+type storedIndex struct {
+	Checksum string
+	Data     json.RawMessage
+}
+
+func readIndex(path string) *historyIndex {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	var disk storedIndex
+	if files.ReadJSON(path, &disk) != nil || disk.Checksum != fmt.Sprintf("%x", sha256.Sum256(disk.Data)) {
+		return nil
+	}
+	var index historyIndex
+	if json.Unmarshal(disk.Data, &index) != nil || index.Version != 1 {
+		return nil
+	}
+	// Never use invalid file offsets for seeking or sizing a buffer.
+	for _, spans := range [][]span{index.Calls, index.Traces} {
+		var end int64
+		for _, row := range spans {
+			if row.Start < end || row.Start >= row.End || row.End > index.Offset {
+				return nil
+			}
+			end = row.End
+		}
+	}
+	return &index
+}
+
+func (x *historyIndex) store(path string) {
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return
+	}
+	data, err := json.Marshal(x)
+	if err != nil {
+		return
+	}
+	raw, err := json.Marshal(storedIndex{fmt.Sprintf("%x", sha256.Sum256(data)), data})
+	if err == nil {
+		_ = files.Write(path, raw) // read-only sessions still work
+	}
+}
+
+// Check the start and the old append boundary before consuming a longer
+// file. In particular, do not continue a torn final entry as a new record.
+func boundary(f *os.File, offset int64) string {
+	if offset <= 0 {
+		return ""
+	}
+	const n = 4096
+	var buf [2 * n]byte
+	first := min(offset, n)
+	if _, err := f.ReadAt(buf[:first], 0); err != nil {
+		return ""
+	}
+	last := min(offset-first, n)
+	if last > 0 {
+		if _, err := f.ReadAt(buf[first:first+last], offset-last); err != nil {
+			return ""
+		}
+	}
+	if buf[first+last-1] != '\n' {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(buf[:first+last]))
+}
+
+func (x *historyIndex) matches(f *os.File, info os.FileInfo) bool {
+	stat := info.Sys().(*syscall.Stat_t)
+	if x == nil || x.Boundary == "" || x.Offset <= 0 || x.Offset > info.Size() || x.Device != uint64(stat.Dev) || x.Inode != uint64(stat.Ino) {
+		return false
+	}
+	if x.Offset == info.Size() && x.Modified != info.ModTime().UnixNano() {
+		return false
+	}
+	return boundary(f, x.Offset) == x.Boundary
+}
+
+// Read one stable prefix. Appenders serialize a complete record (including
+// rollback of short writes) with flock. Don't block them while replaying it.
+func (s Session) indexFor(f *os.File) (*historyIndex, error) {
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	if err != nil {
+		return nil, err
+	}
+	old := s.index
+	if old == nil {
+		old = readIndex(s.File(indexFile))
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	next := historyIndex{Version: 1, Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Session: Session{State: State{Known: true}}}
+	if old.matches(f, info) && old.Session.ID == filepath.Base(s.Path) {
+		if old.Offset == info.Size() {
+			return old, nil
+		}
+		next = *old
+		next.Calls = slices.Clip(next.Calls)
+		next.Traces = slices.Clip(next.Traces)
+	}
+	err = readRange(bufio.NewReaderSize(nil, 64<<10), f, next.Offset, info.Size(), func(line []byte) {
+		pos := span{next.Offset, next.Offset + int64(len(line))}
+		next.Offset = pos.End
+		var e metadata
+		if json.Unmarshal(line, &e) != nil {
+			return
+		}
+		next.Session.apply(e)
+		switch e.Type {
+		case "model_call":
+			next.Calls = append(next.Calls, pos)
+		case "fork":
+			next.Calls = nil // copies aren't additional charges
+		case "trace_request":
+			// Only the old inline format can dwarf the conversation. The new
+			// references are smaller than the cost of another seek per request.
+			if len(line) > 4096 {
+				next.Traces = append(next.Traces, pos)
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if next.Offset != info.Size() {
+		return nil, io.ErrUnexpectedEOF
+	}
+	next.Modified = info.ModTime().UnixNano()
+	next.Boundary = boundary(f, next.Offset)
+	if next.Boundary != "" && next.Session.ID == filepath.Base(s.Path) {
+		next.store(s.File(indexFile))
+	}
+	return &next, nil
+}
+
+func readRange(r *bufio.Reader, f *os.File, start, end int64, fn func([]byte)) error {
+	r.Reset(io.NewSectionReader(f, start, end-start))
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			fn(line)
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// Skip the diagnostic payloads without changing or copying an old log.
+func (s Session) conversation(fn func([]byte)) error {
+	f, err := os.Open(s.File(HistoryFile))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	x, err := s.indexFor(f)
+	if err != nil {
+		return err
+	}
+	r := bufio.NewReaderSize(nil, 64<<10)
+	var start int64
+	for _, skip := range x.Traces {
+		if err := readRange(r, f, start, skip.Start, fn); err != nil {
+			return err
+		}
+		start = skip.End
+	}
+	return readRange(r, f, start, x.Offset, fn)
+}
+
+// ModelCalls reads original usage rows directly. Keep each timestamp, price
+// and token count separate: the time cutoff and long-context rate vary per call.
+func (s Session) ModelCalls(since time.Time, add func(model string, usage Usage, known bool)) error {
+	f, err := os.Open(s.File(HistoryFile))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	x, err := s.indexFor(f)
+	if err != nil {
+		return err
+	}
+	var buf []byte
+	for _, row := range x.Calls {
+		var call struct {
+			Type, Model string
+			Timestamp   time.Time
+			Usage
+			Price *float64 `json:"cost_usd"`
+		}
+		size := int(row.End - row.Start)
+		buf = slices.Grow(buf[:0], size)[:size]
+		if _, err := f.ReadAt(buf, row.Start); err != nil {
+			return err
+		}
+		if json.Unmarshal(buf, &call) != nil || call.Type != "model_call" || call.Timestamp.Before(since) {
+			continue
+		}
+		u := call.Usage
+		u.Calls = 1
+		if call.Price != nil {
+			u.Cost = *call.Price
+		}
+		add(call.Model, u, call.Price != nil)
+	}
+	return nil
+}

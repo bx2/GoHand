@@ -70,7 +70,7 @@ func (s Session) Prompts() []string {
 // references for marker-bearing prompts, not the contents of image blobs.
 func (s Session) readTimeline(render bool) (Timeline, error) {
 	var t Timeline
-	err := scan(s.Path, func(line []byte) {
+	err := s.conversation(func(line []byte) {
 		var e timelineRecord
 		if json.Unmarshal(line, &e) != nil {
 			return // tolerate torn log entries as in visit

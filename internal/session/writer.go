@@ -26,7 +26,7 @@ func (s Session) WithWriter(fn func(Session) error) error {
 		return err
 	}
 	defer lock.Close()
-	fresh, err := Open(s.Path)
+	fresh, err := s.refresh("", false)
 	if err != nil {
 		return err
 	}
