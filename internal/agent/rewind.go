@@ -95,31 +95,47 @@ func (a *Agent) restoreContext(id string) (rewindPoint, error) {
 // Rewind appends a boundary to history without rewriting any old event. Keep
 // cumulative usage: rewinding messages doesn't undo charges on the account.
 func (a *Agent) Rewind(users int) error {
-	return a.RewindChecked(users, nil, nil)
+	return a.RewindChecked(users, RewindOptions{})
 }
 
-// RewindChecked validates the exact messages offered in the picker. Load the
-// full context chain before touching files, and hold the session lock across
-// both restores so a new turn cannot slip between them.
-func (a *Agent) RewindChecked(users int, checkpoints []string, restoreFiles func() error) error {
+type RewindOptions struct {
+	Preview      []Item
+	RestoreFiles func() error
+	FilesOnly    bool
+}
+
+// Check the visible history from the first picker under the same lock as
+// both restores. A new turn, shared input, or replacement at the same index
+// invalidates even a files-only choice. Renames and auto-titles do not.
+func (a *Agent) RewindChecked(users int, opts RewindOptions) error {
 	f, err := a.lock()
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	history := slices.DeleteFunc(a.Session.Visible(), func(e Item) bool { return e["type"] != "user" || e.Bool("context_only") || e.Bool("queued") })
-	if checkpoints != nil && !slices.EqualFunc(history, checkpoints, func(e Item, id string) bool { return e.String("checkpoint") == id }) {
+	history := a.Session.Visible()
+	if opts.Preview != nil && !slices.EqualFunc(history, opts.Preview, func(x, y Item) bool {
+		return x.String("type") == y.String("type") && x.String("timestamp") == y.String("timestamp") && x.String("checkpoint") == y.String("checkpoint")
+	}) {
 		return errors.New("conversation changed since the preview; try again")
 	}
+	history = slices.DeleteFunc(history, func(e Item) bool { return e["type"] != "user" || e.Bool("context_only") || e.Bool("queued") })
 	if users < 0 || users >= len(history) {
 		return errors.New("no such message")
 	}
+	if opts.FilesOnly {
+		if opts.RestoreFiles == nil {
+			return errors.New("missing file restore operation")
+		}
+		return opts.RestoreFiles()
+	}
+	// Validate the full context chain before touching any files.
 	point, err := a.restoreContext(history[users].String("checkpoint"))
 	if err != nil {
 		return err
 	}
-	if restoreFiles != nil {
-		if err := restoreFiles(); err != nil {
+	if opts.RestoreFiles != nil {
+		if err := opts.RestoreFiles(); err != nil {
 			return err
 		}
 	}

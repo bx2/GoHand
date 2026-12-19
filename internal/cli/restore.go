@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"gohand/internal/agent"
 	"gohand/internal/obj"
 	"gohand/internal/snapshot"
 )
@@ -115,11 +116,11 @@ func (u *app) restoreFilesLocked(pairs []snapshot.Pair) ([]string, error) {
 
 func (u *app) rewind() {
 	var rows []choice
-	var drafts, checkpoints []string
-	for _, e := range u.s.Visible() {
+	var drafts []string
+	preview := u.s.Visible()
+	for _, e := range preview {
 		if e["type"] == "user" && !e.Bool("queued") && !e.Bool("context_only") {
 			drafts = append(drafts, e.String("text"))
-			checkpoints = append(checkpoints, e.String("checkpoint"))
 			rows = append(rows, choice{Label: obj.Clip(strings.Join(strings.Fields(e.String("text")), " "), 80)})
 		}
 	}
@@ -149,28 +150,25 @@ func (u *app) rewind() {
 			if len(choices) == 1 {
 				i = 1
 			}
-			if i == 2 {
-				names, err := u.restoreFiles(pairs)
-				if err != nil {
-					u.error(err)
-					return
-				}
-				u.a.Inform("the user restored the files to how they were before “" + label + "”.")
-				u.say(fmt.Sprintf("Restored %d %s. The model will be told with your next message.", len(names), pluralFiles(len(names))))
-				return
-			}
-			var restore func() error
-			if i == 0 {
-				restore = func() error {
-					_, err := u.restoreFilesLocked(pairs)
+			opts := agent.RewindOptions{Preview: preview, FilesOnly: i == 2}
+			var names []string
+			if i != 1 {
+				opts.RestoreFiles = func() error {
+					var err error
+					names, err = u.restoreFilesLocked(pairs)
 					return err
 				}
 			}
-			if err := u.a.RewindChecked(index, checkpoints, restore); err != nil {
+			if err := u.a.RewindChecked(index, opts); err != nil {
 				u.error(err)
 				return
 			}
 			u.s = u.a.Session
+			if opts.FilesOnly {
+				u.a.Inform("the user restored the files to how they were before “" + label + "”.")
+				u.say(fmt.Sprintf("Restored %d %s. The model will be told with your next message.", len(names), pluralFiles(len(names))))
+				return
+			}
 			u.estimate = u.a.Estimate
 			u.reloadHistory()
 			u.editor.Set(drafts[index])
