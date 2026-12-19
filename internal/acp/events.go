@@ -29,6 +29,7 @@ type conversation struct {
 	cancel   context.CancelFunc
 	tool     string
 	stopTail func()
+	streamed strings.Builder
 }
 
 func (c *conversation) close() {
@@ -97,11 +98,21 @@ func (c *conversation) follow(path, cmd string) {
 
 func (c *conversation) event(kind string, d item) {
 	switch kind {
+	case "model_call":
+		c.streamed.Reset()
 	case "text":
-		c.text("agent_message_chunk", d.String("delta"))
+		delta := d.String("delta")
+		c.streamed.WriteString(delta)
+		c.text("agent_message_chunk", delta)
+	case "assistant":
+		// Some providers send one JSON reply or finish a partial stream
+		// with the complete message. Only forward the missing text.
+		c.text("agent_message_chunk", strings.TrimPrefix(d.String("text"), c.streamed.String()))
+		c.streamed.Reset()
 	case "reasoning":
 		c.text("agent_thought_chunk", d.String("delta"))
 	case "retry", "transport_fallback":
+		c.streamed.Reset()
 		c.text("agent_message_chunk", "\n\n[Retrying the model request; partial output may repeat.]\n\n")
 	case "tool_start", "tool_call":
 		c.finishTool("failed", "")
