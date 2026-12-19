@@ -31,6 +31,7 @@ func modelCommand(ctx context.Context, o options) int {
 	name := f.String("model", o.flags.String("model"), "")
 	effort := f.String("effort", "low", "")
 	speed := f.String("speed", o.flags.String("speed"), "")
+	window := f.String("window", o.flags.String("window"), "")
 	if err := f.Parse(o.args); err != nil {
 		return problem(err)
 	}
@@ -74,6 +75,7 @@ func modelCommand(ctx context.Context, o options) int {
 	if o.command == "check" {
 		o.flags["reasoning_effort"] = *effort
 		o.flags["speed"] = *speed
+		o.flags["window"] = *window
 	}
 	c, err := config.New(o.dir, false, o.settings, o.flags)
 	if err != nil {
@@ -110,7 +112,7 @@ func modelCommand(ctx context.Context, o options) int {
 		if len(rows) == 0 {
 			return failure(errors.New("no models listed"))
 		}
-		if *name == "" && *speed == "" {
+		if *name == "" && *speed == "" && *window == "" {
 			id := rows[0].ID
 			if slices.ContainsFunc(rows, func(m model.Model) bool { return m.ID == config.DefaultModel }) {
 				id = config.DefaultModel

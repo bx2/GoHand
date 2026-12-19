@@ -15,6 +15,7 @@ import (
 	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/obj"
+	"gohand/internal/session"
 )
 
 const summaryPrefix = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n"
@@ -59,12 +60,45 @@ func (a *Agent) signature() string {
 	return fingerprint([]any{a.Config.Model, a.Config.Provider, a.prompt, a.tools})
 }
 
-func (a *Agent) tokens() int {
+func (a *Agent) tokens() int { return a.contextTokens(a.items) }
+
+func (a *Agent) contextTokens(items []Item) int {
 	m := a.Session.State
-	if m.Context > 0 && m.Count >= 0 && m.Count <= len(a.items) && m.Prefix == fingerprint(a.items[:m.Count]) && m.Request == a.signature() {
-		return m.Context + estimate(a.items[m.Count:])
+	if m.Context > 0 && m.Count >= 0 && m.Count <= len(items) && m.Prefix == fingerprint(items[:m.Count]) && m.Request == a.signature() {
+		return m.Context + estimate(items[m.Count:])
 	}
-	return estimate(a.prompt) + estimate(a.tools) + estimate(a.items)
+	return estimate(a.prompt) + estimate(a.tools) + estimate(items)
+}
+
+// Check the active transcript under the writer lock. Do not silently run a
+// paid summary, accept an offline edit or truncate history on a shortcut.
+func (a *Agent) checkWindow(previous int, next config.Config) error {
+	if next.Window <= 0 || previous > 0 && next.Window >= previous {
+		return nil
+	}
+	items := a.items
+	raw, err := os.ReadFile(a.Session.File(session.TranscriptFile))
+	if err != nil && !(errors.Is(err, os.ErrNotExist) && a.Session.State.Hash == "") {
+		return err
+	}
+	edited := err == nil && sum(raw) != a.hash
+	if edited {
+		items, err = parse(raw)
+		if err != nil {
+			return fmt.Errorf("transcript.json: %w", err)
+		}
+	}
+	used := a.contextTokens(items)
+	// The last measured input is a useful floor across a model change,
+	// but becomes stale after an edit, rewind or manual compaction.
+	if !edited && !a.Session.State.Pending {
+		used = max(used, a.Session.State.Context)
+	}
+	_, _, reserve, _ := next.Budgets()
+	if used > next.Window-reserve {
+		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))
+	}
+	return nil
 }
 
 func userStart(it Item) bool {

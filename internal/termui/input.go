@@ -26,6 +26,8 @@ const (
 	End      = "\x1b[F"
 	Lower    = "\x1b<"
 	Raise    = "\x1b>"
+	Smaller  = "\x1b-"
+	Larger   = "\x1b="
 	Slower   = "\x1b;"
 	Faster   = "\x1b'"
 	Paste    = "\x1b[200~"
@@ -41,7 +43,7 @@ func init() {
 	}
 	// Terminals can report Alt+punctuation as CSI u or modifyOtherKeys
 	// instead of an Escape prefix. Keep the shifted effort keys separate.
-	for key, shifted := range map[string]byte{Slower: ':', Faster: '"'} {
+	for key, shifted := range map[string]byte{Slower: ':', Faster: '"', Smaller: '_', Larger: '+'} {
 		mappings[fmt.Sprintf("\x1b[%d;3u", key[1])] = key
 		mappings[fmt.Sprintf("\x1b[27;3;%d~", key[1])] = key
 		mappings[fmt.Sprintf("\x1b[%d:%d;3u", key[1], shifted)] = key

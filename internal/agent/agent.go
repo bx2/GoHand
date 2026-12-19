@@ -127,6 +127,11 @@ func (a *Agent) load(s session.Session) error {
 		a.prompt += prompts["progress"]
 	}
 	a.Session, a.transcript = s, t
+	if s.State.Pending && s.State.Prefix == "" {
+		// A manual summary may be the last operation before a restart.
+		// The previous request's measured input predates that summary.
+		a.Estimate = a.tokens()
+	}
 	return nil
 }
 
@@ -248,10 +253,10 @@ func (a *Agent) refresh(fresh session.Session) error {
 	}
 	previous := a.Session
 	if fresh.State.Hash != previous.State.Hash {
+		a.Estimate = 0
 		if err := a.load(fresh); err != nil {
 			return err
 		}
-		a.Estimate = 0
 	} else if fresh.State.Hash != "" || !fresh.Empty() {
 		// Rewind can restore identical context without undoing later charges.
 		a.Session = fresh
@@ -280,6 +285,11 @@ func (a *Agent) update(c config.Config) error {
 	if !a.Session.Empty() && (old.Provider != c.Provider || old.Base != c.Base) {
 		return errors.New("this conversation stays on its current provider; start a new one with /new")
 	}
+	if old.Provider == c.Provider && (len(old.Windows()) > 0 || len(c.Windows()) > 0) {
+		if err := a.checkWindow(old.Window, c); err != nil {
+			return err
+		}
+	}
 	if old.Provider != c.Provider {
 		a.reload("between turns")
 		a.items = model.Convert(model.Capture(old, a.Session.Path, a.items), c.Provider)
@@ -301,6 +311,33 @@ func (a *Agent) update(c config.Config) error {
 
 func (a *Agent) Update(c config.Config) error {
 	return a.withWriter(func() error { return a.update(c) })
+}
+
+// ResumeWindow checks a startup model/window change against fresh session
+// state. An explicit preset belongs to this session on the next restart too.
+// Don't save unrelated startup overrides such as --speed or --effort.
+func (a *Agent) ResumeWindow(preset string) error {
+	return a.withWriter(func() error {
+		saved, err := a.Session.Config()
+		if err != nil {
+			return err
+		}
+		if err := a.checkWindow(saved.Window, a.Config); err != nil {
+			return err
+		}
+		if preset == "" {
+			return nil
+		}
+		if saved.Model != a.Config.Model {
+			if err := saved.SetModel(a.Config.Model); err != nil {
+				return err
+			}
+		}
+		if err := saved.SetWindow(preset); err != nil {
+			return err
+		}
+		return a.Session.SaveConfig(saved)
+	})
 }
 
 func (a *Agent) Wait(ctx context.Context, ms any) string {

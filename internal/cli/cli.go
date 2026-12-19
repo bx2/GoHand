@@ -38,6 +38,7 @@ Usage: gohand [options] ["first message"]
       --fork             resume a copy, leaving the original alone
       --model ID         override the session model
       --effort LEVEL     none, low, medium, high, xhigh, max, persistent
+      --window PRESET    default, extended, maximum (supported OpenAI models)
       --speed MODE       standard, fast, ultrafast (supported OpenAI models)
       --persistent       use GPT-6.3 Astra for up to 24 hours per task
       --provider NAME    openai-responses (default), openrouter or openai-chat
@@ -103,7 +104,7 @@ scan:
 		case "--":
 			top = append(top, args[i:]...)
 			break scan
-		case "-p", "--print", "--provider", "--model", "--effort", "--speed", "--api-base", "--api-key-env":
+		case "-p", "--print", "--provider", "--model", "--effort", "--speed", "--window", "--api-base", "--api-key-env":
 			if i+1 < len(args) {
 				top = append(top, v, args[i+1])
 				i++
@@ -131,7 +132,7 @@ scan:
 	f.BoolVarP(&o.help, "help", "h", false, "")
 	f.BoolVar(&o.version, "version", false, "")
 	persistent := f.Bool("persistent", false, "")
-	names := map[string]string{"provider": "provider", "api-base": "api_base", "api-key-env": "api_key_env", "model": "model", "effort": "reasoning_effort", "speed": "speed"}
+	names := map[string]string{"provider": "provider", "api-base": "api_base", "api-key-env": "api_key_env", "model": "model", "effort": "reasoning_effort", "speed": "speed", "window": "window"}
 	for name := range names {
 		f.String(name, "", "")
 	}
@@ -151,6 +152,13 @@ scan:
 	for k, key := range names {
 		if value, _ := f.GetString(k); value != "" {
 			o.flags[key] = value
+		}
+	}
+	if f.Changed("window") {
+		switch o.flags.String("window") {
+		case "default", "extended", "maximum":
+		default:
+			return o, errors.New("--window requires default, extended, or maximum")
 		}
 	}
 	if f.Changed("speed") {
@@ -291,10 +299,16 @@ func (o options) resolved(s session.Session) (config.Config, error) {
 			return c, err
 		}
 	}
+	if preset := o.flags.String("window"); preset != "" {
+		if err = c.SetWindow(preset); err != nil {
+			return c, err
+		}
+	}
 	return c, c.Check()
 }
 
 func (o options) start(s session.Session, c config.Config) (*agent.Agent, error) {
+	resuming := s.ID != ""
 	var err error
 	if s.ID == "" {
 		s, err = session.Create(c, !o.print, agent.Prompt(!o.print))
@@ -311,6 +325,12 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 	a, err := agent.New(s, c)
 	if err != nil {
 		return nil, err
+	}
+	if resuming && (o.flags["window"] != nil || o.flags["model"] != nil && len(c.Windows()) > 0) {
+		if err := a.ResumeWindow(o.flags.String("window")); err != nil {
+			a.Client.Close()
+			return nil, err
+		}
 	}
 	a.Terminal = !o.print
 	return a, nil

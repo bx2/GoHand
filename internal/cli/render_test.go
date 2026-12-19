@@ -261,7 +261,7 @@ func TestPromptModesAndSearch(t *testing.T) {
 	u.key(termui.Esc)
 	u.key("?")
 	rows, x, y := u.frame()
-	if x != 2 || y != 23 || !strings.Contains(rows[25], "commands") || !strings.Contains(rows[34], "quit") {
+	if x != 2 || y != 22 || !strings.Contains(rows[24], "commands") || !strings.Contains(rows[33], "quit") || !strings.Contains(visibleLines(rows), "context window") {
 		t.Fatal(x, y, visibleLines(rows))
 	}
 }

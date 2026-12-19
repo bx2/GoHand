@@ -36,6 +36,7 @@ var builtins = []choice{
 	{Label: "/model", Hint: "switch the model"},
 	{Label: "/effort", Hint: "reasoning effort, among those the model takes"},
 	{Label: "/speed", Hint: "choose a supported OpenAI speed: standard, fast, or ultrafast"},
+	{Label: "/window", Hint: "choose a context window: default, extended, or maximum"},
 	{Label: "/usage", Hint: "this session's tokens and cost (and your ChatGPT plan's page)"},
 	{Label: "/login", Hint: "sign in with ChatGPT, or save an OpenAI or OpenRouter API key"},
 	{Label: "/logout", Hint: "remove the ChatGPT sign-in or a saved API key"},
@@ -71,7 +72,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 8: "Session", 13: "Model", 17: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 8: "Session", 13: "Model", 18: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
@@ -113,8 +114,14 @@ func (u *app) slash(cmd, arg string) bool {
 		}
 		m := u.s.State
 		used := count(m.Context)
+		if u.estimate > 0 {
+			used = "≈" + count(u.estimate)
+		}
 		if u.c.Window > 0 {
 			used += " / " + count(u.c.Window)
+			if len(u.c.Windows()) > 0 {
+				used += " · " + u.c.WindowName()
+			}
 		}
 		u.say(fmt.Sprintf("%d model calls · %d tool calls · %s in (%s cached) · %s out · %s\nContext %s", m.Calls, m.Tools, count(m.Input), count(m.Cached), count(m.Output), u.s.Cost(), used))
 		if m.Auth == "chatgpt" {
@@ -183,6 +190,12 @@ func (u *app) slash(cmd, arg string) bool {
 			u.say("Reasoning effort: " + effortLabel(u.c.Effort, levels))
 		})
 		u.panel.Effort = true
+	case "/window":
+		if arg != "" {
+			u.setWindow(arg)
+		} else {
+			u.windowPicker()
+		}
 	case "/speed":
 		if arg != "" {
 			u.setSpeed(arg)
