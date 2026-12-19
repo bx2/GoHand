@@ -479,29 +479,47 @@ func (u *app) userShell(s string) {
 	}
 	c := u.c
 	c.Shell = nil
-	file := u.s.File(".shell-" + files.ID(4))
-	a := u.a
+	origin := u.s
+	file := origin.File(".shell-" + files.ID(4))
 	run := func(ctx context.Context) func() {
 		r, err := shell.Run(ctx, c, "", command, file, 86400)
 		os.Remove(file)
 		return func() {
+			// A background command may outlive its turn and the selected session.
+			active := u.s.ID == origin.ID
 			if err != nil {
-				u.show("stopped: " + command)
+				if active {
+					u.show("stopped: " + command)
+				}
 				return
 			}
 			out := obj.Truncate(r.Output, c.OutputLimit, "\n…[output truncated]…\n")
 			item := Item{"command": command, "output": out, "exit": r.Code}
-			u.log = append(u.log, item.With(Item{"type": "shell"}))
+			if active {
+				u.log = append(u.log, item.With(Item{"type": "shell"}))
+			}
 			if !share {
 				return
 			}
 			msg := fmt.Sprintf("I ran this command myself:\n$ %s\n%s\n[exit %d]", command, strings.TrimRight(out, " \r\n\t"), r.Code)
+			if !active {
+				// Reopen without UI callbacks: even a context-edit notice from
+				// the original session must not appear in the new conversation.
+				cfg, err := origin.Config()
+				if err != nil {
+					return
+				}
+				if a, err := agent.New(origin, cfg); err == nil && a.AddContext(msg) == nil {
+					_ = a.Session.Append("shell", item)
+				}
+				return
+			}
 			later := "with your next message"
 			if u.busy() {
-				a.Queue(agent.Message{Text: msg})
+				u.a.Queue(agent.Message{Text: msg})
 				later = "at its next step"
 			} else {
-				if err := a.AddContext(msg); err != nil {
+				if err := u.a.AddContext(msg); err != nil {
 					u.error(err)
 					return
 				}
