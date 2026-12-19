@@ -26,17 +26,25 @@ const HistoryFile = "session.jsonl"
 type Event = obj.Object
 
 type Usage struct {
-	Calls   int     `json:"model_calls"`
-	Tools   int     `json:"tool_calls"`
-	Input   int     `json:"input_tokens"`
-	Cached  int     `json:"cached_tokens"`
-	Written int     `json:"cache_write_tokens"`
-	Output  int     `json:"output_tokens"`
-	Cost    float64 `json:"cost_usd"`
+	Calls         int     `json:"model_calls"`
+	Tools         int     `json:"tool_calls"`
+	Input         int     `json:"input_tokens"`
+	Cached        int     `json:"cached_tokens"`
+	Written       int     `json:"cache_write_tokens"`
+	Output        int     `json:"output_tokens"`
+	Cost          float64 `json:"cost_usd"`
+	MissingTokens bool    `json:"missing_tokens,omitempty"`
 }
 
-func (u Usage) Fields() obj.Object {
-	return obj.Object{"model_calls": u.Calls, "tool_calls": u.Tools, "input_tokens": u.Input, "cached_tokens": u.Cached, "cache_write_tokens": u.Written, "output_tokens": u.Output, "cost_usd": u.Cost}
+func (u State) UsageFields() obj.Object {
+	fields := obj.Object{"model_calls": u.Calls, "tool_calls": u.Tools, "input_tokens": u.Input, "cached_tokens": u.Cached, "cache_write_tokens": u.Written, "output_tokens": u.Output, "cost_usd": u.Cost}
+	if !u.Known {
+		fields["cost_usd"] = nil
+	}
+	if u.MissingTokens {
+		fields["missing_tokens"] = true
+	}
+	return fields
 }
 
 type State struct {

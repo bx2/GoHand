@@ -35,18 +35,40 @@ func (a *Agent) status() string {
 	return fmt.Sprintf("[harness] turn %d | context %s%s tokens | total in %s (cached %s) out %s%s | %.1f min elapsed", m.Turn, Number(m.Context), window, Number(m.Input), Number(m.Cached), Number(m.Output), cost, time.Since(a.Session.Created).Minutes())
 }
 
+// An explicit zero is a measurement. Missing, null or malformed usage
+// must not become a free call just because the model has a known price.
+func tokenCount(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		if n >= 0 {
+			return n, true
+		}
+	case float64:
+		if n >= 0 && n < math.MaxInt && math.Trunc(n) == n {
+			return int(n), true
+		}
+	}
+	return 0, false
+}
+
 func (a *Agent) account(u Item, purpose string) {
 	m := &a.Session.State
-	in, out := u.Int("input_tokens"), u.Int("output_tokens")
+	in, hasInput := tokenCount(u["input_tokens"])
+	out, hasOutput := tokenCount(u["output_tokens"])
+	missing := !hasInput || !hasOutput
 	cached, written := u.Get("input_tokens_details").Int("cached_tokens"), u.Get("input_tokens_details").Int("cache_write_tokens")
 	pricing := a.Config
 	if tier := u.String("service_tier"); tier != "" {
 		pricing.Tier = tier
 	}
-	cost, known := pricing.Cost(in, cached, written, out)
-	if !known {
-		cost, known = u["cost_usd"].(float64)
+	cost, known := u["cost_usd"].(float64)
+	if !known || cost < 0 || math.IsNaN(cost) || math.IsInf(cost, 0) {
+		cost, known = 0, false
+		if !missing {
+			cost, known = pricing.Cost(in, cached, written, out)
+		}
 	}
+	m.MissingTokens = m.MissingTokens || missing
 	m.Known = m.Known && known
 	m.Input += in
 	m.Cached += cached
@@ -60,6 +82,15 @@ func (a *Agent) account(u Item, purpose string) {
 		a.Estimate = 0
 	}
 	data := Item{"model": a.Config.Model, "input_tokens": in, "cached_tokens": cached, "cache_write_tokens": written, "output_tokens": out, "cost_usd": nil, "auth": m.Auth}
+	if missing {
+		data["missing_tokens"] = true
+		if !hasInput {
+			data["input_tokens"] = nil
+		}
+		if !hasOutput {
+			data["output_tokens"] = nil
+		}
+	}
 	if pricing.Tier != "" {
 		data["service_tier"] = pricing.Tier
 	}

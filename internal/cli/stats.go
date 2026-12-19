@@ -109,7 +109,7 @@ func stats(o options) int {
 		g.Input += u.Input
 		g.Cached += u.Cached
 		g.Output += u.Output
-		if !known {
+		if !known && !u.MissingTokens {
 			price, ok := prices[model]
 			if !ok {
 				price.Model = model
@@ -121,7 +121,7 @@ func stats(o options) int {
 			}
 		}
 		g.Cost += u.Cost
-		g.unpriced = g.unpriced || !known && u.Input > 0
+		g.unpriced = g.unpriced || !known
 	}
 	for _, s := range session.List("", false) {
 		if s.Updated.Before(since) {
@@ -188,7 +188,9 @@ func stats(o options) int {
 		var whole int
 		fmt.Sscan(dollars, &whole)
 		cost := "$" + agent.Number(whole) + "." + fraction
-		if g.unpriced {
+		if g.unpriced && g.Cost == 0 {
+			cost = "unpriced"
+		} else if g.unpriced {
 			cost += " + unpriced"
 		}
 		fmt.Printf("%-*s  %8d  %6d  %7.2fM  %6s  %7.3fM  %s\n", width, safe(name), len(g.sessions), g.Calls, float64(g.Input)/1e6, cached, float64(g.Output)/1e6, cost)
