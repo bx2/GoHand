@@ -113,13 +113,14 @@ Use `/diff` to review file changes and `/undo` to restore files from the last tu
 GoHand stores sessions in `~/.gohand/sessions/ID/`. Set `GOHAND_HOME` to change the directory that holds your settings and sessions. Commands the model runs can use `GOHAND_SESSION` to find the current session folder.
 
 - `session.jsonl` is append-only. It records the conversation, tool calls, results, and usage. A rewind adds a boundary instead of deleting old entries.
+- `metadata.json` is a local index. GoHand builds it from `session.jsonl` and updates it as the conversation grows. The first time you open an older session or check usage, indexing large logs can take a few seconds. You can delete the index without losing history.
 - `transcript.json` is the model's editable context. `/context` opens it in your editor. Keep the `{"items": [...]}` structure. `/compact` uses the model to summarize earlier context. Neither operation rewrites the conversation you see on resume or export.
 
 Editing context isn't a way to erase sensitive information. History, traces, snapshots, and recovery files can still contain it.
 
 ## Record model requests for debugging
 
-Request tracing is **off by default**. Traces can include earlier messages, images, and tool output. They can make `session.jsonl` much larger and slow down resume.
+Request tracing is **off by default**. Traces can include earlier messages, images, and tool output. GoHand saves new request data in the session’s `traces` folder and can still read older traces embedded in `session.jsonl`. When backing up or moving a session, copy the entire folder, including `traces` and `image-blobs`.
 
 1. Set `"trace_requests": true` in `~/.gohand/config.json` and restart GoHand. The setting applies to new and resumed sessions, including scripts and editor connections.
 2. Reproduce the issue. Run `gohand trace ID` to list recorded requests or `gohand trace ID --verify` to check that GoHand can reconstruct them.
