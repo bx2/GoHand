@@ -21,7 +21,7 @@ import (
 )
 
 // A client has one conversation owner and at most one idle socket. Only the
-// active exchange exposes a concurrent writer, through Steering. An ID is
+// active exchange writes to the socket, including queued steers. An ID is
 // never valid on another connection (including after a credential refresh).
 type socketSession struct {
 	conn     *websocket.Conn

@@ -59,6 +59,8 @@ type Request struct {
 	Tools, Items     []Item
 	Deadline         time.Time
 	Steerable        bool
+	OnSteer          func(Steer) // successor started, not just accepted
+	OnSteerFailed    func(int)   // explicitly rejected, safe to retract
 }
 
 func (r Request) Body(plan, skipOptions bool) Item {

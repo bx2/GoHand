@@ -10,7 +10,16 @@
 
 Type `/` for commands or press `?` in an empty input for shortcuts. Use `@` to find a file, **Ctrl+O** to expand tool output, and **Ctrl+F** to search the conversation. To run a command yourself, type `!git status` to share the result with the model, or `!!git status` to keep it out of the model's context.
 
-While the model is working, send a follow-up to queue it. Press **Up** with an empty input to take back a message that hasn't been sent yet. **Esc** stops the current turn. Enter `/quit` or press **Ctrl+D** with an empty input to exit.
+**Esc** stops the current turn. Enter `/quit` or press **Ctrl+D** with an empty input to exit.
+
+## Send a follow-up while GoHand works
+
+Type a message and press **Enter** without waiting for the reply. To include a screenshot, press **Ctrl+V** to paste it or drag the image into the terminal. Each attachment appears as `[Image #1]`, `[Image #2]`, and so on. You can send up to eight images per message, with or without a caption.
+
+- **Steering** means GoHand is sending the follow-up to the running response. You can't take it back while it's on its way.
+- **At the next step** means the message is queued locally. This happens while a tool runs or if the service doesn't support steering. Press **Up** with an empty input to edit the last queued message, including its images.
+
+If the reply finishes first, GoHand sends the queued messages as a follow-up. If you interrupt instead, GoHand returns undelivered messages to the editor.
 
 ## Control when GoHand connects
 

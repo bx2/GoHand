@@ -233,7 +233,7 @@ func TestSteering(t *testing.T) {
 	go func() {
 		select {
 		case <-started:
-			cl.Steering.Send("steer")
+			cl.Steering.Send(Steer{Text: "steer"})
 		case <-ctx.Done():
 		}
 	}()

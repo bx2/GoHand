@@ -285,7 +285,7 @@ func (u *app) key(k string) {
 	case termui.Up:
 		if ed.Text == "" && u.busy() && len(u.queued) > 0 {
 			n := len(u.queued) - 1
-			if u.a.Unqueue(u.queued[n].Text) {
+			if u.a.Unqueue(u.queued[n].ID) {
 				ed.Set(u.queued[n].Draft)
 				u.queued = u.queued[:n]
 			} else {
@@ -449,20 +449,18 @@ func (u *app) submit(raw string) {
 		raw = strings.ReplaceAll(raw, key, body)
 	}
 	msg := u.compose(modelText)
-	if u.busy() && len(msg.Images) > 0 {
-		u.show("Images go with a new message once the model is done")
-		u.editor.Set(raw)
-		return
-	}
 	u.history = append(u.history, raw)
 	u.historyAt = len(u.history)
 	if u.busy() {
-		u.a.Queue(msg)
-		u.queued = append(u.queued, queuedMessage{Draft: raw, Text: msg.Text})
+		u.queue(raw, msg)
 		return
 	}
 	u.push("user", strings.TrimSpace(raw))
 	u.startTurn(msg)
+}
+
+func (u *app) queue(draft string, msg agent.Message) {
+	u.queued = append(u.queued, queuedMessage{Draft: draft, QueuedInput: u.a.Queue(msg)})
 }
 
 func (u *app) userShell(s string) {

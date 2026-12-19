@@ -68,6 +68,7 @@ type Agent struct {
 	issue              error
 	inboxMu            sync.Mutex
 	inbox              []QueuedInput
+	nextInputID        int
 	wake               chan struct{}
 	reasoning, partial strings.Builder
 	compacting         bool

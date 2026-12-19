@@ -29,7 +29,10 @@ type event struct {
 	data Item
 	done func()
 }
-type queuedMessage struct{ Draft, Text string }
+type queuedMessage struct {
+	Draft string
+	agent.QueuedInput
+}
 
 type app struct {
 	running             string
@@ -467,11 +470,18 @@ func (u *app) observe(kind string, d Item) {
 		u.say(u.activity)
 	case "transport_fallback":
 		u.say(d.String("message"))
-	case "delivered", "user":
-		if len(u.queued) > 0 && u.queued[0].Text == d.String("text") {
-			u.queued = u.queued[1:]
+	case "steer_queued":
+		for i := range u.queued {
+			if u.queued[i].ID == d.Int("queue_id") {
+				u.queued[i].Forwarded = false
+				break
+			}
 		}
-		u.log = append(u.log, d.With(Item{"type": "user"}))
+	case "delivered", "user":
+		if id := d.Int("queue_id"); id != 0 {
+			u.queued = slices.DeleteFunc(u.queued, func(q queuedMessage) bool { return q.ID == id })
+		}
+		u.log = append(u.log, d.Without("queue_id").With(Item{"type": "user"}))
 	case "compaction_start":
 		u.activity = "Summarizing earlier messages…"
 	case "compaction":

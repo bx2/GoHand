@@ -118,7 +118,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			if msg.Shell != nil {
 				a.appendContext(msg.Text, msg.Shell)
 			} else {
-				a.add(prompt{Message: msg.Message, input: msg.Text, queued: true})
+				a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
 			}
 		}
 		m.Turn++
@@ -146,7 +146,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		a.notify("model_call", Item{"turn": m.Turn})
 		count, prefix, request := len(a.items), fingerprint(a.items), a.signature()
 		a.partial.Reset()
-		r, err := a.Client.Do(ctx, a.request())
+		r, err := a.call(ctx)
 		if err != nil {
 			var e *model.Failure
 			if !errors.As(err, &e) {
@@ -171,7 +171,6 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		a.partial.Reset()
 		m.Pending = false
-		a.steered(r.Steered)
 		for _, u := range r.Earlier {
 			a.account(u, false)
 		}

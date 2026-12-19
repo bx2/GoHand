@@ -90,9 +90,13 @@ func (u *app) settleQueue(action queueAction) {
 		return
 	}
 	var lines []string
+	var messages []agent.Message
+	images := false
 	for _, m := range pending {
 		if m.Shell == nil {
 			lines = append(lines, m.Text)
+			messages = append(messages, m.Message)
+			images = images || len(m.Images) > 0
 			continue
 		}
 		// If the previous turn ended before its next model step, keep the
@@ -112,6 +116,16 @@ func (u *app) settleQueue(action queueAction) {
 			text += "\n\n" + u.editor.Text
 		}
 		u.editor.Set(text)
+		return
+	}
+	if images {
+		// Keep each caption and its captured bytes together. Queue the rest
+		// before starting the worker so the first call includes every message.
+		for _, m := range messages[1:] {
+			u.queue(m.Text, m)
+		}
+		u.push("user", messages[0].Text)
+		u.startTurn(messages[0])
 		return
 	}
 	u.push("user", text)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"gohand/internal/model"
 	"gohand/internal/obj"
 )
 
@@ -37,9 +38,9 @@ func checkSharedOutput(t *testing.T, a *Agent, prompts ...string) {
 func TestSharedOutputAtModelBoundary(t *testing.T) {
 	a, req := conversation(t, nil, []Item{say("ok")})
 	a.Queue(Message{Text: "question one"})
-	a.QueueShell(exampleShell)
+	shared := a.QueueShell(exampleShell)
 	a.Queue(Message{Text: "question two"})
-	if a.Unqueue(exampleShell.text()) {
+	if a.Unqueue(shared.ID) {
 		t.Fatal("retracted a command as typed text")
 	}
 	submit(t, a, "primary")
@@ -89,4 +90,39 @@ func TestSharedOutputDuringSteering(t *testing.T) {
 	}
 	submit(t, a, "primary")
 	checkSharedOutput(t, a, "primary")
+}
+
+func TestImageQueuedDuringTool(t *testing.T) {
+	a, requests := conversation(t, nil, []Item{call("c1", "printf tool-result")}, []Item{say("ok")})
+	image := Item{"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo=", "detail": "auto"}
+	a.Notify = func(kind string, d Item) {
+		if kind == "tool_start" {
+			if a.Queue(Message{Text: "[Image #1]", Images: []Item{image}}).Forwarded {
+				t.Error("forwarded to a completed request")
+			}
+			a.Queue(Message{Text: "use this instead"})
+		}
+	}
+	submit(t, a, "run a tool")
+	if len(*requests) != 2 || len(a.TakePending()) != 0 {
+		t.Fatal("wrong request count or pending input")
+	}
+	items := (*requests)[1].Objects("input")
+	tool := slices.IndexFunc(items, func(m Item) bool { return m["type"] == "function_call_output" })
+	if tool < 0 {
+		t.Fatal("tool result not returned")
+	}
+	var users []Item
+	for _, m := range items[tool+1:] {
+		if m["role"] == "user" {
+			users = append(users, m)
+		}
+	}
+	if len(users) != 2 || model.Text(users[0]["content"]) != "[Image #1]" || model.Text(users[1]["content"]) != "use this instead" {
+		t.Fatal("incorrect order of messages after tool result")
+	}
+	parts := users[0].Objects("content")
+	if len(parts) != 2 || parts[1]["image_url"] != image["image_url"] || strings.Count(obj.Compact(items), image.String("image_url")) != 1 {
+		t.Fatal("queued image missing or duplicated")
+	}
 }

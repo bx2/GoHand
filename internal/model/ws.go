@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,20 +15,51 @@ import (
 	"gohand/internal/config"
 )
 
-// Steering only forwards messages; the caller owns the inbox. Entries are
-// consumed only after a response.created acknowledges the continuation.
-type Steering struct {
-	mu   sync.Mutex
-	send func(string) bool
+// A Steer carries the same prepared image parts as a normal user message.
+// ID is local to the inbox. It never goes to the provider.
+type Steer struct {
+	ID     int
+	Text   string
+	Images []Item
 }
 
-func (s *Steering) Send(text string) bool {
+func (m Steer) user() Item {
+	return User(config.Responses, append([]Item{Input(m.Text)}, m.Images...))
+}
+
+func (m Steer) input() any {
+	if len(m.Images) == 0 {
+		return m.Text
+	}
+	return []Item{m.user()}
+}
+
+// Only the exchange goroutine writes to the socket. Never block the terminal
+// on encoding or uploading images. Anything not forwarded stays in the inbox.
+type Steering struct {
+	mu  sync.Mutex
+	out chan<- Steer
+}
+
+func (s *Steering) Send(m Steer) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.send != nil && s.send(text)
+	select {
+	case s.out <- m:
+		return true
+	default:
+		return false
+	}
 }
 
-func (s *Steering) set(send func(string) bool) { s.mu.Lock(); defer s.mu.Unlock(); s.send = send }
+func (s *Steering) set(out chan<- Steer) { s.mu.Lock(); defer s.mu.Unlock(); s.out = out }
+
+// A server can reject an already accepted steer by ID until the successor
+// starts. The local inbox remains authoritative until that commit point.
+type acceptedSteer struct {
+	message Steer
+	id      string
+}
 
 var errUpgrade = errors.New("WebSocket mode refused")
 var wsModel = regexp.MustCompile(`^gpt-([6-9]|\d{2,})([.\-]|$)`)
@@ -54,24 +86,14 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 	ws := s.conn
 	s.previous = ""
 	var steered bool
-	var pending, accepted, early, consumed []string
+	var pending []Steer
+	var accepted []acceptedSteer
+	var consumed []int
 	var output, earlier []Item
 	var last Item
 	var id string
-	steer := func(t string) bool {
-		steered = true
-		if id == "" {
-			early = append(early, t)
-			return true
-		}
-		ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if ws.WriteJSON(Item{"type": "response.steer", "previous_response_id": id, "input": t}) != nil {
-			return false
-		}
-		pending = append(pending, t)
-		return true
-	}
-	cl.Steering.set(steer)
+	out := make(chan Steer, 16)
+	cl.Steering.set(out)
 	defer cl.Steering.set(nil)
 	ws.SetWriteDeadline(time.Now().Add(idle(r.Config)))
 	if err := ws.WriteMessage(websocket.TextMessage, payload); err != nil {
@@ -86,7 +108,25 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 	for {
 		var d Item
 		var ok bool
+		// Hold early submissions until response.created supplies an ID. Don't
+		// send to a completed parent while waiting for its successor.
+		var send <-chan Steer
+		if active && id != "" {
+			send = out
+		}
 		select {
+		case m := <-send:
+			steered = true
+			ws.SetWriteDeadline(time.Now().Add(min(timeout, 30*time.Second)))
+			if err := ws.WriteJSON(Item{"type": "response.steer", "previous_response_id": id, "input": m.input()}); err != nil {
+				// The reader may still deliver the original response. Don't try
+				// to reuse a WebSocket after a failed write.
+				cl.Steering.set(nil)
+				out = nil
+			} else {
+				pending = append(pending, m)
+			}
+			continue
 		case d, ok = <-s.events:
 			if !ok {
 				if !started {
@@ -102,31 +142,42 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 		}
 		timer.Reset(timeout)
 		kind := d.String("type")
-		if kind == "response.steer.accepted" || kind == "response.steer.failed" {
-			cl.Steering.mu.Lock()
-			if len(pending) > 0 {
-				if kind == "response.steer.accepted" {
-					accepted = append(accepted, pending[0])
-				}
+		switch kind {
+		case "response.steer.accepted":
+			if len(pending) != 0 {
+				accepted = append(accepted, acceptedSteer{pending[0], d.Get("steer").String("id")})
 				pending = pending[1:]
 			}
-			cl.Steering.mu.Unlock()
-		} else {
+		case "response.steer.failed":
+			// A rejection before acceptance has no server ID. A later one
+			// names the exact accepted submission, not the next pending one.
+			var failed Steer
+			if steerID := d.Get("steer").String("id"); steerID != "" {
+				i := slices.IndexFunc(accepted, func(a acceptedSteer) bool { return a.id == steerID })
+				if i < 0 {
+					continue
+				}
+				failed = accepted[i].message
+				accepted = slices.Delete(accepted, i, i+1)
+			} else if len(pending) != 0 {
+				failed, pending = pending[0], pending[1:]
+			} else {
+				continue
+			}
+			if r.OnSteerFailed != nil {
+				r.OnSteerFailed(failed.ID)
+			}
+		default:
 			if kind == "response.created" {
-				cl.Steering.mu.Lock()
-				if id != "" {
-					for _, text := range accepted {
-						output = append(output, User(config.Responses, []Item{Input(text)}))
+				for _, a := range accepted {
+					output = append(output, a.message.user())
+					consumed = append(consumed, a.message.ID)
+					if r.OnSteer != nil {
+						r.OnSteer(a.message)
 					}
-					consumed = append(consumed, accepted...)
-					accepted = nil
 				}
+				accepted = nil
 				id = d.Get("response").String("id")
-				for _, text := range early {
-					steer(text)
-				}
-				early = nil
-				cl.Steering.mu.Unlock()
 				active = true
 			}
 			final, err := stream.feed(kind, d)
@@ -156,13 +207,7 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 				break
 			}
 		}
-		cl.Steering.mu.Lock()
-		done := calls || len(pending)+len(accepted) == 0
-		if done {
-			cl.Steering.send = nil
-		}
-		cl.Steering.mu.Unlock()
-		if done {
+		if calls || len(pending)+len(accepted) == 0 {
 			break
 		}
 	}
@@ -184,4 +229,4 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 
 // Active is true once messages may already have reached the server. They
 // cannot safely be offered for retraction, even before acknowledgement.
-func (s *Steering) Active() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.send != nil }
+func (s *Steering) Active() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.out != nil }

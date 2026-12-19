@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -215,6 +216,18 @@ func retryDelay(attempt int) time.Duration {
 // streams. A configured budget caps cumulative waits, never generation time.
 func (cl *Client) Do(ctx context.Context, r Request) (Result, error) {
 	c := r.Config
+	if r.Steerable {
+		// If a successor stream drops, retry with its committed user input.
+		// Don't mutate the agent's transcript or replay a steer as a new turn.
+		notify := r.OnSteer
+		r.Items = slices.Clip(r.Items)
+		r.OnSteer = func(m Steer) {
+			r.Items = append(r.Items, m.user())
+			if notify != nil {
+				notify(m)
+			}
+		}
+	}
 	var waited time.Duration
 	var streamTries, requestTries, connections int
 	var rejected string

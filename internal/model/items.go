@@ -25,7 +25,7 @@ type Result struct {
 	Status, Reason, Model string
 	Refused               bool
 	Category              string
-	Steered               []string
+	Steered               []int
 	Earlier               []Item
 }
 

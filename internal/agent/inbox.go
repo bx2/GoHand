@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,29 +26,32 @@ func (r ShellOutput) text() string {
 
 type QueuedInput struct {
 	Message
-	Shell *ShellOutput
+	Shell     *ShellOutput
+	ID        int
+	Forwarded bool
 }
 
-func (a *Agent) Queue(m Message) { a.enqueue(QueuedInput{Message: m}) }
+func (a *Agent) Queue(m Message) QueuedInput { return a.enqueue(QueuedInput{Message: m}) }
 
-func (a *Agent) QueueShell(result ShellOutput) {
-	a.enqueue(QueuedInput{Message: Message{Text: result.text()}, Shell: &result})
+func (a *Agent) QueueShell(result ShellOutput) QueuedInput {
+	return a.enqueue(QueuedInput{Message: Message{Text: result.text()}, Shell: &result})
 }
 
-func (a *Agent) enqueue(m QueuedInput) {
+func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
+	a.nextInputID++
+	m.ID = a.nextInputID
+	// Never let a later message jump ahead of one waiting for the next call.
+	if !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
+		m.Forwarded = a.Client.Steering.Send(model.Steer{ID: m.ID, Text: m.Text, Images: m.Images})
+	}
 	a.inbox = append(a.inbox, m)
 	select {
 	case a.wake <- struct{}{}:
 	default:
 	}
-	for _, msg := range a.inbox {
-		if len(msg.Images) != 0 {
-			return
-		}
-	}
-	a.Client.Steering.Send(m.Text)
+	return m
 }
 
 func (a *Agent) TakePending() []QueuedInput {
@@ -58,37 +62,73 @@ func (a *Agent) TakePending() []QueuedInput {
 	return in
 }
 
-func (a *Agent) steered(texts []string) {
-	for _, t := range texts {
-		var shell *ShellOutput
-		a.inboxMu.Lock()
-		for i, m := range a.inbox {
-			if m.Text == t && len(m.Images) == 0 {
-				shell = m.Shell
-				a.inbox = slices.Delete(a.inbox, i, i+1)
-				break
-			}
-		}
-		a.inboxMu.Unlock()
-		// The transport already included an accepted steer in its output.
-		if shell != nil {
-			a.recordContext(t, shell)
+// A successor can be interrupted or retried after committing a steer. Its
+// successful result already includes those inputs interleaved with output;
+// preserve inputs from interrupted attempts separately, without partial tools.
+func (a *Agent) call(ctx context.Context) (model.Result, error) {
+	r := a.request()
+	var committed []model.Steer
+	r.OnSteer = func(m model.Steer) {
+		committed = append(committed, m)
+		a.steered(m.ID)
+	}
+	r.OnSteerFailed = a.requeue
+	result, err := a.Client.Do(ctx, r)
+	a.requeue(0) // The exchange ended. Any uncommitted steers are local again.
+	for _, m := range committed {
+		if !result.Refused && slices.Contains(result.Steered, m.ID) {
 			continue
 		}
-		a.event("user", Item{"text": t, "steered": true, "queued": true})
+		a.appendUser(append([]Item{model.Input(m.Text)}, m.Images...))
+	}
+	return result, err
+}
+
+// Captions can be identical even when the screenshots differ.
+func (a *Agent) steered(id int) {
+	a.inboxMu.Lock()
+	i := slices.IndexFunc(a.inbox, func(m QueuedInput) bool { return m.ID == id })
+	if i < 0 {
+		a.inboxMu.Unlock()
+		return
+	}
+	m := a.inbox[i]
+	a.inbox = slices.Delete(a.inbox, i, i+1)
+	a.inboxMu.Unlock()
+	if m.Shell != nil {
+		a.recordContext(m.Text, m.Shell)
+	} else {
+		a.recordPrompt(prompt{Message: m.Message, queueID: m.ID}, true)
 	}
 }
 
-// Unqueue retracts the last matching message, unless the transport could
-// already have sent it to the model. A shared shell result may follow it.
-func (a *Agent) Unqueue(text string) bool {
+// A rejection releases one message. Retiring the socket at a tool
+// boundary releases all remaining messages (id == 0). Never notify the
+// terminal while holding the inbox lock: it can be busy enqueueing input.
+func (a *Agent) requeue(id int) {
+	var ids []int
+	a.inboxMu.Lock()
+	for i, m := range a.inbox {
+		if m.Forwarded && (id == 0 || m.ID == id) {
+			a.inbox[i].Forwarded = false
+			if m.Shell == nil {
+				ids = append(ids, m.ID)
+			}
+		}
+	}
+	a.inboxMu.Unlock()
+	for _, id := range ids {
+		a.notify("steer_queued", Item{"queue_id": id})
+	}
+}
+
+// A forwarded message could already be on the wire, even before its
+// acknowledgement. Don't offer it for retraction or confuse two captions.
+func (a *Agent) Unqueue(id int) bool {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	if a.Client.Steering.Active() {
-		return false
-	}
-	for i, m := range slices.Backward(a.inbox) {
-		if m.Shell == nil && m.Text == text && len(m.Images) == 0 {
+	for i, m := range a.inbox {
+		if m.ID == id && m.Shell == nil && !m.Forwarded {
 			a.inbox = slices.Delete(a.inbox, i, i+1)
 			return true
 		}

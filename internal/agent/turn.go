@@ -44,13 +44,20 @@ func (a *Agent) RunTurn(ctx context.Context, turn Turn) Outcome {
 type prompt struct {
 	Message
 	input, checkpoint string
-	queued            bool
+	queueID           int
 }
 
 func (a *Agent) add(p prompt) {
 	parts := append([]Item{model.Input(p.input)}, p.Images...)
 	a.appendUser(parts)
-	d := Item{"text": p.Text, "images": len(p.Images), "queued": p.queued}
+	a.recordPrompt(p, false)
+}
+
+func (a *Agent) recordPrompt(p prompt, steered bool) {
+	d := Item{"text": p.Text, "images": len(p.Images), "queued": p.queueID != 0}
+	if steered {
+		d["steered"] = true
+	}
 	if len(p.Images) > 0 {
 		d["attachments"] = p.Images
 	}
@@ -58,8 +65,8 @@ func (a *Agent) add(p prompt) {
 		d["checkpoint"] = p.checkpoint
 	}
 	a.record("user", d)
-	if p.queued {
-		a.notify("delivered", d)
+	if p.queueID != 0 {
+		a.notify("delivered", d.With(Item{"queue_id": p.queueID}))
 	}
 	a.Session.Asked = time.Now()
 }

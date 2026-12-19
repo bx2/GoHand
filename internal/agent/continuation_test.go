@@ -172,6 +172,16 @@ func TestSocketCompaction(t *testing.T) {
 func TestSocketPendingSteerAtToolBoundary(t *testing.T) {
 	a, _ := conversation(t, nil)
 	var dials atomic.Int32
+	img := Item{"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="}
+	requeued := false
+	a.Notify = func(kind string, d Item) {
+		if kind == "steer_queued" && d.Int("queue_id") > 0 {
+			requeued = true
+		}
+		if kind == "tool_start" && !requeued {
+			t.Error("image still marked in flight after retiring its socket")
+		}
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
 		if err != nil {
@@ -187,9 +197,9 @@ func TestSocketPendingSteerAtToolBoundary(t *testing.T) {
 		}
 		if dials.Add(1) == 1 {
 			ws.WriteJSON(Item{"type": "response.created", "response": Item{"id": "r1"}})
-			a.Queue(Message{Text: "extra instruction"})
+			a.Queue(Message{Text: "extra instruction", Images: []Item{img}})
 			var steer Item
-			if err := ws.ReadJSON(&steer); err != nil || steer["type"] != "response.steer" {
+			if err := ws.ReadJSON(&steer); err != nil || steer["type"] != "response.steer" || !strings.Contains(obj.Compact(steer["input"]), img.String("image_url")) {
 				t.Error(err, steer)
 				return
 			}
@@ -201,7 +211,7 @@ func TestSocketPendingSteerAtToolBoundary(t *testing.T) {
 			return
 		}
 		input := obj.Compact(req["input"])
-		if req["previous_response_id"] != nil || strings.Count(input, "extra instruction") != 1 || !strings.Contains(input, "function_call_output") {
+		if req["previous_response_id"] != nil || strings.Count(input, "extra instruction") != 1 || strings.Count(input, img.String("image_url")) != 1 || !strings.Contains(input, "function_call_output") {
 			t.Error(req["previous_response_id"], input)
 		}
 		ws.WriteJSON(Item{"type": "response.completed", "response": Item{"id": "r2", "status": "completed", "output": []Item{say("ok")}}})
@@ -213,7 +223,7 @@ func TestSocketPendingSteerAtToolBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	submit(t, a, "run a tool")
-	if len(a.TakePending()) != 0 || strings.Count(obj.Compact(a.Items()), "extra instruction") != 1 || dials.Load() != 2 {
+	if !requeued || len(a.TakePending()) != 0 || strings.Count(obj.Compact(a.Items()), "extra instruction") != 1 || dials.Load() != 2 {
 		t.Fatal(dials.Load(), a.Items())
 	}
 }
