@@ -100,7 +100,14 @@ func (e *Failure) BadEdit() bool {
 	return e.Status == 400 || e.Status == 422 && badPart.MatchString(e.Detail) && schemaError.MatchString(e.Detail) || e.Status == 200 && (e.Code == "validation_error" || e.Code == "invalid_request_error") && unpaired.MatchString(e.Detail)
 }
 
+func (e *Failure) UnsupportedTier() bool {
+	return e.Code == "unsupported_service_tier" || strings.HasPrefix(strings.ToLower(e.Detail), "unsupported service_tier:")
+}
+
 func (e *Failure) permanent() bool {
+	if e.UnsupportedTier() {
+		return true
+	}
 	return strings.HasPrefix(e.Code, "subscription_sharing_") || strings.HasPrefix(e.Code, "chatpass_v2_") || slices.Contains([]string{"insufficient_quota", "quota_exceeded", "usage_limit_reached", "billing_hard_limit_reached", "invalid_api_key", "authentication_error", "permission_error", "invalid_request_error", "context_length_exceeded", "model_not_found", "content_policy_violation", "reasoning_deadline_exceeded"}, e.Code) || e.Overflow() || e.Image()
 }
 
@@ -108,6 +115,9 @@ func (e *Failure) Message(c config.Config, kind string) string {
 	h := host(c.Base)
 	if h == "" {
 		h = "the service"
+	}
+	if e.UnsupportedTier() && c.Accelerated() {
+		return fmt.Sprintf("%s rejected %s speed for %s. Try /speed standard or --speed standard.", h, c.Speed(), c.Model)
 	}
 	d := e.Detail
 	if d == "" {

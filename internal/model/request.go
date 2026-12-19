@@ -123,8 +123,13 @@ func (r Request) responses(plan bool) Item {
 	if c.MaxOutput > 0 && !plan {
 		body["max_output_tokens"] = c.MaxOutput
 	}
-	if c.Tier != "" {
-		body["service_tier"] = c.Tier
+	if tier := c.Tier; tier != "" {
+		// OpenAI accepts priority for Fast. ChatGPT sign-in rejects the
+		// newer fast spelling. Keep saved preferences and custom APIs intact.
+		if tier == "fast" && (plan || host(c.Base) == "api.openai.com") {
+			tier = "priority"
+		}
+		body["service_tier"] = tier
 	}
 	return body
 }

@@ -157,15 +157,34 @@ func TestSpeedOnResponses(t *testing.T) {
 	if got := r.Body(false, false)["service_tier"]; got != nil {
 		t.Fatalf("unselected tier: %v", got)
 	}
-	for speed, tier := range map[string]string{"standard": "default", "fast": "fast", "ultrafast": "ultrafast"} {
+	for speed, tier := range map[string]string{"standard": "default", "fast": "priority", "ultrafast": "ultrafast"} {
 		if err := r.Config.SetSpeed(speed); err != nil {
 			t.Fatal(err)
 		}
 		for _, plan := range []bool{false, true} {
 			b := r.Body(plan, false)
-			if b["service_tier"] != tier || b.Get("reasoning")["effort"] != "high" {
+			if b["service_tier"] != tier || b.Get("reasoning")["effort"] != "high" || r.Config.Speed() != speed {
 				t.Fatal(b)
 			}
+		}
+	}
+}
+
+func TestUnsupportedServiceTier(t *testing.T) {
+	r := request(t, config.Responses, config.OpenAI)
+	r.Config.Model, r.Config.Tier = config.PersistentModel, "fast"
+	if got := r.Body(true, false)["service_tier"]; got != "priority" || r.Config.Tier != "fast" {
+		t.Fatalf("saved Fast preference: sent=%v saved=%s", got, r.Config.Tier)
+	}
+	r.Config.Base = "https://example.test/v1"
+	if got := r.Body(false, false)["service_tier"]; got != "fast" {
+		t.Fatalf("changed a custom API's configured service tier to %v", got)
+	}
+	for _, status := range []int{200, 400} {
+		e := failure(status, `{"type":"error","error":{"message":"Unsupported service_tier: fast"}}`)
+		msg := e.Message(r.Config, "chatgpt")
+		if !e.permanent() || !strings.Contains(msg, "/speed standard") || strings.Contains(msg, "could not be read") {
+			t.Fatal(msg)
 		}
 	}
 }
@@ -180,7 +199,7 @@ func TestSteering(t *testing.T) {
 		}
 		defer ws.Close()
 		var v Item
-		if err := ws.ReadJSON(&v); err != nil || v["type"] != "response.create" || v["stream"] != nil || v["service_tier"] != "fast" {
+		if err := ws.ReadJSON(&v); err != nil || v["type"] != "response.create" || v["stream"] != nil || v["service_tier"] != "priority" {
 			t.Error(v, err)
 			return
 		}
@@ -206,6 +225,9 @@ func TestSteering(t *testing.T) {
 	r.Config.Steering = true
 	r.Steerable = true
 	cl := NewClient()
+	cl.Credentials = func(context.Context, config.Config, string) (string, string, error) {
+		return "fixture-token", "chatgpt", nil
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	go func() {

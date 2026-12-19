@@ -266,6 +266,9 @@ var reasoningError = regexp.MustCompile(`(?i)reasoning|encrypted|thinking|signat
 
 func (a *Agent) failure(e *model.Failure) Outcome {
 	result := Outcome{"error", e.Message(a.Config, a.Session.State.Auth)}
+	if e.UnsupportedTier() {
+		return result
+	}
 	if e.Status == 400 && (effortError.MatchString(e.Body) || a.Config.Persistent() && persistentError.MatchString(e.Body)) {
 		return result
 	}
