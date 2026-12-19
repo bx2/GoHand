@@ -217,7 +217,7 @@ func (u *app) key(k string) {
 		}
 		u.choose("Message history", "", values, 0, func(i int, _ string) {
 			if i >= 0 {
-				ed.Set(u.history[len(u.history)-1-i])
+				u.recall(len(u.history) - 1 - i)
 				u.refreshMenu()
 			}
 		})
@@ -309,7 +309,7 @@ func (u *app) key(k string) {
 			}
 			if u.historyAt > 0 {
 				u.historyAt--
-				ed.Set(u.history[u.historyAt])
+				u.recall(u.historyAt)
 			}
 		case termui.Down, "\x0e":
 			if u.historyAt < len(u.history) {
@@ -317,7 +317,7 @@ func (u *app) key(k string) {
 				if u.historyAt == len(u.history) {
 					ed.Set(u.savedDraft)
 				} else {
-					ed.Set(u.history[u.historyAt])
+					u.recall(u.historyAt)
 				}
 			}
 		}
@@ -454,6 +454,12 @@ func (u *app) submit(raw string) {
 		raw = strings.ReplaceAll(raw, key, body)
 	}
 	msg := u.compose(modelText)
+	if imageMarker.MatchString(raw) {
+		if u.historyImages == nil {
+			u.historyImages = make(map[int][]Item)
+		}
+		u.historyImages[len(u.history)] = msg.Images
+	}
 	u.history = append(u.history, raw)
 	u.historyAt = len(u.history)
 	if u.busy() {
@@ -563,9 +569,55 @@ func (u *app) addImage(data []byte) {
 		u.show(err.Error())
 		return
 	}
+	u.editor.Insert(u.bindImage(model.DataURL(b)) + " ")
+}
+
+func (u *app) bindImage(url string) string {
+	if u.images == nil {
+		u.images = map[string]string{}
+	}
 	key := fmt.Sprintf("[Image #%d]", len(u.images)+1)
-	u.images[key] = model.DataURL(b)
-	u.editor.Insert(key + " ")
+	u.images[key] = url
+	return key
+}
+
+func (u *app) recall(index int) {
+	if attachments, ok := u.historyImages[index]; ok {
+		// Draft bindings live until the session switches. Resolve only on
+		// first recall, without modifying the visible conversation.
+		u.history[index] = u.restorePrompt(u.history[index], attachments)
+		delete(u.historyImages, index)
+	}
+	u.editor.Set(u.history[index])
+}
+
+// Marker numbers belong to a draft, not to the session. compose saves
+// unique markers in first-use order, before any file path attachments.
+func (u *app) restorePrompt(text string, attachments []Item) string {
+	bindings := map[string]string{}
+	var keys []string
+	for _, key := range imageMarker.FindAllString(text, -1) {
+		if _, ok := bindings[key]; !ok {
+			keys = append(keys, key)
+			bindings[key] = "[reattach image]"
+		}
+	}
+	if len(keys) == 0 {
+		return text
+	}
+	// Never guess when a marker was literal or the saved list also
+	// includes images from paths. Never open an arbitrary URL or path.
+	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(text) {
+		for i, key := range keys {
+			ref := attachments[i].String("image_url")
+			if ref != "" && u.images[key] == ref {
+				bindings[key] = key
+			} else if data, _, err := model.Attachment(u.s.Path, ref); err == nil {
+				bindings[key] = u.bindImage(model.DataURL(data))
+			}
+		}
+	}
+	return imageMarker.ReplaceAllStringFunc(text, func(key string) string { return bindings[key] })
 }
 
 const maxAttachments = 8
