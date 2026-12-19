@@ -272,6 +272,14 @@ func (a *Agent) refresh(fresh session.Session) error {
 	return nil
 }
 
+// Preconnect is called by the idle terminal, never from a running turn.
+// Only the saved byte count is needed to size the initial write buffer.
+func (a *Agent) Preconnect(ctx context.Context) {
+	if a.Terminal {
+		a.Client.Preconnect(ctx, a.Config, a.Session.CacheID, a.bytes)
+	}
+}
+
 func (a *Agent) request() model.Request {
 	r := model.Request{Config: a.Config, ID: a.Session.CacheID, Prompt: a.prompt, Home: a.Session.Path, Items: a.items, Tools: a.tools, Steerable: a.Terminal}
 	if a.Session.State.Deadline > 0 {
@@ -308,6 +316,9 @@ func (a *Agent) update(c config.Config) error {
 	}
 	if err := a.Session.SaveConfig(c); err != nil {
 		return err
+	}
+	if old.Provider != c.Provider || old.Base != c.Base || old.Model != c.Model || old.Auth != c.Auth || old.KeyEnv != c.KeyEnv {
+		a.Client.Close()
 	}
 	a.Config = c
 	return a.load(a.Session)

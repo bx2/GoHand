@@ -309,11 +309,8 @@ func (u *app) run() {
 			u.quit()
 			continue
 		}
-		for _, k := range keys {
-			if u.quitting {
-				break
-			}
-			u.key(k)
+		if len(keys) > 0 {
+			u.handleKeys(keys)
 			dirty = true
 		}
 	}

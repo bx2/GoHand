@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"time"
@@ -36,15 +37,28 @@ type socketSession struct {
 	prefix   []byte
 }
 
-type socketKey struct {
-	endpoint, session, kind string
-	keepReasoning           bool
-	auth, settings          [sha256.Size]byte
+// An unused socket is bound to the handshake only. Once we send a request,
+// also require the exact request settings before continuing its response.
+type socketScope struct {
+	endpoint, session, kind, sessionHeader string
+	auth                                   [sha256.Size]byte
 }
 
-// Close releases the idle connection. The owner calls it between requests;
+func handshakeScope(endpoint, id, kind string, headers http.Header) socketScope {
+	return socketScope{endpoint: endpoint, session: id, kind: kind, sessionHeader: headers.Get("session_id"),
+		auth: sha256.Sum256([]byte(headers.Get("Authorization")))}
+}
+
+type socketKey struct {
+	socketScope
+	keepReasoning bool
+	settings      [sha256.Size]byte
+}
+
+// Close releases idle and speculative connections. The owner calls it between requests;
 // cancelling the request context interrupts an in-flight exchange instead.
 func (cl *Client) Close() {
+	cl.CancelPreconnect()
 	if s := cl.idleSocket; s != nil {
 		cl.idleSocket = nil
 		s.timer.Stop()
@@ -75,7 +89,16 @@ func dialSocket(ctx context.Context, key socketKey, headers http.Header, timeout
 	// including a large initial transcript. Grow by reconnecting if needed.
 	dialer.WriteBufferSize = max(128<<10, size+1)
 	dialer.HandshakeTimeout = min(30*time.Second, timeout)
+	// Gorilla applies the deadline but a cancelled context alone doesn't
+	// interrupt a blocked HTTP upgrade after the TCP connection is open.
+	var stop func() bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		stop = context.AfterFunc(ctx, func() { info.Conn.Close() })
+	}})
 	ws, resp, err := dialer.DialContext(ctx, "ws"+strings.TrimPrefix(key.endpoint, "http"), headers)
+	if stop != nil {
+		stop()
+	}
 	if err != nil {
 		if resp != nil {
 			defer resp.Body.Close()
@@ -138,8 +161,7 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 		return Result{}, err
 	}
 	key := socketKey{
-		endpoint: endpoint, session: r.ID, kind: cl.Kind, keepReasoning: r.Config.KeepReasoning,
-		auth:     sha256.Sum256([]byte(headers.Get("Authorization"))),
+		socketScope: handshakeScope(endpoint, r.ID, cl.Kind, headers), keepReasoning: r.Config.KeepReasoning,
 		settings: sha256.Sum256(settings),
 	}
 	if reminder != "" {
@@ -175,6 +197,9 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 				s.close()
 			}
 			return Result{}, err
+		}
+		if s == nil && cl.pendingSocket != nil {
+			s = cl.takePreconnect(ctx, key)
 		}
 		reused := s != nil
 		if reused && len(payload) >= s.capacity {

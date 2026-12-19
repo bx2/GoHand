@@ -264,6 +264,7 @@ func (u *app) connected(s service, msg string, err error) queueAction {
 		u.error(err)
 		return restoreDraft
 	}
+	u.a.Client.Close() // Credentials can change without changing the configured auth mode.
 	u.say(msg)
 	settings, err := config.Load()
 	if err != nil {
@@ -352,6 +353,7 @@ func (u *app) logout() {
 				if err != nil {
 					u.error(err)
 				} else {
+					u.a.Client.Close()
 					u.say(msg)
 				}
 				return restoreDraft

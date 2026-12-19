@@ -3,8 +3,10 @@ package auth
 import (
 	"os"
 	"testing"
+	"time"
 
 	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -46,5 +48,35 @@ func TestCredentialScope(t *testing.T) {
 				t.Fatalf("unexpected credential kind %q for %s: %v", kind, c.Base, err)
 			}
 		})
+	}
+}
+
+func TestCachedTokenNeverRefreshes(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "")
+	c, err := config.New(t.TempDir(), true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := CachedToken(c); ok {
+		t.Fatal("no credentials")
+	}
+	a := &Account{Plan: true, Access: "cached", Refresh: "refresh"}
+	s := Store{Active: "me", Accounts: map[string]*Account{"me": a}}
+	for _, fresh := range []bool{false, true} {
+		if fresh {
+			a.Expires = float64(time.Now().Add(time.Hour).Unix())
+		}
+		if err := files.WriteJSON(config.Path("auth.json"), s); err != nil {
+			t.Fatal(err)
+		}
+		before := files.Text(config.Path("auth.json"))
+		token, kind, ok := CachedToken(c)
+		if ok != fresh || fresh && (kind != "chatgpt" || token != "cached") || !fresh && token != "" {
+			t.Fatal("unexpected cached credential")
+		}
+		if files.Exists(config.Path("auth.lock")) || before != files.Text(config.Path("auth.json")) {
+			t.Fatal("modified the credential store")
+		}
 	}
 }

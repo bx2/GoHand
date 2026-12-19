@@ -30,6 +30,8 @@ type Client struct {
 	Kind                   string
 	Steering               Steering
 	idleSocket             *socketSession
+	pendingSocket          *preconnection
+	nextPreconnect         time.Time
 	wsOff, noStreamOptions bool
 }
 
@@ -141,8 +143,8 @@ func (cl *Client) traced(body Item, send func() (Result, error)) (Result, error)
 	return result, err
 }
 
-func (cl *Client) once(ctx context.Context, r Request, token string) (Result, error) {
-	c := r.Config
+// The handshake uses the same endpoint and headers before and after submission.
+func requestTarget(c config.Config, id, token string) (string, http.Header) {
 	endpoint := strings.TrimRight(c.Base, "/")
 	headers := make(http.Header)
 	headers.Set("Content-Type", "application/json")
@@ -153,14 +155,20 @@ func (cl *Client) once(ctx context.Context, r Request, token string) (Result, er
 	if c.Provider == config.Chat {
 		endpoint += "/chat/completions"
 		if Router(c) {
-			headers.Set("x-session-id", files.UUID(r.ID))
+			headers.Set("x-session-id", files.UUID(id))
 		}
 	} else {
 		endpoint += "/responses"
 		if c.Cache {
-			headers.Set("session_id", files.UUID(r.ID))
+			headers.Set("session_id", files.UUID(id))
 		}
 	}
+	return endpoint, headers
+}
+
+func (cl *Client) once(ctx context.Context, r Request, token string) (Result, error) {
+	c := r.Config
+	endpoint, headers := requestTarget(c, r.ID, token)
 	if cl.useWS(r) {
 		out, err := cl.socket(ctx, r, endpoint, headers)
 		if !errors.Is(err, errUpgrade) || ctx.Err() != nil {

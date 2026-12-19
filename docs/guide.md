@@ -12,7 +12,13 @@ Type `/` for commands or press `?` in an empty input for shortcuts. Use `@` to f
 
 While the model is working, send a follow-up to queue it. Press **Up** with an empty input to take back a message that hasn't been sent yet. **Esc** stops the current turn. Enter `/quit` or press **Ctrl+D** with an empty input to exit.
 
-In interactive sessions with supported OpenAI models, GoHand reuses the connection between tool calls and messages. When the earlier context matches, GoHand sends only new input, such as a tool result, along with the previous response ID. If the connection drops or you change earlier context, GoHand sends the current context from your local transcript. You don't need to select a faster speed, and sending less data doesn't necessarily reduce billed tokens.
+## Control when GoHand connects
+
+In interactive sessions that use WebSockets, GoHand can open a connection while you type. The service receives the usual connection headers, including authentication and a session ID when enabled. GoHand doesn't send your draft, conversation, project instructions, or tools over that connection until you submit a message. Opening it doesn't start a model request.
+
+To wait until you submit before opening a new WebSocket, set `"preconnect": false` in `~/.gohand/config.json` and restart GoHand. This setting also applies to resumed sessions.
+
+GoHand reuses the connection between tool calls and messages. When the earlier context matches, GoHand sends only new input, such as a tool result, along with the previous response ID. If the connection drops or you change earlier context, GoHand sends the current context from your local transcript. You don't need to select a faster speed, and sending less data doesn't necessarily reduce billed tokens.
 
 ## Copy conversation text
 

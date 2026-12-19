@@ -161,6 +161,28 @@ func (a *Account) apply(token tokenResponse) error {
 	return nil
 }
 
+// CachedToken is for speculative connections only. Never refresh a token,
+// take the credential writer lock, or prompt for sign-in before submission.
+func CachedToken(c config.Config) (token, kind string, ok bool) {
+	s, err := Read()
+	if err != nil {
+		return "", "", false
+	}
+	kind = s.Kind(c)
+	switch kind {
+	case "chatgpt":
+		if s.HasPlan() && s.Account().fresh() {
+			return s.Account().Access, kind, true
+		}
+	case "api_key":
+		key := s.Key(c.APIKeyEnv())
+		return key, kind, key != ""
+	case "none":
+		return "", kind, c.Auth == "none"
+	}
+	return "", kind, false
+}
+
 // Token accepts the token rejected by a previous 401. A different token on
 // disk means another process has already rotated it under the same lock.
 func Token(ctx context.Context, c config.Config, rejected string) (token, kind string, err error) {

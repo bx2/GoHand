@@ -24,6 +24,31 @@ import (
 	"gohand/internal/termui"
 )
 
+// Inspect only the resulting editor state, once per terminal read. A paste
+// followed by Enter in the same batch goes straight to the normal request.
+func (u *app) handleKeys(keys []string) {
+	before := u.editor.Text
+	for _, k := range keys {
+		if u.quitting {
+			return
+		}
+		u.key(k)
+	}
+	// Never touch the client while a foreground worker owns it.
+	if u.busy() || u.quitting || u.a == nil || u.opts.settings["preconnect"] == false {
+		return
+	}
+	if before == u.editor.Text {
+		return
+	}
+	text := strings.TrimSpace(u.editor.Text)
+	if text == "" || text[0] == '/' || text[0] == '!' || u.panel != nil || u.searching {
+		u.a.Client.CancelPreconnect()
+		return
+	}
+	u.a.Preconnect(u.ctx)
+}
+
 func (u *app) key(k string) {
 	if strings.HasPrefix(k, "\x1b]") {
 		u.background(k)
