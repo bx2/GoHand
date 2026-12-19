@@ -218,6 +218,7 @@ func (u *app) conversation() []string {
 			t.gutter(prefix, prefix, dim+italic+text(body))
 		}
 	}
+	links := linkCommands(u.log)
 	for pos := 0; pos < len(u.log); pos++ {
 		e := u.log[pos]
 		body := e.String("text")
@@ -238,13 +239,15 @@ func (u *app) conversation() []string {
 			t.gap("tool")
 			switch e.String("name") {
 			case "bash", "parallel":
-				pos += t.commands(u.log[pos:], u.expanded, u.tail) - 1
+				pos += t.commands(u.log, pos, links, u.expanded, u.tail) - 1
 			default:
 				label := bold + text(e.String("name")) + reset + "(" + text(obj.Spaced(e.Get("args"))) + ")"
 				t.rows = append(t.rows, header(w, rule+branch+reset+label, ""))
 			}
 		case "tool_result":
-			t.output(e.String("result"), indent, 6)
+			if _, rendered := links.results[pos]; !rendered {
+				t.output(e.String("result"), indent, 6)
+			}
 		case "shell":
 			t.gap("shell")
 			t.gutter(shellColor+bold+" ! "+reset, shellColor+"   ", shellColor+text(e.String("command")))

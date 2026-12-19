@@ -196,24 +196,59 @@ func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) 
 	}
 }
 
+// A slash command, notice or local shell result can arrive between a tool
+// call and its result. Match by ID within the turn, without moving those rows.
+type commandLinks struct {
+	results map[int]int // log index of a call -> its result, and vice versa
+	pending map[string]int
+}
+
+func linkCommands(events []Item) commandLinks {
+	links := commandLinks{results: make(map[int]int), pending: make(map[string]int)}
+	for i, e := range events {
+		switch e.String("type") {
+		case "tool_call":
+			if e["name"] == "bash" || e["name"] == "parallel" {
+				links.pending[e.String("id")] = i
+			}
+		case "tool_result":
+			id := e.String("id")
+			if call, ok := links.pending[id]; ok {
+				links.results[call], links.results[i] = i, call
+				delete(links.pending, id)
+			}
+		case "user":
+			if !e.Bool("queued") && !e.Bool("context_only") {
+				clear(links.pending)
+			}
+		case "interrupt", "finish", "receipt", "error":
+			clear(links.pending)
+		}
+	}
+	return links
+}
+
 // Fold adjacent shell calls together, counting each command inside a batch.
-func (t *timeline) commands(events []Item, expanded bool, tail string) int {
+func (t *timeline) commands(events []Item, start int, links commandLinks, expanded bool, tail string) int {
 	var counts [len(kinds)]int
 	n, failed := 0, 0
 	running, stopped := false, false
 	failures := timeline{width: t.width}
-	for n < len(events) {
-		call := events[n]
+	for start+n < len(events) {
+		pos := start + n
+		call := events[pos]
 		if call["type"] != "tool_call" || (call["name"] != "bash" && call["name"] != "parallel") {
 			break
 		}
 		var result Item
 		used := 1
-		if n+1 < len(events) {
-			if next := events[n+1]; next["type"] == "tool_result" && next["id"] == call["id"] {
-				result, used = next, 2
+		if end, ok := links.results[pos]; ok {
+			result = events[end]
+			if end == pos+1 {
+				used++
 			}
 		}
+		active, pending := links.pending[call.String("id")]
 		args := call.Get("args")
 		commands, results := []Item{args}, []Item{result}
 		if call["name"] == "parallel" {
@@ -244,7 +279,7 @@ func (t *timeline) commands(events []Item, expanded bool, tail string) int {
 						failures.failure(command, body, state)
 					}
 				}
-			} else if n+1 == len(events) {
+			} else if pending && active == pos {
 				running = true
 				meta = accent + "running"
 				if call["name"] == "bash" {

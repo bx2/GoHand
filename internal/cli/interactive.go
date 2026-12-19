@@ -494,8 +494,8 @@ func (u *app) observe(kind string, d Item) {
 			u.activity = "Running in parallel"
 		}
 	case "parallel_progress":
-		if n := len(u.log); n > 0 && u.log[n-1]["id"] == d["id"] {
-			u.log[n-1]["progress"] = d["results"]
+		if i, ok := linkCommands(u.log).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {
+			u.log[i]["progress"] = d["results"]
 			u.activity = fmt.Sprintf("Running in parallel · %d/%d done", d.Int("done"), len(d.Objects("results")))
 		}
 	case "tool_end":

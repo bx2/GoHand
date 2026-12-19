@@ -108,3 +108,65 @@ func TestParallelSavedTimeline(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestStatusDuringShellCalls(t *testing.T) {
+	for _, name := range []string{"bash", "parallel"} {
+		t.Run(name, func(t *testing.T) {
+			u := screenApp(t)
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("GOHAND_HOME", t.TempDir())
+			u.cancel = func() {}
+			u.c.Dir = t.TempDir()
+			u.push("user", "check")
+			args := Item{"command": "echo first"}
+			first := Item{"result": "first-result\n[exit 0, 0.1s]"}
+			end := first.With(Item{"id": "active"})
+			if name == "parallel" {
+				args = Item{"commands": []Item{args, {"command": "echo second"}}}
+				end = Item{"id": "active", "results": []Item{first, {"result": "second-result\n[exit 0, 0.2s]"}}, "result": "combined-output"}
+			}
+			u.observe("tool_start", Item{"id": "active", "name": name, "args": args})
+			u.submit("/status")
+			view := func() string { return visibleLines(u.conversation()) }
+			if got := view(); !strings.Contains(got, "Running ") || !strings.Contains(got, "/status") || strings.Contains(got, "stopped") {
+				t.Fatal(got)
+			}
+			if name == "parallel" {
+				u.observe("parallel_progress", Item{"id": "active", "done": 1, "results": []Item{first, nil}})
+				u.observe("parallel_progress", Item{"id": "different", "done": 2, "results": end["results"]})
+				u.expanded = true
+				if got := view(); !strings.Contains(u.activity, "1/2 done") || !strings.Contains(got, "first-result") || !strings.Contains(got, "running") || strings.Contains(got, "second-result") {
+					t.Fatal(u.activity, got)
+				}
+				u.expanded = false
+			}
+			u.observe("tool_end", end)
+			u.observe("parallel_progress", Item{"id": "active", "done": 2, "results": end["results"]})
+			if got := view(); !strings.Contains(got, "Ran ") || !strings.Contains(got, "/status") || strings.Contains(got, "stopped") || strings.Contains(got, "first-result") || strings.Contains(got, "combined-output") || u.activity != "Thinking" {
+				t.Fatal(u.activity, got)
+			}
+			u.expanded = true
+			if got := view(); strings.Count(got, "first-result") != 1 || strings.Contains(got, "combined-output") || strings.Contains(got, "stopped") || name == "parallel" && strings.Count(got, "second-result") != 1 {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestToolResultsKeepTheirCallIDs(t *testing.T) {
+	u := screenApp(t)
+	u.expanded = true
+	u.log = []Item{
+		{"type": "tool_call", "id": "a", "name": "bash", "args": Item{"command": "old"}},
+		{"type": "interrupt"},
+		{"type": "tool_call", "id": "a", "name": "bash", "args": Item{"command": "first"}},
+		{"type": "shell", "command": "local", "output": "local-result"},
+		{"type": "tool_call", "id": "b", "name": "bash", "args": Item{"command": "second"}},
+		{"type": "tool_result", "id": "b", "result": "b-result\n[exit 0, 0.1s]"},
+		{"type": "tool_result", "id": "a", "result": "a-result\n[exit 0, 0.2s]"},
+	}
+	got := visibleLines(u.conversation())
+	if strings.Count(got, "stopped") != 1 || strings.Count(got, "a-result") != 1 || strings.Count(got, "b-result") != 1 || !strings.Contains(got, "local-result") || strings.Index(got, "a-result") > strings.Index(got, "local-result") {
+		t.Fatal(got)
+	}
+}
