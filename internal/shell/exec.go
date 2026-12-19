@@ -150,13 +150,15 @@ func readOutput(f *os.File) (string, error) {
 	size := st.Size()
 	const half = 2000000
 	var buf strings.Builder
-	if _, err = io.Copy(&buf, io.NewSectionReader(f, 0, min(size, 2*half))); err != nil {
+	first := size
+	if size > 2*half {
+		first = half
+	}
+	buf.Grow(int(min(size, 2*half)) + len(f.Name()) + 100)
+	if _, err = io.Copy(&buf, io.NewSectionReader(f, 0, first)); err != nil {
 		return "", err
 	}
 	if size > 2*half {
-		head := buf.String()[:half]
-		buf.Reset()
-		buf.WriteString(head)
 		fmt.Fprintf(&buf, "\n…[%d bytes omitted here; full output: %s]…\n", size-2*half, f.Name())
 		if _, err = io.Copy(&buf, io.NewSectionReader(f, size-half, half)); err != nil {
 			return "", err
