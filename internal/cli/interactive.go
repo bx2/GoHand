@@ -53,6 +53,7 @@ type app struct {
 	thumbnails          map[string]*previewImage
 	sentImages          map[int][]*previewImage
 	loadingThumbnail    bool
+	imageTemp           string
 	placements          []termui.Placement
 	markdown            markdownCache
 	editor              termui.Editor
@@ -241,6 +242,11 @@ func (u *app) loadHistory() {
 }
 
 func (u *app) run() {
+	defer func() {
+		if u.imageTemp != "" {
+			os.RemoveAll(u.imageTemp)
+		}
+	}()
 	resize := make(chan os.Signal, 1)
 	signal.Notify(resize, syscall.SIGWINCH)
 	defer signal.Stop(resize)
@@ -484,10 +490,18 @@ func (u *app) observe(kind string, d Item) {
 			}
 		}
 	case "delivered", "user":
+		msg := d.Without("queue_id")
 		if id := d.Int("queue_id"); id != 0 {
-			u.queued = slices.DeleteFunc(u.queued, func(q queuedMessage) bool { return q.ID == id })
+			if i := slices.IndexFunc(u.queued, func(q queuedMessage) bool { return q.ID == id }); i >= 0 {
+				// Transfer the prepared draft thumbnail, even though the
+				// saved message now uses a session-local reference.
+				if images := u.queued[i].Images; len(images) != 0 {
+					msg["attachments"] = images
+				}
+				u.queued = slices.Delete(u.queued, i, i+1)
+			}
 		}
-		u.addUser(d.Without("queue_id"))
+		u.addUser(msg)
 	case "compaction_start":
 		u.activity = "Summarizing earlier messages…"
 	case "compaction":

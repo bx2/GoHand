@@ -2,11 +2,9 @@ package model
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -204,46 +202,23 @@ func Capture(c config.Config, home string, items []Item) []Item {
 		if err != nil {
 			return "", err
 		}
-		hash := fmt.Sprintf("%x", sha256.Sum256(b))
-		folder := filepath.Join(home, "image-blobs")
-		if symlink(folder) {
-			return "", errors.New("invalid image storage directory.")
-		}
-		if err = os.MkdirAll(folder, 0700); err != nil {
-			return "", err
-		}
-		target := filepath.Join(folder, hash)
-		if !files.Exists(target) {
-			if err = files.Write(target, b); err != nil {
-				return "", err
-			}
-		}
-		return "gohand-image:" + hash, nil
+		return storeSnapshot(home, b)
 	})
 }
 
 func Outgoing(provider, home string, items []Item) []Item {
 	cache := map[string]string{}
 	return replaceImages(provider, items, func(raw string) (string, error) {
-		prefix := snapshotScheme.FindString(raw)
-		if prefix == "" {
+		hash, ok := snapshotHash(raw)
+		if !ok {
 			return "", nil
 		}
-		hash := raw[len(prefix):]
 		if link := cache[hash]; link != "" {
 			return link, nil
 		}
-		folder := filepath.Join(home, "image-blobs")
-		path := filepath.Join(folder, hash)
-		if !digestName.MatchString(hash) || symlink(folder) || symlink(path) {
-			return "", errors.New("invalid image snapshot.")
-		}
-		b, err := ReadImage(path, ImageMax)
+		b, _, err := snapshot(home, hash)
 		if err != nil {
 			return "", err
-		}
-		if fmt.Sprintf("%x", sha256.Sum256(b)) != hash {
-			return "", errors.New("image snapshot has changed.")
 		}
 		cache[hash] = DataURL(b)
 		return cache[hash], nil

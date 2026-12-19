@@ -27,6 +27,14 @@ Other terminals, multiplexers such as tmux and screen, and small windows show th
 
 If the reply finishes first, GoHand sends the queued messages as a follow-up. If you interrupt instead, GoHand returns undelivered messages to the editor.
 
+## Open an attached image
+
+In Kitty or Ghostty, click a thumbnail in the input or conversation to open the full attachment in your default image app. If the terminal selects text instead, enter `/mouse` to turn GoHand's mouse controls back on. Opening an image doesn't send a request or interrupt a reply. This shortcut isn't available over SSH.
+
+GoHand saves new attachments in the session's `image-blobs` folder. Identical images share a file, but each attachment still appears in its message. Keep the folder with the session and use **Save As** in your image app if you want to edit a copy. The saved version may be smaller than the original if GoHand resized it for sending.
+
+GoHand can also open unsent images and images embedded in older sessions. When it needs a temporary copy, it removes that copy when GoHand exits normally.
+
 ## Control when GoHand connects
 
 In interactive sessions that use WebSockets, GoHand can open a connection while you type. The service receives the usual connection headers, including authentication and a session ID when enabled. GoHand doesn't send your draft, conversation, project instructions, or tools over that connection until you submit a message. Opening it doesn't start a model request.

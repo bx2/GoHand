@@ -66,6 +66,7 @@ type selection struct {
 	dragging, word  bool
 	edge            int
 	nextScroll      time.Time
+	image           *previewImage
 }
 
 func (s *selection) clear() {
@@ -325,6 +326,8 @@ func (u *app) mouse(k string) {
 	x--
 	y--
 	s := &u.selection
+	pressed := s.image
+	s.image = nil
 	now := time.Now()
 	switch code {
 	case 64:
@@ -336,6 +339,13 @@ func (u *app) mouse(k string) {
 	case 0:
 		if strings.HasSuffix(k, "M") {
 			s.press(x, y, now)
+			if image := u.imageAt(x, y); image != nil {
+				s.last, s.image = cell{y, x}, image
+			}
+			return
+		}
+		if pressed != nil && strings.HasSuffix(k, "m") && s.last == (cell{y, x}) && u.imageAt(x, y) == pressed {
+			u.openImage(pressed.url)
 			return
 		}
 		if !s.dragging {

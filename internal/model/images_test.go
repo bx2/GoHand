@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gohand/internal/config"
+	"gohand/internal/obj"
 )
 
 func TestSessionImageLinks(t *testing.T) {
@@ -42,5 +44,48 @@ func TestSessionImageLinks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAttachmentReferences(t *testing.T) {
+	home := t.TempDir()
+	data := []byte("\x89PNG\r\n\x1a\nexample")
+	url := DataURL(data)
+	for _, provider := range []string{config.Chat, config.Responses} {
+		msg := User(provider, []Item{Input("hello"), {"type": "input_image", "image_url": url, "detail": "high"}})
+		items := []Item{msg}
+		before := obj.Compact(items)
+		saved := SnapshotImages(home, items)
+		if obj.Compact(items) != before || strings.Contains(obj.Compact(saved), url) || obj.Compact(RestoreTraceImages(home, saved)) != before {
+			t.Fatal("bad round trip", provider)
+		}
+		if obj.Compact(Outgoing(provider, home, saved)) != before {
+			t.Fatal("wire data changed", provider)
+		}
+	}
+	hash := imageHash(data)
+	dir := filepath.Join(home, "image-blobs")
+	file := filepath.Join(dir, hash)
+	if err := os.Rename(file+".png", file); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"freehand-image:", "gohand-image:"} {
+		if b, _, err := Attachment(home, prefix+hash); err != nil || string(b) != string(data) {
+			t.Fatal("missing legacy blob", err)
+		}
+	}
+	if err := os.Rename(file, filepath.Join(home, "outside.png")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, "outside.png"), file+".png"); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"gohand-image:" + hash, "gohand-image:../outside.png", file, "file://" + file, "https://example.com/image.png", "data:image/jpeg;base64,iVBORw0KGgo="} {
+		if _, _, err := Attachment(home, ref); err == nil {
+			t.Fatal("accepted unsafe attachment", ref)
+		}
+	}
+	if got := storeInline(home, url); got != url {
+		t.Fatal("failed storage should preserve the image inline")
 	}
 }

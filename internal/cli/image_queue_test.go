@@ -234,12 +234,18 @@ func TestImageSteer(t *testing.T) {
 			if found != 1 {
 				t.Fatal("duplicate or missing image history")
 			}
+			for _, name := range []string{session.HistoryFile, session.TranscriptFile, session.RecoveryFile} {
+				raw := files.Text(u.s.File(name))
+				if strings.Contains(raw, "data:image/") || strings.Count(raw, "gohand-image:") < 2 {
+					t.Fatal("expected stored image references after delivery", name)
+				}
+			}
 			var transcript Item
 			if err := files.ReadJSON(u.s.File(session.TranscriptFile), &transcript); err != nil {
 				t.Fatal(err)
 			}
 			found = 0
-			for _, m := range transcript.Objects("items") {
+			for _, m := range model.Outgoing(u.c.Provider, u.s.Path, transcript.Objects("items")) {
 				if model.Text(m["content"]) == draft {
 					found++
 					checkImages(t, m, draft, wide, tall)

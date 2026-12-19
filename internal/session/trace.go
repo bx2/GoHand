@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"gohand/internal/model"
 	"gohand/internal/obj"
 )
 
@@ -17,7 +18,7 @@ type Recorder struct {
 }
 
 func digest(v any) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(obj.Compact(v)))) }
-func (r *Recorder) Request(body Event) Event {
+func (r *Recorder) Request(home string, body Event) Event {
 	key := "input"
 	if _, ok := body["messages"]; ok {
 		key = "messages"
@@ -33,7 +34,7 @@ func (r *Recorder) Request(body Event) Event {
 			prefix++
 		}
 	}
-	entry := Event{"key": key, "prefix": prefix, "tail": items[prefix:], "sha256": digest(body)}
+	entry := Event{"key": key, "prefix": prefix, "tail": model.SnapshotImages(home, items[prefix:]), "sha256": digest(body)}
 	if settings != r.settings {
 		entry["settings"] = base
 	}
@@ -69,7 +70,7 @@ func (s Session) WalkTrace(fn func(TraceEntry)) (int, error) {
 				settings = next
 			}
 			n := e.Int("prefix")
-			items = append(slices.Clip(items[:min(max(n, 0), len(items))]), e.Objects("tail")...)
+			items = append(slices.Clip(items[:min(max(n, 0), len(items))]), model.RestoreTraceImages(s.Path, e.Objects("tail"))...)
 			if items == nil {
 				items = []Event{}
 			}

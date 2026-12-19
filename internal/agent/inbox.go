@@ -75,11 +75,14 @@ func (a *Agent) call(ctx context.Context) (model.Result, error) {
 	r.OnSteerFailed = a.requeue
 	result, err := a.Client.Do(ctx, r)
 	a.requeue(0) // The exchange ended. Any uncommitted steers are local again.
+	if len(committed) != 0 {
+		result.Items = model.SnapshotImages(a.Session.Path, result.Items)
+	}
 	for _, m := range committed {
 		if !result.Refused && slices.Contains(result.Steered, m.ID) {
 			continue
 		}
-		a.appendUser(append([]Item{model.Input(m.Text)}, m.Images...))
+		a.appendUser(append([]Item{model.Input(m.Text)}, model.SnapshotParts(a.Session.Path, m.Images)...))
 	}
 	return result, err
 }
@@ -98,6 +101,7 @@ func (a *Agent) steered(id int) {
 	if m.Shell != nil {
 		a.recordContext(m.Text, m.Shell)
 	} else {
+		m.Images = model.SnapshotParts(a.Session.Path, m.Images)
 		a.recordPrompt(prompt{Message: m.Message, queueID: m.ID}, true)
 	}
 }

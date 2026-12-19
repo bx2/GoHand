@@ -91,7 +91,7 @@ func New(s session.Session, c config.Config) (*Agent, error) {
 	a.Client.Listen = a.listen
 	a.Client.Trace = func(body Item, status string) {
 		if body != nil {
-			entry := a.trace.Request(body)
+			entry := a.trace.Request(a.Session.Path, body)
 			a.record("trace_request", entry)
 			a.Session.LastRequest = entry.String("sha256")
 		} else {

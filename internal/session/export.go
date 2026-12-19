@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gohand/internal/files"
+	"gohand/internal/model"
 	"gohand/internal/obj"
 	"gohand/internal/shell"
 )
@@ -77,7 +78,15 @@ func (s Session) Report(web bool) string {
 			emit(label, t)
 			if web {
 				for _, att := range e.Objects("attachments") {
-					if url := att.String("image_url"); savedImage.MatchString(url) {
+					url := att.String("image_url")
+					if !strings.HasPrefix(url, "data:") {
+						b, _, err := model.Attachment(s.Path, url)
+						if err != nil {
+							continue
+						}
+						url = model.DataURL(b)
+					}
+					if savedImage.MatchString(url) {
 						fmt.Fprintf(&b, `<img alt="Attached image" src="%s">`, url)
 					}
 				}

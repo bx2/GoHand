@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/base64"
 	"strings"
 
 	"gohand/internal/model"
@@ -91,7 +90,7 @@ func (u *app) messageImages(pos int, e Item) []*previewImage {
 	var images []*previewImage
 	for _, att := range attachments[:min(len(attachments), maxAttachments)] {
 		url := att.String("image_url")
-		if strings.HasPrefix(url, "data:image/") && len(url) <= base64.StdEncoding.EncodedLen(model.ImageMax)+64 {
+		if model.IsAttachment(url) {
 			images = append(images, &previewImage{url: url})
 		}
 	}
@@ -159,13 +158,11 @@ func (u *app) readyImages(images []*previewImage) []*termui.Thumbnail {
 // a previous session belongs to its old attachment, even if markers repeat.
 func (u *app) loadThumbnail(image *previewImage) {
 	u.loadingThumbnail = true
-	url, events, ctx := image.url, u.events, u.ctx
+	home, url, events, ctx := u.s.Path, image.url, u.events, u.ctx
 	go func() {
 		var thumb *termui.Thumbnail
-		if _, payload, ok := strings.Cut(url, ";base64,"); ok {
-			if data, err := base64.StdEncoding.DecodeString(payload); err == nil {
-				thumb = termui.NewThumbnail(data)
-			}
+		if data, _, err := model.Attachment(home, url); err == nil {
+			thumb = termui.NewThumbnail(data)
 		}
 		select {
 		case events <- event{done: func() {

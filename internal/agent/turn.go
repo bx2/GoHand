@@ -48,6 +48,7 @@ type prompt struct {
 }
 
 func (a *Agent) add(p prompt) {
+	p.Images = model.SnapshotParts(a.Session.Path, p.Images)
 	parts := append([]Item{model.Input(p.input)}, p.Images...)
 	a.appendUser(parts)
 	a.recordPrompt(p, false)
