@@ -58,6 +58,17 @@ func TestEffortIcons(t *testing.T) {
 	}
 }
 
+func TestMaximumEffortNotice(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	for model, level := range map[string]string{"gpt-6.1-terra": "max", config.PersistentModel: "persistent"} {
+		u.submit("/model " + model + " " + level)
+		u.key(termui.Raise)
+		if u.c.Effort != level || u.flash != "Already on the maximum level for this model" {
+			t.Errorf("%s: effort %q, notice %q", model, u.c.Effort, u.flash)
+		}
+	}
+}
+
 func TestEffortToggleAndFixedModels(t *testing.T) {
 	u := sessionApp(t, config.OpenRouter)
 	u.screen.Width, u.screen.Height = 90, 30
