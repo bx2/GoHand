@@ -120,7 +120,7 @@ func wrapStyled(s string, w int) []string {
 	return lines
 }
 
-var shortcuts = [][2]string{{"/", "commands"}, {"@", "mention a file"}, {"!", "shell command"}, {"enter", "send"}, {"alt+enter", "new line"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+< >", "adjust effort"}, {"alt+, .", "adjust speed"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
+var shortcuts = [][2]string{{"/", "commands"}, {"@", "mention a file"}, {"!", "shell command"}, {"enter", "send"}, {"alt+enter", "new line"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+< >", "adjust effort"}, {"alt+; '", "adjust speed"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
 
 func (u *app) shortcutRows() []string {
 	cols := min(3, max(1, (u.screen.Width-1)/29))
@@ -156,12 +156,11 @@ func (u *app) footer() string {
 	w := u.screen.Width
 	left := "  " + text(u.c.Model) + " · " + text(u.c.Effort)
 	if u.c.Accelerated() {
-		speed := u.c.Speed()
-		color := fastColor
-		if speed == "ultrafast" {
-			color = ultraColor
+		badge := fastColor + "⚡"
+		if u.c.Speed() == "ultrafast" {
+			badge = ultraColor + "⚡⚡"
 		}
-		badge := " · " + color + "⚡ " + speed + reset
+		badge = " · " + badge + reset
 		// Keep the paid speed visible even when the model name is long.
 		left = ansi.Truncate(left, max(0, w-2-ansi.StringWidth(badge)), "…") + badge
 	}

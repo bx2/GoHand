@@ -179,7 +179,7 @@ func (p *Panel) Rows(w, h int, accent, dim, band string) (rows []string, x, y in
 		help += " · alt+< lower · alt+> raise"
 	}
 	if p.Speed {
-		help += " · alt+, slower · alt+. faster"
+		help += " · alt+; slower · alt+' faster"
 	}
 	if p.Prompt {
 		help = "esc cancel · enter confirm"

@@ -26,8 +26,8 @@ const (
 	End      = "\x1b[F"
 	Lower    = "\x1b<"
 	Raise    = "\x1b>"
-	Slower   = "\x1b,"
-	Faster   = "\x1b."
+	Slower   = "\x1b;"
+	Faster   = "\x1b'"
 	Paste    = "\x1b[200~"
 	endPaste = "\x1b[201~"
 )
@@ -39,14 +39,16 @@ func init() {
 		mappings[fmt.Sprintf("\x1b[13;%du", mod)] = "\n"
 		mappings[fmt.Sprintf("\x1b[27;%d;13~", mod)] = "\n"
 	}
-	// Comma/period change speed. Shift on the same keys changes effort.
-	for _, pair := range [][2]string{{Slower, Lower}, {Faster, Raise}} {
-		speed, key := pair[0], pair[1]
-		base, value := int(speed[1]), int(key[1])
-		mappings[fmt.Sprintf("\x1b[%d;3u", base)] = speed
-		mappings[fmt.Sprintf("\x1b[27;3;%d~", base)] = speed
-		mappings[fmt.Sprintf("\x1b[%d:%d;3u", base, value)] = speed
-		for _, pair := range [][2]int{{value, 3}, {value, 4}, {base, 4}} {
+	// Terminals can report Alt+punctuation as CSI u or modifyOtherKeys
+	// instead of an Escape prefix. Keep the shifted effort keys separate.
+	for key, shifted := range map[string]byte{Slower: ':', Faster: '"'} {
+		mappings[fmt.Sprintf("\x1b[%d;3u", key[1])] = key
+		mappings[fmt.Sprintf("\x1b[27;3;%d~", key[1])] = key
+		mappings[fmt.Sprintf("\x1b[%d:%d;3u", key[1], shifted)] = key
+	}
+	for key, base := range map[string]byte{Lower: ',', Raise: '.'} {
+		value := key[1]
+		for _, pair := range [][2]byte{{value, 3}, {value, 4}, {base, 4}} {
 			mappings[fmt.Sprintf("\x1b[%d;%du", pair[0], pair[1])] = key
 			mappings[fmt.Sprintf("\x1b[27;%d;%d~", pair[1], pair[0])] = key
 		}

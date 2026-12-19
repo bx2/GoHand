@@ -27,11 +27,14 @@ func TestSpeedControls(t *testing.T) {
 	}
 	check("standard")
 	for _, step := range []struct{ key, speed string }{
-		{termui.Slower, "standard"}, {"\x1b.", "fast"}, {termui.Faster, "ultrafast"},
-		{termui.Faster, "ultrafast"}, {"\x1b,", "fast"},
+		{termui.Slower, "standard"}, {"\x1b'", "fast"}, {"\x1b.", "fast"}, {"\x1b,", "fast"},
+		{termui.Faster, "ultrafast"}, {termui.Faster, "ultrafast"}, {"\x1b;", "fast"},
 	} {
 		u.key(step.key)
 		check(step.speed)
+		if u.flash != "" {
+			t.Fatalf("expected just the speed badge, got %q", u.flash)
+		}
 	}
 	u.submit("/speed")
 	if u.panel == nil || !u.panel.Speed || u.panel.Index != 1 || u.panel.Choices[1].Hint != "current" {
@@ -76,12 +79,12 @@ func TestSpeedFooter(t *testing.T) {
 		t.Setenv("NO_COLOR", noColor)
 		for _, light := range []bool{false, true} {
 			palette(light)
-			for speed, color := range map[string]string{"fast": fastColor, "ultrafast": ultraColor} {
+			for speed, badge := range map[string]string{"fast": fastColor + "⚡", "ultrafast": ultraColor + "⚡⚡"} {
 				u.c.Tier = speed
 				for _, width := range []int{10, 20, 40, 80, 120} {
 					u.screen.Width = width
 					line := u.footer()
-					if ansi.StringWidth(line) > width || width >= 20 && !strings.Contains(line, color+"⚡ "+speed) {
+					if ansi.StringWidth(line) > width || strings.Contains(line, "fast") || !strings.Contains(line, badge+reset) {
 						t.Errorf("width %d: %q", width, line)
 					}
 					if noColor != "" && strings.Contains(line, "\x1b[38;") {
