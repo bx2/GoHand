@@ -246,3 +246,31 @@ func TestMarkdownTableTinyWidths(t *testing.T) {
 		}
 	}
 }
+
+func TestMarkdownTableClippedBorder(t *testing.T) {
+	palette(false)
+	var m markdownCache
+	const source = "| A | B | C | D |\n|---|---|---|---|\n| orange | yellow | purple | **violet** |"
+	for width := 32; width <= 37; width++ {
+		reply := m.lines(0, source, width)
+		for _, row := range reply.rows {
+			if ansi.StringWidth(row) > width {
+				t.Fatalf("overflow at width %d:\n%s", width, visibleLines(reply.rows))
+			}
+		}
+		s := selection{runs: reply.runs, tip: cell{len(reply.rows), 0}}
+		if got := s.selected(); got != "A\tB\tC\tD\norange\tyellow\tpurple\tviolet" {
+			t.Fatalf("width %d copied %q:\n%s", width, got, visibleLines(reply.rows))
+		}
+	}
+}
+
+func TestMarkdownTableClippedBorderFallback(t *testing.T) {
+	palette(false)
+	var m markdownCache
+	const source = "| A | B | C | D |\n|---|---|---|---|\n| red | tan | sky | ink |"
+	reply := m.lines(0, source, 23)
+	if got := visibleLines(reply.rows); got != "A: red\nB: tan\nC: sky\nD: ink" {
+		t.Fatalf("missing fields after stacking clipped table:\n%s", got)
+	}
+}

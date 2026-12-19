@@ -48,8 +48,8 @@ func newReplyRenderer(width int, styles *md.StyleConfig) *replyRenderer {
 	return r
 }
 
-func (r *replyRenderer) Render(source string) (string, []tableText, error) {
-	var grids []tableText
+func (r *replyRenderer) Render(source string) (string, []*tableText, error) {
+	var grids []*tableText
 	src := []byte(source)
 	doc := r.parser.Parse(gmtext.NewReader(src))
 	var tables []*gfm.Table
@@ -63,12 +63,12 @@ func (r *replyRenderer) Render(source string) (string, []tableText, error) {
 		})
 	}
 	for _, t := range tables {
-		grid, cells, err := r.grid(t, src)
+		grid, layout, err := r.grid(t, src)
 		if err != nil {
 			return "", nil, err
 		}
-		if cells != nil {
-			grids = append(grids, tableText{lines: strings.Split(ansi.Strip(grid), "\n"), cells: cells})
+		if layout != nil {
+			grids = append(grids, layout)
 		}
 		// Glamour decodes entities and backslash escapes in text nodes. The
 		// cells have already gone through that step, so keep them literal.
@@ -87,7 +87,7 @@ func (r *replyRenderer) Render(source string) (string, []tableText, error) {
 
 var literalGrid = strings.NewReplacer(`\`, `\\`, "&", "&amp;")
 
-func (r *replyRenderer) grid(t *gfm.Table, src []byte) (string, [][]string, error) {
+func (r *replyRenderer) grid(t *gfm.Table, src []byte) (string, *tableText, error) {
 	width := r.width
 	for p := t.Parent(); p != nil; p = p.Parent() {
 		switch p.Kind() {
@@ -108,31 +108,8 @@ func (r *replyRenderer) grid(t *gfm.Table, src []byte) (string, [][]string, erro
 		}
 		rows = append(rows, cells)
 	}
-	// Leave room for each column's border, padding and a wide character.
-	// Below that minimum, show the fields vertically rather than losing cells.
-	if width < 1+5*len(t.Alignments) {
-		var lines []string
-		for _, row := range rows[1:] {
-			if len(lines) > 0 {
-				lines = append(lines, "")
-			}
-			for i, value := range row {
-				label := rows[0][i]
-				if lipgloss.Width(label) >= width {
-					lines = append(lines, wrapStyled(bold+label+reset, width)...)
-					lines = append(lines, wrapStyled(value, width)...)
-				} else {
-					lines = append(lines, wrapStyled(label+": "+value, width)...)
-				}
-			}
-		}
-		if len(lines) == 0 {
-			lines = rows[0]
-		}
-		return strings.Join(lines, "\n"), nil, nil
-	}
 	cellStyle := lipgloss.NewStyle().Padding(0, 1)
-	grid := table.New().Width(width).FitContent().BorderRow(true).BorderStyle(r.border).
+	grid := table.New().FitContent().BorderRow(true).BorderStyle(r.border).
 		StyleFunc(func(row, col int) lipgloss.Style {
 			if row == table.HeaderRow {
 				return cellStyle.Bold(true).Align(lipgloss.Center)
@@ -145,7 +122,48 @@ func (r *replyRenderer) grid(t *gfm.Table, src []byte) (string, [][]string, erro
 			}
 			return cellStyle
 		})
-	return grid.Headers(rows[0]...).Rows(rows[1:]...).String(), rows, nil
+	grid.Headers(rows[0]...).Rows(rows[1:]...)
+	borderWidth := len(t.Alignments) + 1
+	// Leave room for each column's border, padding and a wide character.
+	// Below that minimum, show the fields vertically rather than losing cells.
+	for _, w := range []int{width, width - borderWidth} {
+		if w < 1+5*len(t.Alignments) {
+			break
+		}
+		rendered := grid.Width(w).String()
+		g := &tableText{lines: strings.Split(ansi.Strip(rendered), "\n"), cells: rows, first: true}
+		for i, ch := range []rune(g.lines[0]) {
+			if ch != '─' {
+				g.columns = append(g.columns, i)
+			}
+		}
+		if len(g.columns) == borderWidth {
+			return rendered, g, nil
+		}
+	}
+	return stackedTable(rows, width), nil, nil
+}
+
+func stackedTable(rows [][]string, width int) string {
+	var lines []string
+	for _, row := range rows[1:] {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		for i, value := range row {
+			label := rows[0][i]
+			if lipgloss.Width(label) >= width {
+				lines = append(lines, wrapStyled(bold+label+reset, width)...)
+				lines = append(lines, wrapStyled(value, width)...)
+			} else {
+				lines = append(lines, wrapStyled(label+": "+value, width)...)
+			}
+		}
+	}
+	if len(lines) == 0 {
+		lines = rows[0]
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (r *replyRenderer) cell(cell ast.Node, src []byte) (string, error) {
@@ -179,13 +197,6 @@ func (g *tableText) consume(runs *textRuns, row, col int, line string) bool {
 	g.lines = g.lines[1:]
 	col += len(plain) - len(part)
 	switch {
-	case strings.HasPrefix(part, "┌"):
-		for i, ch := range []rune(part) {
-			if ch != '─' {
-				g.columns = append(g.columns, i)
-			}
-		}
-		g.first = true
 	case strings.HasPrefix(part, "├"):
 		g.cells = g.cells[1:]
 		g.first = true
