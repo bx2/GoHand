@@ -90,7 +90,20 @@ func (u *app) settleQueue(action queueAction) {
 	}
 	var lines []string
 	for _, m := range pending {
-		lines = append(lines, m.Text)
+		if m.Shell == nil {
+			lines = append(lines, m.Text)
+			continue
+		}
+		// If the previous turn ended before its next model step, keep the
+		// result for the next prompt. Never let a failed save send the prompt.
+		if err := u.a.ShareShell(*m.Shell); err != nil {
+			u.error(err)
+			action = restoreDraft
+		}
+		u.s = u.a.Session
+	}
+	if len(lines) == 0 {
+		return
 	}
 	text := strings.Join(lines, "\n\n")
 	if action != sendQueued {
