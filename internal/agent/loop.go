@@ -221,6 +221,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			continue
 		}
 		a.partial.Reset()
+		acceptedEdit := m.Pending
 		m.Pending = false
 		for _, u := range r.Earlier {
 			a.account(u, "")
@@ -281,6 +282,11 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		if r.Text != "" {
 			a.event("assistant", Item{"text": r.Text})
+		}
+		if len(r.Calls) != 0 {
+			if err := a.beginTools(acceptedEdit); err != nil {
+				return failed(err)
+			}
 		}
 		for i, call := range r.Calls {
 			if ctx.Err() != nil {

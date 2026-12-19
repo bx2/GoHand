@@ -229,6 +229,7 @@ type metadata struct {
 	Timestamp                          time.Time `json:"timestamp"`
 	Interactive                        bool
 	ContextOnly                        bool `json:"context_only"`
+	Bash                               int  `json:"bash_calls"`
 	State                              *State
 }
 
@@ -255,7 +256,11 @@ func (s *Session) apply(e metadata) {
 		}
 	case "trace_request":
 		s.LastRequest = e.RequestHash
-	case "checkpoint", "finish", "fork":
+	case "tool_call":
+		s.State.Tools++
+	case "tool_result":
+		s.State.Bash = max(s.State.Bash, e.Bash)
+	case "tool_batch", "checkpoint", "finish", "fork":
 		if e.State != nil {
 			s.State = *e.State
 		}

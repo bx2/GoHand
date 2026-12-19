@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/obj"
 	"gohand/internal/session"
@@ -43,6 +44,22 @@ func timeout(args Item, fallback int) (int, string) {
 		return 0, fmt.Sprintf("bash: timeout_s must be between 1 and %d seconds, got %d; the command was not run", maxBashSeconds, n)
 	}
 	return n, ""
+}
+
+// Journal the accepted output and the charged turn before the first side
+// effect. Each tool_result extends this tail until the next checkpoint. Do
+// not rewrite the editable input underneath a command that edits its context.
+func (a *Agent) beginTools(acceptedEdit bool) error {
+	if a.issue != nil {
+		return a.issue
+	}
+	if acceptedEdit {
+		// An edit accepted on this request now replaces the previous fallback.
+		if err := files.WriteJSON(a.Session.File(session.RecoveryFile), Item{"items": a.items[:a.saved]}); err != nil {
+			return err
+		}
+	}
+	return a.Session.Append("tool_batch", Item{"status": "running", "state": a.Session.State, "items": a.items[a.saved:]})
 }
 
 func (a *Agent) tool(ctx context.Context, call model.Call, k int) error {
@@ -101,7 +118,7 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int) error {
 	}
 	a.items = append(a.items, model.ToolResult(a.Config.Provider, call.ID, result))
 	info["result"] = result
-	a.record("tool_result", info)
+	a.record("tool_result", info.With(Item{"bash_calls": m.Bash}))
 	a.notify("tool_end", data.With(info))
 	return a.issue
 }
@@ -121,7 +138,12 @@ func (a *Agent) prepareBash(args Item, k int, suffix string) (bashJob, string) {
 		return bashJob{}, problem
 	}
 	file := fmt.Sprintf("t%03d_c%d%s.txt", a.Session.State.Turn, k, suffix)
-	return bashJob{command, a.Session.File(filepath.Join("log", "outputs", file)), seconds}, ""
+	path := a.Session.File(filepath.Join("log", "outputs", file))
+	// Older sessions can have logs ahead of their last saved turn number.
+	if files.Exists(path) {
+		path = strings.TrimSuffix(path, ".txt") + "-" + files.ID(4) + ".txt"
+	}
+	return bashJob{command, path, seconds}, ""
 }
 
 // A job never writes to the agent, session history or listener. Only the
