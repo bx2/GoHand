@@ -77,6 +77,9 @@ class Terminal(unittest.TestCase):
             }
             cfg.update(settings or {})
             cwd, home, env = setup(root, cfg)
+            # Both PTYs must advertise the same color depth regardless of the
+            # test runner's terminal: the frame checks compare ANSI styles too.
+            env["COLORTERM"] = "truecolor"
             launch = list(args)
             if isinstance(srv, FakeResponsesWS):
                 # mid_turn_steering is a session setting, not a global one.
