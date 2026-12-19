@@ -32,3 +32,15 @@ data: [DONE]
 		t.Fatalf("display %q, result %+v", visible.String(), r)
 	}
 }
+
+func TestChatLengthCutoffDropsCalls(t *testing.T) {
+	const source = `{"choices":[{"message":{"content":"partial","tool_calls":[{"id":"cut","type":"function","function":{"name":"bash","arguments":"{}"}}]},"finish_reason":"length"}]}`
+	data, err := decode(strings.NewReader(source), config.Chat, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := digest(config.Config{Provider: config.Chat}, data)
+	if len(r.Calls) != 0 || len(Open(r.Items)) != 0 || r.Text != "partial" || r.Status != "incomplete" {
+		t.Fatalf("cut off call retained: %+v", r)
+	}
+}
