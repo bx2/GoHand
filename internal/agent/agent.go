@@ -292,9 +292,18 @@ func (a *Agent) lock() (*os.File, error) {
 	a.issue = nil
 	fresh, err := session.Open(a.Session.Path)
 	if err == nil && fresh.State.Hash != a.Session.State.Hash {
+		previous := a.Session
 		a.Session = fresh
-		a.Estimate = 0
-		err = a.load()
+		if err = a.load(); err != nil {
+			// A failed refresh must not mark the new hash as loaded. Otherwise
+			// the next attempt can save an empty transcript over recovery data.
+			a.Session = previous
+		} else {
+			a.Estimate = 0
+		}
+	} else if err == nil && fresh.State.Hash != "" {
+		// Rewind can restore identical context without undoing later charges.
+		a.Session = fresh
 	}
 	if err != nil {
 		f.Close()

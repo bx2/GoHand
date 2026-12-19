@@ -436,3 +436,48 @@ func TestRejectedCompactionKeepsQueuedInput(t *testing.T) {
 		}
 	}
 }
+
+func TestRewindDoesNotResetCostForAnotherWriter(t *testing.T) {
+	a, req := conversation(t, nil, []Item{say("one")}, []Item{say("two")}, []Item{say("over budget")})
+	submit(t, a, "first")
+	original := a.Session.State
+	other, err := New(a.Session, a.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.Terminal = true
+	submit(t, other, "second")
+	if err = other.Rewind(1); err != nil {
+		t.Fatal(err)
+	}
+	charged := other.Session.State
+	if original.Hash != charged.Hash || !charged.Known || charged.Cost <= original.Cost {
+		t.Fatalf("invalid fixture: before=%+v after=%+v", original, charged)
+	}
+	limit := charged.Cost
+	a.Config.MaxCost = &limit
+	result := a.Submit(t.Context(), Message{Text: "must not spend"}, false)
+	if result.Status != "stopped_max_cost" || len(*req) != 2 || a.Session.State.Calls != 2 {
+		t.Fatalf("after rewind: status=%q requests=%d recorded calls=%d, cost=%g (limit %g)", result.Status, len(*req), a.Session.State.Calls, a.Session.State.Cost, limit)
+	}
+}
+
+func TestFailedWriterRefreshCannotOverwriteMissingTranscript(t *testing.T) {
+	a, req := conversation(t, nil, []Item{say("one")}, []Item{say("unexpected")})
+	other, err := New(a.Session, a.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit(t, other, "saved by other writer")
+	if err = os.Remove(a.Session.File("transcript.json")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if result := a.Submit(t.Context(), Message{Text: "retry"}, false); result.Status != "error" {
+			t.Fatalf("missing transcript was replaced; status=%s requests=%d", result.Status, len(*req))
+		}
+	}
+	if !strings.Contains(files.Text(a.Session.File(".last-good.json")), "saved by other writer") {
+		t.Fatal("lost recovery transcript")
+	}
+}
