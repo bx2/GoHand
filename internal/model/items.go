@@ -117,46 +117,64 @@ func AnswerID(i Item) string {
 	return ""
 }
 
-func Open(items []Item) []string {
-	have := make(map[string]bool)
-	for _, i := range items {
-		have[AnswerID(i)] = true
-	}
-	var ids []string
-	for _, i := range items {
-		for _, c := range Calls(i) {
-			if !have[c.ID] {
-				ids = append(ids, c.ID)
+// A provider (or an older generated ID) can reuse an ID on later turns.
+// Each result belongs to one preceding call, never to a future occurrence.
+type unanswered struct {
+	index int
+	id    string
+}
+
+func missingCalls(items []Item) []unanswered {
+	answers := make(map[string]int)
+	var missing []unanswered
+	for index, item := range slices.Backward(items) {
+		if item.String("role") == "tool" || item.String("type") == "function_call_output" {
+			answers[AnswerID(item)]++
+		}
+		for _, call := range slices.Backward(Calls(item)) {
+			if answers[call.ID] > 0 {
+				answers[call.ID]--
+			} else {
+				missing = append(missing, unanswered{index, call.ID})
 			}
 		}
+	}
+	slices.Reverse(missing)
+	return missing
+}
+
+func Open(items []Item) []string {
+	var ids []string
+	for _, call := range missingCalls(items) {
+		ids = append(ids, call.id)
 	}
 	return ids
 }
 
 func Pair(provider string, items []Item, text string) ([]Item, int) {
-	missing := Open(items)
+	missing := missingCalls(items)
 	if len(missing) == 0 {
 		return items, 0
 	}
 	out := make([]Item, 0, len(items)+len(missing))
 	var pending []Item
-	for _, i := range items {
-		if i.String("type") != "function_call" && i.String("type") != "function_call_output" {
+	n := 0
+	for index, item := range items {
+		if item.String("type") != "function_call" && item.String("type") != "function_call_output" {
 			out = append(out, pending...)
 			pending = nil
 		}
-		out = append(out, i)
-		for _, c := range Calls(i) {
-			if slices.Contains(missing, c.ID) {
-				pending = append(pending, ToolResult(provider, c.ID, text))
-			}
+		out = append(out, item)
+		for n < len(missing) && missing[n].index == index {
+			pending = append(pending, ToolResult(provider, missing[n].id, text))
+			n++
 		}
 		if provider == config.Chat {
 			out = append(out, pending...)
 			pending = nil
 		}
 	}
-	return append(out, pending...), len(missing)
+	return append(out, pending...), n
 }
 
 func StripReasoning(items []Item) ([]Item, int) {
