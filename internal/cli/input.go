@@ -455,7 +455,7 @@ func (u *app) submit(raw string) {
 		u.queue(raw, msg)
 		return
 	}
-	u.push("user", strings.TrimSpace(raw))
+	u.addUser(Item{"text": strings.TrimSpace(raw), "attachments": msg.Images})
 	u.startTurn(msg)
 }
 

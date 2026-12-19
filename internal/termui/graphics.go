@@ -67,7 +67,7 @@ func NewThumbnail(data []byte) *Thumbnail {
 	if err != nil {
 		return nil
 	}
-	return &Thumbnail{id: id, width: w, height: h, transmit: encoded.String()}
+	return &Thumbnail{id: id, width: dst.Bounds().Dx(), height: dst.Bounds().Dy(), transmit: encoded.String()}
 }
 
 // Placement uses zero-based screen coordinates, separate from the text
@@ -75,16 +75,43 @@ func NewThumbnail(data []byte) *Thumbnail {
 type Placement struct {
 	Image               *Thumbnail
 	X, Y, Columns, Rows int
+	sourceY, sourceRows int
+}
+
+// InViewport clips a timeline image to the visible transcript rows. Crop
+// the source in pixels too, so scrolling never squeezes the image or paints
+// over the input or the scrollback hint.
+func (p Placement) InViewport(top, end int) (Placement, bool) {
+	first, last := max(p.Y, top), min(p.Y+p.Rows, end)
+	if first >= last {
+		return Placement{}, false
+	}
+	if last-first < p.Rows {
+		h := p.Image.height
+		p.sourceY = (first - p.Y) * h / p.Rows
+		p.sourceRows = max(1, (last-p.Y)*h/p.Rows-p.sourceY)
+	}
+	p.Y, p.Rows = first-top, last-first
+	return p, true
+}
+
+// ImageColumns also lets the timeline reserve space before pixels are ready.
+func (t *Terminal) ImageColumns(count int) int {
+	if !t.Graphics || count == 0 {
+		return 0
+	}
+	columns := min(20, (t.Width-2)/count-2)
+	if columns < 4 {
+		return 0
+	}
+	return columns
 }
 
 // Fit thumbnails into a single strip. Use the actual cell dimensions where
 // available, otherwise assume cells are twice as tall as they are wide.
 func (t *Terminal) ImageStrip(images []*Thumbnail, bottom, maxRows int) ([]Placement, int) {
-	if !t.Graphics || len(images) == 0 || maxRows < 2 {
-		return nil, 0
-	}
-	columns := min(20, (t.Width-2)/len(images)-2)
-	if columns < 4 {
+	columns := t.ImageColumns(len(images))
+	if columns == 0 || maxRows < 2 {
 		return nil, 0
 	}
 	aspect := t.cellAspect
@@ -125,7 +152,11 @@ func (t *Terminal) paintImages(out *strings.Builder, next []Placement) {
 			out.WriteString(p.Image.transmit)
 		}
 		fmt.Fprintf(out, "\x1b[%d;%dH", p.Y+1, p.X+1)
-		out.WriteString(ansi.KittyGraphics(nil, fmt.Sprintf("a=p,i=%d,p=1,c=%d,r=%d,C=1,q=2", p.Image.id, p.Columns, p.Rows)))
+		place := fmt.Sprintf("a=p,i=%d,p=1,c=%d,r=%d,C=1,q=2", p.Image.id, p.Columns, p.Rows)
+		if p.sourceRows > 0 {
+			place += fmt.Sprintf(",y=%d,h=%d", p.sourceY, p.sourceRows)
+		}
+		out.WriteString(ansi.KittyGraphics(nil, place))
 	}
 	t.shown = next
 }

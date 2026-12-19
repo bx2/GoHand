@@ -50,7 +50,8 @@ type app struct {
 	ctx                 context.Context
 	opts                options
 	screen              termui.Terminal
-	thumbnails          map[string]*termui.Thumbnail
+	thumbnails          map[string]*previewImage
+	sentImages          map[int][]*previewImage
 	loadingThumbnail    bool
 	placements          []termui.Placement
 	markdown            markdownCache
@@ -192,7 +193,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.editor = termui.Editor{Vim: u.opts.settings["editor_mode"] == "vim"}
 	u.pastes = map[string]string{}
 	u.images = map[string]string{}
-	u.thumbnails = map[string]*termui.Thumbnail{}
+	u.thumbnails = map[string]*previewImage{}
 	u.files = nil
 	u.resetMenu()
 	u.scroll = 0
@@ -343,6 +344,7 @@ func (u *app) error(err error) {
 func (u *app) reloadHistory() {
 	u.selection = selection{}
 	u.log = u.s.Visible()
+	u.sentImages = nil
 	u.markdown = markdownCache{}
 }
 
@@ -485,7 +487,7 @@ func (u *app) observe(kind string, d Item) {
 		if id := d.Int("queue_id"); id != 0 {
 			u.queued = slices.DeleteFunc(u.queued, func(q queuedMessage) bool { return q.ID == id })
 		}
-		u.log = append(u.log, d.Without("queue_id").With(Item{"type": "user"}))
+		u.addUser(d.Without("queue_id"))
 	case "compaction_start":
 		u.activity = "Summarizing earlier messages…"
 	case "compaction":

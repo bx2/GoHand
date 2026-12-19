@@ -60,6 +60,7 @@ func checkImages(t *testing.T, msg Item, caption string, images ...[]byte) {
 }
 
 func TestImageSteer(t *testing.T) {
+	wide, tall := previewPNG(t, 180, 90), previewPNG(t, 80, 160)
 	for _, outcome := range []string{"commit", "reject", "withdraw rejected", "late failure", "interrupt", "interrupt after commit", "drop after commit"} {
 		t.Run(outcome, func(t *testing.T) {
 			var dials atomic.Int32
@@ -142,8 +143,8 @@ func TestImageSteer(t *testing.T) {
 				t.Fatal("no original response")
 			}
 			u.editor.Set("here is a reference: ")
-			u.addImage(shotA)
-			u.addImage(shotB)
+			u.addImage(wide)
+			u.addImage(tall)
 			draft := u.editor.Text
 			u.key(termui.Enter)
 			if len(u.queued) != 1 || u.editor.Text != "" || u.flash != "" || !u.queued[0].Forwarded {
@@ -158,7 +159,7 @@ func TestImageSteer(t *testing.T) {
 			if msg["type"] != "response.steer" || len(msg) != 3 || msg["previous_response_id"] != "first" || len(msg.Objects("input")) != 1 {
 				t.Fatal("invalid steer envelope")
 			}
-			checkImages(t, msg.Objects("input")[0], draft, shotA, shotB)
+			checkImages(t, msg.Objects("input")[0], draft, wide, tall)
 			if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, "[Image #1] [Image #2]") || strings.Contains(got, "base64") || strings.Contains(got, "takes it back") {
 				t.Fatal(got)
 			}
@@ -192,14 +193,19 @@ func TestImageSteer(t *testing.T) {
 				u.key(termui.Esc)
 			}
 			finishImageTurn(t, u)
+			u.screen.Graphics = true
+			waitThumbnails(t, u)
+			if len(u.placements) != 2 || u.placements[0].Columns <= u.placements[1].Columns {
+				t.Fatal("missing or reordered previews", u.placements)
+			}
 			if outcome == "interrupt" || outcome == "withdraw rejected" {
-				if u.editor.Text != draft || len(u.compose(u.editor.Text).Images) != 2 || dials.Load() != 1 {
+				if u.placements[0].Y < u.viewport || u.editor.Text != draft || len(u.compose(u.editor.Text).Images) != 2 || dials.Load() != 1 {
 					t.Fatal("lost interrupted images or started a new turn")
 				}
 				return
 			}
 			committed := outcome == "commit" || strings.HasSuffix(outcome, "after commit")
-			if u.editor.Text != "" {
+			if u.placements[0].Y >= u.viewport || u.editor.Text != "" {
 				t.Fatal("already delivered image restored")
 			}
 			if outcome == "commit" || outcome == "interrupt after commit" {
@@ -211,7 +217,7 @@ func TestImageSteer(t *testing.T) {
 					t.Fatal("failed steer did not become one follow-up")
 				}
 				items := (<-follow).Objects("input")
-				checkImages(t, items[len(items)-1], draft, shotA, shotB)
+				checkImages(t, items[len(items)-1], draft, wide, tall)
 			}
 			if !slices.Equal(u.s.Prompts(), []string{"start", draft}) {
 				t.Fatal("wrong prompt history", u.s.Prompts())
@@ -236,7 +242,7 @@ func TestImageSteer(t *testing.T) {
 			for _, m := range transcript.Objects("items") {
 				if model.Text(m["content"]) == draft {
 					found++
-					checkImages(t, m, draft, shotA, shotB)
+					checkImages(t, m, draft, wide, tall)
 				}
 			}
 			if found != 1 {
@@ -303,9 +309,10 @@ func TestImageQueueAfterFinalAnswer(t *testing.T) {
 		t.Fatal("missing first request")
 	}
 	<-requests
+	wide, tall := previewPNG(t, 180, 90), previewPNG(t, 80, 160)
 	const caption = "check shot.png"
 	path := u.c.Dir + "/shot.png"
-	for _, data := range [][]byte{shotA, shotB} {
+	for _, data := range [][]byte{wide, tall} {
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -325,9 +332,14 @@ func TestImageQueueAfterFinalAnswer(t *testing.T) {
 	if len(items) < 3 {
 		t.Fatal("lost messages")
 	}
-	checkImages(t, items[len(items)-3], caption, shotA)
-	checkImages(t, items[len(items)-2], caption, shotB)
+	checkImages(t, items[len(items)-3], caption, wide)
+	checkImages(t, items[len(items)-2], caption, tall)
 	checkImages(t, items[len(items)-1], "compare them")
+	u.screen.Width, u.screen.Height, u.screen.Graphics = 92, 40, true
+	waitThumbnails(t, u)
+	if len(u.placements) != 2 || u.placements[0].Y >= u.placements[1].Y || u.placements[0].Columns <= u.placements[1].Columns {
+		t.Fatal("separate messages with identical captions lost their thumbnails", u.placements)
+	}
 	if !slices.Equal(u.s.Prompts(), []string{"question", caption, caption, "compare them"}) {
 		t.Fatal(u.s.Prompts())
 	}

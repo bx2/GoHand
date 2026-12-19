@@ -118,3 +118,40 @@ func TestThumbnailPaint(t *testing.T) {
 		t.Fatal("changed marker-only paint")
 	}
 }
+
+func TestTimelineImageCrop(t *testing.T) {
+	screen := Terminal{Graphics: true}
+	image := &Thumbnail{id: 78, width: 320, height: 180, transmit: "PIXELS"}
+	p := Placement{Image: image, X: 3, Y: 7, Columns: 18, Rows: 5}
+	paint := func(ps ...Placement) string { return screen.paint(make([]string, 20), 2, 17, CursorBar, ps) }
+	for _, bounds := range [][2]int{{0, 7}, {12, 25}, {8, 8}} {
+		if _, ok := p.InViewport(bounds[0], bounds[1]); ok {
+			t.Fatal("displayed outside viewport", bounds)
+		}
+	}
+	if got, ok := p.InViewport(5, 15); !ok || got.Y != 2 || got.Rows != 5 || !strings.Contains(paint(got), "PIXELS") {
+		t.Fatal("first placement", got)
+	}
+	for _, tc := range []struct {
+		top, end, row, rows int
+		crop                string
+	}{
+		{0, 10, 7, 3, ",y=0,h=108"},
+		{9, 25, 0, 3, ",y=72,h=108"},
+		{8, 10, 0, 2, ",y=36,h=72"},
+		{7, 18, 0, 5, ""},
+	} {
+		got, ok := p.InViewport(tc.top, tc.end)
+		if !ok || got.Y != tc.row || got.Rows != tc.rows || got.Columns != p.Columns {
+			t.Fatal(tc, got)
+		}
+		cmd := paint(got)
+		want := fmt.Sprintf("\x1b[%d;4H\x1b_Ga=p,i=78,p=1,c=18,r=%d,C=1,q=2%s\x1b\\", tc.row+1, tc.rows, tc.crop)
+		if !strings.Contains(cmd, want) || strings.Contains(cmd, "PIXELS") || strings.Contains(cmd, "a=d") {
+			t.Fatalf("unexpected move: %q, want %q", cmd, want)
+		}
+	}
+	if !strings.Contains(paint(), "a=d,d=I,i=78,q=2") {
+		t.Fatal("did not remove scrolled-off preview")
+	}
+}

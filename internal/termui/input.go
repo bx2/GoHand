@@ -125,6 +125,7 @@ func (t *Terminal) Close() {
 	}
 	var out strings.Builder
 	t.paintImages(&out, nil)
+	t.Graphics = false
 	fmt.Print(out.String(), t.setCursorStyle(CursorDefault), "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
 	term.Restore(0, t.old)
 	t.old = nil

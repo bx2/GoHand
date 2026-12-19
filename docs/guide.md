@@ -16,7 +16,9 @@ Type `/` for commands or press `?` in an empty input for shortcuts. Use `@` to f
 
 Type a message and press **Enter** without waiting for the reply. To include a screenshot, press **Ctrl+V** to paste it or drag the image into the terminal. Each attachment appears as `[Image #1]`, `[Image #2]`, and so on. You can send up to eight images per message, with or without a caption.
 
-In Kitty and Ghostty, GoHand shows small previews above the input while you edit. Delete an image marker to remove the attachment. Sending the message hides the previews. If you take back a queued message, its previews return.
+In Kitty and Ghostty, GoHand shows small previews above the input while you edit. Delete an image marker to remove the attachment. If you take back a queued message, its previews return to the input.
+
+When your message appears in the conversation, its previews appear just below it. Scroll up or press **Alt+↑** to revisit earlier messages and their images, even after you resume a session. GoHand uses the saved attachments, so you don't need the original files.
 
 Other terminals, multiplexers such as tmux and screen, and small windows show the markers without previews. You can still send the images. To use markers only in every terminal, set `"image_previews": false` in `~/.gohand/config.json` and restart GoHand.
 

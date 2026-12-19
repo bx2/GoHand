@@ -87,6 +87,7 @@ type timeline struct {
 	width  int
 	rows   []string
 	runs   textRuns
+	strips []timelineStrip
 	inTurn bool
 	last   string
 }
@@ -259,6 +260,7 @@ func (u *app) layout() timeline {
 				started, _ = time.Parse(time.RFC3339Nano, e.String("timestamp"))
 			}
 			t.message(body, true)
+			u.reserveImages(&t, pos, e)
 		case "assistant":
 			t.reply(u.markdown.lines(pos, body, w-4))
 		case "tool_call":

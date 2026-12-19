@@ -447,6 +447,11 @@ func (u *app) frame() ([]string, int, int) {
 	n := max(0, h-len(bottom))
 	if (u.scroll > 0 || u.selection.dragging && u.bodyLines >= u.viewport) && u.bodyLines > 0 && !u.searching {
 		u.scroll += len(body) - u.bodyLines
+		// Keep the top of a scrolled conversation steady when a resize or
+		// a growing draft takes rows away from a visible image strip.
+		if len(t.strips) > 0 {
+			u.scroll += u.viewport - n
+		}
 	}
 	u.viewport, u.bodyLines = n, len(body)
 	u.scroll = max(0, min(len(body)-n, u.scroll))
@@ -465,6 +470,7 @@ func (u *app) frame() ([]string, int, int) {
 		rows[n-1] = dim + fmt.Sprintf("  ↓ %d newer lines · scroll down, PgDn or End", u.scroll)
 	}
 	u.selection.paint(rows[:visible], t.runs, start, w)
+	u.placeImages(t.strips, start, start+visible)
 	copy(rows[n:], bottom)
 	for i, row := range rows {
 		rows[i] = ansi.Truncate(strings.ReplaceAll(row, "\n", " "), w, "…")

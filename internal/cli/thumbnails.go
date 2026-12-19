@@ -4,19 +4,37 @@ import (
 	"encoding/base64"
 	"strings"
 
+	"gohand/internal/model"
 	"gohand/internal/termui"
 )
+
+// A preview belongs to one attachment, not to the marker text or the
+// image bytes. Two copies of the same screenshot need distinct placements.
+type previewImage struct {
+	url    string
+	thumb  *termui.Thumbnail
+	failed bool
+}
+
+type timelineStrip struct {
+	row, height int
+	images      []*previewImage
+}
+
+func (u *app) previewsEnabled() bool {
+	return u.screen.Graphics && u.opts.settings["image_previews"] != false
+}
 
 // Only consider explicit attachment markers in the current draft. Never read
 // a path from half-typed text, the conversation, or a model response.
 func (u *app) draftImages(bottom, maxRows int) ([]termui.Placement, int) {
-	if !u.screen.Graphics || u.opts.settings["image_previews"] == false || len(u.images) == 0 || maxRows < 2 || u.searching || u.shortcuts || len(u.menu) > 0 || strings.HasPrefix(u.editor.Text, "!") {
+	if !u.previewsEnabled() || len(u.images) == 0 || maxRows < 2 || u.searching || u.shortcuts || len(u.menu) > 0 || strings.HasPrefix(u.editor.Text, "!") {
 		return nil, 0
 	}
-	var images []*termui.Thumbnail
+	var images []*previewImage
 	seen := map[string]bool{}
 	for _, key := range imageMarker.FindAllString(u.editor.Text, -1) {
-		if len(seen) == maxAttachments {
+		if len(images) == maxAttachments {
 			break
 		}
 		url := u.images[key]
@@ -24,30 +42,135 @@ func (u *app) draftImages(bottom, maxRows int) ([]termui.Placement, int) {
 			continue
 		}
 		seen[key] = true
-		if thumb, ready := u.thumbnails[key]; ready {
-			if thumb != nil {
-				images = append(images, thumb)
+		if u.thumbnails[key] == nil {
+			u.thumbnails[key] = &previewImage{url: url}
+		}
+		images = append(images, u.thumbnails[key])
+	}
+	return u.screen.ImageStrip(u.readyImages(images), bottom, maxRows)
+}
+
+// When a draft is sent, move its previews into that message. Recalling the
+// same marker later creates a fresh placement instead of moving the old one.
+func (u *app) addUser(e Item) {
+	pos := len(u.log)
+	e["type"] = "user"
+	u.log = append(u.log, e)
+	if !u.previewsEnabled() || len(u.thumbnails) == 0 {
+		return
+	}
+	images := u.messageImages(pos, e)
+	if len(images) == 0 {
+		return
+	}
+	// Use markers only to transfer already prepared pixels. Never infer
+	// attachments from the caption, including after a session is reopened.
+	for _, key := range imageMarker.FindAllString(e.String("text"), -1) {
+		draft := u.thumbnails[key]
+		if draft != nil && draft.url == images[0].url {
+			images[0] = draft
+			delete(u.thumbnails, key)
+			images = images[1:]
+			if len(images) == 0 {
+				break
 			}
-		} else if !u.loadingThumbnail {
-			u.loadThumbnail(key, url)
 		}
 	}
-	return u.screen.ImageStrip(images, bottom, maxRows)
+}
+
+// Positions are stable until reloadHistory. On resume the attachment itself
+// is authoritative: a marker can be reused or have no backing image at all.
+func (u *app) messageImages(pos int, e Item) []*previewImage {
+	if images, ok := u.sentImages[pos]; ok {
+		return images
+	}
+	attachments := e.Objects("attachments")
+	if len(attachments) == 0 {
+		return nil
+	}
+	var images []*previewImage
+	for _, att := range attachments[:min(len(attachments), maxAttachments)] {
+		url := att.String("image_url")
+		if strings.HasPrefix(url, "data:image/") && len(url) <= base64.StdEncoding.EncodedLen(model.ImageMax)+64 {
+			images = append(images, &previewImage{url: url})
+		}
+	}
+	if u.sentImages == nil {
+		u.sentImages = make(map[int][]*previewImage)
+	}
+	u.sentImages[pos] = images
+	return images
+}
+
+// Reserve the same rows before and after decoding so search, selection and
+// scrolling use one coordinate system, including for offscreen messages.
+func (u *app) reserveImages(t *timeline, pos int, e Item) {
+	height := min(5, u.screen.Height/6)
+	if !u.previewsEnabled() || height < 2 || e["attachments"] == nil {
+		return
+	}
+	images := u.messageImages(pos, e)
+	if u.screen.ImageColumns(len(images)) == 0 {
+		return
+	}
+	for _, image := range images {
+		if image.failed {
+			continue
+		}
+		t.strips = append(t.strips, timelineStrip{len(t.rows), height, images})
+		line := band + strings.Repeat(" ", t.width) + reset
+		for range height {
+			t.rows = append(t.rows, line)
+		}
+		return
+	}
+}
+
+func (u *app) placeImages(strips []timelineStrip, top, end int) {
+	for _, strip := range strips {
+		if strip.row >= end || strip.row+strip.height <= top {
+			continue
+		}
+		ps, height := u.screen.ImageStrip(u.readyImages(strip.images), strip.row+strip.height, strip.height)
+		for _, p := range ps {
+			p.X++ // align with the message text
+			p.Y -= (strip.height - height) / 2
+			if clipped, ok := p.InViewport(top, end); ok {
+				u.placements = append(u.placements, clipped)
+			}
+		}
+	}
+}
+
+func (u *app) readyImages(images []*previewImage) []*termui.Thumbnail {
+	var ready []*termui.Thumbnail
+	for _, image := range images {
+		if image.thumb != nil {
+			ready = append(ready, image.thumb)
+		} else if !image.failed && !u.loadingThumbnail {
+			u.loadThumbnail(image)
+		}
+	}
+	return ready
 }
 
 // Decode at most one visible attachment at a time, away from the editor and
 // the network worker. Only the UI goroutine updates the cache. A result from
-// a previous session belongs to its old map, even if marker names repeat.
-func (u *app) loadThumbnail(key, url string) {
+// a previous session belongs to its old attachment, even if markers repeat.
+func (u *app) loadThumbnail(image *previewImage) {
 	u.loadingThumbnail = true
-	cache, events, ctx := u.thumbnails, u.events, u.ctx
+	url, events, ctx := image.url, u.events, u.ctx
 	go func() {
-		_, payload, _ := strings.Cut(url, ",")
-		data, _ := base64.StdEncoding.DecodeString(payload)
-		thumb := termui.NewThumbnail(data)
+		var thumb *termui.Thumbnail
+		if _, payload, ok := strings.Cut(url, ";base64,"); ok {
+			if data, err := base64.StdEncoding.DecodeString(payload); err == nil {
+				thumb = termui.NewThumbnail(data)
+			}
+		}
 		select {
 		case events <- event{done: func() {
-			cache[key] = thumb
+			image.thumb = thumb
+			image.failed = thumb == nil
 			u.loadingThumbnail = false
 		}}:
 		case <-ctx.Done():

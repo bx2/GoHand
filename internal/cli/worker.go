@@ -124,7 +124,7 @@ func (u *app) settleQueue(action queueAction) {
 		for _, m := range messages[1:] {
 			u.queue(m.Text, m)
 		}
-		u.push("user", messages[0].Text)
+		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
 		u.startTurn(messages[0])
 		return
 	}
