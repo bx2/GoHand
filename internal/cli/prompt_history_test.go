@@ -2,8 +2,11 @@ package cli
 
 import (
 	"os"
+	"strings"
 	"testing"
 
+	"gohand/internal/files"
+	"gohand/internal/model"
 	"gohand/internal/session"
 	"gohand/internal/termui"
 )
@@ -78,5 +81,75 @@ func TestPromptHistoryAfterRewind(t *testing.T) {
 	u.key(termui.Down)
 	if u.editor.Text != "second" {
 		t.Fatalf("lost the draft restored by rewind: %q", u.editor.Text)
+	}
+}
+
+func TestRecallImageAfterReopen(t *testing.T) {
+	for _, how := range []string{"up", "search", "rewind", "missing"} {
+		t.Run(how, func(t *testing.T) {
+			u := sessionApp(t, "http://127.0.0.1:1")
+			if err := os.Mkdir(u.s.File(".checkpoints"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := files.WriteJSON(u.s.File(".checkpoints/old"), Item{"provider": u.c.Provider, "items": []Item{}}); err != nil {
+				t.Fatal(err)
+			}
+			saved := model.SnapshotParts(u.s.Path, []Item{{"type": "input_image", "image_url": model.DataURL(shotA)}})
+			if err := u.s.Append("user", Item{"text": "old [Image #1]", "checkpoint": "old", "attachments": saved}); err != nil {
+				t.Fatal(err)
+			}
+			if how == "missing" {
+				if err := os.RemoveAll(u.s.File("image-blobs")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			u.open(u.s, false, false)
+			u.addImage(shotB)
+			draft := u.editor.Text
+			switch how {
+			case "search":
+				u.key("\x12")
+				u.key(termui.Enter)
+			case "rewind":
+				u.rewind()
+				u.key(termui.Enter)
+				u.key(termui.Enter)
+			default:
+				u.key(termui.Up)
+			}
+			if !strings.HasPrefix(u.editor.Text, "old ") {
+				t.Fatal(u.editor.Text)
+			}
+			images := u.compose(u.editor.Text).Images
+			if how == "missing" {
+				if len(images) != 0 || !strings.Contains(u.editor.Text, "reattach") {
+					t.Fatalf("missing blob rebound to a draft: %v", images)
+				}
+			} else if len(images) != 1 || images[0].String("image_url") != model.DataURL(shotA) {
+				t.Fatalf("recalled wrong attachment: %v", images)
+			}
+			if how == "up" {
+				u.key(termui.Down)
+				if u.editor.Text != draft || u.compose(draft).Images[0].String("image_url") != model.DataURL(shotB) {
+					t.Fatal("overwrote the current draft")
+				}
+			}
+		})
+	}
+}
+
+func TestRepeatedRecallDoesNotDuplicateImages(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	if err := u.s.Append("user", Item{"text": "old [Image #1] [Image #1]", "attachments": []Item{{"type": "input_image", "image_url": model.DataURL(shotA)}}}); err != nil {
+		t.Fatal(err)
+	}
+	u.open(u.s, false, false)
+	u.addImage(shotB)
+	for range 4 {
+		u.key(termui.Up)
+		u.key(termui.Down)
+	}
+	if len(u.images) != 2 {
+		t.Fatalf("allocated %d image entries for two images", len(u.images))
 	}
 }

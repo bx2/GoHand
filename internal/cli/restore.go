@@ -134,7 +134,7 @@ func (u *app) rewind() {
 			}
 			u.estimate = u.a.Estimate
 			u.reloadHistory()
-			u.editor.Set(turns[index].Text)
+			u.editor.Set(u.restorePrompt(turns[index].Text, turns[index].Attachments))
 			u.say("Rewound to before “" + label + "”.")
 		})
 	})

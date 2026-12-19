@@ -3,12 +3,14 @@ package session
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 // Turn is a primary user prompt, not a model call. Queued prompts and shared
 // context are part of the current turn, not new rewind targets.
 type Turn struct {
 	Text, Checkpoint string
+	Attachments      []Event
 	FileCheckpoint   bool // remains true after /undo consumes the snapshot
 	prompt, event    int  // offsets before the turn, for truncating both views
 }
@@ -64,8 +66,8 @@ func (s Session) Prompts() []string {
 	return t.prompts
 }
 
-// Only rendering needs the complete payload of a visible event. In particular
-// never materialize provider traces or image attachments for the input picker.
+// Only rendering needs the full visible payload. Rewind needs attachment
+// references for marker-bearing prompts, not the contents of image blobs.
 func (s Session) readTimeline(render bool) (Timeline, error) {
 	var t Timeline
 	err := scan(s.Path, func(line []byte) {
@@ -118,7 +120,15 @@ func (s Session) readTimeline(render bool) (Timeline, error) {
 		}
 		if e.Type == "user" && !e.ContextOnly {
 			if !e.Queued {
-				t.Turns = append(t.Turns, Turn{Text: e.Text, Checkpoint: e.Checkpoint, prompt: len(t.prompts), event: len(t.keys)})
+				turn := Turn{Text: e.Text, Checkpoint: e.Checkpoint, prompt: len(t.prompts), event: len(t.keys)}
+				if !render && strings.Contains(e.Text, "[Image #") {
+					// Rewind restores this draft after truncating its history.
+					var saved struct{ Attachments []Event }
+					if json.Unmarshal(line, &saved) == nil {
+						turn.Attachments = saved.Attachments
+					}
+				}
+				t.Turns = append(t.Turns, turn)
 			}
 			t.prompts = append(t.prompts, e.Text)
 		}

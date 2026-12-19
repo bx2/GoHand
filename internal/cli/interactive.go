@@ -78,6 +78,7 @@ type app struct {
 	find                                    termui.Editor
 	flash                                   string
 	history                                 []string
+	historyImages                           map[int][]Item
 	savedDraft                              string
 	historyAt                               int
 	pastes, images                          map[string]string
@@ -323,6 +324,17 @@ func (u *app) error(err error) {
 func (u *app) reloadHistory() {
 	u.selection = selection{}
 	u.log, u.history = u.s.VisibleWithPrompts()
+	u.historyImages = make(map[int][]Item)
+	index := 0
+	for _, e := range u.log {
+		if e["type"] != "user" || e.Bool("context_only") {
+			continue
+		}
+		if imageMarker.MatchString(e.String("text")) {
+			u.historyImages[index] = e.Objects("attachments")
+		}
+		index++
+	}
 	u.historyAt = len(u.history)
 	u.savedDraft = ""
 	u.sentImages = nil
