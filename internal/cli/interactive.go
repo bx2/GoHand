@@ -56,6 +56,7 @@ type app struct {
 	imageTemp           string
 	placements          []termui.Placement
 	markdown            markdownCache
+	outputs             outputCache
 	editor              termui.Editor
 	panel               *termui.Panel
 	a                   *agent.Agent
@@ -353,6 +354,7 @@ func (u *app) reloadHistory() {
 	u.log = u.s.Visible()
 	u.sentImages = nil
 	u.markdown = markdownCache{}
+	u.outputs = outputCache{}
 }
 
 func (u *app) push(kind, text string) { u.log = append(u.log, Item{"type": kind, "text": text}) }

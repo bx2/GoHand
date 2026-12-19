@@ -239,14 +239,34 @@ func (t *timeline) failure(args Item, body, state string) {
 	t.outputLines(lines, rule+indent+"  "+dim, omitted)
 }
 
+// A completed command can contribute hundreds of lines on every keystroke.
+// Cache its clipped rows and relative copy coordinates, never a live tail.
+type outputCache struct {
+	width  int
+	prefix string
+	blocks map[string]timeline
+}
+
 func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) {
 	t.bashLine(branch, args, meta)
 	for _, line := range strings.Split(strings.TrimSpace(text(args.String("command"))), "\n")[1:] {
 		t.outputLine(rule+indent+reset, line, t.width-7)
 	}
-	if body != "" || finished {
-		t.output(body, indent, 500)
+	if !finished && body == "" {
+		return
 	}
+	if !finished || t.outputs == nil {
+		t.output(body, indent, 500)
+		return
+	}
+	block, ok := t.outputs[body]
+	if !ok {
+		block.width = t.width
+		block.output(body, indent, 500)
+		t.outputs[body] = block
+	}
+	t.runs.appendAt(block.runs, len(t.rows), 0)
+	t.rows = append(t.rows, block.rows...)
 }
 
 // A slash command, notice or local shell result can arrive between a tool
