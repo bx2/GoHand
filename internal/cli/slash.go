@@ -78,6 +78,13 @@ func (u *app) slash(cmd, arg string) bool {
 		}
 		u.say(strings.TrimSpace(b.String()) + "\n? for shortcuts · pgup to scroll")
 	case "/new":
+		// This terminal may have outlived a change to project trust.
+		settings, err := config.Load()
+		if err != nil {
+			u.error(err)
+			return true
+		}
+		u.opts.settings = settings
 		u.opts.dir = u.c.Dir
 		u.open(session.Session{}, false, false)
 	case "/fork":

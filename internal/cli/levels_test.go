@@ -57,6 +57,9 @@ func TestLevelChangesSkipHistory(t *testing.T) {
 		path := u.s.File(name)
 		if name == "config.json" {
 			path = config.Path(name)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := os.Mkdir(path, 0700); err != nil {
 			t.Fatal(err)

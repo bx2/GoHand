@@ -118,3 +118,22 @@ func TestResumeAndForkRecheckTrust(t *testing.T) {
 		}
 	}
 }
+
+func TestNewRechecksProjectTrust(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	if err := config.SetTrust(u.c.Dir, true); err != nil {
+		t.Fatal(err)
+	}
+	u.submit("/new")
+	if !u.c.Project {
+		t.Fatal("expected trusted project")
+	}
+	old := u.s.ID
+	if err := config.SetTrust(u.c.Dir, false); err != nil {
+		t.Fatal(err)
+	}
+	u.submit("/new")
+	if old == u.s.ID || u.c.Project || u.a.Config.Project {
+		t.Fatal("/new did not open an untrusted session after trust was revoked")
+	}
+}
