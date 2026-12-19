@@ -26,6 +26,8 @@ const (
 	End      = "\x1b[F"
 	Lower    = "\x1b<"
 	Raise    = "\x1b>"
+	Slower   = "\x1b,"
+	Faster   = "\x1b."
 	Paste    = "\x1b[200~"
 	endPaste = "\x1b[201~"
 )
@@ -37,9 +39,13 @@ func init() {
 		mappings[fmt.Sprintf("\x1b[13;%du", mod)] = "\n"
 		mappings[fmt.Sprintf("\x1b[27;%d;13~", mod)] = "\n"
 	}
-	for _, key := range []string{Lower, Raise} {
-		base := int(key[1] - 16)
-		value := int(key[1])
+	// Comma/period change speed. Shift on the same keys changes effort.
+	for _, pair := range [][2]string{{Slower, Lower}, {Faster, Raise}} {
+		speed, key := pair[0], pair[1]
+		base, value := int(speed[1]), int(key[1])
+		mappings[fmt.Sprintf("\x1b[%d;3u", base)] = speed
+		mappings[fmt.Sprintf("\x1b[27;3;%d~", base)] = speed
+		mappings[fmt.Sprintf("\x1b[%d:%d;3u", base, value)] = speed
 		for _, pair := range [][2]int{{value, 3}, {value, 4}, {base, 4}} {
 			mappings[fmt.Sprintf("\x1b[%d;%du", pair[0], pair[1])] = key
 			mappings[fmt.Sprintf("\x1b[27;%d;%d~", pair[1], pair[0])] = key

@@ -23,7 +23,10 @@ func TestGraphemeAndAttachmentBoundaries(t *testing.T) {
 }
 
 func TestTerminalSequences(t *testing.T) {
-	for seq, want := range map[string]string{"\x1b[44:60;4u": Lower, "\x1b[27;4;46~": Raise, "\x1b[62;3u": Raise, "\x1b[13;2u": "\n"} {
+	for seq, want := range map[string]string{
+		"\x1b[44:60;4u": Lower, "\x1b[27;4;46~": Raise, "\x1b[62;3u": Raise, "\x1b[13;2u": "\n",
+		"\x1b[44;3u": Slower, "\x1b[46;3u": Faster, "\x1b[27;3;44~": Slower, "\x1b[46:62;3u": Faster,
+	} {
 		got, n := decode([]byte(seq))
 		if n != len(seq) || mappings[got] != want {
 			t.Errorf("%q is %q", seq, mappings[got])

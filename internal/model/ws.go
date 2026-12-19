@@ -145,7 +145,7 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 			}
 			if final != nil {
 				if last != nil {
-					earlier = append(earlier, last.Get("usage"))
+					earlier = append(earlier, responseUsage(last))
 				}
 				last = final
 				output = append(output, last.Objects("output")...)

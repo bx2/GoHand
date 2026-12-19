@@ -223,6 +223,11 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 			return c, err
 		}
 	}
+	if speed := flags.String("speed"); speed != "" {
+		if err := c.SetSpeed(speed); err != nil {
+			return c, err
+		}
+	}
 	c.KeyEnv = c.APIKeyEnv()
 	return c, c.Check()
 }
@@ -230,6 +235,9 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 func (c *Config) SetModel(name string) error {
 	c.Model = name
 	c.Window = c.Defaults.Int("context_window")
+	if c.Defaults["service_tier"] != nil {
+		c.Tier = c.Defaults.String("service_tier")
+	}
 	if len(c.ModelOptions) > 0 {
 		opts := maps.Clone(c.Defaults)
 		if opts == nil {
@@ -247,6 +255,11 @@ func (c *Config) SetModel(name string) error {
 	}
 	if c.Window == 0 {
 		c.Window = Window(name)
+	}
+	// Never substitute another paid tier on a model change. Keep the
+	// preference in Defaults so switching back restores it.
+	if c.Accelerated() && !slices.Contains(c.Speeds(), c.Speed()) {
+		c.Tier = ""
 	}
 	c.Effort = Fit(c.Effort, c.Efforts())
 	return nil

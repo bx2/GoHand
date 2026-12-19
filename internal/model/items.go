@@ -250,8 +250,18 @@ func Convert(items []Item, dst string) []Item {
 	return out
 }
 
+// Keep the served tier with its usage, including each response in a
+// steered turn. OpenAI can downgrade a Fast request to Standard.
+func responseUsage(data Item) Item {
+	usage := data.Get("usage")
+	if tier := data.String("service_tier"); tier != "" {
+		return usage.With(Item{"service_tier": tier})
+	}
+	return usage
+}
+
 func digest(c config.Config, data Item) Result {
-	r := Result{Usage: data.Get("usage"), Status: data.String("status"), Model: data.String("model"), Refused: data["refusal"] != nil, Reason: data.Get("incomplete_details").String("reason")}
+	r := Result{Usage: responseUsage(data), Status: data.String("status"), Model: data.String("model"), Refused: data["refusal"] != nil, Reason: data.Get("incomplete_details").String("reason")}
 	r.Category = data.Get("refusal").String("category")
 	if c.Provider == config.Chat {
 		msg := data.Get("output")

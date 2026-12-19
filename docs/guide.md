@@ -31,6 +31,14 @@ The commands share your working folder. Run them in sequence if they edit the sa
 - Use `/model` and `/effort` in the terminal. **Alt+<** and **Alt+>** step through the model's available effort levels.
 - For a persistent GPT task, start a new OpenAI session with `gohand --persistent`. This selects `gpt-6.3-astra`. Each task has up to 24 hours and can finish earlier. API keys use the hosted clock. ChatGPT uses GoHand's local clock and deadline. Keep the process running. Persistent mode isn't an OpenRouter option.
 
+## Change speed
+
+For supported OpenAI models, enter `/speed` and choose **standard**, **fast**, or **ultrafast**. You can also enter `/speed fast` directly. **Alt+,** slows down one step and **Alt+.** speeds up one step. The keys don't wrap around. Change speed between turns. Your reasoning effort stays the same.
+
+The bottom bar shows **⚡ fast** or **⚡ ultrafast** when you select a faster speed. Enter `/speed standard` to return to standard processing. GoHand remembers your choice for new sessions. Resumed sessions keep their own speed. To override the speed at startup, use `gohand --speed fast` or `gohand --resume ID --speed standard`.
+
+Faster speeds cost more. The picker only lists speeds supported by the model. Availability also depends on your account. The badge shows the requested speed. If OpenAI reports a different service tier, GoHand uses that tier for its [API price estimate](https://developers.openai.com/api/docs/pricing). ChatGPT plan usage can differ from API prices.
+
 ## Resume, branch, or rewind
 
 | To | Run |

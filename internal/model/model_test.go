@@ -152,6 +152,24 @@ func TestRetryAndSessionAffinity(t *testing.T) {
 	}
 }
 
+func TestSpeedOnResponses(t *testing.T) {
+	r := request(t, config.Responses, config.OpenAI)
+	if got := r.Body(false, false)["service_tier"]; got != nil {
+		t.Fatalf("unselected tier: %v", got)
+	}
+	for speed, tier := range map[string]string{"standard": "default", "fast": "fast", "ultrafast": "ultrafast"} {
+		if err := r.Config.SetSpeed(speed); err != nil {
+			t.Fatal(err)
+		}
+		for _, plan := range []bool{false, true} {
+			b := r.Body(plan, false)
+			if b["service_tier"] != tier || b.Get("reasoning")["effort"] != "high" {
+				t.Fatal(b)
+			}
+		}
+	}
+}
+
 func TestSteering(t *testing.T) {
 	started := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -162,7 +180,7 @@ func TestSteering(t *testing.T) {
 		}
 		defer ws.Close()
 		var v Item
-		if err := ws.ReadJSON(&v); err != nil || v["type"] != "response.create" || v["stream"] != nil {
+		if err := ws.ReadJSON(&v); err != nil || v["type"] != "response.create" || v["stream"] != nil || v["service_tier"] != "fast" {
 			t.Error(v, err)
 			return
 		}
@@ -178,12 +196,13 @@ func TestSteering(t *testing.T) {
 			return
 		}
 		send("response.steer.accepted", nil)
-		send("response.completed", Item{"status": "completed", "usage": Item{"input_tokens": 10}})
+		send("response.completed", Item{"status": "completed", "service_tier": "default", "usage": Item{"input_tokens": 10}})
 		send("response.created", Item{"id": "r2"})
-		send("response.completed", Item{"status": "completed", "output": []Item{Assistant(config.Responses, "yes")}})
+		send("response.completed", Item{"status": "completed", "service_tier": "fast", "output": []Item{Assistant(config.Responses, "yes")}})
 	}))
 	defer srv.Close()
 	r := request(t, config.Responses, srv.URL)
+	r.Config.Tier = "fast"
 	r.Config.Steering = true
 	r.Steerable = true
 	cl := NewClient()
@@ -200,6 +219,9 @@ func TestSteering(t *testing.T) {
 	if err != nil || result.Text != "yes" || len(result.Earlier) != 1 || len(result.Steered) != 1 || Text(result.Items[0]["content"]) != "steer" {
 		b, _ := json.Marshal(result)
 		t.Fatal(string(b), err)
+	}
+	if result.Earlier[0]["service_tier"] != "default" || result.Usage["service_tier"] != "fast" {
+		t.Fatal("lost per-response service tier", result.Earlier, result.Usage)
 	}
 }
 

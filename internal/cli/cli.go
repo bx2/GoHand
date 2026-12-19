@@ -38,6 +38,7 @@ Usage: gohand [options] ["first message"]
       --fork             resume a copy, leaving the original alone
       --model ID         override the session model
       --effort LEVEL     none, low, medium, high, xhigh, max, persistent
+      --speed MODE       standard, fast, ultrafast (supported OpenAI models)
       --persistent       use GPT-6.3 Astra for up to 24 hours per task
       --provider NAME    openai-responses (default), openrouter or openai-chat
       --api-base URL     override the provider's API base
@@ -102,7 +103,7 @@ scan:
 		case "--":
 			top = append(top, args[i:]...)
 			break scan
-		case "-p", "--print", "--provider", "--model", "--effort", "--api-base", "--api-key-env":
+		case "-p", "--print", "--provider", "--model", "--effort", "--speed", "--api-base", "--api-key-env":
 			if i+1 < len(args) {
 				top = append(top, v, args[i+1])
 				i++
@@ -130,7 +131,7 @@ scan:
 	f.BoolVarP(&o.help, "help", "h", false, "")
 	f.BoolVar(&o.version, "version", false, "")
 	persistent := f.Bool("persistent", false, "")
-	names := map[string]string{"provider": "provider", "api-base": "api_base", "api-key-env": "api_key_env", "model": "model", "effort": "reasoning_effort"}
+	names := map[string]string{"provider": "provider", "api-base": "api_base", "api-key-env": "api_key_env", "model": "model", "effort": "reasoning_effort", "speed": "speed"}
 	for name := range names {
 		f.String(name, "", "")
 	}
@@ -150,6 +151,13 @@ scan:
 	for k, key := range names {
 		if value, _ := f.GetString(k); value != "" {
 			o.flags[key] = value
+		}
+	}
+	if f.Changed("speed") {
+		switch o.flags.String("speed") {
+		case "standard", "fast", "ultrafast":
+		default:
+			return o, errors.New("--speed requires standard, fast, or ultrafast")
 		}
 	}
 	if *persistent {
@@ -275,6 +283,11 @@ func (o options) resolved(s session.Session) (config.Config, error) {
 	}
 	if effort := o.flags.String("reasoning_effort"); effort != "" {
 		if err = c.SetEffort(effort); err != nil {
+			return c, err
+		}
+	}
+	if speed := o.flags.String("speed"); speed != "" {
+		if err = c.SetSpeed(speed); err != nil {
 			return c, err
 		}
 	}

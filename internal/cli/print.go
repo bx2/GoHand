@@ -43,7 +43,11 @@ func status(c config.Config, s session.Session) string {
 	if c.Window > 0 {
 		used += fmt.Sprintf("/%s (%.0f%%)", count(c.Window), 100*float64(m.Context)/float64(c.Window))
 	}
-	return fmt.Sprintf("%s · %s · context %s · session in %s%s out %s%s", c.Model, c.Effort, used, count(m.Input), cached, count(m.Output), cost)
+	label := c.Model + " · " + c.Effort
+	if c.Accelerated() {
+		label += " · " + c.Speed()
+	}
+	return fmt.Sprintf("%s · context %s · session in %s%s out %s%s", label, used, count(m.Input), cached, count(m.Output), cost)
 }
 
 func editNote(d Item) string {

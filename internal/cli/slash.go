@@ -35,6 +35,7 @@ var builtins = []choice{
 	{Label: "/quit", Hint: "leave (Ctrl-D also works)"},
 	{Label: "/model", Hint: "switch the model"},
 	{Label: "/effort", Hint: "reasoning effort, among those the model takes"},
+	{Label: "/speed", Hint: "choose a supported OpenAI speed: standard, fast, or ultrafast"},
 	{Label: "/usage", Hint: "this session's tokens and cost (and your ChatGPT plan's page)"},
 	{Label: "/login", Hint: "sign in with ChatGPT, or save an OpenAI or OpenRouter API key"},
 	{Label: "/logout", Hint: "remove the ChatGPT sign-in or a saved API key"},
@@ -70,7 +71,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 8: "Session", 13: "Model", 16: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 8: "Session", 13: "Model", 17: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
@@ -101,7 +102,11 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/status", "/usage":
 		if cmd == "/status" {
 			store, _ := auth.Read()
-			u.say(fmt.Sprintf("Session %s · %s\n%s · %s · %s · %s\n%s\n%d skills", u.s.ID, u.c.Dir, u.c.Provider, u.c.Model, u.c.Effort, store.Kind(u.c), u.c.Base, len(config.Skills(u.c.Dir, u.c.Project))))
+			label := u.c.Model + " · " + u.c.Effort
+			if len(u.c.Speeds()) > 0 {
+				label += " · speed: " + u.c.Speed()
+			}
+			u.say(fmt.Sprintf("Session %s · %s\n%s · %s · %s\n%s\n%d skills", u.s.ID, u.c.Dir, u.c.Provider, label, store.Kind(u.c), u.c.Base, len(config.Skills(u.c.Dir, u.c.Project))))
 			if list, err := mcp.Load(u.c.Dir, u.c.Project); err == nil && len(list) > 0 {
 				u.say("MCP · " + strings.Join(list.Names(), ", "))
 			}
@@ -178,6 +183,12 @@ func (u *app) slash(cmd, arg string) bool {
 			u.say("Reasoning effort: " + effortLabel(u.c.Effort, levels))
 		})
 		u.panel.Effort = true
+	case "/speed":
+		if arg != "" {
+			u.setSpeed(arg)
+		} else {
+			u.speedPicker()
+		}
 	case "/model":
 		if arg != "" {
 			u.setModel(arg)
@@ -335,6 +346,9 @@ func (u *app) setModel(value string) {
 	u.c = c
 	u.save("model", c.Model)
 	u.save("reasoning_effort", c.Effort)
+	if speed := u.opts.flags.String("speed"); speed != "" && speed != c.Speed() {
+		delete(u.opts.flags, "speed")
+	}
 	u.opts.flags["model"] = c.Model
 	u.opts.flags["reasoning_effort"] = c.Effort
 	u.show("Model: " + c.Model + " · " + c.Effort)

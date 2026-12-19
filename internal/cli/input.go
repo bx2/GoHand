@@ -148,6 +148,13 @@ func (u *app) key(k string) {
 			u.show("Commands folded · ctrl+o to show them")
 		}
 		return
+	case termui.Slower, termui.Faster:
+		step := 1
+		if k == termui.Slower {
+			step = -1
+		}
+		u.speed(step)
+		return
 	case termui.Lower, termui.Raise:
 		step := 1
 		if k == termui.Lower {

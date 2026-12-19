@@ -88,6 +88,9 @@ func (c *Config) RefreshWindow() {
 
 func (c Config) Rates(in int) obj.Object {
 	rate := c.Pricing
+	if len(rate) == 0 && c.Accelerated() {
+		return c.acceleratedRates(in)
+	}
 	base := BaseModel(c.Model)
 	if len(rate) == 0 {
 		rate = catalog.Models[base].Get("pricing")

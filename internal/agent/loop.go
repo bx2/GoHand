@@ -39,7 +39,11 @@ func (a *Agent) account(u Item, summary bool) {
 	m := &a.Session.State
 	in, out := u.Int("input_tokens"), u.Int("output_tokens")
 	cached, written := u.Get("input_tokens_details").Int("cached_tokens"), u.Get("input_tokens_details").Int("cache_write_tokens")
-	cost, known := a.Config.Cost(in, cached, written, out)
+	pricing := a.Config
+	if tier := u.String("service_tier"); tier != "" {
+		pricing.Tier = tier
+	}
+	cost, known := pricing.Cost(in, cached, written, out)
 	if !known {
 		cost, known = u["cost_usd"].(float64)
 	}
@@ -56,6 +60,9 @@ func (a *Agent) account(u Item, summary bool) {
 		a.Estimate = 0
 	}
 	data := Item{"model": a.Config.Model, "input_tokens": in, "cached_tokens": cached, "cache_write_tokens": written, "output_tokens": out, "cost_usd": nil, "auth": m.Auth}
+	if pricing.Tier != "" {
+		data["service_tier"] = pricing.Tier
+	}
 	if known {
 		data["cost_usd"] = math.RoundToEven(cost*1e6) / 1e6
 	}

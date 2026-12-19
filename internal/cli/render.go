@@ -22,6 +22,7 @@ const (
 )
 
 var accent, dim, rule, good, bad, warn, shellColor, band string
+var fastColor, ultraColor string
 
 type paletteColors struct{ accent, dim, rule, good, bad, warn, code, shell, band int }
 
@@ -44,6 +45,10 @@ func palette(light bool) {
 	accent, dim, rule = color(38, colors.accent), color(38, colors.dim), color(38, colors.rule)
 	good, bad, warn = color(38, colors.good), color(38, colors.bad), color(38, colors.warn)
 	shellColor, band = color(38, colors.shell), color(48, colors.band)
+	fastColor, ultraColor = color(38, 220), color(38, 208)
+	if light {
+		fastColor, ultraColor = color(38, 136), color(38, 166)
+	}
 	if !noColor {
 		activityPalette(light, colors)
 	}
@@ -115,7 +120,7 @@ func wrapStyled(s string, w int) []string {
 	return lines
 }
 
-var shortcuts = [][2]string{{"/", "commands"}, {"@", "mention a file"}, {"!", "shell command"}, {"enter", "send"}, {"alt+enter", "new line"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+>", "raise effort"}, {"alt+<", "lower effort"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
+var shortcuts = [][2]string{{"/", "commands"}, {"@", "mention a file"}, {"!", "shell command"}, {"enter", "send"}, {"alt+enter", "new line"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+< >", "adjust effort"}, {"alt+, .", "adjust speed"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
 
 func (u *app) shortcutRows() []string {
 	cols := min(3, max(1, (u.screen.Width-1)/29))
@@ -150,6 +155,16 @@ func (u *app) shortcutRows() []string {
 func (u *app) footer() string {
 	w := u.screen.Width
 	left := "  " + text(u.c.Model) + " · " + text(u.c.Effort)
+	if u.c.Accelerated() {
+		speed := u.c.Speed()
+		color := fastColor
+		if speed == "ultrafast" {
+			color = ultraColor
+		}
+		badge := " · " + color + "⚡ " + speed + reset
+		// Keep the paid speed visible even when the model name is long.
+		left = ansi.Truncate(left, max(0, w-2-ansi.StringWidth(badge)), "…") + badge
+	}
 	hint := dim + "? for shortcuts"
 	switch {
 	case u.searching:

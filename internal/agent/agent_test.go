@@ -484,3 +484,18 @@ func TestFailedWriterRefreshCannotOverwriteMissingTranscript(t *testing.T) {
 		t.Fatal("lost recovery transcript")
 	}
 }
+
+func TestAccountUsesServedTier(t *testing.T) {
+	a, _ := conversation(t, Item{"service_tier": "fast"})
+	for _, tc := range []struct {
+		served string
+		want   float64
+	}{
+		{"default", .2}, {"", .6}, {"priority", 1},
+	} {
+		a.account(Item{"input_tokens": 100000, "service_tier": tc.served}, false)
+		if !a.Session.State.Known || a.Session.State.Cost != tc.want || a.Config.Tier != "fast" {
+			t.Fatalf("served=%q total=%g requested=%s", tc.served, a.Session.State.Cost, a.Config.Tier)
+		}
+	}
+}

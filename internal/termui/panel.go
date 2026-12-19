@@ -9,13 +9,13 @@ import (
 
 type Choice struct{ Label, Hint string }
 type Panel struct {
-	Title, Subtitle                          string
-	Choices                                  []Choice
-	Filter, AllowNew, Prompt, Secret, Effort bool
-	Index                                    int
-	Input                                    Editor
-	Complete                                 func(index int, text string)
-	Extra                                    func(key string, index int) bool
+	Title, Subtitle                                 string
+	Choices                                         []Choice
+	Filter, AllowNew, Prompt, Secret, Effort, Speed bool
+	Index                                           int
+	Input                                           Editor
+	Complete                                        func(index int, text string)
+	Extra                                           func(key string, index int) bool
 }
 
 func (p *Panel) filtered() []int {
@@ -64,12 +64,12 @@ func (p *Panel) Key(key string) bool {
 			p.Complete(at, p.Choices[at].Label)
 		}
 		return true
-	case Up, "\x10", Lower:
-		if key != Lower || p.Effort {
+	case Up, "\x10", Lower, Slower:
+		if (key != Lower || p.Effort) && (key != Slower || p.Speed) {
 			p.Index = max(0, p.Index-1)
 		}
-	case Down, "\x0e", Raise, "\t":
-		if key != Raise || p.Effort {
+	case Down, "\x0e", Raise, Faster, "\t":
+		if (key != Raise || p.Effort) && (key != Faster || p.Speed) {
 			p.Index = min(count-1, p.Index+1)
 		}
 	case PgUp:
@@ -177,6 +177,9 @@ func (p *Panel) Rows(w, h int, accent, dim, band string) (rows []string, x, y in
 	help := "↑↓ move · enter select · esc cancel"
 	if p.Effort {
 		help += " · alt+< lower · alt+> raise"
+	}
+	if p.Speed {
+		help += " · alt+, slower · alt+. faster"
 	}
 	if p.Prompt {
 		help = "esc cancel · enter confirm"
