@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"gohand/internal/config"
@@ -40,7 +41,11 @@ func New(dir string) Store {
 }
 
 func (s Store) git(stdin string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	return s.gitContext(context.Background(), stdin, args...)
+}
+
+func (s Store) gitContext(parent context.Context, stdin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 	options := []string{"--git-dir=" + s.repo, "--work-tree=" + s.dir, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0"}
 	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
@@ -53,6 +58,10 @@ func (s Store) git(stdin string, args ...string) (string, error) {
 		}
 		cmd = exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", `umask 077; exec "$@"`, "sh", cmd.Path}, cmd.Args[1:]...)...)
 	}
+	// Let Git remove its private index.lock when cancelled. Bound the
+	// grace period too, including pipes inherited by a child process.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 250 * time.Millisecond
 	cmd.Dir = s.dir
 	for _, e := range os.Environ() {
 		if !strings.HasPrefix(e, "GIT_") {
@@ -76,16 +85,30 @@ func (s Store) git(stdin string, args ...string) (string, error) {
 	return string(b), nil
 }
 
-func (s Store) lock() (*os.File, error) {
+func (s Store) lock(ctx context.Context) (*os.File, error) {
 	if err := os.MkdirAll(s.repo, 0700); err != nil {
 		return nil, err
 	}
-	return files.Lock(filepath.Join(s.repo, "snapshot.lock"), true)
+	path := filepath.Join(s.repo, "snapshot.lock")
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		f, err := files.Lock(path, ctx.Done() == nil)
+		if !errors.Is(err, files.ErrBusy) {
+			return f, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
-func (s Store) capture() (string, error) {
+func (s Store) capture(ctx context.Context) (string, error) {
 	if !files.Exists(filepath.Join(s.repo, "HEAD")) {
-		if _, err := s.git("", "init", "-q"); err != nil {
+		if _, err := s.gitContext(ctx, "", "init", "-q"); err != nil {
 			return "", err
 		}
 		if err := files.Write(filepath.Join(s.repo, "info", "exclude"), []byte(ignores)); err != nil {
@@ -95,7 +118,7 @@ func (s Store) capture() (string, error) {
 			return "", err
 		}
 	}
-	extras, err := s.git("", "ls-files", "--others", "--exclude-standard", "-z")
+	extras, err := s.gitContext(ctx, "", "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return "", err
 	}
@@ -107,6 +130,9 @@ func (s Store) capture() (string, error) {
 		args = append(args, ":(exclude,literal)"+p)
 	}
 	for _, path := range strings.Split(extras, "\x00") {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		if path == "" {
 			continue
 		}
@@ -115,40 +141,36 @@ func (s Store) capture() (string, error) {
 			args = append(args, ":(exclude,literal)"+strings.TrimSuffix(path, "/"))
 		}
 	}
-	if _, err = s.git("", args...); err != nil {
+	if _, err = s.gitContext(ctx, "", args...); err != nil {
 		return "", err
 	}
-	tree, err := s.git("", "write-tree")
+	tree, err := s.gitContext(ctx, "", "write-tree")
 	return strings.TrimSpace(tree), err
 }
 
 func (s Store) Capture() (string, error) {
-	f, err := s.lock()
+	return s.CaptureContext(context.Background())
+}
+
+// CaptureContext bounds the whole best-effort capture, including contention
+// with other sessions sharing this worktree.
+func (s Store) CaptureContext(parent context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+	defer cancel()
+	f, err := s.lock(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
-	tree, err := s.capture()
+	tree, err := s.capture(ctx)
 	if err != nil {
 		return "", err
 	}
-	// The private index now contains every captured file. Without ignore
-	// filtering, the rest are excluded files or whole untracked directories.
-	// Save their names, not their contents. Equal trees can have different
-	// exclusions, so each checkpoint needs both object IDs.
-	excluded, err := s.git("", "ls-files", "--others", "--directory", "--no-empty-directory", "-z")
+	excluded, modes, err := s.captureMetadata(ctx)
 	if err != nil {
 		return "", err
 	}
-	blob, err := s.git(excluded, "hash-object", "-w", "--stdin")
-	if err != nil {
-		return "", err
-	}
-	modes, err := s.captureModes()
-	if err != nil {
-		return "", err
-	}
-	return tree + ":" + strings.TrimSpace(blob) + ":" + modes, nil
+	return tree + ":" + excluded + ":" + modes, nil
 }
 
 type Pair = session.Snapshot
@@ -237,12 +259,12 @@ func (s Store) Apply(pairs []Pair, confirmed *[]string, commit func() error) ([]
 // any point leaves *every* file alone. Only apply the resulting delta after
 // proving that it still applies to the actual worktree.
 func (s Store) restore(pairs []Pair, confirmed *[]string, commit func() error) ([]string, error) {
-	f, err := s.lock()
+	f, err := s.lock(context.Background())
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	now, err := s.capture()
+	now, err := s.capture(context.Background())
 	if err != nil {
 		return nil, err
 	}
@@ -252,6 +274,9 @@ func (s Store) restore(pairs []Pair, confirmed *[]string, commit func() error) (
 		after, _, _ := checkpoint(p.After)
 		if before == "" || after == "" {
 			return nil, errors.New("missing file checkpoint")
+		}
+		if before == after {
+			continue
 		}
 		patch, e := s.git("", "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", after, before)
 		if e != nil {
