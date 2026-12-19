@@ -61,9 +61,10 @@ type app struct {
 	a                   *agent.Agent
 	// The worker has exclusive access to mutable Agent state until it posts
 	// its completion. Rendering and non-blocking commands use this snapshot.
-	c      config.Config
-	s      session.Session
-	events chan event
+	c       config.Config
+	efforts []string
+	s       session.Session
+	events  chan event
 	foreground
 	quitting                                bool
 	log                                     []Item
@@ -177,7 +178,8 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	// A startup window belongs to the selected session and model. /new
 	// may start with a different model and uses the saved preferences.
 	delete(u.opts.flags, "window")
-	u.a, u.c, u.s = a, c, a.Session
+	u.a, u.s = a, a.Session
+	u.useModel(c)
 	u.estimate, u.bodyLines = a.Estimate, 0
 	u.signIn = signInLabel(c)
 	u.reloadHistory()
@@ -529,12 +531,18 @@ func (u *app) save(key string, value any) {
 	u.error(config.Save(Item{key: value}))
 }
 
+// Efforts reads the on-disk catalog. Resolve it when the model or provider
+// changes, not on every keystroke or animation frame.
+func (u *app) useModel(c config.Config) {
+	u.c, u.efforts = c, c.Efforts()
+}
+
 func (u *app) effort(step int) {
 	if u.busy() {
 		u.show("Change reasoning effort once the model is done")
 		return
 	}
-	offered := u.c.Efforts()
+	offered := u.efforts
 	at := slices.Index(offered, u.c.Effort)
 	switch {
 	case len(offered) == 0:
@@ -547,6 +555,18 @@ func (u *app) effort(step int) {
 		u.setEffort(offered[at+step])
 		u.show("Reasoning effort: " + effortLabel(u.c.Effort, offered))
 	}
+}
+
+var effortIcons = map[string]string{
+	"none": "⊘", "low": "◔", "medium": "◑", "high": "◕",
+	"xhigh": "●", "max": "◉", "persistent": "∞",
+}
+
+func (u *app) effortIcon(level string) string {
+	if len(u.efforts) < 2 || !slices.Contains(u.efforts, level) {
+		return ""
+	}
+	return effortIcons[level]
 }
 
 func effortLabel(e string, offered []string) string {

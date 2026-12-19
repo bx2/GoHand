@@ -64,6 +64,8 @@ The commands share your working folder. Run them in sequence if they edit the sa
 - Use `/model` and `/effort` in the terminal. **Alt+<** and **Alt+>** step through the model's available effort levels.
 - For a persistent GPT task, start a new OpenAI session with `gohand --persistent`. This selects `gpt-6.3-astra`. Each task has up to 24 hours and can finish earlier. API keys use the hosted clock. ChatGPT uses GoHand's local clock and deadline. Keep the process running. Persistent mode isn't an OpenRouter option.
 
+The bottom bar shows reasoning effort next to the model name: **⊘** off, **◔** low, **◑** medium, **◕** high, **●** xhigh, **◉** max, or **∞** persistent. The `/effort` picker shows only the choices your model supports. If you can't adjust the effort, the bar shows no effort icon.
+
 ## Change speed
 
 For supported OpenAI models, enter `/speed` and choose **standard**, **fast**, or **ultrafast**. You can also enter `/speed fast` directly. `Alt+;` (semicolon) slows down one step and `Alt+'` (apostrophe) speeds up one step. The keys don't wrap around. Change speed between turns. Your reasoning effort stays the same.

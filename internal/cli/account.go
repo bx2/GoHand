@@ -292,7 +292,7 @@ func (u *app) connected(s service, msg string, err error) queueAction {
 		u.error(err)
 		return restoreDraft
 	}
-	u.c = c
+	u.useModel(c)
 	u.signIn = signInLabel(c)
 	u.a.RefreshModels(u.ctx)
 	u.opts.flags = Item{}

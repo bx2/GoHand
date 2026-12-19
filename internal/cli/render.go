@@ -168,7 +168,13 @@ func windowLabel(tokens int) string {
 func (u *app) footer() string {
 	w := u.screen.Width
 	model := "  " + text(u.c.Model)
-	left := model + " · " + text(u.c.Effort)
+	effort := ""
+	if icon := u.effortIcon(u.c.Effort); icon != "" {
+		if u.c.Persistent() {
+			icon = accent + icon + dim
+		}
+		effort = " · " + icon
+	}
 	badge := ""
 	if u.c.Accelerated() {
 		badge = fastColor + "⚡"
@@ -176,9 +182,16 @@ func (u *app) footer() string {
 			badge = ultraColor + "🚀"
 		}
 		badge = " · " + badge + reset
-		// Keep the paid speed visible even when the model name is long.
-		left = ansi.Truncate(left, max(0, w-2-ansi.StringWidth(badge)), "…") + badge
 	}
+	// Keep the icons together when shortening a long model name. On the
+	// smallest screens, keep the paid speed ahead of the effort icon.
+	modelLabel := func(room int) string {
+		if n := ansi.StringWidth(effort); room-n >= 4 {
+			return ansi.Truncate(model, room-n, "…") + effort
+		}
+		return ansi.Truncate(model, max(0, room), "…")
+	}
+	left := modelLabel(w-2-ansi.StringWidth(badge)) + badge
 	hint := dim + "? for shortcuts"
 	switch {
 	case u.searching:
@@ -252,7 +265,6 @@ func (u *app) footer() string {
 				rhs = size + " · " + percent + rhs
 			}
 		}
-		// On narrow screens drop effort before truncating the model name.
 		if pass == 3 && !keepHint && size != "" && ansi.StringWidth(lhs+rhs) > w-4 {
 			room := w - 4 - ansi.StringWidth(badge+rhs)
 			if room < 4 {
@@ -262,7 +274,7 @@ func (u *app) footer() string {
 			if room < 4 {
 				lhs = strings.TrimPrefix(badge, " · ")
 			} else {
-				lhs = ansi.Truncate(model, room, "…") + badge
+				lhs = modelLabel(room) + badge
 			}
 		}
 		if gap := w - 2 - ansi.StringWidth(lhs+rhs); gap >= 2 {

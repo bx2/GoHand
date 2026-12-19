@@ -22,6 +22,7 @@ func screenApp(t *testing.T) *app {
 	u := &app{a: &agent.Agent{}}
 	u.screen.Width, u.screen.Height = 82, 35
 	u.c.Model, u.c.Effort, u.c.Base = config.PersistentModel, "persistent", config.OpenAI
+	u.efforts = []string{"low", "medium", "high", "xhigh", "max", "persistent"}
 	return u
 }
 
@@ -140,7 +141,7 @@ func TestScrolledFrameWithDraft(t *testing.T) {
 	u.c.Window = 200000
 	u.observe("usage", Item{"context": 90000, "auth": "chatgpt"})
 	rows, x, y := u.frame()
-	want := "  ↓ 141 newer lines · scroll down, PgDn or End\n\n" + strings.Repeat("─", 82) + "\n› ok so the cli doesnt look visually like the original version: left is original,\n  right is new\n" + strings.Repeat("─", 82) + "\n  gpt-6.3-astra · persistent   ? for shortcuts        200K ━━━━━━━━━━━━━━━━  45%"
+	want := "  ↓ 141 newer lines · scroll down, PgDn or End\n\n" + strings.Repeat("─", 82) + "\n› ok so the cli doesnt look visually like the original version: left is original,\n  right is new\n" + strings.Repeat("─", 82) + "\n  gpt-6.3-astra · ∞   ? for shortcuts                 200K ━━━━━━━━━━━━━━━━  45%"
 	if got := visibleLines(rows[28:]); got != want || x != 14 || y != 32 {
 		t.Fatalf("cursor %d,%d, got:\n%s\nwant:\n%s", x, y, got, want)
 	}
@@ -188,6 +189,9 @@ func TestWindowFooter(t *testing.T) {
 		line := ansi.Strip(u.footer())
 		if ansi.StringWidth(line) > w || !strings.Contains(line, "⚡") || !strings.Contains(line, "872K") || strings.Contains(line, "context") {
 			t.Fatalf("width %d: %q", w, line)
+		}
+		if w >= 30 && !strings.Contains(line, " · ∞ · ⚡") {
+			t.Errorf("missing effort or speed at width %d: %q", w, line)
 		}
 		if w >= 30 && !strings.HasSuffix(line, "17%") {
 			t.Errorf("missing percentage at width %d: %q", w, line)

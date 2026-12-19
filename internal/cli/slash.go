@@ -155,7 +155,7 @@ func (u *app) slash(cmd, arg string) bool {
 		u.save("editor_mode", k)
 		u.show("Input · " + k)
 	case "/effort":
-		levels := u.c.Efforts()
+		levels := u.efforts
 		if arg != "" {
 			u.setEffort(arg)
 			return true
@@ -167,6 +167,9 @@ func (u *app) slash(cmd, arg string) bool {
 		rows := choices(levels)
 		for i, v := range levels {
 			rows[i].Label = effortLabel(v, levels)
+			if icon := u.effortIcon(v); icon != "" {
+				rows[i].Label = icon + "  " + rows[i].Label
+			}
 			if v == u.c.Effort {
 				rows[i].Hint = "current"
 			}
@@ -282,7 +285,7 @@ func (u *app) setModel(value string) {
 		u.error(err)
 		return
 	}
-	u.c = c
+	u.useModel(c)
 	u.save("model", c.Model)
 	u.save("reasoning_effort", c.Effort)
 	if speed := u.opts.flags.String("speed"); speed != "" && speed != c.Speed() {
