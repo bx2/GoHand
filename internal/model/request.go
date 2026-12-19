@@ -192,8 +192,7 @@ func (r Request) chat(skipOptions bool) Item {
 	slug := strings.ToLower(config.BaseModel(c.Model))
 	send := SendsChatReasoning(c, r.Items)
 	messages := []Item{{"role": "system", "content": r.Prompt}}
-	// Keep snapshot references compact until the transport selects the sent range.
-	for _, it := range r.Items {
+	for _, it := range Outgoing(c.Provider, r.Home, r.Items) {
 		m := maps.Clone(it)
 		if blocks := m.Objects("content"); blocks != nil {
 			parts := make([]Item, len(blocks))
