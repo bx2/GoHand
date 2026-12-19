@@ -108,6 +108,17 @@ func (t *timeline) gutter(first, next, body string) {
 	}
 }
 
+// child keeps the outer timeline open and returns the gutter for this child's details.
+func (t *timeline) child(label string, last bool) string {
+	const parent = pipe + " "
+	first, next := parent+branch, parent+rest
+	if last {
+		first, next = parent+closing, parent+"    "
+	}
+	t.gutter(rule+first, rule+next, label)
+	return next + "  "
+}
+
 func (t *timeline) message(body string, user bool) {
 	body = text(body)
 	if !user {

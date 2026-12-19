@@ -167,8 +167,8 @@ func (t *timeline) output(body, lead string, keep int) {
 	}
 }
 
-func (t *timeline) failure(args Item, body, state string) {
-	t.rows = append(t.rows, bashLine(t.width, indent, args, bad+text(state)))
+func (t *timeline) failure(lead string, args Item, body, meta string) {
+	t.rows = append(t.rows, bashLine(t.width, lead, args, meta))
 	if body == "" {
 		return
 	}
@@ -181,28 +181,24 @@ func (t *timeline) failure(args Item, body, state string) {
 		lines[len(lines)-8] = fmt.Sprintf("… +%d earlier lines%s", len(lines)-7, hint)
 		lines = lines[len(lines)-8:]
 	}
+	lead += "  "
+	room := max(1, t.width-ansi.StringWidth(lead)-1)
 	for _, line := range lines {
-		t.rows = append(t.rows, rule+indent+"  "+dim+ansi.Truncate(line, max(1, t.width-9), "…"))
+		t.rows = append(t.rows, rule+lead+dim+ansi.Truncate(line, room, "…"))
 	}
 }
 
-func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) {
-	t.rows = append(t.rows, bashLine(t.width, branch, args, meta))
+func (t *timeline) expandedCommand(lead, next string, args Item, body, meta string, finished bool) {
+	t.rows = append(t.rows, bashLine(t.width, lead, args, meta))
 	for _, line := range strings.Split(strings.TrimSpace(text(args.String("command"))), "\n")[1:] {
-		t.rows = append(t.rows, rule+indent+reset+ansi.Truncate(line, max(1, t.width-7), "…"))
+		t.rows = append(t.rows, rule+next+reset+ansi.Truncate(line, max(1, t.width-ansi.StringWidth(next)-1), "…"))
 	}
 	if body != "" || finished {
-		t.output(body, indent, 500)
+		t.output(body, next, 500)
 	}
 }
 
-func parallelStatus(w, number int, command Item, done, ok bool) string {
-	color, status := accent, "running"
-	if ok {
-		color, status = good, "done"
-	} else if done {
-		color, status = bad, "failed"
-	}
+func parallelLabel(command Item, number int, color, status string) string {
 	label := strings.Join(strings.Fields(text(command.String("description"))), " ")
 	if label == "" {
 		label = fmt.Sprintf("Command %d", number)
@@ -210,7 +206,7 @@ func parallelStatus(w, number int, command Item, done, ok bool) string {
 	if color == "" {
 		label = status + ": " + label
 	}
-	return header(w, rule+indent+color+label, "")
+	return color + label
 }
 
 func (t *timeline) parallel(events []Item, expanded bool) int {
@@ -218,7 +214,7 @@ func (t *timeline) parallel(events []Item, expanded bool) int {
 	commands := call.Get("args").Objects("commands")
 	results := call.Objects("progress")
 	n := 1
-	verb, pending := "Running", accent+"running"
+	verb := "Running"
 	if len(events) > 1 {
 		if next := events[1]; next["type"] == "tool_result" && next["id"] == call["id"] {
 			results = next.Objects("results")
@@ -228,32 +224,38 @@ func (t *timeline) parallel(events []Item, expanded bool) int {
 			}
 			n, verb = 2, dim+"Ran"
 		} else {
-			verb, pending = dim+"Stopped", dim+"stopped"
+			verb = dim + "Stopped"
 		}
 	}
 	failed := 0
-	var progress []string
 	detail := timeline{width: t.width}
 	for i, command := range commands {
+		color, status := accent, "running"
 		done := i < len(results) && results[i] != nil
-		var body, state string
+		var body, meta string
 		var ok bool
-		meta := pending
 		if done {
+			var state string
 			body, state, ok = shell.Parts(results[i].String("result"))
-			meta = dim + text(state)
-			if !ok {
+			if ok {
+				color, status = good, "done"
+				meta = dim + text(state)
+			} else {
 				failed++
+				color, status = bad, "failed"
 				meta = bad + text(state)
-				if !expanded && failed <= 3 {
-					detail.failure(command, body, state)
-				}
 			}
+		} else {
+			if len(events) > 1 {
+				color, status = dim, "stopped"
+			}
+			meta = color + status
 		}
+		lead := detail.child(parallelLabel(command, i+1, color, status), i == len(commands)-1)
 		if expanded {
-			detail.expandedCommand(command, body, meta, done)
-		} else if len(events) == 1 {
-			progress = append(progress, parallelStatus(t.width, i+1, command, done, ok))
+			detail.expandedCommand(lead, lead+"  ", command, body, meta, done)
+		} else if done && !ok && failed <= 3 {
+			detail.failure(lead, command, body, meta)
 		}
 	}
 	title := fmt.Sprintf("%s %d commands in parallel", verb, len(commands))
@@ -261,7 +263,6 @@ func (t *timeline) parallel(events []Item, expanded bool) int {
 		title += bad + fmt.Sprintf(" · %d failed", failed)
 	}
 	t.gutter(rule+branch+reset, rule+rest+reset, title)
-	t.rows = append(t.rows, progress...)
 	t.rows = append(t.rows, detail.rows...)
 	return n
 }
@@ -291,7 +292,7 @@ func (t *timeline) commands(events []Item, expanded bool, tail string) int {
 				meta = bad + text(state)
 				failed++
 				if !expanded && failed <= 3 {
-					failures.failure(args, body, state)
+					failures.failure(indent, args, body, meta)
 				}
 			}
 		} else if n == len(events) {
@@ -302,7 +303,7 @@ func (t *timeline) commands(events []Item, expanded bool, tail string) int {
 			stopped = true
 		}
 		if expanded {
-			t.expandedCommand(args, body, meta, !running && !stopped)
+			t.expandedCommand(branch, indent, args, body, meta, !running && !stopped)
 			return n
 		}
 	}
