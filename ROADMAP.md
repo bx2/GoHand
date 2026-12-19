@@ -1,0 +1,28 @@
+# GoHand responsiveness roadmap
+
+## Phase 1: Improve everyday responsiveness
+
+- [x] **Speed controls.** Let users choose Standard, Fast, or Ultrafast independently of reasoning effort. Use the tier OpenAI reports for cost estimates.
+- [x] **1A: Reuse WebSockets.** Send only new input when the previous response is available. Recover from the local transcript when the connection or earlier context changes.
+- [ ] **1B: Preview tool calls.** Show Bash and parallel command descriptions as they arrive. Keep previews separate from execution and history. Run commands only after the model finishes the call and GoHand validates the arguments.
+- [ ] **1C: Preconnect.** Open a connection while the user types, without sending the draft.
+- [ ] **1C: Prewarm requests.** Explore preparing instructions and tools without generating a response.
+- [ ] **1C: Offer prompt cache prewarming.** Make this opt-in. Explain what project context would be sent before submission and what cache writes could cost.
+
+## Phase 2: Optimize long sessions
+
+- [ ] Preserve cached context when changing reasoning effort on supported models.
+- [ ] Evaluate explicit cache breakpoints for stable instructions and shared context.
+- [ ] Evaluate extended cache retention for resumed sessions.
+- [ ] Compare OpenAI's native context compaction with GoHand's local workflow for latency and fidelity.
+- [ ] Show cache hits so users can see how much input the service reused.
+
+## Phase 3: Explore new capabilities
+
+- [ ] Try native parallel subagents, starting with independent read-only investigations.
+- [ ] Run multiple conversations on one WebSocket using separate streams.
+- [ ] Fork a response chain to explore alternatives without resending the shared context.
+
+## Measure the results
+
+Compare equivalent tasks at the same model, effort, and speed. Track time from submission to first visible text and first tool activity, time from tool completion to the next model output, and total task time. Report median and 95th-percentile latency alongside cache hits, cost, and task success. Keep local transport benchmarks separate from live model timings.
