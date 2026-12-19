@@ -86,17 +86,23 @@ func (a *Agent) appendUser(parts []Item) {
 	a.items = append(a.items, input)
 }
 
-func (a *Agent) saveRecoveryInputs() error {
-	path := a.Session.File(".last-good.json")
-	raw, err := os.ReadFile(path)
-	var items []Item
-	if err == nil {
-		items, err = parse(raw)
+func (a *Agent) recoveryContext() ([]Item, error) {
+	raw, err := os.ReadFile(a.Session.File(".last-good.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return []Item{}, nil // An edit can precede the very first prompt.
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
+		return nil, err
+	}
+	return parse(raw)
+}
+
+func (a *Agent) saveRecoveryInputs() error {
+	items, err := a.recoveryContext()
+	if err != nil {
 		return err
 	}
-	return files.WriteJSON(path, Item{"items": append(items, a.recoveryInputs...)})
+	return files.WriteJSON(a.Session.File(".last-good.json"), Item{"items": append(items, a.recoveryInputs...)})
 }
 
 func (a *Agent) save(status string) error {

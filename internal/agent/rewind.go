@@ -22,6 +22,9 @@ type rewindPoint struct {
 	Provider string `json:"provider"`
 	Base     string `json:"base,omitempty"`
 	Items    []Item `json:"items"`
+	// Only an unverified edit needs a separate rollback context. An empty
+	// list is a valid fallback; null (or absent in older files) means none.
+	Recovery []Item `json:"recovery"`
 }
 
 func (a *Agent) checkpoint() (string, error) {
@@ -30,6 +33,13 @@ func (a *Agent) checkpoint() (string, error) {
 		return "", err
 	}
 	point := rewindPoint{Provider: a.Config.Provider, Items: a.items}
+	if a.Session.State.Pending {
+		items, err := a.recoveryContext()
+		if err != nil {
+			return "", err
+		}
+		point.Recovery = items
+	}
 	prev := a.previousPoint
 	if prev.count > 0 && prev.count <= len(a.items) && fingerprint(a.items[:prev.count]) == prev.hash {
 		point.Base = prev.id
@@ -43,27 +53,27 @@ func (a *Agent) checkpoint() (string, error) {
 	return id, nil
 }
 
-func (a *Agent) restoreContext(id string) ([]Item, error) {
+func (a *Agent) restoreContext(id string) (rewindPoint, error) {
+	var restored rewindPoint
 	if id == "" {
-		return nil, errors.New("there is no context checkpoint for this message")
+		return rewindPoint{}, errors.New("there is no context checkpoint for this message")
 	}
 	var chain [][]Item
 	seen := map[string]bool{}
-	var provider string
 	for id != "" {
 		if !filepath.IsLocal(id) || filepath.Base(id) != id || seen[id] {
-			return nil, errors.New("invalid context checkpoint")
+			return rewindPoint{}, errors.New("invalid context checkpoint")
 		}
 		seen[id] = true
 		var point rewindPoint
 		if err := files.ReadJSON(filepath.Join(a.Session.Path, ".checkpoints", id), &point); err != nil {
-			return nil, err
+			return rewindPoint{}, err
 		}
 		if point.Items == nil {
-			return nil, fmt.Errorf("missing context checkpoint %s", id)
+			return rewindPoint{}, fmt.Errorf("missing context checkpoint %s", id)
 		}
-		if provider == "" {
-			provider = point.Provider
+		if len(chain) == 0 {
+			restored.Provider, restored.Recovery = point.Provider, point.Recovery
 		}
 		chain = append(chain, point.Items)
 		id = point.Base
@@ -72,10 +82,14 @@ func (a *Agent) restoreContext(id string) ([]Item, error) {
 	for _, tail := range slices.Backward(chain) {
 		items = append(items, tail...)
 	}
-	if provider != a.Config.Provider {
+	if restored.Provider != a.Config.Provider {
 		items = model.Convert(items, a.Config.Provider)
+		if restored.Recovery != nil {
+			restored.Recovery = model.Convert(restored.Recovery, a.Config.Provider)
+		}
 	}
-	return items, nil
+	restored.Items = items
+	return restored, nil
 }
 
 // Rewind appends a boundary to history without rewriting any old event. Keep
@@ -100,7 +114,7 @@ func (a *Agent) RewindChecked(users int, checkpoints []string, restoreFiles func
 	if users < 0 || users >= len(history) {
 		return errors.New("no such message")
 	}
-	items, err := a.restoreContext(history[users].String("checkpoint"))
+	point, err := a.restoreContext(history[users].String("checkpoint"))
 	if err != nil {
 		return err
 	}
@@ -109,7 +123,12 @@ func (a *Agent) RewindChecked(users int, checkpoints []string, restoreFiles func
 			return err
 		}
 	}
-	a.items = items
+	if point.Recovery != nil {
+		if err := files.WriteJSON(a.Session.File(".last-good.json"), Item{"items": point.Recovery}); err != nil {
+			return err
+		}
+	}
+	a.items = point.Items
 	// Shared context may already exist before the first actual prompt.
 	a.Session.State.Fresh = users == 0
 	a.notes = nil
@@ -118,7 +137,7 @@ func (a *Agent) RewindChecked(users int, checkpoints []string, restoreFiles func
 	s.Prefix = ""
 	s.Context = 0
 	s.Deadline = 0
-	s.Pending = false
+	s.Pending = point.Recovery != nil
 	if err = a.save("idle"); err != nil {
 		return err
 	}
