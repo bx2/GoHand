@@ -554,9 +554,9 @@ func (u *app) effort(step int) {
 	case at < 0:
 		u.show("Choose a supported reasoning effort with /effort")
 	case at+step >= len(offered):
-		u.show("Already on the maximum level for this model")
+		u.show("Already at maximum reasoning effort for this model")
 	case at+step < 0:
-		u.show("Already at " + effortLabel(u.c.Effort, offered))
+		u.show("Already at minimum reasoning effort")
 	default:
 		u.setEffort(offered[at+step])
 		u.show("Reasoning effort: " + effortLabel(u.c.Effort, offered))

@@ -53,7 +53,7 @@ func TestEffortIcons(t *testing.T) {
 	}
 	u.submit("/effort low")
 	u.key(termui.Lower)
-	if u.c.Effort != "low" || u.flash != "Already at low" {
+	if u.c.Effort != "low" || u.flash != "Already at minimum reasoning effort" {
 		t.Fatal(u.c.Effort, u.flash)
 	}
 }
@@ -63,7 +63,7 @@ func TestMaximumEffortNotice(t *testing.T) {
 	for model, level := range map[string]string{"gpt-6.1-terra": "max", config.PersistentModel: "persistent"} {
 		u.submit("/model " + model + " " + level)
 		u.key(termui.Raise)
-		if u.c.Effort != level || u.flash != "Already on the maximum level for this model" {
+		if u.c.Effort != level || u.flash != "Already at maximum reasoning effort for this model" {
 			t.Errorf("%s: effort %q, notice %q", model, u.c.Effort, u.flash)
 		}
 	}
