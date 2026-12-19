@@ -94,11 +94,17 @@ func parseCatalog(data obj.Object) Catalog {
 			in, iok := cost["input"].(float64)
 			out, ook := cost["output"].(float64)
 			if iok && ook {
+				// Missing cache prices are not a free tier. Match account
+				// discovery while preserving an explicitly published zero.
+				read, ok := cost["cache_read"].(float64)
+				if !ok {
+					read = in
+				}
 				write, ok := cost["cache_write"].(float64)
 				if !ok {
 					write = in
 				}
-				meta["pricing"] = obj.Object{"input": in / 1e6, "output": out / 1e6, "cached_input": cost.Number("cache_read") / 1e6, "cache_write": write / 1e6}
+				meta["pricing"] = obj.Object{"input": in / 1e6, "output": out / 1e6, "cached_input": read / 1e6, "cache_write": write / 1e6}
 			}
 			if len(meta) > 0 {
 				details[id] = details[id].With(meta)
