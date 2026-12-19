@@ -102,3 +102,30 @@ func TestTraceStorageDoesNotFollowLinks(t *testing.T) {
 		t.Fatal("accepted invalid reference")
 	}
 }
+
+func TestTraceListingWithoutPayload(t *testing.T) {
+	s := newSession(t)
+	var r Recorder
+	for i := 1; i <= 2; i++ {
+		items := []Event{{"role": "user", "content": "first"}, {"role": "assistant", "content": "reply"}}
+		if err := s.Append("trace_request", r.Request(s.Path, Event{"input": items[:i]})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.RemoveAll(s.File("traces")); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	_, err := s.ListTrace(func(e TraceEntry) {
+		n++
+		if e.Length != n || e.Prefix != n-1 || e.Body() != nil {
+			t.Error(e)
+		}
+	})
+	if n != 2 || err != nil {
+		t.Fatal(n, err)
+	}
+	if _, err = s.WalkTrace(func(TraceEntry) {}); err == nil {
+		t.Fatal("missing body accepted")
+	}
+}

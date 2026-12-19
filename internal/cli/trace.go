@@ -39,7 +39,11 @@ func trace(o options) int {
 	var bad []string
 	var req Item
 	count, failed := 0, 0
-	edits, err := s.WalkTrace(func(e session.TraceEntry) {
+	walk := s.ListTrace
+	if *verify || f.Changed("request") {
+		walk = s.WalkTrace
+	}
+	edits, err := walk(func(e session.TraceEntry) {
 		count++
 		if count == *n {
 			req = e.Body()

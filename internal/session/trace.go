@@ -69,7 +69,7 @@ func (s Session) storeTrace(e Event) Event {
 	if err := files.Write(path, data); err != nil {
 		return e
 	}
-	return Event{"sha256": e.String("sha256"), "payload_sha256": hash}
+	return Event{"sha256": e.String("sha256"), "payload_sha256": hash, "prefix": e.Int("prefix"), "tail_count": len(e.Objects("tail"))}
 }
 
 var traceDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -104,19 +104,21 @@ func (s Session) tracePayload(hash string) (Event, error) {
 
 // Only explicit event and trace readers need the bodies. Metadata, timeline
 // and fork readers never follow a payload reference.
-func (s Session) visitEvents(fn func(Event)) error {
+func (s Session) visitEvents(fn func(Event)) error { return s.readEvents(true, fn) }
+
+func (s Session) readEvents(bodies bool, fn func(Event)) error {
 	var readErr error
 	err := visit(s.Path, func(e Event) {
 		if readErr != nil {
 			return
 		}
-		if e["type"] == "trace_request" && e["payload_sha256"] != nil {
+		if e["type"] == "trace_request" && e["payload_sha256"] != nil && (bodies || e["tail_count"] == nil) {
 			payload, err := s.tracePayload(e.String("payload_sha256"))
 			if err != nil {
 				readErr = fmt.Errorf("reading request trace: %w", err)
 				return
 			}
-			e = payload.With(e.Without("payload_sha256"))
+			e = payload.With(e.Without("payload_sha256", "prefix", "tail_count"))
 		}
 		fn(e)
 	})
@@ -135,24 +137,40 @@ type TraceEntry struct {
 func (t TraceEntry) Body() Event    { return t.body }
 func (t TraceEntry) Verified() bool { return digest(t.body) == t.Hash }
 
-// WalkTrace only needs to retain one request at a time, even for long sessions.
-func (s Session) WalkTrace(fn func(TraceEntry)) (int, error) {
+// ListTrace reads only counts from new markers. Older markers must still
+// resolve their payloads, but never need to materialize image contents.
+func (s Session) ListTrace(fn func(TraceEntry)) (int, error) { return s.walkTrace(false, fn) }
+
+// WalkTrace reconstructs full requests for export and verification.
+func (s Session) WalkTrace(fn func(TraceEntry)) (int, error) { return s.walkTrace(true, fn) }
+
+func (s Session) walkTrace(bodies bool, fn func(TraceEntry)) (int, error) {
 	var last TraceEntry
+	haveRequest := false
 	var settings Event
 	var items []Event
 	edits := 0
-	err := s.visitEvents(func(e Event) {
+	err := s.readEvents(bodies, func(e Event) {
 		switch e.String("type") {
 		case "context_edit":
 			edits++
 		case "trace_request":
-			if last.body != nil {
+			if haveRequest {
 				fn(last)
+			}
+			haveRequest = true
+			n := e.Int("prefix")
+			if !bodies {
+				tail := e.Int("tail_count")
+				if e["tail_count"] == nil {
+					tail = len(e.Objects("tail"))
+				}
+				last = TraceEntry{e.Int("turn"), n, min(max(n, 0), last.Length) + tail, e.String("sha256"), "no response", nil}
+				return
 			}
 			if next := e.Get("settings"); next != nil {
 				settings = next
 			}
-			n := e.Int("prefix")
 			items = append(slices.Clip(items[:min(max(n, 0), len(items))]), model.RestoreTraceImages(s.Path, e.Objects("tail"))...)
 			if items == nil {
 				items = []Event{}
@@ -162,7 +180,7 @@ func (s Session) WalkTrace(fn func(TraceEntry)) (int, error) {
 			last.Status = e.String("status")
 		}
 	})
-	if last.body != nil {
+	if haveRequest {
 		fn(last)
 	}
 	return edits, err
