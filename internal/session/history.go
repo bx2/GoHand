@@ -66,7 +66,6 @@ type Session struct {
 
 func (s Session) File(name string) string          { return filepath.Join(s.Path, name) }
 func (s Session) Config() (config.Config, error)   { return config.Read(s.File("config.json")) }
-func (s Session) Lock() (*os.File, error)          { return files.Lock(s.File(".lock"), false) }
 func (s Session) SaveConfig(c config.Config) error { return files.WriteJSON(s.File("config.json"), c) }
 func (s Session) Empty() bool                      { return s.Asked.IsZero() && s.State.Turn == 0 }
 func (s Session) Cost() string {
@@ -318,57 +317,68 @@ func (s *Session) Rename(title string) error {
 	return nil
 }
 
-func (s Session) Remove(trash bool) error { return s.remove(trash, false) }
-
-// DiscardEmpty retires an unused terminal session. A second process can have
-// saved a turn since the terminal last read it, so check under the writer lock.
-func (s Session) DiscardEmpty() error { return s.remove(true, true) }
-
-func (s Session) remove(trash, onlyEmpty bool) error {
+func (s Session) checkLocation() error {
 	if s.ID == "" || filepath.Base(s.ID) != s.ID || !filepath.IsLocal(s.ID) || s.ID == "." || s.Path != config.Path("sessions", s.ID) {
 		return errors.New("invalid session location")
+	}
+	return nil
+}
+
+func (s Session) Remove(trash bool) error {
+	if err := s.checkLocation(); err != nil {
+		return err
 	}
 	lock, err := s.Lock()
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if onlyEmpty {
-		fresh, err := Open(s.Path)
-		if err != nil {
-			return err
-		}
+	if !trash {
+		return os.RemoveAll(s.Path)
+	}
+	return s.trash()
+}
+
+// DiscardEmpty retires an unused terminal session. A second process can have
+// saved a turn since the terminal last read it, so recheck under the lock.
+func (s Session) DiscardEmpty() error {
+	if err := s.checkLocation(); err != nil {
+		return err
+	}
+	return s.WithWriter(func(fresh Session) error {
 		if !fresh.Empty() || fresh.Named {
 			return nil
 		}
 		// Shared shell context and manual edits can predate the first prompt.
-		if _, err := os.Lstat(s.File("transcript.json")); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Lstat(fresh.File(TranscriptFile)); !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-	}
-	if !trash {
-		return os.RemoveAll(s.Path)
-	}
-	if err = os.MkdirAll(config.Path("trash"), 0700); err != nil {
+		return fresh.trash()
+	})
+}
+
+func (s Session) trash() error {
+	if err := os.MkdirAll(config.Path("trash"), 0700); err != nil {
 		return err
 	}
 	target := config.Path("trash", s.ID)
-	if err = os.Rename(s.Path, target); err != nil {
+	if err := os.Rename(s.Path, target); err != nil {
 		return err
 	}
 	return files.Write(filepath.Join(target, ".trashed-at"), []byte(time.Now().Format(time.RFC3339)))
 }
 
-func (s Session) Fork() (branch Session, err error) {
-	lock, err := s.Lock()
-	if err != nil {
-		return branch, err
-	}
-	defer lock.Close()
-	s, err = Open(s.Path)
-	if err != nil {
-		return branch, err
-	}
+func (s Session) Fork() (Session, error) {
+	var branch Session
+	err := s.WithWriter(func(parent Session) error {
+		var err error
+		branch, err = parent.fork()
+		return err
+	})
+	return branch, err
+}
+
+func (s Session) fork() (branch Session, err error) {
 	c, err := s.Config()
 	if err != nil {
 		return branch, err
@@ -382,7 +392,7 @@ func (s Session) Fork() (branch Session, err error) {
 			os.RemoveAll(branch.Path)
 		}
 	}()
-	for _, name := range []string{"transcript.json", ".last-good.json", "images", "image-blobs", "log/outputs", "snapshots.git", ".checkpoints"} {
+	for _, name := range []string{TranscriptFile, RecoveryFile, "images", "image-blobs", "log/outputs", "snapshots.git", ".checkpoints"} {
 		src := s.File(name)
 		info, e := os.Lstat(src)
 		if errors.Is(e, os.ErrNotExist) {

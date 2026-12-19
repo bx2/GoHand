@@ -14,7 +14,6 @@ import (
 
 	"gohand/internal/auth"
 	"gohand/internal/config"
-	"gohand/internal/files"
 	"gohand/internal/mcp"
 	"gohand/internal/model"
 	"gohand/internal/session"
@@ -190,7 +189,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/undo":
 		u.undo()
 	case "/context":
-		if err := u.editContext(); err != nil {
+		if err := u.s.EditTranscript(u.edit); err != nil {
 			u.error(err)
 		} else {
 			u.say("The model sees the edited context with the next message.")
@@ -485,30 +484,4 @@ func skillText(dir string, project, paths bool) string {
 		return "No skills found. Save a SKILL.md under " + config.Path("skills", "<name>") + " or ~/.agents/skills/<name>."
 	}
 	return strings.Join(lines, "\n")
-}
-
-// Like a model turn, an external editor can replace the whole transcript.
-// Keep the writer lock from initialization until the editor exits.
-func (u *app) editContext() error {
-	lock, err := u.s.Lock()
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	path := u.s.File("transcript.json")
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		fresh, err := session.Open(u.s.Path)
-		if err != nil {
-			return err
-		}
-		if fresh.State.Hash != "" {
-			return errors.New("saved transcript.json is missing; restore it before editing")
-		}
-		if err := files.WriteNew(path, []byte("{\"items\": []}\n")); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	return u.edit(path)
 }

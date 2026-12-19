@@ -291,69 +291,71 @@ func (a *Agent) repair() {
 	}
 }
 
-func (a *Agent) lock() (*os.File, error) {
-	f, err := a.Session.Lock()
-	if err != nil {
-		return nil, err
-	}
-	a.issue = nil
-	fresh, err := session.Open(a.Session.Path)
-	if err == nil {
-		// Model and effort can be overridden on resume. The endpoint and
-		// native transcript format, however, belong to the saved session.
-		var saved config.Config
-		saved, err = fresh.Config()
-		if err == nil && (saved.Provider != a.Config.Provider || saved.Base != a.Config.Base) {
-			err = errors.New("the session provider changed; reopen the session before continuing")
+func (a *Agent) withWriter(fn func() error) error {
+	return a.Session.WithWriter(func(fresh session.Session) error {
+		if err := a.refresh(fresh); err != nil {
+			return err
 		}
-	}
-	if err == nil && fresh.LastRequest != a.Session.LastRequest {
-		// Trace deltas refer to the preceding request on disk, which may
-		// belong to a different process even after a conversation rewind.
-		a.trace = session.Recorder{}
-	}
-	if err == nil && fresh.State.Hash != a.Session.State.Hash {
-		previous := a.Session
-		a.Session = fresh
-		if err = a.load(); err != nil {
-			// A failed refresh must not mark the new hash as loaded. Otherwise
-			// the next attempt can save an empty transcript over recovery data.
-			a.Session = previous
-		} else {
-			a.Estimate = 0
-		}
-	} else if err == nil && (fresh.State.Hash != "" || !fresh.Empty()) {
-		// Rewind can restore identical context without undoing later charges.
-		a.Session = fresh
-	}
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
+		a.issue = nil
+		return fn()
+	})
 }
 
-func (a *Agent) AddContext(text string) error {
-	lock, err := a.lock()
+func (a *Agent) refresh(fresh session.Session) error {
+	// Model and effort can be overridden on resume. The endpoint and
+	// native transcript format, however, belong to the saved session.
+	saved, err := fresh.Config()
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	a.reload("between turns")
-	a.appendUser([]Item{model.Input(text)})
-	a.record("user", Item{"text": text, "context_only": true})
-	return a.save("idle")
+	if saved.Provider != a.Config.Provider || saved.Base != a.Config.Base {
+		return errors.New("the session provider changed; reopen the session before continuing")
+	}
+	previous := a.Session
+	if fresh.State.Hash != previous.State.Hash {
+		a.Session = fresh
+		if err := a.load(); err != nil {
+			// Never mark a failed refresh as loaded; a retry must reload too.
+			a.Session = previous
+			return err
+		}
+		a.Estimate = 0
+	} else if fresh.State.Hash != "" || !fresh.Empty() {
+		// Rewind can restore identical context without undoing later charges.
+		a.Session = fresh
+	}
+	if fresh.LastRequest != previous.LastRequest {
+		// Trace deltas refer to the preceding request on disk.
+		a.trace = session.Recorder{}
+	}
+	return nil
+}
+
+func (a *Agent) AddContext(text string) error {
+	return a.withWriter(func() error {
+		a.reload("between turns")
+		a.appendUser([]Item{model.Input(text)})
+		a.record("user", Item{"text": text, "context_only": true})
+		return a.save("idle")
+	})
 }
 
 // Submit holds the writer lock through cancellation cleanup. A new -p task
 // ends in "done"; later submissions to the same session end in "replied".
 func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcome {
-	f, err := a.lock()
+	var result Outcome
+	err := a.withWriter(func() error {
+		result = a.submit(ctx, m, headlessTask)
+		return nil
+	})
 	if err != nil {
 		return failed(err)
 	}
-	defer f.Close()
-	if err = a.Config.Check(); err != nil {
+	return result
+}
+
+func (a *Agent) submit(ctx context.Context, m Message, headlessTask bool) Outcome {
+	if err := a.Config.Check(); err != nil {
 		return failed(err)
 	}
 	if ctx.Err() != nil {
@@ -365,6 +367,7 @@ func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcom
 	a.Session.State.Deadline = 0
 	a.partial.Reset()
 	if a.Terminal {
+		var err error
 		a.checkpointID, err = a.checkpoint()
 		if err != nil {
 			return failed(err)
@@ -372,7 +375,7 @@ func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcom
 	}
 	a.add(m, false)
 	a.Session.State.Fresh = false
-	if err = a.save("running"); err != nil {
+	if err := a.save("running"); err != nil {
 		return failed(err)
 	}
 	// Keep both captures and the history entry under this turn's lock. A
@@ -397,7 +400,7 @@ func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcom
 	if !headlessTask && (result.OK() || status == "interrupted") {
 		status = "idle"
 	}
-	if err = a.save(status); err != nil {
+	if err := a.save(status); err != nil {
 		return failed(err)
 	}
 	a.record("finish", Item{"status": status, "outcome": result.Status, "summary": result.Summary, "state": a.Session.State})
@@ -444,12 +447,7 @@ func (a *Agent) update(c config.Config) error {
 }
 
 func (a *Agent) Update(c config.Config) error {
-	lock, err := a.lock()
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	return a.update(c)
+	return a.withWriter(func() error { return a.update(c) })
 }
 
 func (a *Agent) Wait(ctx context.Context, ms any) string {

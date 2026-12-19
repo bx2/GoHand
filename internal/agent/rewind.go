@@ -127,11 +127,10 @@ type RewindOptions struct {
 // both restores. A new turn, shared input, or replacement at the same index
 // invalidates even a files-only choice. Renames and auto-titles do not.
 func (a *Agent) RewindChecked(users int, opts RewindOptions) error {
-	f, err := a.lock()
-	if err != nil {
-		return err
-	}
-	defer f.Close()
+	return a.withWriter(func() error { return a.rewind(users, opts) })
+}
+
+func (a *Agent) rewind(users int, opts RewindOptions) error {
 	current, err := a.PreviewRewind()
 	if err != nil {
 		return err

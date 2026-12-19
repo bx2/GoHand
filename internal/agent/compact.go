@@ -208,14 +208,11 @@ func (a *Agent) summarize(ctx context.Context, items []Item, previous string, sp
 }
 
 func (a *Agent) Compact(ctx context.Context) error {
-	f, err := a.lock()
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	a.reload("between turns")
-	a.compact(ctx, "manual")
-	return a.save("idle")
+	return a.withWriter(func() error {
+		a.reload("between turns")
+		a.compact(ctx, "manual")
+		return a.save("idle")
+	})
 }
 
 func (a *Agent) compact(ctx context.Context, reason string) bool {
