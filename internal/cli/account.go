@@ -259,26 +259,26 @@ func credentialStatus(o options) int {
 
 // Credentials may be saved at any point, but native transcript items cannot
 // be moved from the Responses API to Chat Completions or vice versa.
-func (u *app) connected(s service, msg string, err error) {
+func (u *app) connected(s service, msg string, err error) queueAction {
 	if err != nil {
 		u.error(err)
-		return
+		return restoreDraft
 	}
 	u.say(msg)
 	settings, err := config.Load()
 	if err != nil {
 		u.error(err)
-		return
+		return restoreDraft
 	}
 	u.opts.settings = settings
 	c, err := config.New(u.c.Dir, true, settings, nil)
 	if err != nil {
 		u.error(err)
-		return
+		return restoreDraft
 	}
 	if !u.s.Empty() && (u.c.Provider != c.Provider || u.c.Base != c.Base) {
 		u.say("New sessions use " + s.label + ". This session stays on " + u.c.Model + ". Start a new one with /new.")
-		return
+		return restoreDraft
 	}
 	c.Project = u.c.Project
 	if u.c.Base == c.Base && u.c.Provider == c.Provider {
@@ -289,13 +289,13 @@ func (u *app) connected(s service, msg string, err error) {
 	}
 	if err = u.a.Update(c); err != nil {
 		u.error(err)
-		return
+		return restoreDraft
 	}
 	u.c = c
 	u.signIn = signInLabel(c)
 	u.a.RefreshModels(u.ctx)
 	u.opts.flags = Item{}
-	u.pending(true)
+	return sendQueued
 }
 
 func (u *app) login() {
@@ -304,14 +304,14 @@ func (u *app) login() {
 			return
 		}
 		s := services[i]
-		connect := func(msg string, err error) { u.connected(s, msg, err) }
+		connect := func(msg string, err error) queueAction { return u.connected(s, msg, err) }
 		if i > 0 {
 			u.ask(s.label+" API key", "Saved privately in "+config.Path("auth.json"), "", true, func(key string) { connect(s.save(key, true)) })
 			return
 		}
-		u.work("Waiting for ChatGPT", func(ctx context.Context) func() {
+		u.work("Waiting for ChatGPT", func(ctx context.Context) completion {
 			msg, err := signIn(ctx, 1455, false, true, func(url string) { u.events <- event{kind: "login_url", data: Item{"url": url}}; browser(url) })
-			return func() { connect(msg, err) }
+			return func() queueAction { return connect(msg, err) }
 		})
 	})
 }
@@ -346,15 +346,15 @@ func (u *app) logout() {
 		if i < 0 || i >= len(saved) {
 			return
 		}
-		u.work("Signing out", func(ctx context.Context) func() {
+		u.work("Signing out", func(ctx context.Context) completion {
 			msg, err := saved[i].logout(ctx)
-			return func() {
+			return func() queueAction {
 				if err != nil {
 					u.error(err)
 				} else {
 					u.say(msg)
 				}
-				u.pending(false)
+				return restoreDraft
 			}
 		})
 	})

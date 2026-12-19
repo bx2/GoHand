@@ -52,11 +52,11 @@ type app struct {
 	a                   *agent.Agent
 	// The worker has exclusive access to mutable Agent state until it posts
 	// its completion. Rendering and non-blocking commands use this snapshot.
-	c                                       config.Config
-	s                                       session.Session
-	events                                  chan event
-	cancel                                  context.CancelFunc
-	quitting, closing                       bool
+	c      config.Config
+	s      session.Session
+	events chan event
+	foreground
+	quitting                                bool
 	log                                     []Item
 	live, reasoning, activity, tail, output string
 	started, lastEsc, flashUntil            time.Time
@@ -175,7 +175,6 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.panel = nil
 	u.searching = false
 	u.find.Set("")
-	u.closing = false
 	u.editor = termui.Editor{Vim: u.opts.settings["editor_mode"] == "vim"}
 	u.pastes = map[string]string{}
 	u.images = map[string]string{}
@@ -312,12 +311,9 @@ func (u *app) run() {
 	}
 }
 
-func (u *app) busy() bool { return u.cancel != nil }
 func (u *app) quit() {
 	u.quitting = true
-	if u.busy() {
-		u.cancel()
-	}
+	u.interrupt()
 }
 
 func (u *app) error(err error) {
@@ -362,54 +358,14 @@ func (u *app) ask(title, sub, initial string, secret bool, done func(string)) {
 	u.panel.Input.Set(initial)
 }
 
-// work's result is a closure executed by the UI goroutine, after all preceding
-// stream events have been delivered. Ctrl-C, Esc and SIGTERM cancel the worker.
-func (u *app) work(label string, work func(context.Context) func()) {
-	if u.busy() {
-		return
-	}
-	ctx, cancel := context.WithCancel(u.ctx)
-	u.cancel = cancel
-	u.activity = label
-	u.started = time.Now()
-	u.streamed = 0
-	u.live = ""
-	u.reasoning = ""
-	u.scroll = 0
-	go func() {
-		done := work(ctx)
-		u.events <- event{done: func() {
-			cancel()
-			u.cancel = nil
-			u.closing = false
-			u.activity = ""
-			u.running = ""
-			u.output = ""
-			u.tail = ""
-			u.s = u.a.Session
-			u.estimate = u.a.Estimate
-			u.c = u.a.Config
-			if done != nil {
-				done()
-			}
-			// A cancelled worker or one opening a picker may have no safe
-			// next turn. Restore any unconsumed input rather than stranding it.
-			if !u.busy() {
-				u.pending(false)
-			}
-			u.live, u.reasoning = "", ""
-		}}
-	}()
-}
-
 func (u *app) startTurn(m agent.Message) {
 	a, c := u.a, u.c
-	u.work("Thinking", func(ctx context.Context) func() {
+	u.work("Thinking", func(ctx context.Context) completion {
 		turn := cliTurn(c, m)
 		turn.CaptureFiles = true
 		result := a.RunTurn(ctx, turn)
 		shell.Hook(ctx, "post_turn", c.Dir, a.Session.ID, Item{"status": result.Status, "summary": result.Summary})
-		return func() {
+		return func() queueAction {
 			took := time.Since(u.started)
 			switch {
 			case result.OK():
@@ -431,31 +387,12 @@ func (u *app) startTurn(m agent.Message) {
 					fmt.Print("\a")
 				}
 			}
-			u.pending(result.OK())
+			if result.OK() {
+				return sendQueued
+			}
+			return restoreDraft
 		}
 	})
-}
-
-func (u *app) pending(send bool) {
-	pending := u.a.TakePending()
-	u.queued = nil
-	if len(pending) == 0 || u.quitting {
-		return
-	}
-	var lines []string
-	for _, m := range pending {
-		lines = append(lines, m.Text)
-	}
-	text := strings.Join(lines, "\n\n")
-	if !send {
-		if u.editor.Text != "" {
-			text += "\n\n" + u.editor.Text
-		}
-		u.editor.Set(text)
-		return
-	}
-	u.push("user", text)
-	u.startTurn(agent.Message{Text: text})
 }
 
 func (u *app) observe(kind string, d Item) {

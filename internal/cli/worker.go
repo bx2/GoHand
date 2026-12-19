@@ -1,0 +1,105 @@
+package cli
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"gohand/internal/agent"
+)
+
+// Only the foreground worker owns the agent. Its lifecycle ends on the UI
+// goroutine, after every earlier stream event, not when run returns.
+type foreground struct {
+	cancel  context.CancelFunc
+	closing bool
+}
+
+func (f *foreground) busy() bool { return f.cancel != nil }
+
+func (f *foreground) interrupt() {
+	if f.busy() {
+		f.closing = true
+		f.cancel()
+	}
+}
+
+// A completion applies results on the UI goroutine and requests what to do
+// with input the worker did not consume. Only the controller drains the inbox.
+type completion func() queueAction
+
+type queueAction int
+
+const (
+	restoreDraft queueAction = iota
+	sendQueued
+)
+
+func (f *foreground) start(parent context.Context, events chan<- event, run func(context.Context) completion, finish func(completion, bool)) {
+	ctx, cancel := context.WithCancel(parent)
+	f.cancel = cancel
+	go func() {
+		done := run(ctx)
+		events <- event{done: func() {
+			// Escape may arrive while the result is in the event queue.
+			interrupted := ctx.Err() != nil
+			cancel()
+			*f = foreground{}
+			finish(done, interrupted)
+		}}
+	}()
+}
+
+func (u *app) work(label string, run func(context.Context) completion) {
+	if u.busy() {
+		return
+	}
+	u.activity, u.started = label, time.Now()
+	u.streamed, u.scroll = 0, 0
+	u.live, u.reasoning = "", ""
+	u.foreground.start(u.ctx, u.events, run, u.finishWork)
+}
+
+func (u *app) finishWork(done completion, interrupted bool) {
+	u.activity, u.running, u.output, u.tail = "", "", "", ""
+	u.s, u.c, u.estimate = u.a.Session, u.a.Config, u.a.Estimate
+	action := restoreDraft
+	if done != nil {
+		action = done()
+	}
+	u.live, u.reasoning = "", ""
+	if interrupted {
+		action = restoreDraft
+	}
+	u.settleQueue(action)
+}
+
+func (u *app) commandResult(err error) queueAction {
+	if err != nil {
+		u.error(err)
+		return restoreDraft
+	}
+	return sendQueued
+}
+
+func (u *app) settleQueue(action queueAction) {
+	pending := u.a.TakePending()
+	u.queued = nil
+	if len(pending) == 0 || u.quitting {
+		return
+	}
+	var lines []string
+	for _, m := range pending {
+		lines = append(lines, m.Text)
+	}
+	text := strings.Join(lines, "\n\n")
+	if action != sendQueued {
+		if u.editor.Text != "" {
+			text += "\n\n" + u.editor.Text
+		}
+		u.editor.Set(text)
+		return
+	}
+	u.push("user", text)
+	u.startTurn(agent.Message{Text: text})
+}

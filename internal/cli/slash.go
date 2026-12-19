@@ -196,9 +196,9 @@ func (u *app) slash(cmd, arg string) bool {
 		}
 	case "/compact":
 		a := u.a
-		u.work("Summarizing earlier messages", func(ctx context.Context) func() {
+		u.work("Summarizing earlier messages", func(ctx context.Context) completion {
 			err := a.Compact(ctx)
-			return func() { u.error(err); u.pending(err == nil) }
+			return func() queueAction { return u.commandResult(err) }
 		})
 	case "/copy":
 		u.copyReply(arg)
@@ -360,19 +360,19 @@ func (u *app) modelPicker() {
 		show(config.ModelNames(c))
 		return
 	}
-	u.work("Reading models", func(ctx context.Context) func() {
+	u.work("Reading models", func(ctx context.Context) completion {
 		rows, err := model.Models(ctx, c)
 		stopped := ctx.Err() != nil
-		return func() {
+		return func() queueAction {
 			if stopped {
-				return
+				return restoreDraft
 			}
 			if err != nil {
 				u.say(model.DiscoveryError(err))
 			}
 			if len(rows) == 0 {
 				show(config.ModelNames(c))
-				return
+				return restoreDraft
 			}
 			if store.Kind(c) == "chatgpt" {
 				u.a.Config.RefreshWindow()
@@ -384,6 +384,7 @@ func (u *app) modelPicker() {
 			}
 			slices.Sort(values)
 			show(slices.Compact(values))
+			return restoreDraft
 		}
 	})
 }
@@ -415,14 +416,14 @@ func (u *app) mcpTools(arg string) {
 		u.say("No MCP server is called '" + arg + "'.")
 		return
 	}
-	u.work("Reading tools from "+arg, func(ctx context.Context) func() {
+	u.work("Reading tools from "+arg, func(ctx context.Context) completion {
 		r, err := mcp.Run(ctx, arg, srv, 30*time.Second, Item{"op": "tools"})
-		return func() {
-			u.error(err)
+		return func() queueAction {
+			action := u.commandResult(err)
 			for _, v := range r.Objects("tools") {
 				u.say(v.String("name") + " · " + v.String("description"))
 			}
-			u.pending(err == nil)
+			return action
 		}
 	})
 }

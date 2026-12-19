@@ -95,7 +95,9 @@ func TestForegroundWorkSettlesQueuedInput(t *testing.T) {
 			}
 			u.a, u.s, u.c = a, a.Session, c
 			if tc.command == "" {
-				u.work("Reading models", func(context.Context) func() { return func() { u.choose("Model", "", nil, 0, nil) } })
+				u.work("Reading models", func(context.Context) completion {
+					return func() queueAction { u.choose("Model", "", nil, 0, nil); return restoreDraft }
+				})
 			} else {
 				u.userShell(tc.command)
 			}

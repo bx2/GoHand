@@ -194,8 +194,7 @@ func (u *app) key(k string) {
 				u.quit()
 				return
 			}
-			u.closing = true
-			u.cancel()
+			u.interrupt()
 			return
 		}
 		if k == "\x03" {
@@ -437,17 +436,17 @@ func (u *app) userShell(s string) {
 	c.Shell = nil
 	origin := u.s
 	file := origin.File(".shell-" + files.ID(4))
-	run := func(ctx context.Context) func() {
+	run := func(ctx context.Context) completion {
 		r, err := shell.Run(ctx, c, "", command, file, 86400)
 		os.Remove(file)
-		return func() {
+		return func() queueAction {
 			// A background command may outlive its turn and the selected session.
 			active := u.s.ID == origin.ID
 			if err != nil {
 				if active {
 					u.show("stopped: " + command)
 				}
-				return
+				return restoreDraft
 			}
 			out := obj.Truncate(r.Output, c.OutputLimit, "\n…[output truncated]…\n")
 			item := Item{"command": command, "output": out, "exit": r.Code}
@@ -455,10 +454,7 @@ func (u *app) userShell(s string) {
 				u.log = append(u.log, item.With(Item{"type": "shell"}))
 			}
 			if !share {
-				if active && !u.busy() {
-					u.pending(true)
-				}
-				return
+				return sendQueued
 			}
 			msg := fmt.Sprintf("I ran this command myself:\n$ %s\n%s\n[exit %d]", command, strings.TrimRight(out, " \r\n\t"), r.Code)
 			if !active {
@@ -466,12 +462,12 @@ func (u *app) userShell(s string) {
 				// the original session must not appear in the new conversation.
 				cfg, err := origin.Config()
 				if err != nil {
-					return
+					return restoreDraft
 				}
 				if a, err := agent.New(origin, cfg); err == nil && a.AddContext(msg) == nil {
 					_ = a.Session.Append("shell", item)
 				}
-				return
+				return restoreDraft
 			}
 			later := "with your next message"
 			if u.busy() {
@@ -480,18 +476,21 @@ func (u *app) userShell(s string) {
 			} else {
 				if err := u.a.AddContext(msg); err != nil {
 					u.error(err)
-					return
+					return restoreDraft
 				}
 				u.error(u.s.Append("shell", item))
 			}
 			u.say("The model will see this output " + later + " (!! runs without sharing).")
-			if !u.busy() {
-				u.pending(true)
-			}
+			return sendQueued
 		}
 	}
 	if u.busy() {
-		go func() { u.events <- event{done: run(u.ctx)} }()
+		// A background result may update its session, never settle the
+		// foreground worker's queued input.
+		go func() {
+			done := run(u.ctx)
+			u.events <- event{done: func() { done() }}
+		}()
 	} else {
 		u.work("Running "+command, run)
 		u.output = file
