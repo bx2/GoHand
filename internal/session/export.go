@@ -19,13 +19,23 @@ var (
 )
 
 func (s Session) Export(path, format string) (string, error) {
+	return s.export(path, format, files.Write)
+}
+
+// ExportNew is the interactive first attempt. Only an explicit confirmation
+// may replace an existing file, even if it appeared during rendering.
+func (s Session) ExportNew(path string) (string, error) {
+	return s.export(path, "", files.WriteNew)
+}
+
+func (s Session) export(path, format string, write func(string, []byte) error) (string, error) {
 	if path == "" {
 		path = filepath.Join(s.Dir, "session-"+s.ID+".html")
 	}
 	if format == "" {
 		format = strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
 	}
-	return path, files.Write(path, []byte(s.Report(format == "html" || format == "htm")))
+	return path, write(path, []byte(s.Report(format == "html" || format == "htm")))
 }
 
 // Report is intentionally built from recorded events, never transcript.json.

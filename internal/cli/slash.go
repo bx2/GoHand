@@ -2,7 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -205,11 +208,25 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/copy":
 		u.copyReply(arg)
 	case "/export":
-		p, err := u.s.Export(arg, "")
-		if err != nil {
-			u.error(err)
+		if arg != "" && !filepath.IsAbs(arg) {
+			arg = filepath.Join(u.c.Dir, arg)
+		}
+		saved := func(path string, err error) {
+			if err != nil {
+				u.error(err)
+			} else {
+				u.say("Session saved to " + path)
+			}
+		}
+		path, err := u.s.ExportNew(arg)
+		if errors.Is(err, os.ErrExist) {
+			u.choose("Replace this file?", text(path), choices([]string{"Cancel", "Replace file"}), 0, func(i int, _ string) {
+				if i == 1 {
+					saved(u.s.Export(path, ""))
+				}
+			})
 		} else {
-			u.say("Session saved to " + p)
+			saved(path, err)
 		}
 	case "/mcp":
 		u.mcpTools(arg)

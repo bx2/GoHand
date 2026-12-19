@@ -31,7 +31,12 @@ func UUIDHex() string {
 	return hex.EncodeToString(b[:])
 }
 
-func Write(path string, b []byte) error {
+func Write(path string, b []byte) error { return write(path, b, os.Rename) }
+
+// WriteNew publishes a complete file only if no entry already has that name.
+func WriteNew(path string, b []byte) error { return write(path, b, os.Link) }
+
+func write(path string, b []byte, publish func(string, string) error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err
@@ -48,7 +53,7 @@ func Write(path string, b []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(f.Name(), path)
+	return publish(f.Name(), path)
 }
 
 func WriteJSON(path string, v any) error {
