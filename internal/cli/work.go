@@ -89,7 +89,7 @@ func sessionsCommand(o options) int {
 			}
 			fmt.Println("Exported to", *path)
 		} else {
-			fmt.Print(s.Report(*html))
+			fmt.Print(stdoutText(s.Report(*html)))
 		}
 		return 0
 	case "list", "":
