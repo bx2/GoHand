@@ -123,7 +123,7 @@ func TestMarkdownCacheWhileStreaming(t *testing.T) {
 
 func TestMarkdownThemes(t *testing.T) {
 	u := screenApp(t)
-	u.push("assistant", "See `f`.\n\n```python\ndef f():\n    return 'x'  # why\n```")
+	u.push("assistant", "See `f`.\n\n```go\nfunc f() string {\n    return \"x\" // why\n}\n```")
 	dark := strings.Join(u.conversation(), "\n")
 	palette(true)
 	light := strings.Join(u.conversation(), "\n")
@@ -131,11 +131,11 @@ func TestMarkdownThemes(t *testing.T) {
 	palette(false)
 	plain := strings.Join(u.conversation(), "\n")
 	for _, view := range []string{dark, light, plain} {
-		if ansi.Strip(view) != " ├─ See f.\n │\n │  def f():\n │      return 'x'  # why" || strings.Contains(view, "[48;") {
+		if ansi.Strip(view) != " ├─ See f.\n │\n │  func f() string {\n │      return \"x\" // why\n │  }" || strings.Contains(view, "[48;") {
 			t.Errorf("unexpected code layout %q", view)
 		}
 	}
-	if !strings.Contains(dark, "[38;5;111mf") || !strings.Contains(dark, "[38;5;141mdef") || !strings.Contains(light, "[38;5;26mf") || !strings.Contains(light, "[38;5;63mdef") || strings.Contains(plain, "[38;") {
+	if !strings.Contains(dark, "[38;5;111mf") || !strings.Contains(dark, "[38;5;141mfunc") || !strings.Contains(light, "[38;5;26mf") || !strings.Contains(light, "[38;5;63mfunc") || strings.Contains(plain, "[38;") {
 		t.Fatalf("%q\n%q\n%q", dark, light, plain)
 	}
 }

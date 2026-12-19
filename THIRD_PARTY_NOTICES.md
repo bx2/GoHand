@@ -80,6 +80,7 @@ Components with identical license terms share the text following their copyright
 - `github.com/charmbracelet/x/ansi`, `github.com/charmbracelet/x/exp/slice`, `github.com/charmbracelet/x/term`, `github.com/charmbracelet/x/termios`, `github.com/charmbracelet/x/windows`: Copyright (c) 2023 Charmbracelet, Inc.
 - `github.com/clipperhouse/displaywidth`: Copyright (c) 2025 Matt Sherman
 - `github.com/clipperhouse/uax29/v2`: Copyright (c) 2020 Matt Sherman
+- `github.com/creack/pty` (tests only): Copyright (c) 2011 Keith Rarick
 - `github.com/dlclark/regexp2`: Copyright (c) Doug Clark
 - `github.com/lucasb-eyer/go-colorful`: Copyright (c) 2013 Lucas Beyer
 - `github.com/mattn/go-runewidth`: Copyright (c) 2016 Yasuhiro Matsumoto

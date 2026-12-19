@@ -1,0 +1,332 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/creack/pty"
+	"github.com/gorilla/websocket"
+
+	"gohand/internal/config"
+	"gohand/internal/files"
+	"gohand/internal/model"
+	"gohand/internal/obj"
+	"gohand/internal/session"
+)
+
+// A real PTY exercises raw input, ANSI output, and cleanup, including when a
+// test fails. Only the test goroutine inspects the captured stream.
+type terminal struct {
+	t      *testing.T
+	master *os.File
+	cmd    *exec.Cmd
+	chunks chan string
+	raw    string
+}
+
+func (s *sandbox) launch(t *testing.T, args ...string) *terminal {
+	t.Helper()
+	cmd := s.command(t, args...)
+	master, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 108, Rows: 34})
+	if err != nil {
+		t.Fatal(err)
+	}
+	term := &terminal{t: t, cmd: cmd, master: master, chunks: make(chan string, 32)}
+	stop := make(chan struct{})
+	go func() {
+		defer close(term.chunks)
+		buf := make([]byte, 16384)
+		for {
+			n, err := master.Read(buf)
+			if n > 0 {
+				select {
+				case term.chunks <- string(buf[:n]):
+				case <-stop:
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stop)
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+		master.Close()
+	})
+	term.wait("Ask anything")
+	return term
+}
+
+func (term *terminal) send(keys string) {
+	term.t.Helper()
+	if _, err := io.WriteString(term.master, keys); err != nil {
+		term.t.Fatal(err)
+	}
+}
+
+// Only match output received since the last successful wait, not old frames.
+func (term *terminal) wait(text string) {
+	term.t.Helper()
+	deadline := time.After(6 * time.Second)
+	for {
+		select {
+		case chunk, ok := <-term.chunks:
+			if !ok {
+				term.t.Fatalf("terminal closed before %q: %.500s", text, ansi.Strip(term.raw))
+			}
+			term.raw += chunk
+			if strings.Contains(ansi.Strip(term.raw), text) {
+				term.raw = ""
+				return
+			}
+		case <-deadline:
+			plain := ansi.Strip(term.raw)
+			term.t.Fatalf("timeout waiting for %q: %s", text, plain[max(0, len(plain)-600):])
+		}
+	}
+}
+
+var resumeCommand = regexp.MustCompile(`gohand --resume (\d{8}-\d{6}-[a-f0-9]+)`)
+
+func (term *terminal) quit() string {
+	term.t.Helper()
+	term.send("\x04")
+	for chunk := range term.chunks {
+		term.raw += chunk
+	}
+	if err := term.cmd.Wait(); err != nil {
+		term.t.Fatal(err)
+	}
+	before, after, ok := strings.Cut(term.raw, "\x1b[?1049l")
+	if !ok {
+		term.t.Fatal("did not restore the primary screen")
+	}
+	for _, code := range []string{"?1000l", "?1002l", "?1006l", "?2004l", "?7h", "?25h"} {
+		if !strings.Contains(before, "\x1b["+code) {
+			term.t.Errorf("did not restore terminal mode %s", code)
+		}
+	}
+	text := ansi.Strip(after)
+	match := resumeCommand.FindStringSubmatch(text)
+	if len(match) != 2 || !strings.Contains(text, "Session saved") || strings.Contains(text, "gohand -c") {
+		term.t.Fatal("missing explicit resume command")
+	}
+	return match[1]
+}
+
+func terminalResume(t *testing.T, s *sandbox) {
+	png := []byte("\x89PNG\r\n\x1a\nfixture")
+	path := filepath.Join(s.dir, "shot.png")
+	if err := files.Write(path, png); err != nil {
+		t.Fatal(err)
+	}
+	paste := strings.Repeat("unicode 🍎\n", 100) + "last line"
+	s.provider(t, nil, func(w http.ResponseWriter, req message) {
+		parts := req.Objects("input")[0].Objects("content")
+		if len(parts) != 2 || !strings.HasSuffix(strings.TrimSpace(parts[0].String("text")), "check shot.png\n"+paste) || parts[1]["image_url"] != model.DataURL(png) {
+			t.Error("lost multiline text, paste, or attachment")
+		}
+		reply(answer("The **saved** answer"))(w, req)
+	})
+	term := s.launch(t)
+	term.send("check shot.png\\\r\x1b[200~" + paste + "\x1b[201~\r")
+	term.wait("Worked for")
+	id := term.quit()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	term = s.launch(t, "--resume", id)
+	term.send("/export report.html\r")
+	term.wait("report.html")
+	if term.quit() != id {
+		t.Fatal("wrong session resumed")
+	}
+	page := files.Text(filepath.Join(s.dir, "report.html"))
+	if !strings.Contains(page, model.DataURL(png)) || !strings.Contains(page, "<strong>saved</strong>") {
+		t.Fatal("export lost image or answer")
+	}
+}
+
+func terminalQueue(t *testing.T, s *sandbox) {
+	started, release := make(chan struct{}), make(chan struct{})
+	s.provider(t, nil, func(w http.ResponseWriter, req message) {
+		close(started)
+		select {
+		case <-release:
+		case <-time.After(6 * time.Second):
+			return
+		}
+		reply(tool("bash", message{"command": "printf queued"}))(w, req)
+	}, func(w http.ResponseWriter, req message) {
+		input := obj.Compact(req["input"])
+		if strings.Count(input, "follow up") != 1 || !strings.Contains(input, "follow up revised") || !strings.Contains(input, "function_call_output") {
+			t.Error("queued input or result lost")
+		}
+		reply(answer("finished"))(w, req)
+	})
+	term := s.launch(t)
+	term.send("start now\r")
+	select {
+	case <-started:
+	case <-time.After(4 * time.Second):
+		t.Fatal("turn not started")
+	}
+	term.send("follow up\r")
+	term.wait("follow up")
+	term.send("\x1b[A revised\r")
+	term.wait("follow up revised")
+	close(release)
+	term.wait("Worked for")
+	term.quit()
+}
+
+func terminalInterrupt(t *testing.T, s *sandbox) {
+	s.provider(t, nil, func(w http.ResponseWriter, req message) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Half of a reply\"}\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-t.Context().Done():
+		case <-time.After(7 * time.Second):
+			t.Error("stream did not cancel")
+		}
+	}, func(w http.ResponseWriter, req message) {
+		if strings.Count(obj.Compact(req["input"]), "Half of a reply") != 1 {
+			t.Error("partial reply not retained exactly once")
+		}
+		reply(answer("continued"))(w, req)
+	})
+	term := s.launch(t)
+	term.send("start\r")
+	term.wait("Half of a reply")
+	term.send("\x03")
+	term.wait("Interrupted")
+	term.send("go on\r")
+	term.wait("Worked for")
+	term.quit()
+}
+
+func terminalRewind(t *testing.T, s *sandbox) {
+	created := filepath.Join(s.dir, "created")
+	s.provider(t, nil, reply(tool("bash", message{"command": "echo hello > created"})), reply(answer("wrote")), func(w http.ResponseWriter, req message) {
+		if strings.Contains(obj.Compact(req["input"]), "echo hello > created") {
+			t.Error("rewound tool call sent to provider")
+		}
+		reply(answer("retried"))(w, req)
+	})
+	term := s.launch(t)
+	term.send("write file\r")
+	term.wait("Worked for")
+	if !files.Exists(created) {
+		t.Fatal("tool did not run")
+	}
+	term.send("\x1b\x1b")
+	term.wait("Rewind")
+	term.send("\r")
+	term.wait("Restore code and conversation")
+	term.send("\r")
+	term.wait("Rewound to before")
+	if files.Exists(created) {
+		t.Fatal("rewind left file behind")
+	}
+	term.send("\x15retry\r")
+	term.wait("Worked for")
+	term.quit()
+}
+
+// A saved session can request WebSockets even for a loopback endpoint. Test
+// both the live steer and the HTTP retry when the upgrade is declined.
+func terminalTransport(t *testing.T, s *sandbox, refuse bool) {
+	started := make(chan struct{}, 1)
+	var upgrades, posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !websocket.IsWebSocketUpgrade(r) {
+			posts.Add(1)
+			var req message
+			if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&req) != nil || !strings.Contains(obj.Compact(req["input"]), "start here") {
+				t.Error("unexpected fallback request")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			reply(answer("HTTP fallback"))(w, req)
+			return
+		}
+		upgrades.Add(1)
+		if refuse {
+			http.Error(w, "upgrade refused", http.StatusMethodNotAllowed)
+			return
+		}
+		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer ws.Close()
+		ws.SetReadDeadline(time.Now().Add(6 * time.Second))
+		var req, steer message
+		if ws.ReadJSON(&req) != nil || req["type"] != "response.create" {
+			t.Error("missing create")
+			return
+		}
+		ws.WriteJSON(message{"type": "response.created", "response": message{"id": "parent"}})
+		started <- struct{}{}
+		if ws.ReadJSON(&steer) != nil || steer["type"] != "response.steer" || steer["previous_response_id"] != "parent" || steer["input"] != "also this" {
+			t.Error("missing follow-up")
+			return
+		}
+		ws.WriteJSON(message{"type": "response.steer.accepted"})
+		ws.WriteJSON(message{"type": "response.incomplete", "response": message{"status": "incomplete", "incomplete_details": message{"reason": "steered"}}})
+		ws.WriteJSON(message{"type": "response.created", "response": message{"id": "child"}})
+		ws.WriteJSON(message{"type": "response.completed", "response": message{"id": "child", "status": "completed", "output": []message{answer("steered reply")}}})
+	}))
+	defer server.Close()
+	t.Setenv("GOHAND_HOME", s.home)
+	s.configure(t, server.URL, nil)
+	cfg, err := config.New(s.dir, true, nil, message{"api_base": server.URL, "api_key_env": "TEST_TOKEN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Steering = true
+	saved, err := session.Create(cfg, true, "local fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	term := s.launch(t, "--resume", saved.ID)
+	term.send("start here\r")
+	if !refuse {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("WebSocket not started")
+		}
+		term.send("also this\r")
+	}
+	term.wait("Worked for")
+	if term.quit() != saved.ID || upgrades.Load() != 1 || (refuse && posts.Load() != 1) || (!refuse && posts.Load() != 0) {
+		t.Fatal("wrong session or transport", upgrades.Load(), posts.Load())
+	}
+	want := []string{"start here"}
+	if !refuse {
+		want = append(want, "also this")
+	}
+	if !slices.Equal(saved.Prompts(), want) {
+		t.Error("lost or duplicated steer")
+	}
+}

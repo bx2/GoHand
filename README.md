@@ -1,6 +1,6 @@
 # GoHand
 
-GoHand (`gohand`) is a standalone coding agent for the terminal. It connects to GPT with a ChatGPT subscription or OpenAI API key, or to OpenRouter. The executable doesn’t require Python.
+GoHand (`gohand`) is a standalone coding agent for the terminal. It connects to GPT with a ChatGPT subscription or OpenAI API key, or to OpenRouter.
 
 ## Build and start
 
@@ -58,15 +58,7 @@ go vet ./...
 go test -race ./...
 ```
 
-The optional comparison tests use the [original project](#license) as a reference. Set `GOHAND_REFERENCE` to the absolute path of a checkout with its Python environment and test fixtures installed. Install `tmux` to include screen comparisons.
-
-```sh
-go build -o gohand .
-export GOHAND_REFERENCE=/path/to/reference-checkout
-"$GOHAND_REFERENCE/.venv/bin/python" -m unittest discover -s tests -p '*.py' -v
-```
-
-The tests use temporary homes and local servers. They compare model requests, tool results, context files, CLI events, and terminal interactions without real credentials. Set `GOHAND_BINARY` to the absolute path of another build to test it instead.
+The Go test suite builds the CLI and runs it in temporary folders with local test servers. It checks terminal input and output, session resume, model requests, and tool execution without using your account.
 
 ## License
 

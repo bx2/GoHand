@@ -1,11 +1,8 @@
 package cli
 
 import (
-	"embed"
 	"net/http"
 	"net/url"
-	"os"
-	"testing"
 )
 
 // Run the actual CLI with production endpoint selection but route provider
@@ -23,17 +20,4 @@ func (f fixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, http.ErrNotSupported
 	}
 	return (&http.Transport{DisableKeepAlives: true}).RoundTrip(r)
-}
-
-func TestFixtureCLI(t *testing.T) {
-	endpoint := os.Getenv("GOHAND_TEST_ENDPOINT")
-	if endpoint == "" {
-		t.Skip("used by the differential provider tests")
-	}
-	target, err := url.Parse(endpoint)
-	if err != nil || target.Hostname() != "127.0.0.1" {
-		t.Fatal("expected loopback test server")
-	}
-	http.DefaultTransport = fixtureTransport{target}
-	os.Exit(Run(t.Context(), os.Args[3:], embed.FS{}))
 }

@@ -301,7 +301,7 @@ func TestNarrowAndBusyFrames(t *testing.T) {
 	u.push("assistant", "## Next\n\nA **long sentence in bold that wraps around** and `some code`.\n\n- first\n- second")
 	u.cancel = func() {}
 	u.started = time.Now()
-	for i, cmd := range []string{"rg one src", "cat a.txt", "ls -la", "python3 very_long_script_name.py --with --many --flags", "make one", "make two", "make three"} {
+	for i, cmd := range []string{"rg one src", "cat a.txt", "ls -la", "go run very_long_script_name.go --with --many --flags", "make one", "make two", "make three"} {
 		u.observe("tool_start", Item{"name": "bash", "id": i, "args": Item{"command": cmd}})
 		status := "[exit 0, 0.1s]"
 		if i >= 3 {
