@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gohand/internal/agent"
 	"gohand/internal/auth"
@@ -306,7 +307,7 @@ func (u *app) key(k string) {
 	} else if !ed.Key(k) {
 		switch k {
 		case termui.Up, "\x10":
-			if u.historyAt == len(u.history) {
+			if u.historyAt == len(u.history) && len(u.history) > 0 {
 				u.savedDraft = ed.Text
 			}
 			if u.historyAt > 0 {
@@ -318,6 +319,7 @@ func (u *app) key(k string) {
 				u.historyAt++
 				if u.historyAt == len(u.history) {
 					ed.Set(u.savedDraft)
+					u.savedDraft = ""
 				} else {
 					u.recall(u.historyAt)
 				}
@@ -600,7 +602,7 @@ func (u *app) paste(data string) {
 		}
 	}
 	lines := strings.Count(data, "\n") + 1
-	if len([]rune(data)) > 1500 || lines > 20 {
+	if len(data) > 1500 && utf8.RuneCountInString(data) > 1500 || lines > 20 {
 		u.nextPaste = max(u.nextPaste, len(u.pastes)) + 1
 		key := fmt.Sprintf("[Pasted text #%d +%d lines]", u.nextPaste, lines)
 		u.pastes[key] = data
