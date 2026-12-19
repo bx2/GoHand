@@ -175,6 +175,11 @@ func TestWindowRestartAndDowngrade(t *testing.T) {
 	}))
 	defer srv.Close()
 	u := sessionApp(t, srv.URL)
+	// This test exercises a personal preference, not an endpoint override.
+	u.opts.settings["api_base"] = srv.URL
+	if err := config.Save(u.opts.settings); err != nil {
+		t.Fatal(err)
+	}
 	u.screen.Width, u.screen.Height = 110, 30
 	u.submit("/model " + config.PersistentModel)
 	u.submit("/window maximum")
