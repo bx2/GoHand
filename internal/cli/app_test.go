@@ -111,3 +111,32 @@ func TestOpenAIDefaultResetsCredentialSource(t *testing.T) {
 		t.Fatalf("model=%q auth=%q key source=%q problem=%v", c.Model, c.Auth, c.APIKeyEnv(), auth.Problem(c))
 	}
 }
+
+func TestRouterLoginKeepsOnlySameEndpointPreferences(t *testing.T) {
+	for _, base := range []string{"", config.OpenRouter + "/", "https://other.example/api"} {
+		t.Run(base, func(t *testing.T) {
+			t.Setenv("GOHAND_HOME", t.TempDir())
+			settings := Item{"provider": "openrouter", "api_base": base, "auth": "none", "api_key_env": "OLD_KEY", "model": "vendor/chosen", "context_window": 50000, "model_options": Item{"vendor/chosen": Item{"max_output_tokens": 4000}}, "request_extra": Item{"temperature": 0.3}, "theme": "light"}
+			if err := config.Save(settings); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := services[2].save("fixture-key", true); err != nil {
+				t.Fatal(err)
+			}
+			got, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got["api_base"] != config.OpenRouter || got["api_key_env"] != "OPENROUTER_API_KEY" || got["auth"] != nil || got["theme"] != "light" {
+				t.Fatal(got)
+			}
+			if base == "https://other.example/api" {
+				if got["model"] != config.RouterModel || got["model_options"] != nil || got["context_window"] != nil || got["request_extra"] != nil {
+					t.Fatal("kept settings for a different endpoint", got)
+				}
+			} else if got["model"] != "vendor/chosen" || got.Int("context_window") != 50000 || got.Get("model_options").Get("vendor/chosen").Int("max_output_tokens") != 4000 || got.Get("request_extra").Number("temperature") != 0.3 {
+				t.Fatal("lost settings", got)
+			}
+		})
+	}
+}

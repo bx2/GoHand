@@ -49,7 +49,12 @@ func (s service) defaults() error {
 		return nil
 	}
 	return files.Update(config.Path("config.json"), func(o Item) error {
-		if config.Provider(o.String("provider")) != s.provider || s.provider == config.Chat || o.String("api_base") != "" && strings.TrimRight(o.String("api_base"), "/") != config.OpenAI {
+		endpoint := config.Config{Provider: s.provider, Base: config.OpenAI}
+		if s.provider == config.Chat {
+			endpoint.Base = config.OpenRouter
+		}
+		// Rotating credentials on the same endpoint must not reset model preferences.
+		if !endpoint.MatchesEndpoint(o) {
 			for _, k := range []string{"model", "api_base", "api_key_env", "request_extra", "max_output_tokens", "model_options", "context_window", "service_tier", "send_reasoning", "auth"} {
 				delete(o, k)
 			}
@@ -58,7 +63,10 @@ func (s service) defaults() error {
 		if s.provider == config.Chat {
 			o["api_base"] = config.OpenRouter
 			o["api_key_env"] = s.env
-			o["model"] = config.RouterModel
+			delete(o, "auth")
+			if o.String("model") == "" {
+				o["model"] = config.RouterModel
+			}
 		} else if s.env != "" {
 			o["auth"] = "api_key"
 			delete(o, "api_key_env") // Use the provider default, not a previous custom key.
