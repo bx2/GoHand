@@ -60,7 +60,15 @@ func (a *Agent) signature() string {
 	return fingerprint([]any{a.Config.Model, a.Config.Provider, a.prompt, a.tools})
 }
 
-func (a *Agent) tokens() int { return a.contextTokens(a.items) }
+func (a *Agent) tokens() int {
+	m := a.Session.State
+	// An external window check may supply a different slice. Only trust
+	// cached digests for the just-persisted transcript, never arbitrary input.
+	if len(a.items) == a.saved && m.Context > 0 && m.Prefix != "" && m.Count == a.encoded.count && m.Prefix == a.encoded.prefix && m.Request == a.signature() {
+		return m.Context + estimate(a.items[m.Count:])
+	}
+	return a.contextTokens(a.items)
+}
 
 func (a *Agent) contextTokens(items []Item) int {
 	m := a.Session.State
