@@ -34,6 +34,16 @@ func (a *Agent) PreviewRewind() (RewindPreview, error) {
 func (p RewindPreview) Turns() []session.Turn { return slices.Clone(p.timeline.Turns) }
 
 func (p RewindPreview) files(index int) []snapshot.Pair {
+	// A headless turn or a failed capture leaves no inverse patch. Do not
+	// offer or commit a partial restoration, even if both endpoints exist.
+	if index < 0 || index >= len(p.timeline.Turns) {
+		return nil
+	}
+	for _, turn := range p.timeline.Turns[index:] {
+		if !turn.FileCheckpoint {
+			return nil
+		}
+	}
 	for i, pair := range p.timeline.Snapshots {
 		if pair.User == index {
 			return p.timeline.Snapshots[i:]

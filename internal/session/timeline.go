@@ -9,7 +9,8 @@ import (
 // context are part of the current turn, not new rewind targets.
 type Turn struct {
 	Text, Checkpoint string
-	prompt, event    int // offsets before the turn, for truncating both views
+	FileCheckpoint   bool // remains true after /undo consumes the snapshot
+	prompt, event    int  // offsets before the turn, for truncating both views
 }
 
 type Snapshot struct {
@@ -91,6 +92,9 @@ func (s Session) readTimeline(render bool) (Timeline, error) {
 			var pair Snapshot
 			if json.Unmarshal(line, &pair) == nil {
 				pair.User = len(t.Turns) - 1
+				if pair.User >= 0 && pair.Before != "" && pair.After != "" {
+					t.Turns[pair.User].FileCheckpoint = true
+				}
 				t.Snapshots = append(t.Snapshots, pair)
 			}
 			return
