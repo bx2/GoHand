@@ -351,8 +351,11 @@ func (u *app) choose(title, sub string, choices []choice, index int, done func(i
 }
 
 func (u *app) ask(title, sub, initial string, secret bool, done func(string)) {
+	parent := u.panel
 	u.choose(title, sub, nil, 0, func(i int, s string) {
-		if i >= 0 {
+		if i < 0 {
+			u.panel = parent
+		} else {
 			done(s)
 		}
 	})
