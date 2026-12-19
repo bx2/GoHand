@@ -147,33 +147,46 @@ func (s *socketSession) read() {
 	}
 }
 
+// Use exactly the same settings for a warmup and its generated turn. Input,
+// the per-turn clock and the two warmup flags aren't continuation settings.
+func (r Request) socketCreate(scope socketScope) (Item, socketKey, error) {
+	body, reminder := r.responses(scope.kind == "chatgpt")
+	create := body.Without("stream", "background", "input")
+	create["type"] = "response.create"
+	settings, err := obj.JSON(create, "")
+	if err != nil {
+		return nil, socketKey{}, err
+	}
+	key := socketKey{
+		socketScope: scope, keepReasoning: r.Config.KeepReasoning,
+		settings: sha256.Sum256(settings),
+	}
+	create["input"] = body["input"]
+	if reminder != "" && len(r.Items) != 0 {
+		// Instructions are replaced on every continuation. Never carry an
+		// old clock or task deadline forward, or start one while typing.
+		create["instructions"] = r.Prompt + "\n\n" + reminder
+	}
+	return create, key, nil
+}
+
 // Hash the normalized input, not pointers into an editable transcript. Extend
 // the same hash with the output the caller will append; no second copy of the
 // conversation (or its images) needs to survive the request.
 func (cl *Client) socket(ctx context.Context, r Request, endpoint string, headers http.Header) (Result, error) {
 	plan := cl.Kind == "chatgpt"
-	body, reminder := r.responses(plan)
-	input := body.Objects("input")
-	create := body.Without("stream", "background", "input")
-	create["type"] = "response.create"
-	settings, err := obj.JSON(create, "")
+	create, key, err := r.socketCreate(handshakeScope(endpoint, r.ID, cl.Kind, headers))
 	if err != nil {
 		return Result{}, err
 	}
-	key := socketKey{
-		socketScope: handshakeScope(endpoint, r.ID, cl.Kind, headers), keepReasoning: r.Config.KeepReasoning,
-		settings: sha256.Sum256(settings),
-	}
-	if reminder != "" {
-		// Instructions, unlike developer input items, are replaced on every
-		// continuation. Never carry an old clock or task deadline forward.
-		create["instructions"] = r.Prompt + "\n\n" + reminder
-	}
+	input := create.Objects("input")
 	s := cl.takeSocket(key)
+	if s == nil && cl.pendingSocket != nil {
+		s = cl.takePreconnect(ctx, key)
+	}
 	h := sha256.New()
 	history := json.NewEncoder(h)
 	history.SetEscapeHTML(false)
-	create["input"] = input
 	for i, it := range input {
 		if s != nil && i == s.count && bytes.Equal(s.prefix, h.Sum(nil)) {
 			create["previous_response_id"] = s.previous
@@ -197,9 +210,6 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 				s.close()
 			}
 			return Result{}, err
-		}
-		if s == nil && cl.pendingSocket != nil {
-			s = cl.takePreconnect(ctx, key)
 		}
 		reused := s != nil
 		if reused && len(payload) >= s.capacity {

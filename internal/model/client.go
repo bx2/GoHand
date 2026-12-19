@@ -33,6 +33,7 @@ type Client struct {
 	idleSocket             *socketSession
 	pendingSocket          *preconnection
 	nextPreconnect         time.Time
+	cacheScheduled         bool
 	wsOff, noStreamOptions bool
 }
 

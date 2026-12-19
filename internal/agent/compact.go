@@ -230,7 +230,7 @@ func (a *Agent) summarize(ctx context.Context, items []Item, previous string, sp
 	if err != nil {
 		return "", err
 	}
-	a.account(r.Usage, true)
+	a.account(r.Usage, "compaction")
 	reply := strings.TrimSpace(r.Text)
 	if r.Status != "completed" || r.Refused || len(r.Calls) > 0 || reply == "" {
 		return "", errors.New("the summary was empty, incomplete, refused, or contained tool calls")

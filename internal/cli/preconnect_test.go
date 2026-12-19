@@ -165,6 +165,8 @@ func TestPreconnectSkipsLocalInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer u.a.Client.Close()
+	u.opts.settings["request_prewarm"] = true
+	u.opts.settings["prompt_cache_prewarm"] = true
 	for _, text := range []string{"  ", "/status", "!ls", "!!private"} {
 		u.handleKeys([]string{termui.Paste + text})
 		u.handleKeys([]string{"\x03"})

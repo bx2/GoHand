@@ -35,7 +35,7 @@ func (a *Agent) status() string {
 	return fmt.Sprintf("[harness] turn %d | context %s%s tokens | total in %s (cached %s) out %s%s | %.1f min elapsed", m.Turn, Number(m.Context), window, Number(m.Input), Number(m.Cached), Number(m.Output), cost, time.Since(a.Session.Created).Minutes())
 }
 
-func (a *Agent) account(u Item, summary bool) {
+func (a *Agent) account(u Item, purpose string) {
 	m := &a.Session.State
 	in, out := u.Int("input_tokens"), u.Int("output_tokens")
 	cached, written := u.Get("input_tokens_details").Int("cached_tokens"), u.Get("input_tokens_details").Int("cache_write_tokens")
@@ -55,7 +55,7 @@ func (a *Agent) account(u Item, summary bool) {
 	m.Reasoning += u.Get("output_tokens_details").Int("reasoning_tokens")
 	m.Cost = math.RoundToEven((m.Cost+cost)*1e6) / 1e6
 	m.Calls++
-	if !summary {
+	if purpose == "" {
 		m.Context = in
 		a.Estimate = 0
 	}
@@ -66,8 +66,8 @@ func (a *Agent) account(u Item, summary bool) {
 	if known {
 		data["cost_usd"] = math.RoundToEven(cost*1e6) / 1e6
 	}
-	if summary {
-		data["purpose"] = "compaction"
+	if purpose != "" {
+		data["purpose"] = purpose
 	}
 	a.record("model_call", data)
 	if a.Terminal {
@@ -172,9 +172,9 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		a.partial.Reset()
 		m.Pending = false
 		for _, u := range r.Earlier {
-			a.account(u, false)
+			a.account(u, "")
 		}
-		a.account(r.Usage, false)
+		a.account(r.Usage, "")
 		m.Count, m.Prefix, m.Request = count, prefix, request
 		compacted = false
 		if r.Refused {
