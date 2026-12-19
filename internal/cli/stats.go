@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"gohand/internal/agent"
@@ -38,6 +39,41 @@ func records(path string, fn func(Item)) {
 			fn(v)
 		}
 	}
+}
+
+func inPeriod(event Item, since time.Time) bool {
+	at, err := time.Parse(time.RFC3339Nano, event.String("timestamp"))
+	return err == nil && !at.Before(since)
+}
+
+// Token counters are per rollout, not per model. Keep the last reading even
+// before the cutoff so the first included call doesn't inherit earlier usage.
+func codexCalls(path string, since time.Time, add func(string, session.Usage)) {
+	var model string
+	var previous session.Usage
+	records(path, func(e Item) {
+		p := e.Get("payload")
+		if e["type"] == "turn_context" && p.String("model") != "" {
+			model = p.String("model")
+		}
+		if e["type"] != "event_msg" || p["type"] != "token_count" {
+			return
+		}
+		total := p.Get("info").Get("total_token_usage")
+		if total == nil {
+			return
+		}
+		now := session.Usage{Input: total.Int("input_tokens"), Cached: total.Int("cached_input_tokens"), Written: total.Int("cache_write_input_tokens"), Output: total.Int("output_tokens")}
+		last := previous
+		previous = now
+		if now == last || !inPeriod(e, since) {
+			return
+		}
+		if now.Input < last.Input || now.Output < last.Output {
+			last = session.Usage{} // counters restarted
+		}
+		add(model, session.Usage{Calls: 1, Input: now.Input - last.Input, Cached: max(0, now.Cached-last.Cached), Written: max(0, now.Written-last.Written), Output: now.Output - last.Output})
+	})
 }
 
 func stats(o options) int {
@@ -86,7 +122,6 @@ func stats(o options) int {
 		}
 	}
 	home, _ := os.UserHomeDir()
-	// Codex records cumulative usage. Count all calls but only the last total.
 	filepath.WalkDir(filepath.Join(home, ".codex", "sessions"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.Type().IsRegular() || !strings.HasPrefix(d.Name(), "rollout-") || !strings.HasSuffix(path, ".jsonl") {
 			return nil
@@ -94,24 +129,9 @@ func stats(o options) int {
 		if i, e := d.Info(); e != nil || i.ModTime().Before(since) {
 			return nil
 		}
-		var name string
-		var total Item
-		calls := 0
-		records(path, func(e Item) {
-			p := e.Get("payload")
-			if e["type"] == "turn_context" && p.String("model") != "" {
-				name = p.String("model")
-			}
-			if e["type"] == "event_msg" && p["type"] == "token_count" && p.Get("info") != nil {
-				calls++
-				if u := p.Get("info").Get("total_token_usage"); u != nil {
-					total = u
-				}
-			}
+		codexCalls(path, since, func(model string, u session.Usage) {
+			add("Codex", d.Name(), model, u, false)
 		})
-		if total != nil {
-			add("Codex", d.Name(), name, session.Usage{Calls: calls, Input: total.Int("input_tokens"), Cached: total.Int("cached_input_tokens"), Written: total.Int("cache_write_input_tokens"), Output: total.Int("output_tokens")}, false)
-		}
 		return nil
 	})
 	// Claude Code repeats a message's usage on multiple content blocks.
@@ -128,7 +148,12 @@ func stats(o options) int {
 			if e["type"] != "assistant" || u == nil || seen[id] {
 				return
 			}
-			seen[id] = true
+			if id != [2]string{} {
+				seen[id] = true
+			}
+			if !inPeriod(e, since) {
+				return
+			}
 			read, written := u.Int("cache_read_input_tokens"), u.Int("cache_creation_input_tokens")
 			add("Claude Code", filepath.Base(path), m.String("model"), session.Usage{Calls: 1, Input: u.Int("input_tokens") + read + written, Cached: read, Written: written, Output: u.Int("output_tokens")}, false)
 		})
