@@ -156,6 +156,10 @@ func (a *Agent) save(status string) error {
 		return err
 	}
 	a.Session.State.Hash = a.hash
+	return a.saveStatus(status)
+}
+
+func (a *Agent) saveStatus(status string) error {
 	a.Session.Status = status
 	return a.Session.Append("checkpoint", Item{"state": a.Session.State, "status": status})
 }

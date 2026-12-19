@@ -84,3 +84,37 @@ func TestAttachmentStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInlineTranscriptEditAndCheckpoint(t *testing.T) {
+	a, req := conversation(t, nil, []Item{say("before")}, []Item{say("after")})
+	submit(t, a, "initial")
+	url := model.DataURL([]byte("\x89PNG\r\n\x1a\ninline screenshot"))
+	edited := []Item{model.User(a.Config.Provider, []Item{model.Input("edited"), {"type": "input_image", "detail": "high", "image_url": url}})}
+	s := a.Session
+	if err := files.WriteJSON(s.File(session.TranscriptFile), Item{"items": edited}); err != nil {
+		t.Fatal(err)
+	}
+	submit(t, a, "next")
+	if len(*req) != 2 || obj.Compact((*req)[1].Objects("input")[0]) != obj.Compact(edited[0]) {
+		t.Fatal("edited wire message changed")
+	}
+	for _, name := range []string{session.TranscriptFile, session.RecoveryFile} {
+		raw := files.Text(s.File(name))
+		if strings.Contains(raw, "base64,") || !strings.Contains(raw, "gohand-image:") {
+			t.Fatalf("%s did not use a blob", name)
+		}
+	}
+	fresh, err := session.Open(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.State.Pending || fresh.Status != "idle" || fresh.State.Hash != sum([]byte(files.Text(s.File(session.TranscriptFile)))) {
+		t.Fatal("final checkpoint did not match saved transcript")
+	}
+	if err := a.Rewind(1); err != nil {
+		t.Fatal(err)
+	}
+	if got := model.Outgoing(a.Config.Provider, s.Path, a.Items()); obj.Compact(got[0]) != obj.Compact(edited[0]) {
+		t.Fatal("rewind lost image")
+	}
+}

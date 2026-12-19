@@ -150,7 +150,14 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	if !turn.HeadlessTask && (result.OK() || status == "interrupted") {
 		status = "idle"
 	}
-	if err := a.save(status); err != nil {
+	// The loop returns success immediately after persisting the response.
+	// Only the status changes here. Errors and interruption may still have
+	// unsaved edits, partial output or newly paired tool results.
+	save := a.save
+	if result.OK() {
+		save = a.saveStatus
+	}
+	if err := save(status); err != nil {
 		return failed(err)
 	}
 	a.record("finish", Item{"status": status, "outcome": result.Status, "summary": result.Summary, "state": a.Session.State})

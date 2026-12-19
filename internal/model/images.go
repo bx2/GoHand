@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -116,7 +117,7 @@ func imageText(provider string, p Item, text string) Item {
 	return p.Pick("cache_control").With(Item{"type": "text", "text": text})
 }
 
-func replaceImages(provider string, items []Item, convert func(string) (string, error)) []Item {
+func replaceImages(provider string, items []Item, convert func(Item, string) (string, error)) []Item {
 	out := slices.Clone(items)
 	for i, it := range items {
 		if it.String("role") != "user" {
@@ -129,7 +130,7 @@ func replaceImages(provider string, items []Item, convert func(string) (string, 
 			if u == "" {
 				continue
 			}
-			link, err := convert(u)
+			link, err := convert(p, u)
 			if err != nil {
 				parts[j] = imageText(provider, p, "[harness] image not sent: "+err.Error())
 			} else if link != "" {
@@ -194,7 +195,20 @@ func local(c config.Config, home, raw string) ([]byte, error) {
 }
 
 func Capture(c config.Config, home string, items []Item) []Item {
-	return replaceImages(c.Provider, items, func(raw string) (string, error) {
+	return replaceImages(c.Provider, items, func(part Item, raw string) (string, error) {
+		if strings.HasPrefix(raw, "data:image/") {
+			// Outgoing rebuilds the native part. Only freeze a transcript edit if
+			// the whole part (including detail and provider options) round-trips.
+			if nested := part.Get("image_url"); nested != nil {
+				part = part.With(Item{"image_url": nested})
+			}
+			if reflect.DeepEqual(part, imagePart(c.Provider, part, raw)) {
+				if ref := storeInline(home, raw); ref != raw {
+					return ref, nil
+				}
+			}
+			return "", nil
+		}
 		if urlScheme.MatchString(raw) && !strings.HasPrefix(strings.ToLower(raw), "file:") {
 			return "", nil
 		}
@@ -208,7 +222,7 @@ func Capture(c config.Config, home string, items []Item) []Item {
 
 func Outgoing(provider, home string, items []Item) []Item {
 	cache := map[string]string{}
-	return replaceImages(provider, items, func(raw string) (string, error) {
+	return replaceImages(provider, items, func(_ Item, raw string) (string, error) {
 		hash, ok := snapshotHash(raw)
 		if !ok {
 			return "", nil

@@ -89,3 +89,33 @@ func TestAttachmentReferences(t *testing.T) {
 		t.Fatal("failed storage should preserve the image inline")
 	}
 }
+
+func TestCaptureOnlyRoundtrippableInlineImages(t *testing.T) {
+	home := t.TempDir()
+	url := DataURL([]byte("\x89PNG\r\n\x1a\ninline"))
+	for _, tc := range []struct {
+		provider string
+		part     Item
+	}{
+		{config.Responses, Item{"type": "input_image", "image_url": url, "detail": "auto"}},
+		{config.Chat, Item{"type": "image_url", "image_url": map[string]any{"url": url, "detail": "low"}, "cache_control": Item{"type": "ephemeral"}}},
+	} {
+		c := config.Config{Provider: tc.provider}
+		unknown := tc.part.With(Item{"provider-option": "keep"})
+		invalid := Item{"type": "input_image", "image_url": "data:image/png;base64,invalid"}
+		parts := []Item{tc.part, unknown, invalid}
+		input := []Item{{"role": "user", "content": parts}}
+		before := obj.Compact(input)
+		got := Capture(c, home, input)
+		blocks := got[0].Objects("content")
+		if !strings.HasPrefix(imageURL(blocks[0]), "gohand-image:") || imageURL(blocks[1]) != url || imageURL(blocks[2]) != imageURL(invalid) {
+			t.Fatal("wrong image eligibility")
+		}
+		if obj.Compact(Outgoing(c.Provider, home, got)) != before || obj.Compact(input) != before {
+			t.Fatal("changed native input or modified caller")
+		}
+		if obj.Compact(Capture(c, "", input)) != before {
+			t.Fatal("storage failure changed the image")
+		}
+	}
+}
