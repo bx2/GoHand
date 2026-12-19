@@ -64,6 +64,7 @@ type Agent struct {
 	Terminal               bool
 	BeforeTurn             func() error
 	items                  []Item
+	recoveryInputs         []Item
 	tools                  []Item
 	prompt                 string
 	notes                  []string
@@ -252,7 +253,7 @@ func (a *Agent) flush() {
 
 func (a *Agent) add(m Message, first, queued bool) {
 	parts := append([]Item{model.Input(m.Text)}, m.Images...)
-	a.items = append(a.items, model.User(a.Config.Provider, parts))
+	a.appendUser(parts)
 	text := m.Text
 	if first {
 		if _, tail, ok := strings.Cut(text, "</context>\n\n"); ok {
@@ -309,7 +310,7 @@ func (a *Agent) AddContext(text string) error {
 	}
 	defer lock.Close()
 	a.reload("between turns")
-	a.items = append(a.items, model.User(a.Config.Provider, []Item{model.Input(text)}))
+	a.appendUser([]Item{model.Input(text)})
 	a.record("user", Item{"text": text, "context_only": true})
 	return a.save("idle")
 }

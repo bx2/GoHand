@@ -44,6 +44,7 @@ func (a *Agent) loadTranscript() error {
 	path := a.Session.File("transcript.json")
 	raw, err := os.ReadFile(path)
 	a.items = []Item{}
+	a.recoveryInputs = nil
 	a.saved, a.bytes, a.hash = 0, 0, ""
 	if errors.Is(err, os.ErrNotExist) && a.Session.State.Hash == "" {
 		return nil
@@ -71,6 +72,32 @@ func (a *Agent) loadTranscript() error {
 	return nil
 }
 
+// A provider can reject an edit after more user input arrives. Keep those
+// messages on both sides of the rollback boundary, never the unverified edit,
+// generated reminders or incomplete tool calls.
+func (a *Agent) appendUser(parts []Item) {
+	input := model.User(a.Config.Provider, parts)
+	if len(parts) > 1 { // Snapshot attachments once for both transcripts.
+		input = model.Capture(a.Config, a.Session.Path, []Item{input})[0]
+	}
+	// Queued input can arrive just before compaction marks an edit pending.
+	a.recoveryInputs = append(a.recoveryInputs, input)
+	a.items = append(a.items, input)
+}
+
+func (a *Agent) saveRecoveryInputs() error {
+	path := a.Session.File(".last-good.json")
+	raw, err := os.ReadFile(path)
+	var items []Item
+	if err == nil {
+		items, err = parse(raw)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return files.WriteJSON(path, Item{"items": append(items, a.recoveryInputs...)})
+}
+
 func (a *Agent) save(status string) error {
 	if a.issue != nil {
 		return a.issue
@@ -86,11 +113,16 @@ func (a *Agent) save(status string) error {
 			return err
 		}
 	}
-	if !a.Session.State.Pending && hash != a.Session.State.Hash {
+	if a.Session.State.Pending && len(a.recoveryInputs) > 0 {
+		if err = a.saveRecoveryInputs(); err != nil {
+			return fmt.Errorf("saving inputs for transcript recovery: %w", err)
+		}
+	} else if !a.Session.State.Pending && hash != a.Session.State.Hash {
 		if err = files.Write(a.Session.File(".last-good.json"), raw); err != nil {
 			return err
 		}
 	}
+	a.recoveryInputs = nil
 	a.hash = hash
 	a.Session.State.Hash = hash
 	a.Session.Status = status

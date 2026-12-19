@@ -373,3 +373,66 @@ func TestPersistentSummary(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectedEditKeepsNewUserInputs(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+			a, requests := conversation(t, nil, []Item{say("old answer")}, nil, []Item{say("recovered")})
+			submit(t, a, "original prompt")
+			path := a.Session.File("transcript.json")
+			if err := files.Write(path, []byte(`{"items":[{"type":"bad_edit"}]}`)); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"original prompt", "old answer"}
+			if restart {
+				if err := a.AddContext("added context"); err != nil {
+					t.Fatal(err)
+				}
+				want = append(want, "added context")
+				s, err := session.Open(a.Session.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a, err = New(s, a.Config)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.Queue(Message{Text: "queued request"})
+			submit(t, a, "latest prompt")
+			want = append(want, "latest prompt", "queued request")
+			if len(*requests) != 3 || !strings.Contains(obj.Compact((*requests)[1]["input"]), "bad_edit") {
+				t.Fatal("expected rejection and one retry")
+			}
+			for _, got := range []string{obj.Compact((*requests)[2]["input"]), files.Text(path)} {
+				if strings.Contains(got, "bad_edit") {
+					t.Fatal(got)
+				}
+				prev := -1
+				for _, part := range want {
+					pos := strings.Index(got, part)
+					if pos <= prev || strings.Count(got, part) != 1 {
+						t.Fatalf("lost, reordered or duplicated %q: %s", part, got)
+					}
+					prev = pos
+				}
+			}
+		})
+	}
+}
+
+func TestRejectedCompactionKeepsQueuedInput(t *testing.T) {
+	a, requests := conversation(t, nil, []Item{say(strings.Repeat("older ", 1500))}, []Item{say("temporary summary")}, nil, []Item{say("recovered")})
+	submit(t, a, "first prompt")
+	a.Config.Compaction = Item{"enabled": true, "threshold_tokens": 1, "keep_recent_tokens": 1}
+	a.Queue(Message{Text: "additional question"})
+	submit(t, a, "main question")
+	if len(*requests) != 4 || !strings.Contains(obj.Compact((*requests)[2]["input"]), "temporary summary") {
+		t.Fatalf("expected one summary, one rejection and one retry, got %d calls", len(*requests))
+	}
+	for _, got := range []string{obj.Compact((*requests)[3]["input"]), files.Text(a.Session.File("transcript.json"))} {
+		if strings.Contains(got, "temporary summary") || strings.Count(got, "additional question") != 1 || strings.Count(got, "main question") != 1 {
+			t.Fatal("compaction recovery lost or duplicated user messages")
+		}
+	}
+}

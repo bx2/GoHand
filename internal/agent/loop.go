@@ -145,8 +145,13 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 				compacted = true
 				continue
 			}
+			pending := m.Pending
 			if result := a.failure(e); result.Status != "" {
 				return result
+			}
+			if pending && !m.Pending {
+				// Retry the restored input before attempting a new summary.
+				compacted = true
 			}
 			if err = a.save("running"); err != nil {
 				return failed(err)
