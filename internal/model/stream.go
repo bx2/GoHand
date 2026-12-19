@@ -202,7 +202,7 @@ func (s *chatStream) mergeCalls(calls []Item) {
 	}
 }
 
-func (s *chatStream) feed(chunk Item, streamed bool) {
+func (s *chatStream) feed(chunk Item, streamed bool) error {
 	if chunk.String("model") != "" {
 		s.model = chunk.String("model")
 	}
@@ -215,9 +215,20 @@ func (s *chatStream) feed(chunk Item, streamed bool) {
 		if streamed && index(choice, "index", i) != 0 {
 			continue
 		}
+		// A provider can fail only the selected choice after streaming text.
+		// Never treat that prefix (or a pending call) as a completed reply.
+		if problem := choice["error"]; problem != nil {
+			return failure(200, obj.Compact(Item{"error": problem}))
+		}
+		if choice.String("finish_reason") == "error" {
+			return failure(200, "the provider ended the selected choice with an error")
+		}
 		d := choice.Get("delta")
 		if !streamed {
 			d = choice.Get("message")
+			if d == nil || choice["finish_reason"] == nil {
+				return io.ErrUnexpectedEOF
+			}
 		}
 		s.refused = s.refused || d.String("refusal") != ""
 		s.mergeDetails(d.Objects("reasoning_details"))
@@ -244,6 +255,7 @@ func (s *chatStream) feed(chunk Item, streamed bool) {
 			break
 		}
 	}
+	return nil
 }
 
 func (s *chatStream) result() (Item, error) {
@@ -328,8 +340,8 @@ func decode(r io.Reader, provider string, sse bool, l Listener) (Item, error) {
 					streamErr = failure(200, text)
 					return false
 				}
-				chat.feed(chunk, true)
-				return true
+				streamErr = chat.feed(chunk, true)
+				return streamErr == nil
 			}
 			if t := chunk.String("type"); t != "" {
 				event = t
@@ -356,12 +368,10 @@ func decode(r io.Reader, provider string, sse bool, l Listener) (Item, error) {
 		return nil, failure(200, obj.Compact(data))
 	}
 	if provider == config.Chat {
-		choices := data.Objects("choices")
-		if len(choices) == 0 || choices[0].Get("message") == nil || choices[0]["finish_reason"] == nil {
-			return nil, io.ErrUnexpectedEOF
-		}
 		var chat chatStream
-		chat.feed(data, false)
+		if err := chat.feed(data, false); err != nil {
+			return nil, err
+		}
 		return chat.result()
 	}
 	if data.String("status") != "completed" && data.String("status") != "incomplete" {
