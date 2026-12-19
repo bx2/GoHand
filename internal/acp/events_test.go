@@ -1,8 +1,15 @@
 package acp
 
 import (
+	"encoding/base64"
+	"slices"
 	"strings"
 	"testing"
+
+	"gohand/internal/agent"
+	"gohand/internal/config"
+	"gohand/internal/model"
+	"gohand/internal/session"
 )
 
 func TestAssistantDelivery(t *testing.T) {
@@ -41,5 +48,39 @@ func TestAssistantDelivery(t *testing.T) {
 	c.event("assistant", item{"text": "partial answer on retry"})
 	if delivered.String() != "partial answer on retry" {
 		t.Fatal(delivered.String())
+	}
+}
+
+func TestReplayImageAttachments(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	s, err := session.Create(config.Config{Dir: t.TempDir()}, true, "instructions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("\x89PNG\r\n\x1a\nexample")
+	legacy := item{"type": "input_image", "image_url": model.DataURL(data)}
+	saved := model.SnapshotParts(s.Path, []item{legacy})[0]
+	if !strings.HasPrefix(saved.String("image_url"), "gohand-image:") {
+		t.Fatal("missing snapshot")
+	}
+	missing := item{"image_url": "gohand-image:" + strings.Repeat("0", 64)}
+	if err := s.Append("user", item{"text": "images", "attachments": []item{saved, missing, legacy}}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	c := conversation{agent: &agent.Agent{Session: s}, s: &server{send: func(msg item) {
+		u := msg.Get("params").Get("update")
+		block := u.Get("content")
+		if u["sessionUpdate"] == "user_message_chunk" && block["type"] == "image" {
+			if block["mimeType"] != "image/png" {
+				t.Error("wrong image type")
+			}
+			got = append(got, block.String("data"))
+		}
+	}}}
+	c.replay()
+	want := base64.StdEncoding.EncodeToString(data)
+	if !slices.Equal(got, []string{want, want}) {
+		t.Fatalf("expected both saved and inline images; got %d", len(got))
 	}
 }

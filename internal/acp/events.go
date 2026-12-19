@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"gohand/internal/config"
 	"gohand/internal/files"
 	"gohand/internal/mcp"
+	"gohand/internal/model"
 	"gohand/internal/obj"
 	"gohand/internal/shell"
 )
@@ -164,10 +166,13 @@ func (c *conversation) replay() {
 		case "user":
 			c.text("user_message_chunk", e.String("text"))
 			for _, image := range e.Objects("attachments") {
-				raw, _ := strings.CutPrefix(image.String("image_url"), "data:")
-				if mime, data, ok := strings.Cut(raw, ";base64,"); ok && strings.HasPrefix(mime, "image/") {
-					c.update("user_message_chunk", item{"content": item{"type": "image", "data": data, "mimeType": mime}})
+				data, _, err := model.Attachment(c.agent.Session.Path, image.String("image_url"))
+				if err != nil {
+					continue
 				}
+				c.update("user_message_chunk", item{"content": item{
+					"type": "image", "data": base64.StdEncoding.EncodeToString(data), "mimeType": model.MIME(data),
+				}})
 			}
 		case "assistant":
 			c.text("agent_message_chunk", e.String("text"))
