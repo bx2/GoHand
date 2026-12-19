@@ -181,14 +181,18 @@ func (c *conversation) replay() {
 
 func (c *conversation) turn(ctx context.Context, id any, msg agent.Message) {
 	c.broker.Start(ctx)
-	if c.agent.First() {
-		msg.Text = config.ContextBlock(c.agent.Config, c.note) + msg.Text
-	} else if c.refresh {
+	msg.Prefix = func(first bool) string {
+		if first {
+			return config.ContextBlock(c.agent.Config, c.note)
+		}
+		if !c.refresh {
+			return ""
+		}
 		note := c.note
 		if note == "" {
 			note = "No MCP servers."
 		}
-		msg.Text = "<context>\nMCP connections have been refreshed for this session. The current server list replaces the earlier list.\n" + note + "\n</context>\n\n" + msg.Text
+		return "<context>\nMCP connections have been refreshed for this session. The current server list replaces the earlier list.\n" + note + "\n</context>\n\n"
 	}
 	outcome := c.agent.Submit(ctx, msg, false)
 	c.broker.Stop()

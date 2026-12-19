@@ -178,6 +178,15 @@ func safe(s string) string {
 }
 
 func firstContext(c config.Config) string { return config.ContextBlock(c, mcp.Note(c.Dir, c.Project)) }
+func contextPrefix(c config.Config) func(bool) string {
+	return func(first bool) string {
+		if first {
+			return firstContext(c)
+		}
+		return ""
+	}
+}
+
 func headless(ctx context.Context, o options) int {
 	if strings.TrimSpace(o.task) == "-" {
 		raw, err := io.ReadAll(os.Stdin)
@@ -221,9 +230,17 @@ func headless(ctx context.Context, o options) int {
 	if expanded, ok := config.Expand(c, task); ok {
 		task = expanded
 	}
+	msg := agent.Message{Text: task, Prefix: contextPrefix(c)}
 	if fresh {
-		task = firstContext(c) + task + "\n"
-		if err = files.Write(s.File("task.md"), []byte(task)); err != nil {
+		msg.Text += "\n"
+		prefix := firstContext(c)
+		msg.Prefix = func(first bool) string {
+			if first {
+				return prefix
+			}
+			return ""
+		}
+		if err = files.Write(s.File("task.md"), []byte(prefix+msg.Text)); err != nil {
 			return problem(err)
 		}
 	}
@@ -233,7 +250,7 @@ func headless(ctx context.Context, o options) int {
 		jsonSession(s, !fresh)
 	}
 	a.Start(ctx)
-	out := a.Submit(ctx, agent.Message{Text: task}, fresh)
+	out := a.Submit(ctx, msg, fresh)
 	s = a.Session
 	if ctx.Err() != nil {
 		return 130
