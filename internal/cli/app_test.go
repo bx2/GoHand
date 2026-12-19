@@ -140,3 +140,17 @@ func TestRouterLoginKeepsOnlySameEndpointPreferences(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovedLicenseCommandIsNotAPrompt(t *testing.T) {
+	for _, args := range [][]string{{"license"}, {"license", "--third-party"}, {"--model", "test", "license"}} {
+		if _, err := parse(args); err == nil {
+			t.Errorf("accepted removed command %q", args)
+		}
+	}
+	if o, err := parse([]string{"--", "license"}); err != nil || o.first != "license" {
+		t.Errorf("explicit first message: %q, %v", o.first, err)
+	}
+	if o, err := parse([]string{"-p", "license"}); err != nil || o.task != "license" {
+		t.Errorf("explicit print task: %q, %v", o.task, err)
+	}
+}

@@ -94,6 +94,9 @@ scan:
 		case "--":
 			top = append(top, args[i:]...)
 			break scan
+		case "license":
+			// Never send the former offline command to the model as a prompt.
+			return o, errors.New("unknown command: license")
 		case "--resume", "-p", "--print", "--provider", "--model", "--effort", "--speed", "--window", "--api-base", "--api-key-env":
 			if i+1 < len(args) {
 				top = append(top, v, args[i+1])
