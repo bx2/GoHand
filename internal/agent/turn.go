@@ -1,0 +1,146 @@
+package agent
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"gohand/internal/model"
+	"gohand/internal/obj"
+	"gohand/internal/snapshot"
+)
+
+// Turn describes a single submission. Generated context and file capture are
+// never properties of a queued Message or mutable hooks on the active Agent.
+type Turn struct {
+	Message
+	InitialContext func() string // evaluated only for the first prompt, including after rewind
+	ResumeContext  string        // optional, e.g. an editor's refreshed server list
+	CaptureFiles   bool
+	HeadlessTask   bool // only a new -p task ends in "done" rather than "replied"
+}
+
+// Submit a plain prompt without adding environment instructions or file snapshots.
+func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcome {
+	return a.RunTurn(ctx, Turn{Message: m, HeadlessTask: headlessTask})
+}
+
+// RunTurn refreshes before deciding which context to send. The lock covers
+// cancellation cleanup and both captures, including the final history entry.
+func (a *Agent) RunTurn(ctx context.Context, turn Turn) Outcome {
+	var result Outcome
+	err := a.withWriter(func() error {
+		result = a.submit(ctx, turn)
+		return nil
+	})
+	if err != nil {
+		return failed(err)
+	}
+	return result
+}
+
+// The model sees the complete input. History, file labels and the rewind
+// picker use only the person's message, not generated instructions.
+type prompt struct {
+	Message
+	input, checkpoint string
+	queued            bool
+}
+
+func (a *Agent) add(p prompt) {
+	parts := append([]Item{model.Input(p.input)}, p.Images...)
+	a.appendUser(parts)
+	d := Item{"text": p.Text, "images": len(p.Images), "queued": p.queued}
+	if len(p.Images) > 0 {
+		d["attachments"] = p.Images
+	}
+	if p.checkpoint != "" {
+		d["checkpoint"] = p.checkpoint
+	}
+	a.record("user", d)
+	if p.queued {
+		a.notify("delivered", d)
+	}
+	a.Session.Asked = time.Now()
+}
+
+func (a *Agent) beginTurn(t Turn) error {
+	p := prompt{Message: t.Message, input: t.Text}
+	if a.Terminal {
+		var err error
+		p.checkpoint, err = a.checkpoint()
+		if err != nil {
+			return err
+		}
+	}
+	if a.First() {
+		if t.InitialContext != nil {
+			p.input = t.InitialContext() + t.Text
+			p.Text = strings.TrimSuffix(t.Text, "\n")
+		}
+	} else {
+		p.input = t.ResumeContext + t.Text
+	}
+	a.add(p)
+	a.Session.State.Fresh = false
+	return a.save("running")
+}
+
+// File checkpoints are best effort: the model can still work without Git.
+func (a *Agent) captureFiles(label string) func() {
+	store := snapshot.New(a.Session.Dir)
+	before, err := store.Capture()
+	if err != nil {
+		return nil
+	}
+	return func() {
+		if after, err := store.Capture(); err == nil {
+			_ = a.Session.Append("snapshot", Item{"before": before, "after": after, "label": obj.Clip(label, 4000)})
+		}
+	}
+}
+
+func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
+	if err := a.Config.Check(); err != nil {
+		return failed(err)
+	}
+	if ctx.Err() != nil {
+		return Outcome{"interrupted", "interrupted by the user"}
+	}
+	a.reload("between turns")
+	a.repair()
+	a.flush()
+	a.Session.State.Deadline = 0
+	a.partial.Reset()
+	if err := a.beginTurn(turn); err != nil {
+		return failed(err)
+	}
+	if turn.CaptureFiles {
+		if finish := a.captureFiles(turn.Text); finish != nil {
+			defer finish()
+		}
+	}
+	result := a.loop(ctx, turn.HeadlessTask)
+	if ctx.Err() != nil {
+		a.items, _ = model.Pair(a.Config.Provider, a.items, "[interrupted by the user before this finished]")
+		if cut := strings.TrimSpace(a.partial.String()); cut != "" {
+			a.record("assistant", Item{"text": cut, "partial": true})
+			a.items = append(a.items, model.Assistant(a.Config.Provider, cut))
+		}
+		a.notes = append(a.notes, "[harness] the user interrupted your previous turn.")
+		a.record("interrupt", nil)
+		result = Outcome{"interrupted", "interrupted by the user"}
+	}
+	status := result.Status
+	if !turn.HeadlessTask && (result.OK() || status == "interrupted") {
+		status = "idle"
+	}
+	if err := a.save(status); err != nil {
+		return failed(err)
+	}
+	a.record("finish", Item{"status": status, "outcome": result.Status, "summary": result.Summary, "state": a.Session.State})
+	if a.issue != nil {
+		return failed(a.issue)
+	}
+	return result
+}

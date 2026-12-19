@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/spf13/pflag"
 
 	"gohand/internal/agent"
 	"gohand/internal/config"
+	"gohand/internal/mcp"
 	"gohand/internal/obj"
 	"gohand/internal/session"
 )
@@ -271,4 +273,12 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 	}
 	a.Terminal = !o.print
 	return a, nil
+}
+
+func firstContext(c config.Config) string { return config.ContextBlock(c, mcp.Note(c.Dir, c.Project)) }
+
+// A fresh -p task also saves the exact first request to task.md before the
+// startup hook. Other turns need no environment lookup unless they are first.
+func cliTurn(c config.Config, msg agent.Message) agent.Turn {
+	return agent.Turn{Message: msg, InitialContext: sync.OnceValue(func() string { return firstContext(c) })}
 }

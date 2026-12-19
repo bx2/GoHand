@@ -47,9 +47,6 @@ func Prompt(interactive bool) string {
 type Message struct {
 	Text   string
 	Images []Item
-	// Prefix is for the model only. Resolve it after refreshing the session
-	// under the writer lock, never from a terminal's cached first-turn state.
-	Prefix func(first bool) string
 }
 type Outcome struct{ Status, Summary string }
 
@@ -57,15 +54,13 @@ func (o Outcome) OK() bool     { return o.Status == "replied" || o.Status == "do
 func failed(err error) Outcome { return Outcome{"error", err.Error()} }
 
 type Agent struct {
-	trace        session.Recorder
-	checkpointID string
+	trace session.Recorder
 	transcript
 	Session            session.Session
 	Config             config.Config
 	Client             *model.Client
 	Notify             model.Listener
 	Terminal           bool
-	BeginSnapshot      func() (finish func())
 	tools              []Item
 	prompt             string
 	notes              []string
@@ -260,32 +255,6 @@ func (a *Agent) flush() {
 	}
 }
 
-func (a *Agent) add(m Message, queued bool) {
-	input := m.Text
-	if m.Prefix != nil {
-		first := a.First()
-		input = m.Prefix(first) + input
-		if first {
-			m.Text = strings.TrimSuffix(m.Text, "\n")
-		}
-	}
-	parts := append([]Item{model.Input(input)}, m.Images...)
-	a.appendUser(parts)
-	d := Item{"text": m.Text, "images": len(m.Images), "queued": queued}
-	if len(m.Images) > 0 {
-		d["attachments"] = m.Images
-	}
-	if !queued && a.checkpointID != "" {
-		d["checkpoint"] = a.checkpointID
-		a.checkpointID = ""
-	}
-	a.record("user", d)
-	if queued {
-		a.notify("delivered", d)
-	}
-	a.Session.Asked = time.Now()
-}
-
 func (a *Agent) repair() {
 	var n int
 	a.items, n = model.Pair(a.Config.Provider, a.items, "[harness] this tool call has no result: the agent process stopped before it returned")
@@ -339,76 +308,6 @@ func (a *Agent) AddContext(text string) error {
 		a.record("user", Item{"text": text, "context_only": true})
 		return a.save("idle")
 	})
-}
-
-// Submit holds the writer lock through cancellation cleanup. A new -p task
-// ends in "done"; later submissions to the same session end in "replied".
-func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcome {
-	var result Outcome
-	err := a.withWriter(func() error {
-		result = a.submit(ctx, m, headlessTask)
-		return nil
-	})
-	if err != nil {
-		return failed(err)
-	}
-	return result
-}
-
-func (a *Agent) submit(ctx context.Context, m Message, headlessTask bool) Outcome {
-	if err := a.Config.Check(); err != nil {
-		return failed(err)
-	}
-	if ctx.Err() != nil {
-		return Outcome{"interrupted", "interrupted by the user"}
-	}
-	a.reload("between turns")
-	a.repair()
-	a.flush()
-	a.Session.State.Deadline = 0
-	a.partial.Reset()
-	if a.Terminal {
-		var err error
-		a.checkpointID, err = a.checkpoint()
-		if err != nil {
-			return failed(err)
-		}
-	}
-	a.add(m, false)
-	a.Session.State.Fresh = false
-	if err := a.save("running"); err != nil {
-		return failed(err)
-	}
-	// Keep both captures and the history entry under this turn's lock. A
-	// second writer must not change the files or the snapshot's user index.
-	if a.BeginSnapshot != nil {
-		if finish := a.BeginSnapshot(); finish != nil {
-			defer finish()
-		}
-	}
-	result := a.loop(ctx, headlessTask)
-	if ctx.Err() != nil {
-		a.items, _ = model.Pair(a.Config.Provider, a.items, "[interrupted by the user before this finished]")
-		if cut := strings.TrimSpace(a.partial.String()); cut != "" {
-			a.record("assistant", Item{"text": cut, "partial": true})
-			a.items = append(a.items, model.Assistant(a.Config.Provider, cut))
-		}
-		a.notes = append(a.notes, "[harness] the user interrupted your previous turn.")
-		a.record("interrupt", nil)
-		result = Outcome{"interrupted", "interrupted by the user"}
-	}
-	status := result.Status
-	if !headlessTask && (result.OK() || status == "interrupted") {
-		status = "idle"
-	}
-	if err := a.save(status); err != nil {
-		return failed(err)
-	}
-	a.record("finish", Item{"status": status, "outcome": result.Status, "summary": result.Summary, "state": a.Session.State})
-	if a.issue != nil {
-		return failed(a.issue)
-	}
-	return result
 }
 
 func (a *Agent) request() model.Request {

@@ -181,20 +181,15 @@ func (c *conversation) replay() {
 
 func (c *conversation) turn(ctx context.Context, id any, msg agent.Message) {
 	c.broker.Start(ctx)
-	msg.Prefix = func(first bool) string {
-		if first {
-			return config.ContextBlock(c.agent.Config, c.note)
-		}
-		if !c.refresh {
-			return ""
-		}
+	turn := agent.Turn{Message: msg, InitialContext: func() string { return config.ContextBlock(c.agent.Config, c.note) }}
+	if c.refresh {
 		note := c.note
 		if note == "" {
 			note = "No MCP servers."
 		}
-		return "<context>\nMCP connections have been refreshed for this session. The current server list replaces the earlier list.\n" + note + "\n</context>\n\n"
+		turn.ResumeContext = "<context>\nMCP connections have been refreshed for this session. The current server list replaces the earlier list.\n" + note + "\n</context>\n\n"
 	}
-	outcome := c.agent.Submit(ctx, msg, false)
+	outcome := c.agent.RunTurn(ctx, turn)
 	c.broker.Stop()
 	c.finishTool("failed", "")
 	reason := map[string]string{"replied": "end_turn", "done": "end_turn", "stopped_refusal": "refusal", "stopped_max_turns": "max_turn_requests", "context_full": "max_tokens"}[outcome.Status]

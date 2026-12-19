@@ -108,7 +108,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		a.reload("before the call")
 		a.flush()
 		for _, msg := range a.TakePending() {
-			a.add(msg, true)
+			a.add(prompt{Message: msg, input: msg.Text, queued: true})
 		}
 		m.Turn++
 		if !compacted {

@@ -13,7 +13,6 @@ import (
 	"gohand/internal/auth"
 	"gohand/internal/config"
 	"gohand/internal/files"
-	"gohand/internal/mcp"
 	"gohand/internal/obj"
 	"gohand/internal/session"
 	"gohand/internal/shell"
@@ -177,16 +176,6 @@ func safe(s string) string {
 	}, s)
 }
 
-func firstContext(c config.Config) string { return config.ContextBlock(c, mcp.Note(c.Dir, c.Project)) }
-func contextPrefix(c config.Config) func(bool) string {
-	return func(first bool) string {
-		if first {
-			return firstContext(c)
-		}
-		return ""
-	}
-}
-
 func headless(ctx context.Context, o options) int {
 	if strings.TrimSpace(o.task) == "-" {
 		raw, err := io.ReadAll(os.Stdin)
@@ -230,17 +219,11 @@ func headless(ctx context.Context, o options) int {
 	if expanded, ok := config.Expand(c, task); ok {
 		task = expanded
 	}
-	msg := agent.Message{Text: task, Prefix: contextPrefix(c)}
+	turn := cliTurn(c, agent.Message{Text: task})
 	if fresh {
-		msg.Text += "\n"
-		prefix := firstContext(c)
-		msg.Prefix = func(first bool) string {
-			if first {
-				return prefix
-			}
-			return ""
-		}
-		if err = files.Write(s.File("task.md"), []byte(prefix+msg.Text)); err != nil {
+		turn.HeadlessTask = true
+		turn.Text += "\n"
+		if err = files.Write(s.File("task.md"), []byte(turn.InitialContext()+turn.Text)); err != nil {
 			return problem(err)
 		}
 	}
@@ -250,7 +233,7 @@ func headless(ctx context.Context, o options) int {
 		jsonSession(s, !fresh)
 	}
 	a.Start(ctx)
-	out := a.Submit(ctx, msg, fresh)
+	out := a.RunTurn(ctx, turn)
 	s = a.Session
 	if ctx.Err() != nil {
 		return 130

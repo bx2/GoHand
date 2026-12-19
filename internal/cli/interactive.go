@@ -18,10 +18,8 @@ import (
 	"gohand/internal/agent"
 	"gohand/internal/auth"
 	"gohand/internal/config"
-	"gohand/internal/obj"
 	"gohand/internal/session"
 	"gohand/internal/shell"
-	"gohand/internal/snapshot"
 	"gohand/internal/termui"
 )
 
@@ -406,23 +404,10 @@ func (u *app) work(label string, work func(context.Context) func()) {
 
 func (u *app) startTurn(m agent.Message) {
 	a, c := u.a, u.c
-	label := m.Text
 	u.work("Thinking", func(ctx context.Context) func() {
-		m.Prefix = contextPrefix(c)
-		store := snapshot.New(c.Dir)
-		a.BeginSnapshot = func() func() {
-			before, err := store.Capture()
-			if err != nil {
-				return nil
-			}
-			return func() {
-				if after, err := store.Capture(); err == nil {
-					a.Session.Append("snapshot", Item{"before": before, "after": after, "label": obj.Clip(label, 4000)})
-				}
-			}
-		}
-		result := a.Submit(ctx, m, false)
-		a.BeginSnapshot = nil
+		turn := cliTurn(c, m)
+		turn.CaptureFiles = true
+		result := a.RunTurn(ctx, turn)
 		shell.Hook(ctx, "post_turn", c.Dir, a.Session.ID, Item{"status": result.Status, "summary": result.Summary})
 		return func() {
 			took := time.Since(u.started)
