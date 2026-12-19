@@ -44,6 +44,15 @@ func (s Store) git(stdin string, args ...string) (string, error) {
 	defer cancel()
 	options := []string{"--git-dir=" + s.repo, "--work-tree=" + s.dir, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0"}
 	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
+	if args[0] == "apply" && slices.Contains(args, "--index") {
+		// Git recreates files. Restrict its initial permissions, including
+		// during rollback, without changing the multithreaded parent's umask.
+		// The patch stays on stdin and all Git arguments remain literal.
+		if cmd.Err != nil {
+			return "", cmd.Err
+		}
+		cmd = exec.CommandContext(ctx, "/bin/sh", append([]string{"-c", `umask 077; exec "$@"`, "sh", cmd.Path}, cmd.Args[1:]...)...)
+	}
 	cmd.Dir = s.dir
 	for _, e := range os.Environ() {
 		if !strings.HasPrefix(e, "GIT_") {
@@ -135,7 +144,11 @@ func (s Store) Capture() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return tree + ":" + strings.TrimSpace(blob), nil
+	modes, err := s.captureModes()
+	if err != nil {
+		return "", err
+	}
+	return tree + ":" + strings.TrimSpace(blob) + ":" + modes, nil
 }
 
 type Pair = session.Snapshot
@@ -148,12 +161,13 @@ func Entries(sess session.Session) []Pair {
 var validTree = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
 // A legacy tree alone is sufficient for a diff or an edit, not a deletion.
-func checkpoint(id string) (tree, excluded string) {
+func checkpoint(id string) (tree, excluded, modes string) {
 	tree, excluded, _ = strings.Cut(id, ":")
-	if !validTree.MatchString(tree) || excluded != "" && !validTree.MatchString(excluded) {
-		return "", ""
+	excluded, modes, _ = strings.Cut(excluded, ":")
+	if !validTree.MatchString(tree) || excluded != "" && !validTree.MatchString(excluded) || modes != "" && !validTree.MatchString(modes) {
+		return "", "", ""
 	}
-	return tree, excluded
+	return tree, excluded, modes
 }
 
 func (s Store) checkDeletions(after, before, excluded string) error {
@@ -191,8 +205,8 @@ func (s Store) Diff(from, to, path string) (string, error) {
 			return "", err
 		}
 	}
-	from, _ = checkpoint(from)
-	to, _ = checkpoint(to)
+	from, _, _ = checkpoint(from)
+	to, _, _ = checkpoint(to)
 	if from == "" || to == "" {
 		return "", errors.New("missing file checkpoint")
 	}
@@ -234,8 +248,8 @@ func (s Store) restore(pairs []Pair, confirmed *[]string, commit func() error) (
 	}
 	defer s.git("", "read-tree", now)
 	for _, p := range slices.Backward(pairs) {
-		before, excluded := checkpoint(p.Before)
-		after, _ := checkpoint(p.After)
+		before, excluded, _ := checkpoint(p.Before)
+		after, _, _ := checkpoint(p.After)
 		if before == "" || after == "" {
 			return nil, errors.New("missing file checkpoint")
 		}
@@ -274,6 +288,15 @@ func (s Store) restore(pairs []Pair, confirmed *[]string, commit func() error) (
 	if err != nil {
 		return nil, err
 	}
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	original, target, err := s.planModes(root, pairs, names)
+	if err != nil {
+		return nil, err
+	}
 	// --index checks that the current files exactly match the temporary index;
 	// never follow a symlink introduced between preview and restoration.
 	if _, err = s.git("", "read-tree", now); err != nil {
@@ -285,11 +308,17 @@ func (s Store) restore(pairs []Pair, confirmed *[]string, commit func() error) (
 	if _, err = s.git(patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {
 		return nil, err
 	}
-	if err := commit(); err != nil {
+	if err = target.apply(root); err == nil {
+		err = commit()
+	}
+	if err != nil {
 		// Git checks the applied state against our index again. Never force
 		// the reverse patch over an intervening edit by another program.
 		if _, undoErr := s.git(patch, "apply", "--reverse", "--index", "--whitespace=nowarn", "-"); undoErr != nil {
 			return nil, errors.Join(err, fmt.Errorf("file rollback failed; check the working directory: %w", undoErr))
+		}
+		if modeErr := original.apply(root); modeErr != nil {
+			return nil, errors.Join(err, fmt.Errorf("permission rollback failed: %w", modeErr))
 		}
 		return nil, err
 	}
