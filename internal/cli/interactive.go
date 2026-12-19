@@ -58,6 +58,7 @@ type app struct {
 	imageTemp                 string
 	placements                []termui.Placement
 	markdown                  markdownCache
+	layoutCache               layoutCache
 	outputs                   outputCache
 	commandKinds              map[string]int
 	editor                    termui.Editor
@@ -342,6 +343,7 @@ func (u *app) reloadHistory() {
 	u.historyAt = len(u.history)
 	u.savedDraft = ""
 	u.sentImages = nil
+	u.layoutCache = layoutCache{}
 	u.markdown = markdownCache{}
 	u.outputs = outputCache{}
 	u.commandKinds = nil
@@ -484,6 +486,7 @@ func (u *app) observe(kind string, d Item) {
 	case "parallel_progress":
 		if i, ok := linkCommands(u.log).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {
 			u.log[i]["progress"] = d["results"]
+			u.layoutCache = layoutCache{}
 			u.activity = fmt.Sprintf("Running in parallel · %d/%d done", d.Int("done"), len(d.Objects("results")))
 		}
 	case "tool_end":
