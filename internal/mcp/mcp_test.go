@@ -76,6 +76,18 @@ func TestBusyDaemonKeepsItsSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// This request is within its deadline but the caller has already left.
+	// Dispatch would try to open the nonexistent server and kill the daemon.
+	abandoned, err := connect(ctx, "busy", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(abandoned).Encode(Item{"op": "call", "expires": time.Now().Add(time.Minute).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := abandoned.Close(); err != nil {
+		t.Fatal(err)
+	}
 	second, err := connect(ctx, "busy", s)
 	if err != nil {
 		t.Fatal(err)

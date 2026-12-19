@@ -227,6 +227,9 @@ func (p *process) close() {
 }
 
 func (p *process) exchange(ctx context.Context, m Item, receive func(Item) bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	stop := context.AfterFunc(ctx, func() { syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL) })
 	defer stop()
 	if err := json.NewEncoder(p.in).Encode(m); err != nil {

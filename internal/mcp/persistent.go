@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -48,6 +49,29 @@ func execute(ctx context.Context, c *Client, req Item) (Item, error) {
 		return c.Call(ctx, req.String("tool"), req.Get("arguments"))
 	}
 	return nil, errors.New("unrecognized MCP operation")
+}
+
+// A client can disconnect while its request is still in the listener's
+// backlog. Check for EOF synchronously: a watcher started after Accept may
+// not run until after dispatch. Each socket carries exactly one request.
+func connected(conn *net.UnixConn) bool {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return false
+	}
+	live := false
+	err = raw.Control(func(fd uintptr) {
+		var b [1]byte
+		for {
+			n, err := syscall.Read(int(fd), b[:]) // Go sockets are nonblocking.
+			if err == syscall.EINTR || n == 1 && (b[0] == '\n' || b[0] == '\r') {
+				continue
+			}
+			live = err == syscall.EAGAIN
+			return
+		}
+	})
+	return err == nil && live
 }
 
 func Serve(ctx context.Context, name string, s Server) error {
@@ -129,14 +153,38 @@ func Serve(ctx context.Context, name string, s Server) error {
 		if timeout <= 0 {
 			timeout = s.Timeout()
 		}
+		if ctx.Err() != nil || !connected(conn) {
+			conn.Close()
+			continue
+		}
+		// The initial socket deadline is for parsing, not long-running tools.
+		conn.SetDeadline(time.Time{})
+		run, cancel := context.WithCancel(ctx)
+		go func() {
+			_, _ = io.Copy(io.Discard, conn)
+			cancel()
+		}()
 		if c == nil {
-			c, err = Open(ctx, s, timeout)
+			c, err = Open(run, s, timeout)
 		}
 		var result Item
-		if err == nil {
+		if err == nil && run.Err() == nil {
 			c.timeout = timeout
-			result, err = execute(ctx, c, req)
+			result, err = execute(run, c, req)
 		}
+		abandoned := run.Err() != nil
+		cancel()
+		if abandoned {
+			conn.Close()
+			// An interrupted stdio exchange may have killed the child or
+			// left an unread response. Do not reuse it for another caller.
+			if c != nil {
+				c.Close()
+				c = nil
+			}
+			continue
+		}
+		conn.SetWriteDeadline(time.Now().Add(2 * time.Minute))
 		dead := c == nil
 		if err != nil {
 			result = Item{"error": err.Error()}
@@ -227,11 +275,17 @@ func Run(ctx context.Context, name string, s Server, timeout time.Duration, req 
 		defer c.Close()
 		return execute(ctx, c, req)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	conn, err := connect(ctx, name, s)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	// A timed-out waiting client must not leave a queued call to execute
