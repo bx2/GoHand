@@ -119,7 +119,23 @@ func (s Store) Capture() (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	return s.capture()
+	tree, err := s.capture()
+	if err != nil {
+		return "", err
+	}
+	// The private index now contains every captured file. Without ignore
+	// filtering, the rest are excluded files or whole untracked directories.
+	// Save their names, not their contents. Equal trees can have different
+	// exclusions, so each checkpoint needs both object IDs.
+	excluded, err := s.git("", "ls-files", "--others", "--directory", "--no-empty-directory", "-z")
+	if err != nil {
+		return "", err
+	}
+	blob, err := s.git(excluded, "hash-object", "-w", "--stdin")
+	if err != nil {
+		return "", err
+	}
+	return tree + ":" + strings.TrimSpace(blob), nil
 }
 
 type Pair struct {
@@ -152,16 +168,54 @@ func Entries(sess session.Session) []Pair {
 
 var validTree = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
-func (s Store) Diff(from, to, path string) (string, error) {
-	if !validTree.MatchString(from) || to != "" && !validTree.MatchString(to) {
-		return "", errors.New("missing file checkpoint")
+// A legacy tree alone is sufficient for a diff or an edit, not a deletion.
+func checkpoint(id string) (tree, excluded string) {
+	tree, excluded, _ = strings.Cut(id, ":")
+	if !validTree.MatchString(tree) || excluded != "" && !validTree.MatchString(excluded) {
+		return "", ""
 	}
+	return tree, excluded
+}
+
+func (s Store) checkDeletions(after, before, excluded string) error {
+	paths, err := s.git("", "diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", after, before)
+	if err != nil || paths == "" {
+		return err
+	}
+	if excluded == "" {
+		name, _, _ := strings.Cut(paths, "\x00")
+		return fmt.Errorf("older checkpoint cannot verify that %q was new. Nothing was restored", name)
+	}
+	raw, err := s.git("", "cat-file", "blob", excluded)
+	if err != nil {
+		return fmt.Errorf("cannot verify excluded paths. Nothing was restored: %w", err)
+	}
+	protected := make(map[string]bool)
+	for path := range strings.SplitSeq(raw, "\x00") {
+		protected[strings.TrimSuffix(path, "/")] = true
+	}
+	for name := range strings.SplitSeq(strings.TrimSuffix(paths, "\x00"), "\x00") {
+		for path := name; path != "."; path = filepath.Dir(path) {
+			if protected[path] {
+				return fmt.Errorf("%q was excluded from the earlier checkpoint. Nothing was restored", name)
+			}
+		}
+	}
+	return nil
+}
+
+func (s Store) Diff(from, to, path string) (string, error) {
 	var err error
 	if to == "" {
 		to, err = s.Capture()
 		if err != nil {
 			return "", err
 		}
+	}
+	from, _ = checkpoint(from)
+	to, _ = checkpoint(to)
+	if from == "" || to == "" {
+		return "", errors.New("missing file checkpoint")
 	}
 	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", from, to, "--"}
 	if path != "" {
@@ -185,15 +239,20 @@ func (s Store) Restore(pairs []Pair, preview bool) ([]string, error) {
 	}
 	defer s.git("", "read-tree", now)
 	for _, p := range slices.Backward(pairs) {
-		if !validTree.MatchString(p.Before) || !validTree.MatchString(p.After) {
+		before, excluded := checkpoint(p.Before)
+		after, _ := checkpoint(p.After)
+		if before == "" || after == "" {
 			return nil, errors.New("missing file checkpoint")
 		}
-		patch, e := s.git("", "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", p.After, p.Before)
+		patch, e := s.git("", "diff", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", after, before)
 		if e != nil {
 			return nil, e
 		}
 		if patch == "" {
 			continue
+		}
+		if err := s.checkDeletions(after, before, excluded); err != nil {
+			return nil, err
 		}
 		if _, e = s.git(patch, "apply", "--cached", "--3way", "--whitespace=nowarn", "-"); e != nil {
 			return nil, fmt.Errorf("files changed after the agent edited them. Nothing was restored: %w", e)

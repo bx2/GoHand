@@ -89,3 +89,66 @@ func TestSnapshotSkipsNestedRepositories(t *testing.T) {
 		t.Fatal(string(b), err)
 	}
 }
+
+func TestRestoreRequiresProofOfAbsence(t *testing.T) {
+	for _, kind := range []string{"large", "ignored", "ignored-directory", "legacy"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv("GOHAND_HOME", t.TempDir())
+			dir := t.TempDir()
+			s := New(dir)
+			write := func(name, content string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			snap := func() string {
+				t.Helper()
+				id, err := s.Capture()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return id
+			}
+			name := "original[1].txt"
+			write("other", "before")
+			switch kind {
+			case "large":
+				write(name, strings.Repeat("a", 1<<20+1))
+			case "ignored":
+				write(".gitignore", "*.txt\n")
+				write(name, "keep")
+			case "ignored-directory":
+				if err := os.Mkdir(filepath.Join(dir, "cache"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				write(".gitignore", "cache/\n")
+				name = "cache/" + name
+				write(name, "keep")
+			}
+			before := snap()
+			if kind == "legacy" {
+				before, _, _ = strings.Cut(before, ":")
+			}
+			if strings.HasPrefix(kind, "ignored") {
+				write(".gitignore", "# no longer ignored\n")
+			} else {
+				write(name, "keep")
+			}
+			write("other", "after")
+			pairs := []Pair{{Before: before, After: snap()}}
+			write("other", "later")
+			pairs = append(pairs, Pair{Before: pairs[0].After, After: snap()})
+			for _, preview := range []bool{true, false} {
+				if _, err := s.Restore(pairs, preview); err == nil || !strings.Contains(err.Error(), name) {
+					t.Fatalf("expected protected path in error, got %v", err)
+				}
+				for file, want := range map[string]string{name: "keep", "other": "later"} {
+					if b, err := os.ReadFile(filepath.Join(dir, file)); err != nil || string(b) != want {
+						t.Fatalf("changed %s: %q, %v", file, b, err)
+					}
+				}
+			}
+		})
+	}
+}
