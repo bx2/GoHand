@@ -67,7 +67,7 @@ type Agent struct {
 	Estimate           int
 	issue              error
 	inboxMu            sync.Mutex
-	inbox              []Message
+	inbox              []QueuedInput
 	wake               chan struct{}
 	reasoning, partial strings.Builder
 	compacting         bool
@@ -209,44 +209,6 @@ func (a *Agent) listen(kind string, d Item) {
 	}
 }
 
-func (a *Agent) Queue(m Message) {
-	a.inboxMu.Lock()
-	defer a.inboxMu.Unlock()
-	a.inbox = append(a.inbox, m)
-	select {
-	case a.wake <- struct{}{}:
-	default:
-	}
-	for _, msg := range a.inbox {
-		if len(msg.Images) != 0 {
-			return
-		}
-	}
-	a.Client.Steering.Send(m.Text)
-}
-
-func (a *Agent) TakePending() []Message {
-	a.inboxMu.Lock()
-	defer a.inboxMu.Unlock()
-	in := a.inbox
-	a.inbox = nil
-	return in
-}
-
-func (a *Agent) steered(texts []string) {
-	for _, t := range texts {
-		a.inboxMu.Lock()
-		for i, m := range a.inbox {
-			if m.Text == t && len(m.Images) == 0 {
-				a.inbox = slices.Delete(a.inbox, i, i+1)
-				break
-			}
-		}
-		a.inboxMu.Unlock()
-		a.event("user", Item{"text": t, "steered": true, "queued": true})
-	}
-}
-
 func (a *Agent) note(text string) { a.items = append(a.items, model.Note(a.Config.Provider, text)) }
 func (a *Agent) flush() {
 	if len(a.notes) > 0 {
@@ -299,15 +261,6 @@ func (a *Agent) refresh(fresh session.Session) error {
 		a.trace = session.Recorder{}
 	}
 	return nil
-}
-
-func (a *Agent) AddContext(text string) error {
-	return a.withWriter(func() error {
-		a.reload("between turns")
-		a.appendUser([]Item{model.Input(text)})
-		a.record("user", Item{"text": text, "context_only": true})
-		return a.save("idle")
-	})
 }
 
 func (a *Agent) request() model.Request {
@@ -376,23 +329,6 @@ func (a *Agent) Wait(ctx context.Context, ms any) string {
 			return fmt.Sprintf("Waited %.3f seconds.", time.Since(start).Seconds())
 		}
 	}
-}
-
-// Unqueue retracts the last matching message, unless the transport could
-// already have sent it to the model. A shared shell result may follow it.
-func (a *Agent) Unqueue(text string) bool {
-	a.inboxMu.Lock()
-	defer a.inboxMu.Unlock()
-	if a.Client.Steering.Active() {
-		return false
-	}
-	for i, m := range slices.Backward(a.inbox) {
-		if m.Text == text && len(m.Images) == 0 {
-			a.inbox = slices.Delete(a.inbox, i, i+1)
-			return true
-		}
-	}
-	return false
 }
 
 // Inform adds a harness notice at the next model boundary, not a user turn.

@@ -449,14 +449,13 @@ func (u *app) userShell(s string) {
 				return restoreDraft
 			}
 			out := obj.Truncate(r.Output, c.OutputLimit, "\n…[output truncated]…\n")
-			item := Item{"command": command, "output": out, "exit": r.Code}
+			result := agent.ShellOutput{Command: command, Output: out, Exit: r.Code}
 			if active {
-				u.log = append(u.log, item.With(Item{"type": "shell"}))
+				u.log = append(u.log, result.Event().With(Item{"type": "shell"}))
 			}
 			if !share {
 				return sendQueued
 			}
-			msg := fmt.Sprintf("I ran this command myself:\n$ %s\n%s\n[exit %d]", command, strings.TrimRight(out, " \r\n\t"), r.Code)
 			if !active {
 				// Reopen without UI callbacks: even a context-edit notice from
 				// the original session must not appear in the new conversation.
@@ -464,21 +463,21 @@ func (u *app) userShell(s string) {
 				if err != nil {
 					return restoreDraft
 				}
-				if a, err := agent.New(origin, cfg); err == nil && a.AddContext(msg) == nil {
-					_ = a.Session.Append("shell", item)
+				if a, err := agent.New(origin, cfg); err == nil {
+					_ = a.ShareShell(result)
 				}
 				return restoreDraft
 			}
 			later := "with your next message"
 			if u.busy() {
-				u.a.Queue(agent.Message{Text: msg})
+				u.a.QueueShell(result)
 				later = "at its next step"
 			} else {
-				if err := u.a.AddContext(msg); err != nil {
+				if err := u.a.ShareShell(result); err != nil {
 					u.error(err)
 					return restoreDraft
 				}
-				u.error(u.s.Append("shell", item))
+				u.s = u.a.Session
 			}
 			u.say("The model will see this output " + later + " (!! runs without sharing).")
 			return sendQueued
