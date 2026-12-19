@@ -26,14 +26,17 @@ func TestSpeedControls(t *testing.T) {
 		}
 	}
 	check("standard")
-	for _, step := range []struct{ key, speed string }{
-		{termui.Slower, "standard"}, {"\x1b'", "fast"}, {"\x1b.", "fast"}, {"\x1b,", "fast"},
-		{termui.Faster, "ultrafast"}, {termui.Faster, "ultrafast"}, {"\x1b;", "fast"},
+	for _, step := range []struct{ key, speed, notice string }{
+		{termui.Slower, "standard", "Already at minimum speed"},
+		{"\x1b'", "fast", ""}, {"\x1b.", "fast", ""}, {"\x1b,", "fast", ""},
+		{termui.Faster, "ultrafast", ""},
+		{termui.Faster, "ultrafast", "Already at maximum speed for this model"},
+		{"\x1b;", "fast", ""},
 	} {
 		u.key(step.key)
 		check(step.speed)
-		if u.flash != "" {
-			t.Fatalf("expected just the speed badge, got %q", u.flash)
+		if u.flash != step.notice {
+			t.Fatalf("at %s: got %q, want %q", step.speed, u.flash, step.notice)
 		}
 	}
 	u.submit("/speed")
@@ -66,6 +69,21 @@ func TestSpeedControls(t *testing.T) {
 	u.key(termui.Lower)
 	if u.c.Effort != "medium" || u.c.Speed() != "standard" {
 		t.Fatal("effort and speed must be independent")
+	}
+}
+
+func TestPersistentSpeedLimit(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.screen.Width = 90
+	u.submit("/model " + config.PersistentModel + " persistent")
+	u.key(termui.Faster)
+	u.key(termui.Faster)
+	if !u.c.Persistent() || u.c.Speed() != "fast" || !strings.Contains(ansi.Strip(u.footer()), "Already at maximum speed for this model") {
+		t.Fatal(ansi.Strip(u.footer()))
+	}
+	u.key(termui.Slower)
+	if u.c.Speed() != "standard" || u.flash != "" {
+		t.Fatal(ansi.Strip(u.footer()))
 	}
 }
 

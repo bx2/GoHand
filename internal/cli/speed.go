@@ -33,7 +33,11 @@ func (u *app) speed(step int) {
 		u.show("Speed control is unavailable for " + u.c.Model)
 	case at < 0:
 		u.show("Choose a supported speed with /speed")
-	case at+step >= 0 && at+step < len(levels):
+	case at+step < 0:
+		u.show("Already at minimum speed")
+	case at+step >= len(levels):
+		u.show("Already at maximum speed for this model")
+	default:
 		u.setSpeed(levels[at+step])
 	}
 }
