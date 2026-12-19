@@ -44,3 +44,31 @@ func TestChatLengthCutoffDropsCalls(t *testing.T) {
 		t.Fatalf("cut off call retained: %+v", r)
 	}
 }
+
+func TestStreamedCallRequiresCompletion(t *testing.T) {
+	for _, tc := range []struct{ name, provider, events string }{
+		{"responses", config.Responses, `data: {"type":"response.output_item.done","item":{"type":"function_call","name":"bash","call_id":"cut","arguments":"{}","status":"completed"}}
+
+data: {"type":"response.incomplete","response":{"status":"incomplete","output":[{"type":"function_call","name":"bash","call_id":"cut","arguments":"{}","status":"incomplete"}]}}
+`},
+		{"provider error", config.Chat, `data: {"choices":[{"delta":{"tool_calls":[{"id":"cut","type":"function","function":{"name":"bash","arguments":"{}"}}]},"finish_reason":"error"}]}
+
+data: [DONE]
+`},
+		{"chat", config.Chat, `data: {"choices":[{"delta":{"tool_calls":[{"id":"cut","type":"function","function":{"name":"bash","arguments":"{}"}}]},"finish_reason":null}]}
+
+data: [DONE]
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := decode(strings.NewReader(tc.events), tc.provider, true, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := digest(config.Config{Provider: tc.provider}, data)
+			if len(r.Calls) != 0 || len(Open(r.Items)) != 0 || r.Status != "incomplete" {
+				t.Fatalf("unfinished call retained: %+v", r)
+			}
+		})
+	}
+}

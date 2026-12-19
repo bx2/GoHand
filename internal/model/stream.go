@@ -99,7 +99,9 @@ func (s *responseStream) feed(kind string, d Item) (Item, error) {
 		if result == nil {
 			return nil, io.ErrUnexpectedEOF
 		}
-		if len(s.items) > 0 {
+		// The final response can correct a call or mark it incomplete.
+		// Only reconstruct output for services that omit it entirely.
+		if _, present := result["output"]; !present && len(s.items) > 0 {
 			result = result.With(Item{"output": ordered(s.items)})
 		}
 		s.items = nil
@@ -286,9 +288,15 @@ func (s *chatStream) result() (Item, error) {
 		usage["cost_usd"] = cost
 	}
 	out := Item{"output": msg, "usage": usage, "status": "completed", "model": s.model}
-	if s.finish == "length" {
+	// [DONE] ends the transport, not necessarily the selected choice.
+	finished := s.finish == "tool_calls" || s.finish == "function_call" || s.finish == "stop"
+	if s.finish == "length" || len(s.calls) != 0 && !finished {
+		reason := s.finish
+		if reason == "" {
+			reason = "missing_finish_reason"
+		}
 		out["status"] = "incomplete"
-		out["incomplete_details"] = Item{"reason": "length"}
+		out["incomplete_details"] = Item{"reason": reason}
 	}
 	if s.refused || s.finish == "content_filter" {
 		out["refusal"] = Item{"type": "refusal"}
