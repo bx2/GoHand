@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
+	"golang.org/x/term"
+
 	"gohand/internal/agent"
 	"gohand/internal/auth"
 	"gohand/internal/config"
@@ -253,6 +256,9 @@ func headless(ctx context.Context, o options) int {
 		fmt.Fprintf(os.Stderr, "%s · %s · session %s\n", status(a.Config, s), out.Status, s.Path)
 		if out.Summary != "" {
 			if rc == 0 {
+				if term.IsTerminal(int(os.Stdout.Fd())) {
+					out.Summary = safe(ansi.Strip(out.Summary))
+				}
 				fmt.Println(out.Summary)
 			} else {
 				fmt.Fprintln(os.Stderr, safe(out.Summary))
