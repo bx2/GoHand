@@ -43,6 +43,21 @@ The bottom bar shows **⚡** for Fast, **🚀** for Ultrafast, and no icon for S
 
 Faster speeds cost more. The picker only lists speeds supported by the model. Availability also depends on your account. The badge shows the requested speed. If OpenAI reports a different service tier, GoHand uses that tier for its [API price estimate](https://developers.openai.com/api/docs/pricing). ChatGPT plan usage can differ from API prices.
 
+## Change the context window
+
+Enter `/window` between turns to choose how much conversation GoHand can keep before it summarizes older messages. You can also enter `/window extended` directly. Press `Alt+-` (minus) to go down one step or `Alt+=` (equals) to go up. At either end, GoHand shows a notice instead of wrapping around.
+
+| OpenAI Responses model | `default` | `extended` | `maximum` |
+| --- | ---: | ---: | ---: |
+| GPT-6.3 Astra | 272K | 500K | 872K |
+| GPT-6.2 Sol | 500K | — | 872K |
+
+Enter `/status` to see the current size and usage. A larger window doesn't raise your account's input limit or restore messages already summarized. [Longer requests can cost more](https://developers.openai.com/api/docs/pricing).
+
+**Switch to a smaller window.** Enter `/window default` or choose a smaller preset. GoHand checks the estimated conversation size plus space for the reply (16,384 tokens by default). For example, 490K tokens plus that reserve won't fit in 500K. GoHand keeps the larger window without dropping messages or calling the model. To make room, enter `/compact` while the larger window is active, then try again. Summarizing uses model tokens.
+
+**Resume a session.** `gohand -c` and `gohand --resume ID` restore the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model. To set the window for just one session, use `gohand --model gpt-6.3-astra --window extended` or `gohand -c --window maximum`.
+
 ## Resume, branch, or rewind
 
 | To | Run |

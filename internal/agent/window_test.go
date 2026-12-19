@@ -1,0 +1,125 @@
+package agent
+
+import (
+	"strings"
+	"testing"
+
+	"gohand/internal/config"
+	"gohand/internal/files"
+	"gohand/internal/session"
+)
+
+func TestWindowPresetCompaction(t *testing.T) {
+	// Leave 10K of the default window for context so a small local
+	// transcript crosses the threshold only with the smaller preset.
+	for _, tc := range []struct {
+		name    string
+		compact bool
+	}{{"default", true}, {"extended", false}, {"maximum", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, requests := conversation(t, Item{"model": config.PersistentModel, "compaction": Item{"reserve_tokens": 262000, "keep_recent_tokens": 1}}, []Item{say("ok")}, []Item{say("answer")})
+			c := a.Config
+			if err := c.SetWindow(tc.name); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Update(c); err != nil {
+				t.Fatal(err)
+			}
+			if len(*requests) != 0 {
+				t.Fatal("selecting a preset called the model")
+			}
+			if err := a.AddContext(strings.Repeat("older ", 10000)); err != nil {
+				t.Fatal(err)
+			}
+			submit(t, a, "current question")
+			if (len(*requests) == 2) != tc.compact || (len((*requests)[0].Objects("tools")) == 0) != tc.compact {
+				t.Fatalf("unexpected summary for %s: %d calls", tc.name, len(*requests))
+			}
+			for _, req := range *requests {
+				if req["window"] != nil || req["context_window"] != nil {
+					t.Fatal("local window sent to provider")
+				}
+			}
+		})
+	}
+}
+
+func TestWindowShrinkAfterCompaction(t *testing.T) {
+	a, req := conversation(t, Item{"model": config.PersistentModel, "compaction": Item{"keep_recent_tokens": 1}},
+		[]Item{say(strings.Repeat("earlier ", 1500))}, []Item{say("recent")}, []Item{say("short summary")}, []Item{say("prefix summary")})
+	c := a.Config
+	if err := c.SetWindow("maximum"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	submit(t, a, "first")
+	submit(t, a, "second")
+	// Use realistic measured input without building a 490K-token fixture.
+	a.Session.State.Context = 490000
+	if err := a.save("idle"); err != nil {
+		t.Fatal(err)
+	}
+	before := files.Text(a.Session.File(session.TranscriptFile))
+	if err := c.SetWindow("extended"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Update(c); err == nil || !strings.Contains(err.Error(), "/compact") || !strings.Contains(err.Error(), "16,384") {
+		t.Fatal(err)
+	}
+	if len(*req) != 2 || a.Config.Window != 872000 || before != files.Text(a.Session.File(session.TranscriptFile)) {
+		t.Fatal("rejected shrink changed the conversation or called the model")
+	}
+	if err := a.Compact(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(*req) != 4 || a.Estimate <= 0 || a.Estimate >= 272000 || a.Session.State.Context != 490000 {
+		t.Fatal(a.Estimate, a.Session.State.Context, len(*req))
+	}
+	// The previous usage record predates the summary. Even after restart
+	// the check must use the active transcript, not the older request.
+	s, err := session.Open(a.Session.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Config()
+	if err != nil || saved.Window != 872000 {
+		t.Fatal(saved.Window, err)
+	}
+	restarted, err := New(s, saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarted.Estimate != a.Estimate {
+		t.Fatal(restarted.Estimate, a.Estimate)
+	}
+	if err := restarted.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err = s.Config(); err != nil || saved.Window != 500000 || len(*req) != 4 {
+		t.Fatal(saved.Window, err, len(*req))
+	}
+}
+
+func TestWindowGuardIncludesOfflineEdit(t *testing.T) {
+	a, req := conversation(t, Item{"model": config.PersistentModel, "context_window": 500000, "compaction": Item{"reserve_tokens": 262000}})
+	if err := a.AddContext("small"); err != nil {
+		t.Fatal(err)
+	}
+	path := a.Session.File(session.TranscriptFile)
+	if err := files.WriteJSON(path, Item{"items": []Item{say(strings.Repeat("new context ", 5000))}}); err != nil {
+		t.Fatal(err)
+	}
+	before := files.Text(path)
+	c := a.Config
+	if err := c.SetWindow("default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Update(c); err == nil || !strings.Contains(err.Error(), "/compact") {
+		t.Fatal(err)
+	}
+	if len(*req) != 0 || a.Config.Window != 500000 || a.Session.State.Pending || before != files.Text(path) {
+		t.Fatal("window check changed the offline edit")
+	}
+}

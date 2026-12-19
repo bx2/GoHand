@@ -171,6 +171,9 @@ func (u *app) open(s session.Session, fork, initial bool) {
 			_ = u.s.DiscardEmpty()
 		}
 	}
+	// A startup window belongs to the selected session and model. /new
+	// may start with a different model and uses the saved preferences.
+	delete(u.opts.flags, "window")
 	u.a, u.c, u.s = a, c, a.Session
 	u.estimate, u.bodyLines = a.Estimate, 0
 	u.signIn = signInLabel(c)

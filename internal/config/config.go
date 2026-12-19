@@ -228,6 +228,11 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 			return c, err
 		}
 	}
+	if preset := flags.String("window"); preset != "" {
+		if err := c.SetWindow(preset); err != nil {
+			return c, err
+		}
+	}
 	c.KeyEnv = c.APIKeyEnv()
 	return c, c.Check()
 }

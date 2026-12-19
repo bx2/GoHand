@@ -148,6 +148,13 @@ func (u *app) key(k string) {
 			u.show("Commands folded · ctrl+o to show them")
 		}
 		return
+	case termui.Smaller, termui.Larger:
+		if k == termui.Smaller {
+			u.window(-1)
+		} else {
+			u.window(1)
+		}
+		return
 	case termui.Slower, termui.Faster:
 		step := 1
 		if k == termui.Slower {
