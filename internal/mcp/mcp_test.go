@@ -134,3 +134,12 @@ func TestBusyDaemonKeepsItsSocket(t *testing.T) {
 		t.Fatal("daemon removed a replacement file")
 	}
 }
+
+func TestCompiledToolExposure(t *testing.T) {
+	c := Client{server: Server{Item: Item{"exposure": "hidden", "toolExposure": Item{"read*": "hidden", "read_a*": "shown", "read_all": "shown", "list.*": "shown"}}}}
+	for name, want := range map[string]bool{"read_all": true, "read_any": false, "list.one": true, "list_one": false, "write": false} {
+		if c.allows(name) != want {
+			t.Error(name)
+		}
+	}
+}
