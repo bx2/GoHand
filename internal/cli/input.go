@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -453,10 +454,8 @@ func (u *app) submit(raw string) {
 		u.login()
 		return
 	}
-	for key, body := range u.pastes {
-		modelText = strings.ReplaceAll(modelText, key, body)
-		raw = strings.ReplaceAll(raw, key, body)
-	}
+	modelText = u.expandPastes(modelText)
+	raw = u.expandPastes(raw)
 	msg := u.compose(modelText)
 	if imageMarker.MatchString(raw) {
 		if u.historyImages == nil {
@@ -549,6 +548,18 @@ func (u *app) userShell(s string) {
 }
 
 var draftMarker = regexp.MustCompile(`\[(?:Image #\d+|Pasted text #\d+ \+\d+ lines)\]`)
+
+func (u *app) expandPastes(draft string) string {
+	if len(u.pastes) == 0 {
+		return draft
+	}
+	return draftMarker.ReplaceAllStringFunc(draft, func(key string) string {
+		if body, ok := u.pastes[key]; ok {
+			return body
+		}
+		return key
+	})
+}
 
 // Collect only at editor eviction boundaries, not on every keystroke.
 // A restored prompt can still name live bindings; unresolved history
@@ -805,12 +816,27 @@ func (u *app) editDraft() {
 		return
 	}
 	defer os.Remove(f.Name())
-	f.WriteString(u.editor.Text)
-	f.Close()
+	expanded := u.expandPastes(u.editor.Text)
+	_, err = f.WriteString(expanded)
+	if err := errors.Join(err, f.Close()); err != nil {
+		u.error(err)
+		return
+	}
 	if err := u.edit(f.Name()); err != nil {
 		u.error(err)
 		return
 	}
-	u.editor.Set(strings.TrimRight(files.Text(f.Name()), "\r\n"))
+	edited, err := os.ReadFile(f.Name())
+	if err != nil {
+		u.error(err)
+		return
+	}
+	draft := strings.TrimRight(string(edited), "\r\n")
+	for _, prefix := range []string{"!", "/"} {
+		if strings.HasPrefix(expanded, prefix) && !strings.HasPrefix(u.editor.Text, prefix) && strings.HasPrefix(draft, prefix) {
+			draft = " " + draft
+		}
+	}
+	u.editor.Set(draft)
 	u.refreshMenu()
 }
