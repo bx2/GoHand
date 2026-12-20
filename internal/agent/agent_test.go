@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -61,7 +62,7 @@ func conversation(t *testing.T, settings Item, script ...[]Item) (*Agent, *[]Ite
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := session.Create(c, true, Prompt(true))
+	s, err := CreateSession(c, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,5 +554,40 @@ func TestUnreportedUsageAndProviderCost(t *testing.T) {
 				t.Errorf("known=%v cost=%g", a.Session.State.Known, a.Session.State.Cost)
 			}
 		})
+	}
+}
+
+func TestInteractiveInstructionFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	system, personal := filepath.Join(home, "system"), filepath.Join(home, "personal")
+	const template = "Custom {image_part}: {transcript_path}\nTool: bash.\n"
+	if err := files.Write(system, []byte(template)); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.Write(personal, []byte("before startup")); err != nil {
+		t.Fatal(err)
+	}
+	a, requests := conversation(t, Item{"system_prompt_path": system, "global_agents_path": personal}, []Item{say("ok")})
+	if got := files.Text(a.Session.File("prompt.md")); got != template+prompts["interactive"] {
+		t.Fatalf("saved prompt: %q", got)
+	}
+	turn := Turn{Message: Message{Text: "question"}, InitialContext: func() (string, error) { return config.ContextBlock(a.Config, "") }}
+	if err := os.Remove(personal); err != nil {
+		t.Fatal(err)
+	}
+	if result := a.RunTurn(t.Context(), turn); result.OK() || !strings.Contains(result.Summary, "global_agents_path") || !a.First() || len(*requests) != 0 {
+		t.Fatal("missing file did not stop the first turn", result)
+	}
+	if err := files.Write(personal, []byte("at submission")); err != nil {
+		t.Fatal(err)
+	}
+	if result := a.RunTurn(t.Context(), turn); !result.OK() {
+		t.Fatal(result)
+	}
+	req := (*requests)[0]
+	want := "Custom an input_image part: " + a.Session.File(session.TranscriptFile) + "\nTool: bash.\n" + prompts["interactive"] + prompts["progress"]
+	if req.String("instructions") != want || !strings.Contains(obj.Compact(req["input"]), "at submission") {
+		t.Fatal("incorrect prompt or stale first-turn instructions")
 	}
 }

@@ -16,7 +16,7 @@ type Warmup struct {
 	Instructions string
 	Tools        []Item
 	Request      bool
-	CacheContext func() string
+	CacheContext func() (string, error)
 }
 
 func (p *preconnection) prepare(s *socketSession, c config.Config, w Warmup) bool {
@@ -30,7 +30,11 @@ func (p *preconnection) prepare(s *socketSession, c config.Config, w Warmup) boo
 	// chain from a cache write: the submitted context can change before Enter.
 	// A ChatGPT persistent turn adds a live clock to the instruction prefix.
 	if w.CacheContext != nil && !(c.Persistent() && key.kind == "chatgpt") && p.cacheState.Load() == cacheUndecided {
-		prefix := User(c.Provider, []Item{Input(w.CacheContext())})
+		initial, err := w.CacheContext()
+		if err != nil {
+			return false
+		}
+		prefix := User(c.Provider, []Item{Input(initial)})
 		if p.cacheState.CompareAndSwap(cacheUndecided, cacheStarted) {
 			response := p.send(s, create.With(Item{
 				"input": []Item{prefix}, "prompt_cache_options": Item{"prewarm": true},

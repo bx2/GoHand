@@ -239,7 +239,11 @@ func headless(ctx context.Context, o options) int {
 	if fresh {
 		turn.HeadlessTask = true
 		turn.Text += "\n"
-		if err = files.Write(s.File("task.md"), []byte(turn.InitialContext()+turn.Text)); err != nil {
+		initial, err := turn.InitialContext()
+		if err != nil {
+			return problem(err)
+		}
+		if err = files.Write(s.File("task.md"), []byte(initial+turn.Text)); err != nil {
 			return problem(err)
 		}
 	}

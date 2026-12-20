@@ -114,12 +114,12 @@ func TestCacheWarmupCancellation(t *testing.T) {
 		return completed("generated", Assistant(config.Responses, "answer"))
 	})
 	cl, r := socketRequest(t, srv.URL)
-	warm := Warmup{Instructions: r.Prompt, Tools: r.Tools, CacheContext: func() string {
+	warm := Warmup{Instructions: r.Prompt, Tools: r.Tools, CacheContext: func() (string, error) {
 		if builds.Add(1) == 1 {
 			close(started)
 			<-release
 		}
-		return "private context"
+		return "private context", nil
 	}}
 	cl.Prewarm(t.Context(), r.Config, r.ID, 0, warm)
 	select {
@@ -159,10 +159,10 @@ func TestSubmitBeforeCacheContextIsReady(t *testing.T) {
 		return completed("generated", Assistant(config.Responses, "answer"))
 	})
 	cl, r := socketRequest(t, srv.URL)
-	cl.Prewarm(t.Context(), r.Config, r.ID, 0, Warmup{Instructions: r.Prompt, Tools: r.Tools, CacheContext: func() string {
+	cl.Prewarm(t.Context(), r.Config, r.ID, 0, Warmup{Instructions: r.Prompt, Tools: r.Tools, CacheContext: func() (string, error) {
 		close(started)
 		<-release
-		return "not ready in time"
+		return "not ready in time", nil
 	}})
 	select {
 	case <-started:
@@ -175,5 +175,29 @@ func TestSubmitBeforeCacheContextIsReady(t *testing.T) {
 	if use {
 		t.Fatal("prematurely split the actual question")
 	}
+	advance(t, cl, &r)
+}
+
+func TestCacheWarmupContextError(t *testing.T) {
+	srv := socketServer(t, func(n int, req Item) Item {
+		if req["prompt_cache_options"] != nil || n == 1 {
+			t.Error("sent a request with unavailable initial context")
+		}
+		return completed("generated", Assistant(config.Responses, "answer"))
+	})
+	cl, r := socketRequest(t, srv.URL)
+	r.Config.GlobalAgentsPath = t.TempDir() + "/missing"
+	cl.Prewarm(t.Context(), r.Config, r.ID, 0, Warmup{Instructions: r.Prompt, Tools: r.Tools, CacheContext: func() (string, error) {
+		return config.ContextBlock(r.Config, "")
+	}})
+	select {
+	case s := <-cl.pendingSocket.ready:
+		if s != nil || cl.UseCachePrefix() {
+			t.Fatal("accepted an incomplete cache prefix")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("failed warmup did not stop")
+	}
+	r.Config.GlobalAgentsPath = ""
 	advance(t, cl, &r)
 }

@@ -27,6 +27,24 @@ Don't overwrite an existing file. GoHand also saves folder trust, provider choic
 
 **New and resumed sessions.** New sessions read your personal settings. A matching entry in `model_options` overrides the general model settings. You can override effort, speed, and window for one session with command-line options. Changing effort or speed in the terminal leaves your personal defaults unchanged. Resuming restores the session's saved provider, model, effort, speed, and folder trust. The terminal reads your current display and connection preferences even on resume. The `config.json` inside a session folder is a snapshot, not a template for personal settings.
 
+## Use your own instruction files
+
+To share instructions with other agents, add either or both paths to your personal `config.json`:
+
+```json
+{
+  "system_prompt_path": "~/.agents/SYSTEM.md",
+  "global_agents_path": "~/.agents/AGENTS.md"
+}
+```
+
+- `system_prompt_path` replaces GoHand's [built-in base prompt](../internal/agent/prompt.md). GoHand still adds interactive and progress instructions when enabled. You can use `{transcript_path}` for the session's editable transcript and `{image_part}` for the provider's image format.
+- `global_agents_path` tells GoHand to read this file instead of `AGENTS.md` in your GoHand settings directory. GoHand sends up to 40,000 characters as user instructions on the first turn, before any trusted project instructions. Folder trust doesn't limit personal instructions.
+
+Use an absolute path, `~/` for your home directory, or a path relative to the directory containing `config.json`. GoHand doesn't look in the project for these files. A missing, unreadable, or empty file prevents a new session from starting. Run `gohand doctor` to check the paths. Remove the setting or set it to `""` to restore the default.
+
+Start a new session with `/new` to use your changes. Resuming or forking keeps the saved system prompt and conversation. GoHand reads the personal instructions again if you rewind to the first message.
+
 ## Choose what to send before Enter
 
 These switches apply when you type a message in an idle terminal using Responses WebSockets. GoHand skips local commands, sign-in prompts and searches. It keeps a healthy connection rather than replacing it. **None of these options sends your draft, unsent attachments, or conversation history before you submit.**
@@ -34,7 +52,7 @@ These switches apply when you type a message in an idle terminal using Responses
 | Setting | Default | What the service receives before you submit |
 | --- | --- | --- |
 | `preconnect` | `true` | A WebSocket handshake with authentication and, when enabled, a session ID. No model request by default. Set to `false` to disable both warmups as well. |
-| `request_prewarm` | `false` | A [request without generation](https://developers.openai.com/api/docs/guides/websocket-mode) containing model settings, GoHand instructions and tool definitions. These can include your local username and session path. No project context. |
+| `request_prewarm` | `false` | A [request without generation](https://developers.openai.com/api/docs/guides/websocket-mode) containing model settings, the system prompt (including any override), and tool definitions. These can include your local username and session path. No project context. |
 | `prompt_cache_prewarm` | `false` | A separate [prompt cache request](https://developers.openai.com/api/docs/guides/prompt-caching#prewarm-the-cache) containing the same settings, instructions and tools, plus the initial context described below. This can cost money. |
 
 For example, to prepare the request without sending the project context, add `"request_prewarm": true`. You can enable either warmup or both. If a warmup fails or isn't ready in time, GoHand can still submit your message normally. Neither option guarantees a faster reply.

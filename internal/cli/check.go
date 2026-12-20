@@ -14,7 +14,6 @@ import (
 	"gohand/internal/config"
 	"gohand/internal/files"
 	"gohand/internal/model"
-	"gohand/internal/session"
 )
 
 func modelCommand(ctx context.Context, o options) int {
@@ -133,7 +132,8 @@ func modelCommand(ctx context.Context, o options) int {
 	if err = files.Write(filepath.Join(tmp, "check_token.txt"), []byte(token+"\n")); err != nil {
 		return failure(err)
 	}
-	s, err := session.Create(c, false, agent.Prompt(false))
+	c.SystemPromptPath, c.GlobalAgentsPath = "", ""
+	s, err := agent.CreateSession(c, false)
 	if err != nil {
 		return failure(err)
 	}

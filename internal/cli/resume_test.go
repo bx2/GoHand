@@ -8,7 +8,6 @@ import (
 
 	"gohand/internal/agent"
 	"gohand/internal/config"
-	"gohand/internal/session"
 )
 
 func TestResumeRequiresID(t *testing.T) {
@@ -82,7 +81,7 @@ func TestResumeAndForkRecheckTrust(t *testing.T) {
 	if err := config.SetTrust(c.Dir, true); err != nil {
 		t.Fatal(err)
 	}
-	s, err := session.Create(c, true, agent.Prompt(true))
+	s, err := agent.CreateSession(c, true)
 	if err != nil {
 		t.Fatal(err)
 	}
