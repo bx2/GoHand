@@ -65,8 +65,9 @@ func (u State) UsageFields() obj.Object {
 }
 
 type State struct {
-	Fresh        bool          `json:"fresh,omitempty"`
-	LastResponse ResponseStats `json:"last_response,omitzero"`
+	PersistentPrefix bool          `json:"persistent_prefix,omitempty"`
+	Fresh            bool          `json:"fresh,omitempty"`
+	LastResponse     ResponseStats `json:"last_response,omitzero"`
 	Usage
 	Turn      int    `json:"turn"`
 	Auth      string `json:"auth"`

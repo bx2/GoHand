@@ -64,6 +64,8 @@ The commands share your working folder. Run them in sequence if they edit the sa
 
 Changing effort or speed in the terminal saves your choice for this session only. Starting a new session, including with `/new`, uses the [defaults in your personal settings](configuration.md).
 
+If you use ChatGPT sign-in, GoHand keeps the tool definitions and message labels stable after a successful persistent response. This helps OpenAI reuse cached input when you switch out of persistent mode and back. The clock stays unavailable at other effort levels. The first switch into persistent mode can still miss the cache.
+
 The bottom bar shows reasoning effort next to the model name: **⊘** off, **◔** low, **◑** medium, **◕** high, **●** xhigh, **◉** max, or **∞** persistent. The `/effort` picker shows only the choices your model supports. If you can't adjust the effort, the bar shows no effort icon.
 
 ## Change speed

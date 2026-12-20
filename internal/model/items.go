@@ -260,7 +260,8 @@ func responseUsage(data Item) Item {
 	return usage
 }
 
-func digest(c config.Config, data Item) Result {
+func (req Request) digest(plan bool, data Item) Result {
+	c := req.Config
 	r := Result{Usage: responseUsage(data), Status: data.String("status"), Model: data.String("model"), Refused: data["refusal"] != nil, Reason: data.Get("incomplete_details").String("reason")}
 	r.Category = data.Get("refusal").String("category")
 	if c.Provider == config.Chat {
@@ -277,6 +278,7 @@ func digest(c config.Config, data Item) Result {
 		r.Text = Text(msg["content"])
 		return r
 	}
+	keepPrefix := req.keepPersistentPrefix(plan)
 	for _, it := range data.Objects("output") {
 		switch it.String("type") {
 		case "reasoning":
@@ -299,7 +301,7 @@ func digest(c config.Config, data Item) Result {
 				if m["content"] == nil {
 					m["content"] = []Item{}
 				}
-				if c.Persistent() && it.String("phase") != "" {
+				if keepPrefix && it.String("phase") != "" {
 					m["phase"] = it["phase"]
 				}
 				r.Text += Text(m["content"])
@@ -313,7 +315,7 @@ func digest(c config.Config, data Item) Result {
 				continue
 			}
 			call := it.Pick("type", "id", "call_id", "name", "arguments")
-			if c.Persistent() && it.String("namespace") != "" {
+			if keepPrefix && it.String("namespace") != "" {
 				call["namespace"] = it["namespace"]
 			}
 			r.Calls = append(r.Calls, Calls(call)...)

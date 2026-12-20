@@ -327,3 +327,50 @@ func TestSocketFallbackUsesFullContext(t *testing.T) {
 		t.Fatal(upgrades.Load(), cl.wsOff)
 	}
 }
+
+func TestPersistentPrefixOnEffortSwitch(t *testing.T) {
+	sent := make(chan Item, 8)
+	srv := socketServer(t, func(_ int, req Item) Item {
+		sent <- req
+		return completed("r1", Assistant(config.Responses, "working").With(Item{"id": "message", "phase": "commentary"}))
+	})
+	cl, r := socketRequest(t, srv.URL)
+	cl.Credentials = func(context.Context, config.Config, string) (string, string, error) {
+		return "fixture-key", "chatgpt", nil
+	}
+	r.Config.Model, r.Config.Effort = config.PersistentModel, "persistent"
+	advance(t, cl, &r)
+	first := <-sent
+	r.PersistentPrefix = true
+	r.Config.Effort = "medium"
+	advance(t, cl, &r)
+	ordinary := <-sent
+	input := ordinary.Objects("input")
+	if ordinary["previous_response_id"] != nil || ordinary["instructions"] != r.Prompt || ordinary.Get("reasoning")["effort"] != "medium" || len(input) != 3 || input[1]["phase"] != "commentary" || input[1]["id"] != nil {
+		t.Fatal(ordinary)
+	}
+	if obj.Compact(first["tools"]) != obj.Compact(ordinary["tools"]) || len(ordinary.Objects("tools")) != 3 || ordinary.Objects("tools")[2]["name"] != "clock" {
+		t.Fatal("tool prefix changed")
+	}
+	choice := ordinary.Get("tool_choice")
+	refs := choice.Objects("tools")
+	if choice["type"] != "allowed_tools" || choice["mode"] != "auto" || len(refs) != len(r.Tools) {
+		t.Fatal(choice)
+	}
+	for i, ref := range refs {
+		if ref["type"] != "function" || ref["name"] != r.Tools[i]["name"] || ref["name"] == "clock" || len(ref) != 2 {
+			t.Fatal(ref)
+		}
+	}
+	advance(t, cl, &r)
+	if delta := <-sent; delta["previous_response_id"] != "r1" || len(delta.Objects("input")) != 1 {
+		t.Fatal(delta)
+	}
+	r.Config.Effort = "persistent"
+	advance(t, cl, &r)
+	again := <-sent
+	input = again.Objects("input")
+	if again["previous_response_id"] != nil || again["tool_choice"] != nil || obj.Compact(again["tools"]) != obj.Compact(first["tools"]) || len(input) != 7 || input[3]["phase"] != "commentary" || input[5]["phase"] != "commentary" || again.Get("reasoning")["effort"] != "disabled" {
+		t.Fatal(again)
+	}
+}

@@ -58,9 +58,17 @@ type Request struct {
 	ID, Prompt, Home string
 	Tools, Items     []Item
 	Deadline         time.Time
+	PersistentPrefix bool
 	Steerable        bool
 	OnSteer          func(Steer) // successor started, not just accepted
 	OnSteerFailed    func(int)   // explicitly rejected, safe to retract
+}
+
+func (r Request) keepPersistentPrefix(plan bool) bool {
+	if r.Config.Persistent() {
+		return true
+	}
+	return plan && r.PersistentPrefix && r.Config.Cache && len(r.Tools) > 0 && r.Config.SupportsPersistent()
 }
 
 func (r Request) Body(plan, skipOptions bool) Item {
@@ -79,6 +87,7 @@ func (r Request) Body(plan, skipOptions bool) Item {
 // raw output from OpenAI has IDs and other fields we don't send back.
 func (r Request) responseInput(plan bool) []Item {
 	c := r.Config
+	keepPhase := r.keepPersistentPrefix(plan)
 	items := make([]Item, 0, len(r.Items)+1)
 	// Keep snapshot references compact until the transport selects the sent range.
 	for _, it := range r.Items {
@@ -91,7 +100,7 @@ func (r Request) responseInput(plan bool) []Item {
 			if it.String("type") == "reasoning" && it.String("encrypted_content") == "" {
 				continue
 			}
-			if c.Persistent() {
+			if keepPhase {
 				it = it.Without("id")
 			} else {
 				it = it.Without("id", "phase")
@@ -130,6 +139,14 @@ func (r Request) responses(plan bool) (Item, string) {
 		}
 	}
 	body := Item{"model": c.Model, "instructions": r.Prompt, "input": r.responseInput(plan), "tools": tools, "parallel_tool_calls": c.Parallel, "reasoning": reasoning, "store": false, "include": []string{"reasoning.encrypted_content"}, "stream": c.Stream || plan}
+	if !c.Persistent() && r.keepPersistentPrefix(plan) {
+		allowed := make([]Item, 0, len(tools))
+		for _, tool := range tools {
+			allowed = append(allowed, tool.Pick("type", "name"))
+		}
+		body["tools"] = append(tools, clock)
+		body["tool_choice"] = Item{"type": "allowed_tools", "mode": "auto", "tools": allowed}
+	}
 	if c.Summary != "" {
 		reasoning["summary"] = c.Summary
 	}

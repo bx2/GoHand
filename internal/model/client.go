@@ -121,7 +121,7 @@ func (cl *Client) post(ctx context.Context, r Request, endpoint string, headers 
 	if err != nil {
 		return Result{}, err
 	}
-	return digest(r.Config, data), nil
+	return r.digest(cl.Kind == "chatgpt", data), nil
 }
 
 // Trace the actual request body, including a WebSocket continuation or a

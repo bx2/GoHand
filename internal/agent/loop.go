@@ -267,6 +267,9 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			a.record("refusal", Item{"category": r.Category})
 			return Outcome{"stopped_refusal", "the model's safety classifier declined this turn" + category + "; nothing from that response was kept or run"}
 		}
+		if c.Persistent() && m.Auth == "chatgpt" && c.Cache && r.Status == "completed" {
+			m.PersistentPrefix = true
+		}
 		if c.Persistent() && r.Reason == "reasoning_deadline_exceeded" {
 			a.items = append(a.items, r.Items...)
 			if r.Text != "" {

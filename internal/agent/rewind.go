@@ -19,9 +19,10 @@ type rewindBase struct {
 	count    int
 }
 type rewindPoint struct {
-	Provider string `json:"provider"`
-	Base     string `json:"base,omitempty"`
-	Items    []Item `json:"items"`
+	Provider         string `json:"provider"`
+	PersistentPrefix bool   `json:"persistent_prefix,omitempty"`
+	Base             string `json:"base,omitempty"`
+	Items            []Item `json:"items"`
 	// Only an unverified edit needs a separate rollback context. An empty
 	// list is a valid fallback; null (or absent in older files) means none.
 	Recovery []Item `json:"recovery"`
@@ -32,7 +33,7 @@ func (a *Agent) checkpoint() (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	point := rewindPoint{Provider: a.Config.Provider, Items: a.items}
+	point := rewindPoint{Provider: a.Config.Provider, Items: a.items, PersistentPrefix: a.Session.State.PersistentPrefix}
 	if a.Session.State.Pending {
 		items, err := recoveryContext(a.Session)
 		if err != nil {
@@ -73,7 +74,7 @@ func (a *Agent) restoreContext(id string) (rewindPoint, error) {
 			return rewindPoint{}, fmt.Errorf("missing context checkpoint %s", id)
 		}
 		if len(chain) == 0 {
-			restored.Provider, restored.Recovery = point.Provider, point.Recovery
+			restored = point
 		}
 		chain = append(chain, point.Items)
 		id = point.Base
