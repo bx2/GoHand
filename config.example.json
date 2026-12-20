@@ -1,11 +1,13 @@
 {
-  "provider": "openai-responses",
+  "defaults": {
+    "provider": "openai-responses",
+    "model": "gpt-6.1-sol",
+    "reasoning_effort": "high",
+    "service_tier": ""
+  },
   "api_base": "https://api.openai.com/v1",
   "auth": "auto",
   "api_key_env": "",
-  "model": "gpt-6.1-sol",
-  "reasoning_effort": "high",
-  "service_tier": "",
   "context_window": 0,
   "max_output_tokens": 0,
   "image_max_bytes": 4000000,

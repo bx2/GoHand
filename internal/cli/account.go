@@ -18,7 +18,6 @@ import (
 
 	"gohand/internal/auth"
 	"gohand/internal/config"
-	"gohand/internal/files"
 )
 
 type service struct{ label, provider, env string }
@@ -48,7 +47,7 @@ func (s service) defaults() error {
 	if s.provider == "" {
 		return nil
 	}
-	return files.Update(config.Path("config.json"), func(o Item) error {
+	return config.Update(func(o Item) error {
 		endpoint := config.Config{Provider: s.provider, Base: config.OpenAI}
 		if s.provider == config.Chat {
 			endpoint.Base = config.OpenRouter

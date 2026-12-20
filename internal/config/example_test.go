@@ -65,3 +65,30 @@ func TestExamplePreservesDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupedDefaults(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	path := config.Path("config.json")
+	if err := files.Write(path, []byte(`{"provider":"openai-responses","model":"old","reasoning_effort":"medium","defaults":{"provider":"openrouter","model":"new","service_tier":"default","future":true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	s, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s["provider"] != "openrouter" || s["model"] != "new" || s["reasoning_effort"] != "medium" || s["service_tier"] != "default" {
+		t.Fatal(s)
+	}
+	c := config.Config{Provider: config.Chat, Base: config.OpenRouter, Model: "changed"}
+	if ok, err := c.SaveDefaultModel(); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	raw, err := files.Object(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := raw.Get("defaults")
+	if len(raw) != 1 || d["model"] != "changed" || d["reasoning_effort"] != "medium" || !d.Bool("future") {
+		t.Fatal(raw)
+	}
+}
