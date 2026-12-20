@@ -27,6 +27,10 @@ Other terminals, multiplexers such as tmux and screen, and small windows show th
 
 If the reply finishes first, GoHand sends the queued messages as a follow-up. If you interrupt instead, GoHand returns undelivered messages to the editor.
 
+## Open a link
+
+Use your terminal’s link shortcut on a web link, file, or image in a Markdown reply. On macOS, try **Command+click**. Your terminal decides how to open the link. If it doesn’t support hyperlinks, you can still copy the address shown beside the label.
+
 ## Open an attached image
 
 In Kitty or Ghostty, click a thumbnail in the input or conversation to open the full attachment in your default image app. If the terminal selects text instead, enter `/mouse` to turn GoHand's mouse controls back on. Opening an image doesn't send a request or interrupt a reply. This shortcut isn't available over SSH.

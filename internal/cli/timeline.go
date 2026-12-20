@@ -251,6 +251,9 @@ type layoutCache struct {
 }
 
 func (u *app) layout() timeline {
+	if u.markdown.dir != u.c.Dir {
+		u.markdown = markdownCache{dir: u.c.Dir}
+	}
 	key := layoutKey{width: u.screen.Width, height: u.screen.Height, events: len(u.log),
 		expanded: u.expanded, thinking: u.opts.settings["thinking"] == "full", previews: u.previewsEnabled(),
 		session: u.s.ID, model: u.c.Model, effort: u.c.Effort, provider: u.c.Provider, dir: u.c.Dir, signIn: u.signIn, styles: replyStyles}

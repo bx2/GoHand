@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	md "charm.land/glamour/v2/ansi"
 	"charm.land/lipgloss/v2"
@@ -62,6 +66,7 @@ type renderedReply struct {
 }
 
 type markdownCache struct {
+	dir      string
 	width    int
 	styles   *md.StyleConfig
 	renderer *replyRenderer
@@ -72,10 +77,11 @@ type markdownCache struct {
 func (m *markdownCache) prepare(width int) {
 	width = max(1, width)
 	if m.width != width || m.styles != replyStyles {
-		*m = markdownCache{width: width, styles: replyStyles, replies: make(map[int]renderedReply)}
+		*m = markdownCache{dir: m.dir, width: width, styles: replyStyles, replies: make(map[int]renderedReply)}
 	}
 	if m.renderer == nil {
 		m.renderer = newReplyRenderer(m.width, m.styles)
+		m.renderer.dir = m.dir
 	}
 }
 
@@ -107,7 +113,7 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 		return reply
 	}
 	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
-		line = markdownLine(strings.TrimRight(line, " "))
+		line = m.renderer.markdownLine(strings.TrimRight(line, " "))
 		if line == "" && len(reply.rows) == 0 {
 			continue
 		}
@@ -121,7 +127,7 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 			if len(grids[0].lines) == 0 {
 				grids = grids[1:]
 			}
-			reply.rows = append(reply.rows, prefix+line)
+			reply.rows = append(reply.rows, prefix+m.renderer.terminalLinks(line))
 			continue
 		}
 		lines := []string{line}
@@ -130,7 +136,7 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 		}
 		reply.runs.wrapped(row, col, line, lines)
 		for _, part := range lines {
-			reply.rows = append(reply.rows, prefix+part)
+			reply.rows = append(reply.rows, prefix+m.renderer.terminalLinks(part))
 		}
 	}
 	return reply
@@ -144,16 +150,93 @@ func (reply renderedReply) trimmed() renderedReply {
 	return reply
 }
 
-func markdownLine(line string) string {
+func terminalURI(raw, dir string) string {
+	if len(raw) > 4000 || strings.Contains(raw, `\`) || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Opaque != "" {
+		return ""
+	}
+	switch u.Scheme {
+	case "http", "https":
+		if u.Hostname() == "" {
+			return ""
+		}
+	case "", "file":
+		if u.Host != "" || u.Path == "" || strings.HasPrefix(u.Path, "//") || strings.IndexFunc(u.Path, unicode.IsControl) >= 0 {
+			return ""
+		}
+		if strings.HasPrefix(u.Path, "~/") {
+			dir, _ = os.UserHomeDir()
+			u.Path = u.Path[2:]
+		}
+		if !filepath.IsAbs(u.Path) {
+			u.Path = filepath.Join(dir, u.Path)
+		}
+		if !filepath.IsAbs(u.Path) {
+			return ""
+		}
+		u.Scheme = "file"
+	default:
+		return ""
+	}
+	return u.String()
+}
+
+func (r *replyRenderer) addLink(raw string) {
+	if r.links[raw] != "" {
+		return
+	}
+	uri := terminalURI(raw, r.dir)
+	if uri == "" {
+		return
+	}
+	if r.links == nil {
+		r.links = make(map[string]string)
+		r.native = make(map[string]string)
+	}
+	tag := ansi.SetHyperlink(strconv.Itoa(len(r.native) + 1))
+	r.links[raw] = tag
+	r.native[tag] = ansi.SetHyperlink(uri)
+}
+
+var linkTag = regexp.MustCompile("\x1b]8;;[0-9]+\a")
+
+func (r *replyRenderer) terminalLinks(line string) string {
+	if r == nil || len(r.native) == 0 || !strings.Contains(line, "\x1b]8;") {
+		return line
+	}
+	return linkTag.ReplaceAllStringFunc(line, func(tag string) string { return r.native[tag] })
+}
+
+func (r *replyRenderer) markdownLine(line string) string {
 	if !strings.Contains(line, "\x1b") {
 		return safe(line)
 	}
 	var b strings.Builder
 	end := 0
+	linked := false
 	for len(line) > 0 {
 		seq, width, n, _ := ansi.DecodeSequence(line, 0, nil)
 		line = line[n:]
 		if width == 0 && !replySGR.MatchString(seq) {
+			if r != nil && len(r.links) > 0 && strings.HasPrefix(seq, "\x1b]8;") && strings.HasSuffix(seq, "\a") {
+				_, raw, _ := strings.Cut(seq[4:len(seq)-1], ";")
+				if linked {
+					b.WriteString(ansi.ResetHyperlink())
+					end = b.Len()
+					linked = false
+				}
+				tag := r.links[raw]
+				if r.native[seq] != "" {
+					tag = seq
+				}
+				if tag != "" {
+					b.WriteString(tag)
+					linked = true
+				}
+			}
 			continue
 		}
 		adjacentReset := end > 0 && end == b.Len() && (seq == reset || seq == ansi.ResetStyle)
@@ -161,6 +244,9 @@ func markdownLine(line string) string {
 		if width > 0 && seq != " " || adjacentReset {
 			end = b.Len()
 		}
+	}
+	if linked && end > 0 {
+		return b.String()[:end] + ansi.ResetHyperlink()
 	}
 	return b.String()[:end]
 }
