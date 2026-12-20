@@ -407,6 +407,3 @@ func (a *Agent) Wait(ctx context.Context, ms any) string {
 		}
 	}
 }
-
-// Inform adds a harness notice at the next model boundary, not a user turn.
-func (a *Agent) Inform(text string) { a.notes = append(a.notes, "[harness] "+text) }

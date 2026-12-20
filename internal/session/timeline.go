@@ -11,23 +11,15 @@ import (
 type Turn struct {
 	Text, Checkpoint string
 	Attachments      []Event
-	FileCheckpoint   bool // remains true after /undo consumes the snapshot
-	prompt, event    int  // offsets before the turn, for truncating both views
+	prompt, event    int // offsets before the turn, for truncating both views
 }
 
-type Snapshot struct {
-	Before, After, Label string
-	User                 int // zero-based index into Timeline.Turns
-}
-
-// Timeline projects the append-only log onto the current conversation. Undo
-// removes file snapshots only; rewind cuts all views at the same turn boundary.
+// Timeline projects the append-only log onto the current conversation.
 type Timeline struct {
-	Turns     []Turn
-	Snapshots []Snapshot
-	prompts   []string
-	visible   []Event
-	keys      []eventKey
+	Turns   []Turn
+	prompts []string
+	visible []Event
+	keys    []eventKey
 }
 
 type eventKey struct{ Type, Timestamp, Checkpoint string }
@@ -37,13 +29,12 @@ type timelineRecord struct {
 	Text, Outcome string
 	Queued        bool
 	ContextOnly   bool `json:"context_only"`
-	Users, Index  int
+	Users         int
 }
 
 func (s Session) Timeline() (Timeline, error) { return s.readTimeline(false) }
 
-// SameConversation ignores metadata changes such as automatic titles. File
-// selections are validated separately as an undo does not remove messages.
+// SameConversation ignores metadata changes such as automatic titles.
 func (t Timeline) SameConversation(other Timeline) bool {
 	return slices.Equal(t.keys, other.keys)
 }
@@ -85,19 +76,6 @@ func (s Session) readTimeline(render bool) (Timeline, error) {
 				if render {
 					t.visible = t.visible[:at.event]
 				}
-			}
-			fallthrough
-		case "undo":
-			t.Snapshots = slices.DeleteFunc(t.Snapshots, func(p Snapshot) bool { return p.User >= e.Index })
-			return
-		case "snapshot":
-			var pair Snapshot
-			if json.Unmarshal(line, &pair) == nil {
-				pair.User = len(t.Turns) - 1
-				if pair.User >= 0 && pair.Before != "" && pair.After != "" {
-					t.Turns[pair.User].FileCheckpoint = true
-				}
-				t.Snapshots = append(t.Snapshots, pair)
 			}
 			return
 		case "finish":

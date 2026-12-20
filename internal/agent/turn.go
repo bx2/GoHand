@@ -6,27 +6,22 @@ import (
 	"time"
 
 	"gohand/internal/model"
-	"gohand/internal/obj"
-	"gohand/internal/snapshot"
 )
 
-// Turn describes a single submission. Generated context and file capture are
-// never properties of a queued Message or mutable hooks on the active Agent.
+// Turn describes a single submission.
 type Turn struct {
 	Message
 	InitialContext func() (string, error) // evaluated only for the first prompt, including after rewind
 	ResumeContext  string                 // optional, e.g. an editor's refreshed server list
-	CaptureFiles   bool
-	HeadlessTask   bool // only a new -p task ends in "done" rather than "replied"
+	HeadlessTask   bool                   // only a new -p task ends in "done" rather than "replied"
 }
 
-// Submit a plain prompt without adding environment instructions or file snapshots.
+// Submit a plain prompt without adding environment instructions.
 func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcome {
 	return a.RunTurn(ctx, Turn{Message: m, HeadlessTask: headlessTask})
 }
 
-// RunTurn refreshes before deciding which context to send. The lock covers
-// cancellation cleanup and both captures, including the final history entry.
+// RunTurn refreshes before deciding which context to send.
 func (a *Agent) RunTurn(ctx context.Context, turn Turn) Outcome {
 	var result Outcome
 	err := a.withWriter(func() error {
@@ -39,7 +34,7 @@ func (a *Agent) RunTurn(ctx context.Context, turn Turn) Outcome {
 	return result
 }
 
-// The model sees the complete input. History, file labels and the rewind
+// The model sees the complete input. History and the rewind
 // picker use only the person's message, not generated instructions.
 type prompt struct {
 	Message
@@ -100,39 +95,6 @@ func (a *Agent) beginTurn(t Turn) error {
 	return a.save("running")
 }
 
-// A normal final capture gets the same budget as the initial capture. If
-// interrupted before or during capture, a tool may already have changed
-// files. Give it one bounded cleanup attempt under the writer lock.
-func captureAfterTurn(ctx context.Context, capture func(context.Context) (string, error)) (string, error) {
-	if ctx.Err() == nil {
-		if id, err := capture(ctx); err == nil || ctx.Err() == nil {
-			return id, err
-		}
-	}
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	return capture(cleanup)
-}
-
-// File checkpoints are best effort: the model can still work without Git.
-func (a *Agent) captureFiles(ctx context.Context, label string) func() {
-	store := snapshot.New(a.Session.Dir)
-	before, err := store.CaptureContext(ctx)
-	if err != nil {
-		a.notify("snapshot_failed", Item{"error": err.Error()})
-		return nil
-	}
-	return func() {
-		after, err := captureAfterTurn(ctx, store.CaptureContext)
-		if err == nil {
-			err = a.Session.Append("snapshot", Item{"before": before, "after": after, "label": obj.Clip(label, 4000)})
-		}
-		if err != nil {
-			a.notify("snapshot_failed", Item{"error": err.Error()})
-		}
-	}
-}
-
 func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	if err := a.Config.Check(); err != nil {
 		return failed(err)
@@ -147,11 +109,6 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	a.partial.Reset()
 	if err := a.beginTurn(turn); err != nil {
 		return failed(err)
-	}
-	if turn.CaptureFiles {
-		if finish := a.captureFiles(ctx, turn.Text); finish != nil {
-			defer finish()
-		}
 	}
 	result := a.loop(ctx, turn.HeadlessTask)
 	if ctx.Err() != nil {

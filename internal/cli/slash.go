@@ -20,8 +20,6 @@ import (
 )
 
 var builtins = []choice{
-	{Label: "/diff", Hint: "file changes since your last message (/diff all: since the first; /diff PATH: one file)"},
-	{Label: "/undo", Hint: "put the files back as they were before your last message"},
 	{Label: "/copy", Hint: "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)"},
 	{Label: "/fork", Hint: "copy this conversation into a new session and go on there (also /branch)"},
 	{Label: "/context", Hint: "open the model's editable transcript in $EDITOR"},
@@ -71,7 +69,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 8: "Session", 12: "Model", 17: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 6: "Session", 10: "Model", 15: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
@@ -213,10 +211,6 @@ func (u *app) slash(cmd, arg string) bool {
 		} else {
 			u.modelPicker()
 		}
-	case "/diff":
-		u.diff(arg)
-	case "/undo":
-		u.undo()
 	case "/context":
 		if err := u.s.EditTranscript(u.edit); err != nil {
 			u.error(err)

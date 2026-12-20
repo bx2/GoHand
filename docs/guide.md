@@ -114,7 +114,7 @@ Run `gohand` to start a new conversation. To return to a saved conversation, run
 
 Replace `ID` with a session ID or unique prefix. Forking copies the conversation, **not** the project files. Both sessions work in the same folder.
 
-Use `/diff` to review file changes and `/undo` to restore files from the last turn. To go back to an earlier message, press **Esc** twice with an empty input and choose what to restore. A rewind doesn't undo usage already charged to your account.
+To rewind the conversation, press **Esc** twice with an empty input, select a message, and choose **Rewind conversation**. Rewinding leaves files and charges unchanged.
 
 GoHand stores sessions in `~/.gohand/sessions/ID/`. Set `GOHAND_HOME` to change the directory that holds your settings and sessions. Commands the model runs can use `GOHAND_SESSION` to find the current session folder.
 
@@ -122,7 +122,7 @@ GoHand stores sessions in `~/.gohand/sessions/ID/`. Set `GOHAND_HOME` to change 
 - `metadata.json` is a local index. GoHand builds it from `session.jsonl` and updates it as the conversation grows. The first time you open an older session or check usage, indexing large logs can take a few seconds. You can delete the index without losing history.
 - `transcript.json` is the model's editable context. `/context` opens it in your editor. Keep the `{"items": [...]}` structure. `/compact` uses the model to summarize earlier context. Neither operation rewrites the conversation you see on resume or export.
 
-Editing context isn't a way to erase sensitive information. History, traces, snapshots, and recovery files can still contain it.
+Editing context isn't a way to erase sensitive information. History, traces, and recovery files can still contain it.
 
 ## Record model requests for debugging
 
