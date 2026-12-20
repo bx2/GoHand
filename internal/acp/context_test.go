@@ -34,7 +34,7 @@ func TestMCPRefreshIsNotUserInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := session.Create(cfg, true, agent.Prompt(true))
+	s, err := agent.CreateSession(cfg, true)
 	if err != nil {
 		t.Fatal(err)
 	}

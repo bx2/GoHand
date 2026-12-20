@@ -14,8 +14,8 @@ import (
 // never properties of a queued Message or mutable hooks on the active Agent.
 type Turn struct {
 	Message
-	InitialContext func() string // evaluated only for the first prompt, including after rewind
-	ResumeContext  string        // optional, e.g. an editor's refreshed server list
+	InitialContext func() (string, error) // evaluated only for the first prompt, including after rewind
+	ResumeContext  string                 // optional, e.g. an editor's refreshed server list
 	CaptureFiles   bool
 	HeadlessTask   bool // only a new -p task ends in "done" rather than "replied"
 }
@@ -74,27 +74,32 @@ func (a *Agent) recordPrompt(p prompt, steered bool) {
 
 func (a *Agent) beginTurn(t Turn) error {
 	p := prompt{Message: t.Message, input: t.Text}
+	first := a.First()
+	var initial string
+	var err error
+	if first && t.InitialContext != nil {
+		initial, err = t.InitialContext()
+		if err != nil {
+			return err
+		}
+	}
 	if a.Terminal {
-		var err error
 		p.checkpoint, err = a.checkpoint()
 		if err != nil {
 			return err
 		}
 	}
-	if a.First() {
-		if t.InitialContext != nil {
-			// Always rebuild under the lock. A separate user-role message keeps
-			// the cacheable prefix identical when the project hasn't changed.
-			initial := t.InitialContext()
-			if a.Client.UseCachePrefix() && a.Session.Empty() && len(a.items) == 0 {
-				a.appendUser([]Item{model.Input(initial)})
-			} else {
-				p.input = initial + t.Text
-			}
-			p.Text = strings.TrimSuffix(t.Text, "\n")
-		}
-	} else {
+	if !first {
 		p.input = t.ResumeContext + t.Text
+	} else if t.InitialContext != nil {
+		// Always rebuild under the lock. A separate user-role message keeps
+		// the cacheable prefix identical when the project hasn't changed.
+		if a.Client.UseCachePrefix() && a.Session.Empty() && len(a.items) == 0 {
+			a.appendUser([]Item{model.Input(initial)})
+		} else {
+			p.input = initial + t.Text
+		}
+		p.Text = strings.TrimSuffix(t.Text, "\n")
 	}
 	a.add(p)
 	a.Session.State.Fresh = false

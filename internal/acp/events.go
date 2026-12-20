@@ -187,7 +187,7 @@ func (c *conversation) replay() {
 
 func (c *conversation) turn(ctx context.Context, id any, msg agent.Message) {
 	c.broker.Start(ctx)
-	turn := agent.Turn{Message: msg, InitialContext: func() string { return config.ContextBlock(c.agent.Config, c.note) }}
+	turn := agent.Turn{Message: msg, InitialContext: func() (string, error) { return config.ContextBlock(c.agent.Config, c.note) }}
 	if c.refresh {
 		note := c.note
 		if note == "" {

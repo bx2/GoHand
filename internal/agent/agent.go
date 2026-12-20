@@ -37,11 +37,18 @@ func init() {
 	}
 }
 
-func Prompt(interactive bool) string {
-	if interactive {
-		return basePrompt + prompts["interactive"]
+func CreateSession(c config.Config, interactive bool) (session.Session, error) {
+	prompt, err := c.SessionPrompt()
+	if err != nil {
+		return session.Session{}, err
 	}
-	return basePrompt
+	if prompt == "" {
+		prompt = basePrompt
+	}
+	if interactive {
+		prompt += prompts["interactive"]
+	}
+	return session.Create(c, interactive, prompt)
 }
 
 type Message struct {
@@ -134,11 +141,12 @@ func (a *Agent) load(s session.Session) error {
 	if a.Config.Provider == config.Chat {
 		part = "an image_url part"
 	}
-	a.prompt = strings.NewReplacer(
-		"{transcript_path}", s.File(session.TranscriptFile), "{image_part}", part,
+	prompt := string(raw)
+	if a.Config.SystemPromptPath == "" {
 		// Sessions created before parallel keep a copy of the old tool list.
-		"\nTool: bash.\n", "\nTools: bash and parallel.\n",
-	).Replace(string(raw))
+		prompt = strings.ReplaceAll(prompt, "\nTool: bash.\n", "\nTools: bash and parallel.\n")
+	}
+	a.prompt = strings.NewReplacer("{transcript_path}", s.File(session.TranscriptFile), "{image_part}", part).Replace(prompt)
 	if a.Config.Progress {
 		a.prompt += prompts["progress"]
 	}
@@ -293,7 +301,7 @@ func (a *Agent) refresh(fresh session.Session) error {
 
 // Preconnect is called by the idle terminal, never from a running turn.
 // Only a new conversation with no prior input can prewarm project context.
-func (a *Agent) Preconnect(ctx context.Context, request bool, cacheContext func() string) {
+func (a *Agent) Preconnect(ctx context.Context, request bool, cacheContext func() (string, error)) {
 	if !a.Terminal {
 		return
 	}

@@ -44,7 +44,11 @@ func TestFirstContextAfterAnotherWriter(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if result := other.Submit(t.Context(), agent.Message{Text: firstContext(u.c) + "first"}, false); !result.OK() {
+			initial, err := firstContext(u.c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result := other.Submit(t.Context(), agent.Message{Text: initial + "first"}, false); !result.OK() {
 				t.Fatal(result)
 			}
 			<-requests

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"gohand/internal/config"
-	"gohand/internal/session"
 )
 
 func TestEmptyOutputLimitRetries(t *testing.T) {
@@ -40,7 +39,7 @@ func TestEmptyOutputLimitRetries(t *testing.T) {
 			}))
 			defer srv.Close()
 			c := config.Config{Base: srv.URL, Provider: tc.provider, Model: "local-test", Auth: "none", Dir: t.TempDir(), MaxOutput: 16, MaxTurns: 5, KeepReasoning: true}
-			s, err := session.Create(c, false, Prompt(false))
+			s, err := CreateSession(c, false)
 			if err != nil {
 				t.Fatal(err)
 			}

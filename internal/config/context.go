@@ -166,21 +166,65 @@ func Environment(dir string) string {
 	return text
 }
 
-func ContextBlock(c Config, mcpNote string) string {
+func instructionFile(key, path string) (string, string, error) {
+	if path == "" {
+		return "", "", nil
+	}
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", "", fmt.Errorf("%s: %w", key, err)
+		}
+		path = filepath.Join(home, rest)
+	} else if !filepath.IsAbs(path) {
+		path = Path(path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", key, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", fmt.Errorf("%s: %s is not a regular file", key, path)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", key, err)
+	}
+	text := string(raw)
+	if strings.TrimSpace(text) == "" {
+		return "", "", fmt.Errorf("%s: %s is empty", key, path)
+	}
+	return path, text, nil
+}
+
+func (c Config) SessionPrompt() (string, error) {
+	_, prompt, err := instructionFile("system_prompt_path", c.SystemPromptPath)
+	if err == nil {
+		_, _, err = instructionFile("global_agents_path", c.GlobalAgentsPath)
+	}
+	return prompt, err
+}
+
+func ContextBlock(c Config, mcpNote string) (string, error) {
+	path, text, err := instructionFile("global_agents_path", c.GlobalAgentsPath)
+	if err != nil {
+		return "", err
+	}
 	parts := []string{"<environment>\n" + Environment(c.Dir) + "\n</environment>"}
-	add := func(path, tag string) {
-		text := files.Text(path)
+	add := func(path, tag, text string) {
 		if cut := obj.Clip(text, 40000); cut != text {
 			text = cut + "\n…[truncated; full file: " + path + "]"
 		}
 		parts = append(parts, fmt.Sprintf("<%s path=\"%s\">\n%s\n</%s>", tag, path, strings.TrimSpace(text), tag))
 	}
-	if path := Path("AGENTS.md"); files.Exists(path) {
-		add(path, "user_instructions")
+	if path != "" {
+		add(path, "user_instructions", text)
+	} else if path := Path("AGENTS.md"); files.Exists(path) {
+		add(path, "user_instructions", files.Text(path))
 	}
 	if c.Project {
 		for _, p := range ProjectFiles(c.Dir) {
-			add(p, "project_instructions")
+			add(p, "project_instructions", files.Text(p))
 		}
 	}
 	var lines []string
@@ -195,7 +239,7 @@ func ContextBlock(c Config, mcpNote string) string {
 	if mcpNote != "" {
 		parts = append(parts, mcpNote)
 	}
-	return "<context>\n" + strings.Join(parts, "\n") + "\n</context>\n\n"
+	return "<context>\n" + strings.Join(parts, "\n") + "\n</context>\n\n", nil
 }
 
 //go:embed commands.json
