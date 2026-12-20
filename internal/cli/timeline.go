@@ -280,6 +280,8 @@ func (u *app) layout() timeline {
 	}
 	if u.live != "" {
 		t.reply(u.markdown.streaming(len(u.log), u.live, t.width-4))
+	} else {
+		u.markdown.stream = markdownStream{}
 	}
 	c.base.rows = t.rows[:len(c.base.rows)]
 	c.base.runs = t.runs[:len(c.base.runs)]

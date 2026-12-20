@@ -23,16 +23,22 @@ func TestStreamBoundaries(t *testing.T) {
 		}
 	}
 }
+
 func TestLargeLiveMarkdownFinalizes(t *testing.T) {
 	u := screenApp(t)
 	body := strings.Repeat("**hello**\n\n", 200) + "\x1b]0;title\x07end"
-	u.observe("text", Item{"delta": body})
+	for _, part := range []string{body[:2048], body[2048:2049], body[2049:]} {
+		u.observe("text", Item{"delta": part})
+		if rows := u.conversation(); !strings.Contains(rows[0], bold+"hello") {
+			t.Fatalf("lost first paragraph formatting at %d bytes: %q", len(u.live), rows[0])
+		}
+	}
 	live := visibleLines(u.conversation())
-	if !strings.Contains(live, "end") || strings.Contains(live, "title") {
-		t.Fatal("invalid preview")
+	if !strings.Contains(live, "end") || strings.Contains(live, "title") || strings.Contains(live, "**") || strings.Count(live, "hello") != 200 {
+		t.Fatal("invalid or unformatted preview")
 	}
 	u.observe("assistant", Item{"text": body})
-	if strings.Contains(visibleLines(u.conversation()), "**") {
-		t.Fatal("preview persisted")
+	if visibleLines(u.conversation()) != live {
+		t.Fatal("long reply changed at the end of the stream")
 	}
 }
