@@ -36,7 +36,7 @@ var builtins = []choice{
 	{Label: "/effort", Hint: "reasoning effort, among those the model takes"},
 	{Label: "/speed", Hint: "choose a supported OpenAI speed: standard, fast, or ultrafast"},
 	{Label: "/window", Hint: "choose a context window: default, extended, or maximum"},
-	{Label: "/usage", Hint: "this session's tokens and cost (and your ChatGPT plan's page)"},
+	{Label: "/usage", Hint: "tokens, cost, cache reuse and response timing"},
 	{Label: "/login", Hint: "sign in with ChatGPT, or save an OpenAI or OpenRouter API key"},
 	{Label: "/logout", Hint: "remove the ChatGPT sign-in or a saved API key"},
 	{Label: "/mcp", Hint: "your MCP servers and their tools"},
@@ -118,7 +118,14 @@ func (u *app) slash(cmd, arg string) bool {
 				used += " · " + u.c.WindowName()
 			}
 		}
-		u.say(fmt.Sprintf("%d model calls · %d tool calls · %s in (%s cached) · %s out · %s\nContext %s", m.Calls, m.Tools, count(m.Input), count(m.Cached), count(m.Output), u.s.Cost(), used))
+		cached := count(m.Cached) + " cached"
+		if m.MissingCache {
+			cached = "cache total unknown"
+		}
+		u.say(fmt.Sprintf("%d model calls · %d tool calls · %s in (%s) · %s out · %s\nContext %s", m.Calls, m.Tools, count(m.Input), cached, count(m.Output), u.s.Cost(), used))
+		if last := responseLabel(m.LastResponse, false); last != "" {
+			u.say("Last response · " + last)
+		}
 		if m.Auth == "chatgpt" {
 			u.say("ChatGPT plan · " + auth.UsageURL)
 		}

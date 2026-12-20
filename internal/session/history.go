@@ -34,6 +34,17 @@ type Usage struct {
 	Output        int     `json:"output_tokens"`
 	Cost          float64 `json:"cost_usd"`
 	MissingTokens bool    `json:"missing_tokens,omitempty"`
+	MissingCache  bool    `json:"missing_cache,omitempty"`
+}
+
+type ResponseStats struct {
+	Input          int   `json:"input_tokens"`
+	Cached         int   `json:"cached_tokens"`
+	CacheReported  bool  `json:"cache_reported"`
+	FirstTextMS    int64 `json:"first_text_ms,omitempty"`
+	FirstPreviewMS int64 `json:"first_preview_ms,omitempty"`
+	DurationMS     int64 `json:"duration_ms,omitempty"`
+	Attempts       int   `json:"attempts,omitempty"`
 }
 
 func (u State) UsageFields() obj.Object {
@@ -44,11 +55,18 @@ func (u State) UsageFields() obj.Object {
 	if u.MissingTokens {
 		fields["missing_tokens"] = true
 	}
+	if u.MissingCache {
+		fields["missing_cache"] = true
+	}
+	if u.LastResponse != (ResponseStats{}) {
+		fields["last_response"] = u.LastResponse
+	}
 	return fields
 }
 
 type State struct {
-	Fresh bool `json:"fresh,omitempty"`
+	Fresh        bool          `json:"fresh,omitempty"`
+	LastResponse ResponseStats `json:"last_response,omitzero"`
 	Usage
 	Turn      int    `json:"turn"`
 	Auth      string `json:"auth"`

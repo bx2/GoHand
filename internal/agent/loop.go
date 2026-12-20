@@ -32,7 +32,11 @@ func (a *Agent) status() string {
 	if a.Config.Window > 0 {
 		window = " / " + Number(a.Config.Window)
 	}
-	return fmt.Sprintf("[harness] turn %d | context %s%s tokens | total in %s (cached %s) out %s%s | %.1f min elapsed", m.Turn, Number(m.Context), window, Number(m.Input), Number(m.Cached), Number(m.Output), cost, time.Since(a.Session.Created).Minutes())
+	cached := Number(m.Cached)
+	if m.MissingCache {
+		cached = "unknown"
+	}
+	return fmt.Sprintf("[harness] turn %d | context %s%s tokens | total in %s (cached %s) out %s%s | %.1f min elapsed", m.Turn, Number(m.Context), window, Number(m.Input), cached, Number(m.Output), cost, time.Since(a.Session.Created).Minutes())
 }
 
 // An explicit zero is a measurement. Missing, null or malformed usage
@@ -56,7 +60,12 @@ func (a *Agent) account(u Item, purpose string) {
 	in, hasInput := tokenCount(u["input_tokens"])
 	out, hasOutput := tokenCount(u["output_tokens"])
 	missing := !hasInput || !hasOutput
-	cached, written := u.Get("input_tokens_details").Int("cached_tokens"), u.Get("input_tokens_details").Int("cache_write_tokens")
+	details := u.Get("input_tokens_details")
+	cached, reported := tokenCount(details["cached_tokens"])
+	if !hasInput || cached > in {
+		cached, reported = 0, false
+	}
+	written := details.Int("cache_write_tokens")
 	pricing := a.Config
 	if tier := u.String("service_tier"); tier != "" {
 		pricing.Tier = tier
@@ -69,6 +78,7 @@ func (a *Agent) account(u Item, purpose string) {
 		}
 	}
 	m.MissingTokens = m.MissingTokens || missing
+	m.MissingCache = m.MissingCache || !reported
 	m.Known = m.Known && known
 	m.Input += in
 	m.Cached += cached
@@ -77,11 +87,31 @@ func (a *Agent) account(u Item, purpose string) {
 	m.Reasoning += u.Get("output_tokens_details").Int("reasoning_tokens")
 	m.Cost = math.RoundToEven((m.Cost+cost)*1e6) / 1e6
 	m.Calls++
+	last := a.timer.next()
+	last.Input, last.Cached, last.CacheReported = in, cached, reported
 	if purpose == "" {
+		m.LastResponse = last
 		m.Context = in
 		a.Estimate = 0
 	}
 	data := Item{"model": a.Config.Model, "input_tokens": in, "cached_tokens": cached, "cache_write_tokens": written, "output_tokens": out, "cost_usd": nil, "auth": m.Auth}
+	if !last.CacheReported {
+		data["cached_tokens"] = nil
+		data["missing_cache"] = true
+	}
+	if last.DurationMS > 0 {
+		data["duration_ms"] = last.DurationMS
+		data["attempts"] = last.Attempts
+	}
+	if last.FirstTextMS > 0 {
+		data["first_text_ms"] = last.FirstTextMS
+	}
+	if last.FirstPreviewMS > 0 {
+		data["first_preview_ms"] = last.FirstPreviewMS
+	}
+	if purpose == "" {
+		data["reasoning_effort"] = a.Config.Effort
+	}
 	if missing {
 		data["missing_tokens"] = true
 		if !hasInput {
@@ -102,7 +132,7 @@ func (a *Agent) account(u Item, purpose string) {
 	}
 	a.record("model_call", data)
 	if a.Terminal {
-		a.notify("usage", Item{"context": m.Context, "cost": m.Cost, "known": m.Known, "auth": m.Auth, "estimate": a.Estimate})
+		a.notify("usage", Item{"last_response": m.LastResponse, "usage": m.Usage, "context": m.Context, "cost": m.Cost, "known": m.Known, "auth": m.Auth, "estimate": a.Estimate})
 	}
 }
 

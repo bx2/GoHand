@@ -62,6 +62,7 @@ func failed(err error) Outcome { return Outcome{"error", err.Error()} }
 
 type Agent struct {
 	trace session.Recorder
+	timer responseTimer
 	transcript
 	Session            session.Session
 	Config             config.Config
@@ -208,6 +209,7 @@ func (a *Agent) record(kind string, d Item) {
 
 func (a *Agent) event(kind string, d Item) { a.record(kind, d); a.notify(kind, d) }
 func (a *Agent) listen(kind string, d Item) {
+	a.timer.observe(kind, d)
 	switch kind {
 	case "attempt":
 		a.Session.State.Auth = d.String("auth")

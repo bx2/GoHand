@@ -240,6 +240,7 @@ func (u *app) footer() string {
 			bar = 16
 		}
 	}
+	metrics := responseLabel(m.LastResponse, true)
 	for pass := 0; pass < 4; pass++ {
 		lhs := left
 		if pass < 3 || keepHint {
@@ -249,13 +250,16 @@ func (u *app) footer() string {
 		if pass < 2 {
 			rhs = cost
 		}
+		if pass == 0 && metrics != "" {
+			lhs += reset + dim + "   " + metrics
+		}
 		if size != "" {
 			if rhs != "" {
 				rhs = "   " + rhs
 			}
 			label := fmt.Sprintf(" %4s", percent)
 			room := w - 4 - ansi.StringWidth(lhs+size+" "+label+rhs)
-			if n := min(room, bar); pass == 0 && n >= 8 {
+			if n := min(room, bar); pass < 2 && n >= 8 {
 				on := int(float64(n)*ratio + .5)
 				if ratio >= .005 {
 					on = max(1, on)

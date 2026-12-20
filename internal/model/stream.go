@@ -289,9 +289,9 @@ func (s *chatStream) result() (Item, error) {
 	s.listener.emit("response.completed", nil)
 	u := s.usage
 	d := u.Get("prompt_tokens_details")
-	cached := d.Int("cached_tokens")
-	if cached == 0 {
-		cached = u.Int("prompt_cache_hit_tokens")
+	cached := d["cached_tokens"]
+	if cached == nil || d.Int("cached_tokens") == 0 && u["prompt_cache_hit_tokens"] != nil {
+		cached = u["prompt_cache_hit_tokens"]
 	}
 	usage := Item{"input_tokens": u["prompt_tokens"], "input_tokens_details": Item{"cached_tokens": cached, "cache_write_tokens": d.Int("cache_write_tokens")}, "output_tokens": u["completion_tokens"], "output_tokens_details": Item{"reasoning_tokens": u.Get("completion_tokens_details").Int("reasoning_tokens")}}
 	if cost, ok := u["cost"].(float64); ok {

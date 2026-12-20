@@ -124,6 +124,7 @@ func (a *Agent) restoreTurn(index int, point rewindPoint, hash string, withFiles
 	s.State.Fresh = index == 0
 	s.State.Prefix = ""
 	s.State.Context = 0
+	s.State.LastResponse = session.ResponseStats{}
 	s.State.Deadline = 0
 	s.State.Pending = point.Recovery != nil
 	t := transcript{items: point.Items, hash: hash}

@@ -234,7 +234,7 @@ func (a *Agent) summarize(ctx context.Context, items []Item, previous string, sp
 	if c.Persistent() {
 		c.Effort = "low"
 	}
-	r, err := a.Client.Do(ctx, model.Request{Config: c, ID: a.Session.CacheID, Home: a.Session.Path, Prompt: prompts["summary"], Items: input})
+	r, err := a.generate(ctx, model.Request{Config: c, ID: a.Session.CacheID, Home: a.Session.Path, Prompt: prompts["summary"], Items: input})
 	if err != nil {
 		return "", err
 	}

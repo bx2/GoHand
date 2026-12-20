@@ -74,6 +74,14 @@ The bottom bar shows **⚡** for Fast, **🚀** for Ultrafast, and no icon for S
 
 Faster speeds cost more. The picker only lists speeds supported by the model. Availability also depends on your account. The badge shows the requested speed. If OpenAI reports a different service tier, GoHand uses that tier for its [API price estimate](https://developers.openai.com/api/docs/pricing). ChatGPT plan usage can differ from API prices.
 
+## Check cache reuse and response time
+
+Enter `/usage` or `/status` to see the last model response below your session totals. For example, `30,000 of 40,000 input tokens cached (75.0%)` means the provider reused three quarters of that response's input. **Cache not reported** means the provider didn't give a usable count. It's different from a measured 0%. If any call lacks a cache count, GoHand shows **cache total unknown** for the session.
+
+**TTFT** (time to first token) measures how long GoHand waits to receive the first chunk of nonblank response text. A chunk can contain several tokens. If the provider sends all the text at once, TTFT reflects when that reply arrives. **First preview** shows how long GoHand waited for the first tool preview. **Total** ends when the model finishes its response. Times start when GoHand submits the model request, include retries, and exclude tool execution. One task can use several model responses. A summary made by `/compact` counts toward your session totals but doesn't replace the last response.
+
+When there's room, the bottom bar shows the last response's cache percentage and whichever came first: text or a tool preview. The percentage beside the context window still shows how much of the window is in use.
+
 ## Change the context window
 
 Enter `/window` between turns to choose how much conversation GoHand can keep before it summarizes older messages. You can also enter `/window extended` directly. Press `Alt+-` (minus) to go down one step or `Alt+=` (equals) to go up. At either end, GoHand shows a notice instead of wrapping around.

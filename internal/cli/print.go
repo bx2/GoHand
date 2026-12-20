@@ -31,11 +31,52 @@ func count(n int) string {
 	return fmt.Sprint(n)
 }
 
+func latency(ms int64) string {
+	if ms < 1000 {
+		return fmt.Sprintf("%dms", ms)
+	}
+	return fmt.Sprintf("%.2fs", float64(ms)/1000)
+}
+
+func responseLabel(r session.ResponseStats, compact bool) string {
+	if r == (session.ResponseStats{}) {
+		return ""
+	}
+	var fields []string
+	if r.CacheReported && r.Input > 0 {
+		percent := fmt.Sprintf("%.1f%%", 100*float64(r.Cached)/float64(r.Input))
+		if compact {
+			fields = append(fields, percent+" cached")
+		} else {
+			fields = append(fields, fmt.Sprintf("%s of %s input tokens cached (%s)", agent.Number(r.Cached), agent.Number(r.Input), percent))
+		}
+	} else if !compact && !r.CacheReported {
+		fields = append(fields, "cache not reported")
+	}
+	if r.FirstTextMS > 0 && (!compact || r.FirstPreviewMS == 0 || r.FirstTextMS <= r.FirstPreviewMS) {
+		fields = append(fields, "TTFT "+latency(r.FirstTextMS))
+	}
+	if r.FirstPreviewMS > 0 && (!compact || r.FirstTextMS == 0 || r.FirstPreviewMS < r.FirstTextMS) {
+		fields = append(fields, "first preview "+latency(r.FirstPreviewMS))
+	}
+	if !compact && r.DurationMS > 0 {
+		fields = append(fields, "total "+latency(r.DurationMS))
+	}
+	if !compact && r.Attempts > 1 {
+		fields = append(fields, fmt.Sprintf("%d attempts", r.Attempts))
+	}
+	return strings.Join(fields, " · ")
+}
+
 func status(c config.Config, s session.Session) string {
 	m := s.State
 	cached, cost, used := "", "", count(m.Context)
 	if m.Input > 0 {
-		cached = fmt.Sprintf(" (%.0f%% cached)", 100*float64(m.Cached)/float64(m.Input))
+		if m.MissingCache {
+			cached = " (cache total unknown)"
+		} else {
+			cached = fmt.Sprintf(" (%.0f%% cached)", 100*float64(m.Cached)/float64(m.Input))
+		}
 		if m.Known {
 			cost = " · " + s.Cost()
 			if m.Auth == "chatgpt" {
@@ -50,7 +91,11 @@ func status(c config.Config, s session.Session) string {
 	if c.Accelerated() {
 		label += " · " + c.Speed()
 	}
-	return fmt.Sprintf("%s · context %s · session in %s%s out %s%s", label, used, count(m.Input), cached, count(m.Output), cost)
+	result := fmt.Sprintf("%s · context %s · session in %s%s out %s%s", label, used, count(m.Input), cached, count(m.Output), cost)
+	if last := responseLabel(m.LastResponse, false); last != "" {
+		result += " · last response: " + last
+	}
+	return result
 }
 
 func editNote(d Item) string {

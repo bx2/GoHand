@@ -52,6 +52,10 @@ func TestMissingUsageRemainsUnknown(t *testing.T) {
 			if err := json.Unmarshal([]byte(lines[len(lines)-1]), &result); err != nil {
 				t.Fatal(err)
 			}
+			last := result.Get("usage").Get("last_response")
+			if !result.Get("usage").Bool("missing_cache") || last.Bool("cache_reported") || last.Int("first_text_ms") < 1 || last.Int("duration_ms") < last.Int("first_text_ms") {
+				t.Errorf("last response: %v", last)
+			}
 			if cost, ok := result.Get("usage")["cost_usd"]; !ok || cost != nil {
 				t.Errorf("JSON cost=%v", cost)
 			}

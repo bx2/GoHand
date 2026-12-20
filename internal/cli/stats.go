@@ -108,6 +108,7 @@ func stats(o options) int {
 		g.Calls += u.Calls
 		g.Input += u.Input
 		g.Cached += u.Cached
+		g.MissingCache = g.MissingCache || u.MissingCache
 		g.Output += u.Output
 		if !known && !u.MissingTokens {
 			price, ok := prices[model]
@@ -181,7 +182,7 @@ func stats(o options) int {
 	for _, name := range names {
 		g := groups[name]
 		cached := "-"
-		if g.Input > 0 {
+		if g.Input > 0 && !g.MissingCache {
 			cached = fmt.Sprintf("%.0f%%", 100*float64(g.Cached)/float64(g.Input))
 		}
 		dollars, fraction, _ := strings.Cut(fmt.Sprintf("%.2f", g.Cost), ".")

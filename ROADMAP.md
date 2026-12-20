@@ -15,7 +15,7 @@
 - [ ] Evaluate explicit cache breakpoints for stable instructions and shared context.
 - [ ] Evaluate extended cache retention for resumed sessions.
 - [ ] Compare OpenAI's native context compaction with GoHand's local workflow for latency and fidelity.
-- [ ] Show cache hits so users can see how much input the service reused.
+- [x] Show cache reuse and response times in the terminal and session records.
 
 ## Phase 3: Explore new capabilities
 

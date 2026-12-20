@@ -187,6 +187,10 @@ func TestCompaction(t *testing.T) {
 	a, req := conversation(t, Item{"compaction": Item{"enabled": false, "keep_recent_tokens": 1}}, []Item{say(strings.Repeat("older ", 1500))}, []Item{say("last answer")}, []Item{say("short summary")}, []Item{say("prefix summary")})
 	submit(t, a, "old")
 	submit(t, a, "new")
+	last := a.Session.State.LastResponse
+	if last.FirstTextMS != last.DurationMS || last.DurationMS == 0 || last.CacheReported {
+		t.Fatal(last)
+	}
 	if err := a.Compact(t.Context()); err != nil {
 		t.Fatal(a.Session.Events())
 	}
@@ -196,6 +200,25 @@ func TestCompaction(t *testing.T) {
 	context := obj.Compact(a.items)
 	if !strings.Contains(context, "short summary") || strings.Contains(context, "older older") || !strings.Contains(a.Session.Report(false), "older older") {
 		t.Fatalf("failed to compact independently of history: %.300s", context)
+	}
+	if a.Session.State.Calls != 4 || a.Session.State.LastResponse != last {
+		t.Fatal(a.Session.State)
+	}
+	events, err := a.Session.Events()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, ev := range events {
+		if ev.String("purpose") == "compaction" {
+			n++
+			if ev.Int("duration_ms") == 0 || ev["cached_tokens"] != nil {
+				t.Fatal(ev)
+			}
+		}
+	}
+	if n != 2 {
+		t.Fatal(n)
 	}
 }
 
