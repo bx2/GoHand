@@ -17,8 +17,6 @@
 
   "trace_requests": false,
   "preconnect": true,
-  "request_prewarm": false,
-  "prompt_cache_prewarm": false,
   "request_max_retries": 4,
   "stream_max_retries": 5,
   "unbounded_connection_retries": true,

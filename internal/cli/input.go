@@ -47,12 +47,7 @@ func (u *app) handleKeys(keys []string) {
 		u.a.Client.CancelPreconnect()
 		return
 	}
-	var cacheContext func() string
-	if u.opts.settings.Bool("prompt_cache_prewarm") {
-		c := u.c // Capture settings, never mutable editor or agent state.
-		cacheContext = func() string { return firstContext(c) }
-	}
-	u.a.Preconnect(u.ctx, u.opts.settings.Bool("request_prewarm"), cacheContext)
+	u.a.Preconnect(u.ctx)
 }
 
 func (u *app) key(k string) {

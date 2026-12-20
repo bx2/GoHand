@@ -208,9 +208,6 @@ func (a *Agent) listen(kind string, d Item) {
 		if a.Config.Persistent() && !a.compacting && d.String("auth") == "chatgpt" && a.Session.State.Deadline == 0 {
 			a.Session.State.Deadline = int64(d.Int("deadline"))
 		}
-	case "prompt_cache_prewarm":
-		// The submitting goroutine now owns the session and its writer lock.
-		a.account(d, "prompt_cache_prewarm")
 	case "retry", "transport_fallback":
 		a.partial.Reset()
 		a.event(kind, d)
@@ -292,20 +289,10 @@ func (a *Agent) refresh(fresh session.Session) error {
 }
 
 // Preconnect is called by the idle terminal, never from a running turn.
-// Only a new conversation with no prior input can prewarm project context.
-func (a *Agent) Preconnect(ctx context.Context, request bool, cacheContext func() string) {
-	if !a.Terminal {
-		return
-	}
-	if !a.Session.Empty() || len(a.items) != 0 {
-		cacheContext = nil
-	}
-	if !request && cacheContext == nil {
+func (a *Agent) Preconnect(ctx context.Context) {
+	if a.Terminal {
 		a.Client.Preconnect(ctx, a.Config, a.Session.CacheID, a.bytes)
-		return
 	}
-	warm := model.Warmup{Instructions: a.prompt, Tools: a.tools, Request: request, CacheContext: cacheContext}
-	a.Client.Prewarm(ctx, a.Config, a.Session.CacheID, a.bytes, warm)
 }
 
 func (a *Agent) request() model.Request {

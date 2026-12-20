@@ -27,7 +27,7 @@ func TestExamplePreservesDefaults(t *testing.T) {
 	if s["trace_requests"] != false {
 		t.Fatal("example must not enable request tracing")
 	}
-	if s["preconnect"] != true || s["request_prewarm"] != false || s["prompt_cache_prewarm"] != false {
+	if s["preconnect"] != true {
 		t.Fatal("example must opt in to the handshake only")
 	}
 	for _, interactive := range []bool{false, true} {
