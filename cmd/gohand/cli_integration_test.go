@@ -44,7 +44,6 @@ func TestCLI(t *testing.T) {
 	}
 	run("HeadlessTTY", headlessTTY)
 	run("TerminalResume", terminalResume)
-	run("TerminalLinks", terminalLinks)
 	run("TerminalEditPastes", terminalEditPastes)
 	run("TerminalQueue", terminalQueue)
 	run("TerminalSteer", func(t *testing.T, s *sandbox) { terminalTransport(t, s, false) })

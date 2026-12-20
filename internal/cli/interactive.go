@@ -57,7 +57,6 @@ type app struct {
 	loadingThumbnail          bool
 	imageTemp                 string
 	placements                []termui.Placement
-	draftMarkers              linkSpans
 	markdown                  markdownCache
 	layoutCache               layoutCache
 	outputs                   outputCache

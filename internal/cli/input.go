@@ -648,48 +648,31 @@ func (u *app) recall(index int) {
 
 // Marker numbers belong to a draft, not to the session. compose saves
 // unique markers in first-use order, before any file path attachments.
-func savedMarkers(body string, attachments []Item) map[string]string {
-	if len(attachments) == 0 || len(attachments) > maxAttachments || !strings.Contains(body, "[Image #") || imageName.MatchString(body) {
-		return nil
-	}
-	refs := make(map[string]string)
-	for _, key := range imageMarker.FindAllString(body, -1) {
-		if _, ok := refs[key]; ok {
-			continue
-		}
-		if len(refs) == len(attachments) {
-			return nil
-		}
-		ref := attachments[len(refs)].String("image_url")
-		if !model.IsAttachment(ref) {
-			return nil
-		}
-		refs[key] = ref
-	}
-	if len(refs) != len(attachments) {
-		return nil
-	}
-	return refs
-}
-
 func (u *app) restorePrompt(text string, attachments []Item) string {
-	refs := savedMarkers(text, attachments)
 	bindings := map[string]string{}
-	return imageMarker.ReplaceAllStringFunc(text, func(key string) string {
-		if bound, ok := bindings[key]; ok {
-			return bound
+	var keys []string
+	for _, key := range imageMarker.FindAllString(text, -1) {
+		if _, ok := bindings[key]; !ok {
+			keys = append(keys, key)
+			bindings[key] = "[reattach image]"
 		}
-		bound := "[reattach image]"
-		if ref := refs[key]; ref != "" {
-			if u.images[key] == ref {
-				bound = key
+	}
+	if len(keys) == 0 {
+		return text
+	}
+	// Never guess when a marker was literal or the saved list also
+	// includes images from paths. Never open an arbitrary URL or path.
+	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(text) {
+		for i, key := range keys {
+			ref := attachments[i].String("image_url")
+			if ref != "" && u.images[key] == ref {
+				bindings[key] = key
 			} else if data, _, err := model.Attachment(u.s.Path, ref); err == nil {
-				bound = u.bindImage(model.DataURL(data))
+				bindings[key] = u.bindImage(model.DataURL(data))
 			}
 		}
-		bindings[key] = bound
-		return bound
-	})
+	}
+	return imageMarker.ReplaceAllStringFunc(text, func(key string) string { return bindings[key] })
 }
 
 const maxAttachments = 8

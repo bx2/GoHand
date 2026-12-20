@@ -279,3 +279,55 @@ func TestMarkdownTableClippedBorderFallback(t *testing.T) {
 		t.Fatalf("missing fields after stacking clipped table:\n%s", got)
 	}
 }
+
+func TestNativeMarkdownLinks(t *testing.T) {
+	const site = "https://example.test/a;b?x=1&b=2#part"
+	const image = "file:///work/project/charts/a%20b.png"
+	const report = "file:///tmp/report.html"
+	const body = "[The documentation for my project](" + site + ") and ![chart](<charts/a b.png>)\n\n| Result | Site |\n|---|---|\n| [Report](/tmp/report.html) | https://example.test |"
+	for _, mouse := range []bool{false, true} {
+		u := screenApp(t)
+		u.c.Dir = "/work/project"
+		u.screen.Width = 32
+		u.screen.Mouse = mouse
+		u.live = body
+		rows, _, _ := u.frame()
+		view := strings.Join(rows, "\n")
+		targets := []string{site, image, report, "https://example.test"}
+		for _, target := range targets {
+			if !strings.Contains(view, ansi.SetHyperlink(target)) {
+				t.Errorf("missing native link %q", target)
+			}
+		}
+		for _, row := range rows {
+			if strings.Count(row, "\x1b]8;") != 2*strings.Count(row, ansi.ResetHyperlink()) {
+				t.Errorf("unbalanced row %q", row)
+			}
+		}
+		if !strings.Contains(sgr.ReplaceAllString(view, ""), ansi.SetHyperlink(site)+"The documentation") {
+			t.Errorf("unlinked label: %q", rows[0])
+		}
+		for _, target := range targets {
+			view = strings.ReplaceAll(view, ansi.SetHyperlink(target), "")
+		}
+		view = strings.ReplaceAll(view, ansi.ResetHyperlink(), "")
+		if strings.ContainsAny(sgr.ReplaceAllString(view, ""), "\x1b\a") {
+			t.Fatal("unexpected controls")
+		}
+		u.live = ""
+		u.push("assistant", body)
+		if got := u.conversation(); !strings.Contains(strings.Join(got, "\n"), ansi.SetHyperlink(image)) {
+			t.Fatal("missing saved link")
+		}
+	}
+}
+
+func TestNativeMarkdownLinkSafety(t *testing.T) {
+	u := screenApp(t)
+	u.c.Dir = "/work"
+	u.push("assistant", "[no](javascript:alert) [no](data:text/html,hi) [no](file://host/a.png) [no](ssh://server) [no](#section)\n\n"+ansi.SetHyperlink("https://other.test")+"hidden"+ansi.ResetHyperlink())
+	u.push("assistant", "&#27;]8;id=4;https://one.test&#7;pretend&#27;]8;;&#7;\n\n[Other](https://one.test)")
+	if got := strings.Join(u.conversation(), "\n"); strings.ContainsAny(sgr.ReplaceAllString(got, ""), "\x1b\a") {
+		t.Fatal("untrusted terminal sequences", got)
+	}
+}

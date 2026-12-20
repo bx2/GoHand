@@ -388,7 +388,6 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 func (u *app) bottom() (rows []string, x, y int) {
 	u.activityRow = -1
 	u.placements = nil
-	u.draftMarkers = nil
 	w, h := u.screen.Width, u.screen.Height
 	if p := u.panel; p != nil {
 		rows, x, y = p.Rows(w, h, accent, dim, band)
@@ -426,14 +425,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 	// Keep room for the draft, activity and conversation even on short
 	// screens. The thumbnails occupy blank rows, never part of a text row.
 	var height int
-	draftTop := h - len(rows) + at
-	if len(u.images) > 0 && !u.searching && !strings.HasPrefix(u.editor.Text, "!") {
-		for i, line := range draft {
-			plain := ansi.Strip(line)
-			u.draftMarkers.markers(draftTop+i, 0, plain, []string{plain}, u.images)
-		}
-	}
-	u.placements, height = u.draftImages(draftTop, min(5, h/6, h-len(rows)-4))
+	u.placements, height = u.draftImages(h-len(rows)+at, min(5, h/6, h-len(rows)-4))
 	if height > 0 {
 		rows = slices.Insert(rows, at, make([]string, height)...)
 		y += height
@@ -480,7 +472,6 @@ func (u *app) frame() ([]string, int, int) {
 		rows[n-1] = dim + fmt.Sprintf("  ↓ %d newer lines · scroll down, PgDn or End", u.scroll)
 	}
 	u.selection.paint(rows[:visible], t.runs, start, w)
-	u.selection.links = t.links
 	u.placeImages(t.strips, start, start+visible)
 	copy(rows[n:], bottom)
 	for i, row := range rows {

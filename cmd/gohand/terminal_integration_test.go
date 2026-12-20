@@ -88,7 +88,7 @@ func (term *terminal) send(keys string) {
 }
 
 // Only match output received since the last successful wait, not old frames.
-func (term *terminal) wait(text string) string {
+func (term *terminal) wait(text string) {
 	term.t.Helper()
 	deadline := time.After(6 * time.Second)
 	for {
@@ -99,9 +99,8 @@ func (term *terminal) wait(text string) string {
 			}
 			term.raw += chunk
 			if strings.Contains(ansi.Strip(term.raw), text) {
-				frame := term.raw
 				term.raw = ""
-				return frame
+				return
 			}
 		case <-deadline:
 			plain := ansi.Strip(term.raw)
@@ -169,53 +168,6 @@ func terminalResume(t *testing.T, s *sandbox) {
 	if !strings.Contains(page, model.DataURL(png)) || !strings.Contains(page, "<strong>saved</strong>") {
 		t.Fatal("export lost image or answer")
 	}
-}
-
-func terminalLinks(t *testing.T, s *sandbox) {
-	const url = "https://example.test/guide?a=1&b=2#links"
-	const image = "chart 1.png"
-	if err := files.Write(filepath.Join(s.dir, image), []byte("fixture")); err != nil {
-		t.Fatal(err)
-	}
-	s.provider(t, nil, reply(answer("[Guide]("+url+") and ![Chart](<"+image+">)")))
-	for _, name := range []string{"open", "xdg-open"} {
-		if err := os.WriteFile(filepath.Join(s.home, name), []byte("#!/bin/sh\n[ \"$#\" = 1 ] || exit 1\nprintf '%s' \"$1\" > \"$HOME/opened\"\n"), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cmd := s.command(t)
-	cmd.Env = append(cmd.Env, "PATH="+s.home)
-	term := launchTerminal(t, cmd)
-	term.send("Show me the links\r")
-	frame := term.wait("Worked for")
-	cursor := regexp.MustCompile(`\x1b\[(\d+);1H`)
-	rows := cursor.Split(frame, -1)[1:]
-	positions := cursor.FindAllStringSubmatch(frame, -1)
-	for _, tc := range []struct{ label, want string }{{"Guide", url}, {"Chart", filepath.Join(s.dir, image)}} {
-		var click string
-		for i, row := range rows {
-			if left, _, ok := strings.Cut(ansi.Strip(row), tc.label); ok {
-				seq := fmt.Sprintf("\x1b[<0;%d;%s", ansi.StringWidth(left)+1, positions[i][1])
-				click = seq + "M" + seq + "m"
-			}
-		}
-		if click == "" {
-			t.Fatal("missing link", tc.label, ansi.Strip(frame))
-		}
-		term.send(click)
-		log := filepath.Join(s.home, "opened")
-		deadline := time.Now().Add(3 * time.Second)
-		for files.Text(log) != tc.want {
-			if time.Now().After(deadline) {
-				t.Fatalf("click %q on %q opened %q, want %q; output %q", click, tc.label, files.Text(log), tc.want, ansi.Strip(frame))
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		if err := os.Remove(log); err != nil {
-			t.Fatal(err)
-		}
-	}
-	term.quit()
 }
 
 func terminalEditPastes(t *testing.T, s *sandbox) {

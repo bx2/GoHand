@@ -88,7 +88,6 @@ type timeline struct {
 	width   int
 	rows    []string
 	runs    textRuns
-	links   linkSpans
 	strips  []timelineStrip
 	outputs map[string]timeline
 	inTurn  bool
@@ -119,7 +118,6 @@ func (t *timeline) content(first, next, body string) {
 	for source := range strings.SplitSeq(body, "\n") {
 		lines := wrapStyled(source, t.width-col)
 		t.runs.wrapped(len(t.rows), col, source, lines)
-		t.links.plain(len(t.rows), col, source, lines)
 		for _, line := range lines {
 			t.rows = append(t.rows, first+line)
 			first = next
@@ -127,7 +125,7 @@ func (t *timeline) content(first, next, body string) {
 	}
 }
 
-func (t *timeline) message(body string, user bool, images map[string]string) {
+func (t *timeline) message(body string, user bool) {
 	body = text(body)
 	if !user {
 		t.gap("command")
@@ -147,8 +145,6 @@ func (t *timeline) message(body string, user bool, images map[string]string) {
 		wrapped := wrapStyled(source, t.width-3)
 		if i != omitted {
 			t.runs.wrapped(len(t.rows), 3, source, wrapped)
-			t.links.markers(len(t.rows), 3, source, wrapped, images)
-			t.links.plain(len(t.rows), 3, source, wrapped)
 		}
 		for _, line := range wrapped {
 			padding := strings.Repeat(" ", max(0, t.width-3-ansi.StringWidth(line)))
@@ -169,7 +165,6 @@ func (t *timeline) reply(reply renderedReply) {
 	}
 	t.gap("reply")
 	t.runs.appendAt(reply.runs, len(t.rows), 4)
-	t.links.appendAt(reply.links, len(t.rows), 4)
 	t.inTurn = true
 	for _, line := range lines {
 		if line == "" {
@@ -234,14 +229,7 @@ func (t *timeline) note(body, color string) {
 	if t.inTurn {
 		prefix = rule + rest + reset
 	}
-	col := ansi.StringWidth(prefix)
-	for source := range strings.SplitSeq(text(body), "\n") {
-		lines := wrapStyled(color+source, t.width-col)
-		t.links.plain(len(t.rows), col, source, lines)
-		for _, line := range lines {
-			t.rows = append(t.rows, prefix+line)
-		}
-	}
+	t.gutter(prefix, prefix, color+text(body))
 }
 
 func (u *app) conversation() []string { return u.layout().rows }
@@ -263,6 +251,9 @@ type layoutCache struct {
 }
 
 func (u *app) layout() timeline {
+	if u.markdown.dir != u.c.Dir {
+		u.markdown = markdownCache{dir: u.c.Dir}
+	}
 	key := layoutKey{width: u.screen.Width, height: u.screen.Height, events: len(u.log),
 		expanded: u.expanded, thinking: u.opts.settings["thinking"] == "full", previews: u.previewsEnabled(),
 		session: u.s.ID, model: u.c.Model, effort: u.c.Effort, provider: u.c.Provider, dir: u.c.Dir, signIn: u.signIn, styles: replyStyles}
@@ -330,7 +321,7 @@ func (u *app) layoutHistory() timeline {
 		body := e.String("text")
 		switch e.String("type") {
 		case "command":
-			t.message(body, false, nil)
+			t.message(body, false)
 		case "user":
 			if e.Bool("context_only") {
 				continue
@@ -338,7 +329,7 @@ func (u *app) layoutHistory() timeline {
 			if !e.Bool("queued") {
 				started, _ = time.Parse(time.RFC3339Nano, e.String("timestamp"))
 			}
-			t.message(body, true, savedMarkers(body, e.Objects("attachments")))
+			t.message(body, true)
 			u.reserveImages(&t, pos, e)
 		case "assistant":
 			t.reply(u.markdown.lines(pos, body, w-4))
