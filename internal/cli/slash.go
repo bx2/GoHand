@@ -118,7 +118,11 @@ func (u *app) slash(cmd, arg string) bool {
 				used += " · " + u.c.WindowName()
 			}
 		}
-		u.say(fmt.Sprintf("%d model calls · %d tool calls · %s in (%s cached) · %s out · %s\nContext %s", m.Calls, m.Tools, count(m.Input), count(m.Cached), count(m.Output), u.s.Cost(), used))
+		cached := count(m.Cached) + " cached"
+		if m.MissingCache {
+			cached = "cache total unknown"
+		}
+		u.say(fmt.Sprintf("%d model calls · %d tool calls · %s in (%s) · %s out · %s\nContext %s", m.Calls, m.Tools, count(m.Input), cached, count(m.Output), u.s.Cost(), used))
 		if last := responseLabel(m.LastResponse, false); last != "" {
 			u.say("Last response · " + last)
 		}

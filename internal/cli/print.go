@@ -72,7 +72,11 @@ func status(c config.Config, s session.Session) string {
 	m := s.State
 	cached, cost, used := "", "", count(m.Context)
 	if m.Input > 0 {
-		cached = fmt.Sprintf(" (%.0f%% cached)", 100*float64(m.Cached)/float64(m.Input))
+		if m.MissingCache {
+			cached = " (cache total unknown)"
+		} else {
+			cached = fmt.Sprintf(" (%.0f%% cached)", 100*float64(m.Cached)/float64(m.Input))
+		}
 		if m.Known {
 			cost = " · " + s.Cost()
 			if m.Auth == "chatgpt" {

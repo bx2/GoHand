@@ -62,6 +62,39 @@ func TestStatsUsesLocalCallsByTimeAndModel(t *testing.T) {
 	}
 }
 
+func TestStatsDoNotTreatMissingCacheAsZero(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	c, err := config.New(t.TempDir(), true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := session.Create(c, true, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, absent := range []bool{false, true} {
+		e := Item{"model": "example", "input_tokens": 10000, "cached_tokens": 5000, "output_tokens": 500, "cost_usd": .10}
+		if absent {
+			e["cached_tokens"] = nil
+			e["missing_cache"] = true
+		}
+		if err := s.Append("model_call", e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.State.Turn = 2
+	s.State.Calls = 2
+	s.State.Input = 20000
+	s.State.MissingCache = true
+	if err := s.Append("checkpoint", Item{"state": s.State, "status": "idle"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := statsByModel(t); !strings.Contains(got, "GoHand · example 1 2 0.02M - 0.001M $0.20") {
+		t.Fatal(got)
+	}
+}
+
 func statsByModel(t *testing.T) string {
 	t.Helper()
 	out, err := os.CreateTemp(t.TempDir(), "stats")

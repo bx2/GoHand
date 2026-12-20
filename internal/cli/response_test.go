@@ -50,6 +50,13 @@ func TestResponseUsageView(t *testing.T) {
 	if s := status(u.c, u.s); !strings.Contains(s, "last response: 30,000 of 40,000") {
 		t.Fatal(s)
 	}
+	u.s.State.MissingCache = true
+	u.log = nil
+	u.submit("/usage")
+	out := visibleLines(u.conversation())
+	if !strings.Contains(out, "cache total unknown") || !strings.Contains(out, "75.0%") || !strings.Contains(status(u.c, u.s), "cache total unknown") {
+		t.Fatal(out)
+	}
 	for _, w := range []int{24, 40, 55, 72, 80, 100, 120} {
 		u.screen.Width = w
 		got := u.footer()

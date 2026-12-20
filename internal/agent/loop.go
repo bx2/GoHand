@@ -32,7 +32,11 @@ func (a *Agent) status() string {
 	if a.Config.Window > 0 {
 		window = " / " + Number(a.Config.Window)
 	}
-	return fmt.Sprintf("[harness] turn %d | context %s%s tokens | total in %s (cached %s) out %s%s | %.1f min elapsed", m.Turn, Number(m.Context), window, Number(m.Input), Number(m.Cached), Number(m.Output), cost, time.Since(a.Session.Created).Minutes())
+	cached := Number(m.Cached)
+	if m.MissingCache {
+		cached = "unknown"
+	}
+	return fmt.Sprintf("[harness] turn %d | context %s%s tokens | total in %s (cached %s) out %s%s | %.1f min elapsed", m.Turn, Number(m.Context), window, Number(m.Input), cached, Number(m.Output), cost, time.Since(a.Session.Created).Minutes())
 }
 
 // An explicit zero is a measurement. Missing, null or malformed usage
@@ -74,6 +78,7 @@ func (a *Agent) account(u Item, purpose string) {
 		}
 	}
 	m.MissingTokens = m.MissingTokens || missing
+	m.MissingCache = m.MissingCache || !reported
 	m.Known = m.Known && known
 	m.Input += in
 	m.Cached += cached
@@ -92,6 +97,7 @@ func (a *Agent) account(u Item, purpose string) {
 	data := Item{"model": a.Config.Model, "input_tokens": in, "cached_tokens": cached, "cache_write_tokens": written, "output_tokens": out, "cost_usd": nil, "auth": m.Auth}
 	if !last.CacheReported {
 		data["cached_tokens"] = nil
+		data["missing_cache"] = true
 	}
 	if last.DurationMS > 0 {
 		data["duration_ms"] = last.DurationMS

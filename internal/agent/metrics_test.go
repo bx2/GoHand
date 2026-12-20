@@ -105,6 +105,10 @@ func TestCacheCounterAvailability(t *testing.T) {
 			t.Fatal(tc, r)
 		}
 	}
+	a.account(Item{"input_tokens": 512, "input_tokens_details": Item{"cached_tokens": 0}, "output_tokens": 10}, "")
+	if !a.Session.State.MissingCache || !a.Session.State.LastResponse.CacheReported || !a.Session.State.UsageFields().Bool("missing_cache") {
+		t.Fatal(a.Session.State)
+	}
 	if a.Session.State.Cached != 123 {
 		t.Fatal(a.Session.State)
 	}

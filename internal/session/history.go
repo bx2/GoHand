@@ -34,6 +34,7 @@ type Usage struct {
 	Output        int     `json:"output_tokens"`
 	Cost          float64 `json:"cost_usd"`
 	MissingTokens bool    `json:"missing_tokens,omitempty"`
+	MissingCache  bool    `json:"missing_cache,omitempty"`
 }
 
 type ResponseStats struct {
@@ -53,6 +54,9 @@ func (u State) UsageFields() obj.Object {
 	}
 	if u.MissingTokens {
 		fields["missing_tokens"] = true
+	}
+	if u.MissingCache {
+		fields["missing_cache"] = true
 	}
 	if u.LastResponse != (ResponseStats{}) {
 		fields["last_response"] = u.LastResponse

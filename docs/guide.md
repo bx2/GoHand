@@ -78,7 +78,7 @@ Faster speeds cost more. The picker only lists speeds supported by the model. Av
 
 ## Check cache reuse and response time
 
-Enter `/usage` or `/status` to see the last model response below your session totals. For example, `30,000 of 40,000 input tokens cached (75.0%)` means the provider reused three quarters of that response's input. **Cache not reported** means the provider didn't give a usable count. It's different from a measured 0%.
+Enter `/usage` or `/status` to see the last model response below your session totals. For example, `30,000 of 40,000 input tokens cached (75.0%)` means the provider reused three quarters of that response's input. **Cache not reported** means the provider didn't give a usable count. It's different from a measured 0%. If any call lacks a cache count, GoHand shows **cache total unknown** for the session.
 
 **First text** and **first preview** show how long GoHand waited for the first text and the first tool preview. **Total** ends when the model finishes its response. Times start when GoHand submits the model request, include retries, and exclude tool execution. One task can use several model responses. A summary made by `/compact` counts toward your session totals but doesn't replace the last response.
 

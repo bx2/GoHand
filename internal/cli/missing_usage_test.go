@@ -53,7 +53,7 @@ func TestMissingUsageRemainsUnknown(t *testing.T) {
 				t.Fatal(err)
 			}
 			last := result.Get("usage").Get("last_response")
-			if last.Bool("cache_reported") || last.Int("first_text_ms") < 1 || last.Int("duration_ms") < last.Int("first_text_ms") {
+			if !result.Get("usage").Bool("missing_cache") || last.Bool("cache_reported") || last.Int("first_text_ms") < 1 || last.Int("duration_ms") < last.Int("first_text_ms") {
 				t.Errorf("last response: %v", last)
 			}
 			if cost, ok := result.Get("usage")["cost_usd"]; !ok || cost != nil {
