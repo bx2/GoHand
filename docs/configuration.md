@@ -58,7 +58,7 @@ To share instructions with other agents, add either or both paths to your person
 - `system_prompt_path` replaces GoHand's [built-in base prompt](../internal/agent/prompt.md). GoHand still adds interactive and progress instructions when enabled. You can use `{transcript_path}` for the session's editable transcript and `{image_part}` for the provider's image format.
 - `global_agents_path` tells GoHand to read this file instead of `AGENTS.md` in your GoHand settings directory. GoHand sends up to 40,000 characters as user instructions on the first turn, before any trusted project instructions. Folder trust doesn't limit personal instructions.
 
-Use an absolute path, `~/` for your home directory, or a path relative to the directory containing `config.json`. GoHand doesn't look in the project for these files. A missing, unreadable, or empty file prevents a new session from starting. Run `gohand doctor` to check the paths. Remove the setting or set it to `""` to restore the default.
+Use an absolute path, `~/` for your home directory, or a path relative to the directory containing `config.json`. GoHand doesn't look in the project for these files. If a file is missing, GoHand warns you and continues without asking. It uses the built-in system prompt or your settings directory’s `AGENTS.md` (if present) for the missing override. GoHand keeps your configured paths and tries them again next session. An empty or unreadable file still prevents startup. Run `gohand doctor` to check the paths. Remove the setting or set it to `""` to restore the default.
 
 Start a new session with `/new` to use your changes. Resuming or forking keeps the saved system prompt and conversation. GoHand reads the personal instructions again if you rewind to the first message.
 

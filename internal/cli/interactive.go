@@ -171,6 +171,10 @@ func (u *app) open(s session.Session, fork, initial bool) {
 		u.error(err)
 		return
 	}
+	var warnings []string
+	if s.ID == "" {
+		warnings = c.UseInstructionDefaults()
+	}
 	a, err := o.start(s, c)
 	if err != nil {
 		u.error(err)
@@ -208,6 +212,9 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.scroll = 0
 	a.Notify = func(k string, d Item) { u.events <- event{kind: k, data: d} }
 	a.Start(u.ctx)
+	for _, warning := range warnings {
+		u.say(warning)
+	}
 	if s.ID != "" {
 		u.say(fmt.Sprintf("Resumed · %d model calls so far · %s · %s", u.s.State.Turn, c.Model, c.Effort))
 	}

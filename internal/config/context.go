@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -166,18 +167,48 @@ func Environment(dir string) string {
 	return text
 }
 
-func instructionFile(key, path string) (string, string, error) {
-	if path == "" {
-		return "", "", nil
-	}
+func instructionPath(path string) (string, error) {
 	if rest, ok := strings.CutPrefix(path, "~/"); ok {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", "", fmt.Errorf("%s: %w", key, err)
+			return "", err
 		}
 		path = filepath.Join(home, rest)
 	} else if !filepath.IsAbs(path) {
 		path = Path(path)
+	}
+	return path, nil
+}
+
+// UseInstructionDefaults clears only missing overrides on a new session's copy.
+// Keep doctor strict and leave personal settings intact for the next launch.
+func (c *Config) UseInstructionDefaults() []string {
+	var warnings []string
+	check := func(key string, setting *string, fallback string) {
+		if *setting == "" {
+			return
+		}
+		path, err := instructionPath(*setting)
+		if err != nil {
+			return
+		}
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			warnings = append(warnings, fmt.Sprintf("Warning: %s %q not found. %s", key, path, fallback))
+			*setting = ""
+		}
+	}
+	check("system_prompt_path", &c.SystemPromptPath, "Using the built-in system prompt.")
+	check("global_agents_path", &c.GlobalAgentsPath, "Using the default AGENTS.md if present.")
+	return warnings
+}
+
+func instructionFile(key, path string) (string, string, error) {
+	if path == "" {
+		return "", "", nil
+	}
+	path, err := instructionPath(path)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: %w", key, err)
 	}
 	info, err := os.Stat(path)
 	if err != nil {

@@ -96,3 +96,33 @@ func TestNewDiscardsOnlyUnusedSessions(t *testing.T) {
 		})
 	}
 }
+
+func TestMissingOverridesDoNotInterruptStartup(t *testing.T) {
+	u := sessionApp(t, "http://localhost:1")
+	original := files.Text(u.s.File("prompt.md"))
+	if err := files.Write(config.Path("AGENTS.md"), []byte("default personal instructions")); err != nil {
+		t.Fatal(err)
+	}
+	u.opts.settings["system_prompt_path"] = "missing-system.md"
+	u.opts.settings["global_agents_path"] = "missing-global.md"
+	before := u.s.ID
+	u.open(session.Session{}, false, false)
+	if u.s.ID == before || u.panel != nil || original == "" || files.Text(u.s.File("prompt.md")) != original {
+		t.Fatal("expected new session with built-in prompt", u.flash)
+	}
+	for _, key := range []string{"system_prompt_path", "global_agents_path"} {
+		count := 0
+		for _, entry := range u.log {
+			if entry["type"] == "notice" && strings.Contains(entry.String("text"), u.opts.settings.String(key)) {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatal(key, count, u.log)
+		}
+	}
+	block, err := firstContext(u.c)
+	if err != nil || !strings.Contains(block, "default personal instructions") {
+		t.Fatal(block, err)
+	}
+}

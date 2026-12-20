@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -196,6 +197,9 @@ func (s *server) open(p item, load bool) item {
 			return invalid()
 		}
 		cfg.Project = trusted
+		for _, warning := range cfg.UseInstructionDefaults() {
+			fmt.Fprintln(os.Stderr, warning)
+		}
 		sess, err = agent.CreateSession(cfg, true)
 		if err != nil {
 			return internalError()
