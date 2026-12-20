@@ -274,6 +274,11 @@ func headless(ctx context.Context, o options) int {
 		}
 		return problem(err)
 	}
+	if fresh {
+		for _, warning := range c.UseInstructionDefaults() {
+			fmt.Fprintln(os.Stderr, warning)
+		}
+	}
 	a, err := o.start(s, c)
 	if err != nil {
 		return problem(err)
