@@ -312,3 +312,24 @@ func TestRepairMissingLegacyCallIDOnce(t *testing.T) {
 		t.Fatal(n, repaired)
 	}
 }
+
+func TestChatCacheReporting(t *testing.T) {
+	for _, tc := range []struct {
+		report Item
+		want   any
+	}{
+		{nil, nil},
+		{Item{"prompt_tokens_details": Item{"cached_tokens": 0}}, 0},
+		{Item{"prompt_cache_hit_tokens": 128}, 128},
+		{Item{"prompt_tokens_details": Item{"cached_tokens": 256}, "prompt_cache_hit_tokens": 128}, 256},
+	} {
+		stream := chatStream{done: true, usage: tc.report}
+		result, err := stream.result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := result.Get("usage").Get("input_tokens_details")["cached_tokens"]; got != tc.want {
+			t.Fatalf("got %v, want %v", got, tc.want)
+		}
+	}
+}

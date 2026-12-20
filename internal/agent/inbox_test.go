@@ -90,6 +90,10 @@ func TestSharedOutputDuringSteering(t *testing.T) {
 	}
 	submit(t, a, "primary")
 	checkSharedOutput(t, a, "primary")
+	last := a.Session.State.LastResponse
+	if a.Session.State.Calls != 2 || last.FirstTextMS == 0 || last.FirstTextMS != last.DurationMS || last.Attempts != 1 {
+		t.Fatal(a.Session.State)
+	}
 }
 
 func TestImageQueuedDuringTool(t *testing.T) {

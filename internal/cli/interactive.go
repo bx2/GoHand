@@ -436,6 +436,12 @@ func (u *app) observe(kind string, d Item) {
 	case "context_window":
 		u.c.Window = d.Int("window")
 	case "usage":
+		if total, ok := d["usage"].(session.Usage); ok {
+			u.s.State.Usage = total
+		}
+		if last, ok := d["last_response"].(session.ResponseStats); ok {
+			u.s.State.LastResponse = last
+		}
 		u.s.State.Context = d.Int("context")
 		u.s.State.Cost = d.Number("cost")
 		u.s.State.Known = d.Bool("known")

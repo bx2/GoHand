@@ -73,7 +73,7 @@ func (a *Agent) call(ctx context.Context) (model.Result, error) {
 		a.steered(m.ID)
 	}
 	r.OnSteerFailed = a.requeue
-	result, err := a.Client.Do(ctx, r)
+	result, err := a.generate(ctx, r)
 	a.requeue(0) // The exchange ended. Any uncommitted steers are local again.
 	if len(committed) != 0 {
 		result.Items = model.SnapshotImages(a.Session.Path, result.Items)
