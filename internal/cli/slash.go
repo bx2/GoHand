@@ -123,7 +123,7 @@ func (u *app) slash(cmd, arg string) bool {
 			cached = "cache total unknown"
 		}
 		u.say(fmt.Sprintf("%d model calls · %d tool calls · %s in (%s) · %s out · %s\nContext %s", m.Calls, m.Tools, count(m.Input), cached, count(m.Output), u.s.Cost(), used))
-		if last := responseLabel(m.LastResponse, false); last != "" {
+		if last := responseLabel(m.LastResponse); last != "" {
 			u.say("Last response · " + last)
 		}
 		if m.Auth == "chatgpt" {

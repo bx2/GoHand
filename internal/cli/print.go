@@ -38,31 +38,33 @@ func latency(ms int64) string {
 	return fmt.Sprintf("%.2fs", float64(ms)/1000)
 }
 
-func responseLabel(r session.ResponseStats, compact bool) string {
+func cachePercent(r session.ResponseStats) string {
+	if !r.CacheReported || r.Input <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%.1f%%", 100*float64(r.Cached)/float64(r.Input))
+}
+
+func responseLabel(r session.ResponseStats) string {
 	if r == (session.ResponseStats{}) {
 		return ""
 	}
 	var fields []string
-	if r.CacheReported && r.Input > 0 {
-		percent := fmt.Sprintf("%.1f%%", 100*float64(r.Cached)/float64(r.Input))
-		if compact {
-			fields = append(fields, percent+" cached")
-		} else {
-			fields = append(fields, fmt.Sprintf("%s of %s input tokens cached (%s)", agent.Number(r.Cached), agent.Number(r.Input), percent))
-		}
-	} else if !compact && !r.CacheReported {
+	if percent := cachePercent(r); percent != "" {
+		fields = append(fields, fmt.Sprintf("%s of %s input tokens cached (%s)", agent.Number(r.Cached), agent.Number(r.Input), percent))
+	} else if !r.CacheReported {
 		fields = append(fields, "cache not reported")
 	}
-	if r.FirstTextMS > 0 && (!compact || r.FirstPreviewMS == 0 || r.FirstTextMS <= r.FirstPreviewMS) {
+	if r.FirstTextMS > 0 {
 		fields = append(fields, "TTFT "+latency(r.FirstTextMS))
 	}
-	if r.FirstPreviewMS > 0 && (!compact || r.FirstTextMS == 0 || r.FirstPreviewMS < r.FirstTextMS) {
+	if r.FirstPreviewMS > 0 {
 		fields = append(fields, "first preview "+latency(r.FirstPreviewMS))
 	}
-	if !compact && r.DurationMS > 0 {
+	if r.DurationMS > 0 {
 		fields = append(fields, "total "+latency(r.DurationMS))
 	}
-	if !compact && r.Attempts > 1 {
+	if r.Attempts > 1 {
 		fields = append(fields, fmt.Sprintf("%d attempts", r.Attempts))
 	}
 	return strings.Join(fields, " · ")
@@ -92,7 +94,7 @@ func status(c config.Config, s session.Session) string {
 		label += " · " + c.Speed()
 	}
 	result := fmt.Sprintf("%s · context %s · session in %s%s out %s%s", label, used, count(m.Input), cached, count(m.Output), cost)
-	if last := responseLabel(m.LastResponse, false); last != "" {
+	if last := responseLabel(m.LastResponse); last != "" {
 		result += " · last response: " + last
 	}
 	return result

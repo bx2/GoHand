@@ -93,7 +93,7 @@ func TestPlanCatalogDiscovery(t *testing.T) {
 	if u.a.Config.Window != 360000 || u.c.Window != u.a.Config.Window || responses.Load() != 2 {
 		t.Fatalf("agent=%d UI=%d response calls=%d", u.a.Config.Window, u.c.Window, responses.Load())
 	}
-	if !strings.HasSuffix(ansi.Strip(u.footer()), "25%") {
+	if !strings.Contains(ansi.Strip(u.footer()), "25%/360k") {
 		t.Fatal(u.footer())
 	}
 	if got := config.Window("new-model"); got != 555555 {

@@ -56,7 +56,7 @@ func TestActivityAndFooter(t *testing.T) {
 	for _, w := range []int{20, 30, 40, 60, 80, 100, 120, 160} {
 		u.screen.Width = w
 		line := ansi.Strip(u.footer())
-		if ansi.StringWidth(line) > w || !strings.Contains(line, "500K") || !strings.Contains(line, "42%") || (w >= 60) != strings.Contains(line, "? for shortcuts") || (w >= 60) != strings.Contains(line, "$1.23") || w == 80 && strings.Count(line, "━") != 16 {
+		if ansi.StringWidth(line) > w || !strings.Contains(line, "42%/500k") || (w >= 60) != strings.Contains(line, "? for shortcuts") || (w >= 40) != strings.Contains(line, "$1.23") || strings.Contains(line, "━") {
 			t.Errorf("%d: %s", w, line)
 		}
 		u.flash = "Copied 120 characters"

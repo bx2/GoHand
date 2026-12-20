@@ -80,7 +80,7 @@ Enter `/usage` or `/status` to see the last model response below your session to
 
 **TTFT** (time to first token) measures how long GoHand waits to receive the first chunk of nonblank response text. A chunk can contain several tokens. If the provider sends all the text at once, TTFT reflects when that reply arrives. **First preview** shows how long GoHand waited for the first tool preview. **Total** ends when the model finishes its response. Times start when GoHand submits the model request, include retries, and exclude tool execution. One task can use several model responses. A summary made by `/compact` counts toward your session totals but doesn't replace the last response.
 
-When there's room, the bottom bar shows the last response's cache percentage and whichever came first: text or a tool preview. The percentage beside the context window still shows how much of the window is in use.
+The bottom bar shows `70%/272k · TTFT 1.42s · 96.9% cached` when there's room. If the response contains only tool calls, you'll see the first preview time instead of TTFT.
 
 ## Change the context window
 
@@ -91,7 +91,7 @@ Enter `/window` between turns to choose how much conversation GoHand can keep be
 | GPT-6.3 Astra | 272K | 500K | 872K |
 | GPT-6.2 Sol | 500K | — | 872K |
 
-The bottom bar shows the window size and the percentage in use. On narrow screens, `872K · 17%` means you’ve used 17% of an 872,000-token window. Enter `/status` for token counts.
+In the bottom bar, `70%/272k` means you’ve used 70% of a 272,000-token window. Enter `/status` for token counts.
 
 A larger window doesn't raise your account's input limit or restore messages already summarized. [Longer requests can cost more](https://developers.openai.com/api/docs/pricing).
 
