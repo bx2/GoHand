@@ -18,8 +18,8 @@ func TestResponseLabel(t *testing.T) {
 		{session.ResponseStats{}, "", ""},
 		{session.ResponseStats{Input: 512, CacheReported: true}, "0.0% cached", "0 of 512 input tokens cached (0.0%)"},
 		{session.ResponseStats{Input: 512, DurationMS: 93}, "", "cache not reported · total 93ms"},
-		{session.ResponseStats{Input: 40000, Cached: 30000, CacheReported: true, FirstPreviewMS: 904, FirstTextMS: 1401, DurationMS: 2350, Attempts: 2}, "75.0% cached · first preview 904ms", "30,000 of 40,000 input tokens cached (75.0%) · first text 1.40s · first preview 904ms · total 2.35s · 2 attempts"},
-		{session.ResponseStats{FirstTextMS: 900, FirstPreviewMS: 1000, DurationMS: 8800}, "first text 900ms", "cache not reported · first text 900ms · first preview 1.00s · total 8.80s"},
+		{session.ResponseStats{Input: 40000, Cached: 30000, CacheReported: true, FirstPreviewMS: 904, FirstTextMS: 1401, DurationMS: 2350, Attempts: 2}, "75.0% cached · first preview 904ms", "30,000 of 40,000 input tokens cached (75.0%) · TTFT 1.40s · first preview 904ms · total 2.35s · 2 attempts"},
+		{session.ResponseStats{FirstTextMS: 900, FirstPreviewMS: 1000, DurationMS: 8800}, "TTFT 900ms", "cache not reported · TTFT 900ms · first preview 1.00s · total 8.80s"},
 	} {
 		if s := responseLabel(tc.stats, true); s != tc.short {
 			t.Errorf("short %q, want %q", s, tc.short)
@@ -36,7 +36,7 @@ func TestResponseUsageView(t *testing.T) {
 	u.c.Window = 272000
 	last := session.ResponseStats{Input: 40000, Cached: 30000, CacheReported: true, FirstTextMS: 250, DurationMS: 1450, Attempts: 1}
 	u.observe("usage", Item{"usage": session.Usage{Input: 100000, Cached: 90000, Calls: 3}, "last_response": last, "context": 40000, "auth": "chatgpt", "known": true, "cost": .42})
-	if got := ansi.Strip(u.footer()); !strings.Contains(got, "75.0% cached · first text 250ms") || !strings.HasSuffix(got, "15%   ≈$0.42") {
+	if got := ansi.Strip(u.footer()); !strings.Contains(got, "75.0% cached · TTFT 250ms") || !strings.HasSuffix(got, "15%   ≈$0.42") {
 		t.Fatal(got)
 	}
 	for _, cmd := range []string{"/usage", "/status"} {

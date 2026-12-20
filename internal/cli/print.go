@@ -54,7 +54,7 @@ func responseLabel(r session.ResponseStats, compact bool) string {
 		fields = append(fields, "cache not reported")
 	}
 	if r.FirstTextMS > 0 && (!compact || r.FirstPreviewMS == 0 || r.FirstTextMS <= r.FirstPreviewMS) {
-		fields = append(fields, "first text "+latency(r.FirstTextMS))
+		fields = append(fields, "TTFT "+latency(r.FirstTextMS))
 	}
 	if r.FirstPreviewMS > 0 && (!compact || r.FirstTextMS == 0 || r.FirstPreviewMS < r.FirstTextMS) {
 		fields = append(fields, "first preview "+latency(r.FirstPreviewMS))
