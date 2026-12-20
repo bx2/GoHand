@@ -8,6 +8,7 @@ import (
 	md "charm.land/glamour/v2/ansi"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	gmtext "github.com/yuin/goldmark/text"
 )
 
 var replyStyles = &md.StyleConfig{}
@@ -65,32 +66,21 @@ type markdownCache struct {
 	styles   *md.StyleConfig
 	renderer *replyRenderer
 	replies  map[int]renderedReply
+	stream   markdownStream
 }
 
-// Highlight short replies immediately. For longer unfinished replies keep
-// the text selectable but defer parsing and syntax highlighting until the
-// authoritative assistant event. Never put a preview in the final cache.
-func (m *markdownCache) streaming(pos int, source string, width int) renderedReply {
-	if len(source) <= 2048 {
-		return m.lines(pos, source, width)
-	}
-	var preview renderedReply
-	for line := range strings.SplitSeq(text(source), "\n") {
-		lines := []string{line}
-		if len(line) > width/2 && ansi.StringWidth(line) > width {
-			lines = wrapStyled(line, width)
-		}
-		preview.runs.wrapped(len(preview.rows), 0, line, lines)
-		preview.rows = append(preview.rows, lines...)
-	}
-	return preview
-}
-
-func (m *markdownCache) lines(pos int, source string, width int) renderedReply {
+func (m *markdownCache) prepare(width int) {
 	width = max(1, width)
 	if m.width != width || m.styles != replyStyles {
 		*m = markdownCache{width: width, styles: replyStyles, replies: make(map[int]renderedReply)}
 	}
+	if m.renderer == nil {
+		m.renderer = newReplyRenderer(m.width, m.styles)
+	}
+}
+
+func (m *markdownCache) lines(pos int, source string, width int) renderedReply {
+	m.prepare(width)
 	if cached, ok := m.replies[pos]; ok && cached.source == source {
 		return cached
 	}
@@ -101,16 +91,22 @@ func (m *markdownCache) lines(pos int, source string, width int) renderedReply {
 }
 
 func (m *markdownCache) render(source string) renderedReply {
-	if m.renderer == nil {
-		m.renderer = newReplyRenderer(m.width, m.styles)
-	}
-	out, grids, err := m.renderer.Render(source)
+	src := []byte(source)
+	doc := m.renderer.parser.Parse(gmtext.NewReader(src))
+	out, grids, err := m.renderer.render(src, doc)
 	if err != nil {
 		m.renderer = nil
 		out = source
 	}
-	var reply renderedReply
-	for line := range strings.SplitSeq(strings.Trim(out, "\n"), "\n") {
+	return m.appendRows(renderedReply{}, out, grids).trimmed()
+}
+
+// Keep blank rows between blocks until the entire reply has been assembled.
+func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tableText) renderedReply {
+	if out == "" {
+		return reply
+	}
+	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
 		line = markdownLine(strings.TrimRight(line, " "))
 		if line == "" && len(reply.rows) == 0 {
 			continue
@@ -137,6 +133,10 @@ func (m *markdownCache) render(source string) renderedReply {
 			reply.rows = append(reply.rows, prefix+part)
 		}
 	}
+	return reply
+}
+
+func (reply renderedReply) trimmed() renderedReply {
 	for len(reply.rows) > 0 && reply.rows[len(reply.rows)-1] == "" {
 		reply.rows = reply.rows[:len(reply.rows)-1]
 	}

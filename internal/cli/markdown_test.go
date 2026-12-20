@@ -98,17 +98,22 @@ func TestMarkdownCacheWhileStreaming(t *testing.T) {
 	for _, part := range strings.SplitAfter(effortTable, "\n") {
 		u.observe("text", Item{"delta": part})
 		u.frame()
-		if len(u.markdown.replies) != 2 || &first[0] != &u.markdown.replies[0].rows[0] {
+		if len(u.markdown.replies) != 1 || &first[0] != &u.markdown.replies[0].rows[0] {
 			t.Fatal("kept partial replies or rebuilt completed ones")
 		}
 	}
-	before := u.conversation()
-	last := u.markdown.replies[1].rows
+	before := slices.Clone(u.conversation())
 	u.observe("assistant", Item{"text": effortTable})
 	u.editor.Set("next question")
 	after := u.conversation()
-	if !slices.Equal(before, after) || &last[0] != &u.markdown.replies[1].rows[0] {
-		t.Fatal("finishing a stream rebuilt the reply")
+	if !slices.Equal(before, after) || len(u.markdown.replies) != 2 || u.markdown.stream.head.source != "" {
+		t.Fatal("finishing a stream changed the layout or retained the preview")
+	}
+	last := u.markdown.replies[1].rows
+	u.push("notice", "done")
+	u.frame()
+	if &last[0] != &u.markdown.replies[1].rows[0] {
+		t.Fatal("rebuilt completed reply")
 	}
 	u.screen.Width = 44
 	u.frame()

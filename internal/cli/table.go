@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"strings"
 
 	md "charm.land/glamour/v2/ansi"
@@ -48,12 +49,10 @@ func newReplyRenderer(width int, styles *md.StyleConfig) *replyRenderer {
 	return r
 }
 
-func (r *replyRenderer) Render(source string) (string, []*tableText, error) {
+func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, error) {
 	var grids []*tableText
-	src := []byte(source)
-	doc := r.parser.Parse(gmtext.NewReader(src))
 	var tables []*gfm.Table
-	if strings.Contains(source, "|") {
+	if bytes.IndexByte(src, '|') >= 0 {
 		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 			if t, ok := n.(*gfm.Table); ok && entering {
 				tables = append(tables, t)
