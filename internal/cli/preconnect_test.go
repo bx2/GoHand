@@ -61,6 +61,8 @@ func TestPreconnectDraft(t *testing.T) {
 	}
 	defer u.a.Client.Close()
 	defer u.interrupt()
+	u.opts.settings["request_prewarm"] = true
+	u.opts.settings["prompt_cache_prewarm"] = true
 	before := files.Text(u.s.File(session.HistoryFile))
 	u.handleKeys([]string{"D", "R", "A", "F", "T"})
 	select {
@@ -94,6 +96,9 @@ func TestPreconnectDraft(t *testing.T) {
 		t.Fatalf("dials=%d frames=%d calls=%d", dials.Load(), len(requests), u.s.State.Calls)
 	}
 	req := <-requests
+	if req["generate"] != nil || req["prompt_cache_options"] != nil || len(req.Objects("input")) != 1 {
+		t.Fatal("legacy settings must not change the first request")
+	}
 	if req["type"] != "response.create" || req["previous_response_id"] != nil || !strings.Contains(obj.Compact(req["input"]), "final prompt") || strings.Contains(obj.Compact(req), "DRAFT") || strings.Contains(files.Text(u.s.File(session.HistoryFile)), "DRAFT") {
 		t.Fatal("wrong request or draft in history")
 	}
@@ -165,8 +170,6 @@ func TestPreconnectSkipsLocalInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer u.a.Client.Close()
-	u.opts.settings["request_prewarm"] = true
-	u.opts.settings["prompt_cache_prewarm"] = true
 	for _, text := range []string{"  ", "/status", "!ls", "!!private"} {
 		u.handleKeys([]string{termui.Paste + text})
 		u.handleKeys([]string{"\x03"})

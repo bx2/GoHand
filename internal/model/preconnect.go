@@ -2,7 +2,6 @@ package model
 
 import (
 	"context"
-	"sync/atomic"
 	"time"
 
 	"gohand/internal/auth"
@@ -11,24 +10,16 @@ import (
 
 // The client owner starts or cancels an attempt between calls. The dialer
 // owns the socket until an unbuffered handoff; it never touches the client,
-// active request, steering, deadline, trace, or UI.
+// request body, steering, deadline, trace, or UI.
 type preconnection struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	ready      chan *socketSession
-	usage      Item // published to the owner only through ready
-	cacheState atomic.Uint32
+	ctx    context.Context
+	cancel context.CancelFunc
+	ready  chan *socketSession
 }
 
 // Preconnect starts only a WebSocket handshake. It takes no draft, prompt,
 // tool definitions or transcript. A healthy continuation is more valuable.
 func (cl *Client) Preconnect(ctx context.Context, c config.Config, id string, historyBytes int) {
-	cl.Prewarm(ctx, c, id, historyBytes, Warmup{})
-}
-
-// Prewarm can prepare request state and/or the initial prompt cache.
-// A zero Warmup is strictly handshake-only.
-func (cl *Client) Prewarm(ctx context.Context, c config.Config, id string, historyBytes int, warm Warmup) {
 	if p := cl.pendingSocket; p != nil && p.ctx.Err() == nil {
 		return
 	}
@@ -44,14 +35,6 @@ func (cl *Client) Prewarm(ctx context.Context, c config.Config, id string, histo
 	}
 	if time.Now().Before(cl.nextPreconnect) || ctx.Err() != nil || !cl.useWS(Request{Config: c, Steerable: true}) || c.Check() != nil {
 		return
-	}
-	// Never repeat a potentially billable attempt, even if a draft was cleared.
-	if warm.CacheContext != nil {
-		if cl.cacheScheduled || !c.Cache || c.MaxCost != nil || !wsModel.MatchString(config.BaseModel(c.Model)) {
-			warm.CacheContext = nil
-		} else {
-			cl.cacheScheduled = true
-		}
 	}
 	// Don't redial on every keystroke if offline. Bound the speculative
 	// buffer; an oversized real message can still use the normal dial path.
@@ -73,14 +56,6 @@ func (cl *Client) Prewarm(ctx context.Context, c config.Config, id string, histo
 		if err != nil {
 			return
 		}
-		if warm.Request || warm.CacheContext != nil {
-			stop := context.AfterFunc(ctx, s.close)
-			ok := p.prepare(s, c, warm)
-			if !stop() || !ok || ctx.Err() != nil {
-				s.close()
-				return
-			}
-		}
 		select {
 		case p.ready <- s:
 			return
@@ -89,24 +64,6 @@ func (cl *Client) Prewarm(ctx context.Context, c config.Config, id string, histo
 		}
 		s.close()
 	}()
-}
-
-const (
-	cacheUndecided uint32 = iota
-	cacheStarted
-	cacheSkipped
-)
-
-// UseCachePrefix decides the initial message boundary at submission. If
-// Enter beats context assembly, skip the late write: the generated request
-// won't have the matching message boundary and could not reuse it.
-func (cl *Client) UseCachePrefix() bool {
-	p := cl.pendingSocket
-	if p == nil || p.ctx.Err() != nil {
-		return false
-	}
-	p.cacheState.CompareAndSwap(cacheUndecided, cacheSkipped)
-	return p.cacheState.Load() == cacheStarted
 }
 
 // CancelPreconnect never closes a completed turn's continuation.
@@ -129,9 +86,7 @@ func (cl *Client) takePreconnect(ctx context.Context, key socketKey) *socketSess
 		if s == nil {
 			return nil
 		}
-		// An unused handshake can adopt new settings. Once we have sent
-		// anything, require a match including instructions and tool schemas.
-		if ctx.Err() != nil || s.key != key && s.key != (socketKey{socketScope: key.socketScope}) {
+		if s.key.socketScope != key.socketScope || ctx.Err() != nil {
 			s.close()
 			return nil
 		}
@@ -140,9 +95,6 @@ func (cl *Client) takePreconnect(ctx context.Context, key socketKey) *socketSess
 			s.close()
 			return nil
 		default:
-		}
-		if p.usage.Int("input_tokens") > 0 {
-			cl.Listen.emit("prompt_cache_prewarm", p.usage)
 		}
 		cl.nextPreconnect = time.Time{}
 		s.key = key

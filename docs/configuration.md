@@ -47,21 +47,9 @@ Start a new session with `/new` to use your changes. Resuming or forking keeps t
 
 ## Choose what to send before Enter
 
-These switches apply when you type a message in an idle terminal using Responses WebSockets. GoHand skips local commands, sign-in prompts and searches. It keeps a healthy connection rather than replacing it. **None of these options sends your draft, unsent attachments, or conversation history before you submit.**
+By default, GoHand opens a WebSocket when you start typing a message in an idle terminal. The service receives authentication headers and, when enabled, a session ID. GoHand sends no model request, project context, conversation history, draft, or attachments until you submit. It skips local commands, sign-in prompts and searches, and keeps an existing healthy connection.
 
-| Setting | Default | What the service receives before you submit |
-| --- | --- | --- |
-| `preconnect` | `true` | A WebSocket handshake with authentication and, when enabled, a session ID. No model request by default. Set to `false` to disable both warmups as well. |
-| `request_prewarm` | `false` | A [request without generation](https://developers.openai.com/api/docs/guides/websocket-mode) containing model settings, the system prompt (including any override), and tool definitions. These can include your local username and session path. No project context. |
-| `prompt_cache_prewarm` | `false` | A separate [prompt cache request](https://developers.openai.com/api/docs/guides/prompt-caching#prewarm-the-cache) containing the same settings, instructions and tools, plus the initial context described below. This can cost money. |
-
-For example, to prepare the request without sending the project context, add `"request_prewarm": true`. You can enable either warmup or both. If a warmup fails or isn't ready in time, GoHand can still submit your message normally. Neither option guarantees a faster reply.
-
-**What cache prewarming shares.** GoHand can send your working directory, OS, shell, date, Git root, personal instructions, visible skill names, descriptions and paths, and MCP server names. A trusted folder can also contribute project instructions (`AGENTS.md` or `CLAUDE.md`), skills and server names. GoHand checks the context again when you submit, so later edits take effect even if the cache can't be reused.
-
-**What cache prewarming costs.** OpenAI can charge for writes even if you clear the draft or quit. At the [default 30-minute API rate](https://developers.openai.com/api/docs/guides/prompt-caching#cache-lifetime), a write costs 1.25 times the ordinary input rate. For example, writing 10,000 tokens at a base rate of $2 per million costs $0.025. Later reads are billed separately. ChatGPT plan usage can differ. GoHand includes reported cache usage when it takes over the warmed connection. Abandoned or disconnected requests may not appear in local totals.
-
-GoHand schedules at most one cache attempt when you start typing in a newly opened, empty session. It requires a supported GPT-6 or later WebSocket model, prompt caching, and no session cost limit. It skips cache warming in ChatGPT persistent mode because the instructions include a changing clock. Only request prewarming can run on a conversation that already has messages. Neither warmup applies to scripts, editor sessions, OpenRouter, or HTTPS-only requests.
+To wait until you submit before connecting, set `"preconnect": false` and restart GoHand. This preference also applies when you resume a session. It doesn't disable normal prompt caching or connection reuse after submission.
 
 ## Choose a provider and model
 
@@ -99,7 +87,7 @@ Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `max_ou
 
 ## Record requests for debugging
 
-`trace_requests` defaults to `false`. Set it to `true` and restart to [record and verify model requests](guide.md#record-model-requests-for-debugging) for new and resumed sessions, including scripts and editor connections. Traces can contain messages, images and tool results. The speculative warmups themselves aren't recorded in the request trace.
+`trace_requests` defaults to `false`. Set it to `true` and restart to [record and verify model requests](guide.md#record-model-requests-for-debugging) for new and resumed sessions, including scripts and editor connections. Traces can contain messages, images and tool results.
 
 ## Control retries and timeouts
 

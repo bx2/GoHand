@@ -180,8 +180,6 @@ func (s *socketSession) read() {
 	}
 }
 
-// Use exactly the same settings for a warmup and its generated turn. Input,
-// the per-turn clock and the two warmup flags aren't continuation settings.
 func (r Request) socketCreate(scope socketScope) (Item, socketKey, error) {
 	body, reminder := r.responses(scope.kind == "chatgpt")
 	create := body.Without("stream", "background", "input")
@@ -195,9 +193,7 @@ func (r Request) socketCreate(scope socketScope) (Item, socketKey, error) {
 		settings: sha256.Sum256(settings),
 	}
 	create["input"] = body["input"]
-	if reminder != "" && len(r.Items) != 0 {
-		// Instructions are replaced on every continuation. Never carry an
-		// old clock or task deadline forward, or start one while typing.
+	if reminder != "" {
 		create["instructions"] = r.Prompt + "\n\n" + reminder
 	}
 	return create, key, nil

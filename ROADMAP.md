@@ -8,8 +8,6 @@
 - [x] **1A: Reuse WebSockets.** Send only new input when the previous response is available. Recover from the local transcript when the connection or earlier context changes.
 - [x] **1B: Preview tool calls.** Show Bash and parallel command descriptions as they arrive. Keep previews separate from execution and history. Run commands only after the model finishes the call and GoHand validates the arguments.
 - [x] **1C.1: Preconnect.** Open a WebSocket while the user types, without sending the draft or starting a model request. Keep a healthy existing connection.
-- [x] **1C.2: Prewarm requests.** Opt in to preparing instructions and tools without generating a response. Reuse the prepared ID only for matching settings on the same connection.
-- [x] **1C.3: Offer prompt cache prewarming.** Opt in separately to prewarming initial context. Document [what gets sent before submission and what cache writes can cost](docs/configuration.md#choose-what-to-send-before-enter).
 
 ## Phase 2: Optimize long sessions
 

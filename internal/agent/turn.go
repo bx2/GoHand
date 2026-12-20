@@ -92,13 +92,7 @@ func (a *Agent) beginTurn(t Turn) error {
 	if !first {
 		p.input = t.ResumeContext + t.Text
 	} else if t.InitialContext != nil {
-		// Always rebuild under the lock. A separate user-role message keeps
-		// the cacheable prefix identical when the project hasn't changed.
-		if a.Client.UseCachePrefix() && a.Session.Empty() && len(a.items) == 0 {
-			a.appendUser([]Item{model.Input(initial)})
-		} else {
-			p.input = initial + t.Text
-		}
+		p.input = initial + t.Text
 		p.Text = strings.TrimSuffix(t.Text, "\n")
 	}
 	a.add(p)
