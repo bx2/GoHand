@@ -141,12 +141,9 @@ func TestScrolledFrameWithDraft(t *testing.T) {
 	u.c.Window = 200000
 	u.observe("usage", Item{"context": 90000, "auth": "chatgpt"})
 	rows, x, y := u.frame()
-	want := "  ↓ 141 newer lines · scroll down, PgDn or End\n\n" + strings.Repeat("─", 82) + "\n› ok so the cli doesnt look visually like the original version: left is original,\n  right is new\n" + strings.Repeat("─", 82) + "\n  gpt-6.3-astra · ∞   ? for shortcuts                 200K ━━━━━━━━━━━━━━━━  45%"
+	want := "  ↓ 141 newer lines · scroll down, PgDn or End\n\n" + strings.Repeat("─", 82) + "\n› ok so the cli doesnt look visually like the original version: left is original,\n  right is new\n" + strings.Repeat("─", 82) + "\n  gpt-6.3-astra · ∞   ? for shortcuts" + strings.Repeat(" ", 35) + "45%/200k"
 	if got := visibleLines(rows[28:]); got != want || x != 14 || y != 32 {
 		t.Fatalf("cursor %d,%d, got:\n%s\nwant:\n%s", x, y, got, want)
-	}
-	if !strings.Contains(rows[34], accent+strings.Repeat("━", 7)+rule+strings.Repeat("━", 9)) {
-		t.Fatal(rows[34])
 	}
 	u.push("assistant", "newer")
 	after, _, _ := u.frame()
@@ -176,9 +173,9 @@ func TestWindowFooter(t *testing.T) {
 	for _, tc := range []struct {
 		window int
 		size   string
-	}{{272000, "272K"}, {500000, "500K"}, {872000, "872K"}, {1050000, "1.05M"}, {2226, "2226"}} {
+	}{{272000, "272k"}, {500000, "500k"}, {872000, "872k"}, {1050000, "1.05M"}, {2226, "2226"}} {
 		u.observe("context_window", Item{"window": tc.window})
-		if got := u.footer(); !strings.Contains(got, dim+tc.size+" "+accent+rule) || !strings.HasSuffix(ansi.Strip(got), "  0%") {
+		if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "0%/"+tc.size) || strings.Contains(got, "━") {
 			t.Errorf("empty window: %q", got)
 		}
 	}
@@ -187,16 +184,13 @@ func TestWindowFooter(t *testing.T) {
 	for w := 10; w <= 160; w++ {
 		u.screen.Width = w
 		line := ansi.Strip(u.footer())
-		if ansi.StringWidth(line) > w || !strings.Contains(line, "⚡") || !strings.Contains(line, "872K") || strings.Contains(line, "context") {
+		if ansi.StringWidth(line) > w || !strings.Contains(line, "⚡") || !strings.Contains(line, "872k") || strings.Contains(line, "context") {
 			t.Fatalf("width %d: %q", w, line)
 		}
 		if w >= 30 && !strings.Contains(line, " · ∞ · ⚡") {
 			t.Errorf("missing effort or speed at width %d: %q", w, line)
 		}
-		if w >= 30 && !strings.HasSuffix(line, "17%") {
-			t.Errorf("missing percentage at width %d: %q", w, line)
-		}
-		if w >= 30 && w < 72 && !strings.HasSuffix(line, "872K · 17%") || w >= 80 && !strings.Contains(line, "872K ━") {
+		if strings.Contains(line, "━") || w >= 30 && !strings.HasSuffix(line, "17%/872k") {
 			t.Errorf("width %d: %q", w, line)
 		}
 	}
@@ -214,23 +208,23 @@ func TestDisplayUsesResolvedWindow(t *testing.T) {
 		t.Fatal(got)
 	}
 	u.c.Window = 200000
-	if !strings.HasSuffix(ansi.Strip(u.footer()), "68%") {
+	if !strings.HasSuffix(ansi.Strip(u.footer()), "68%/200k") {
 		t.Fatal(u.footer())
 	}
 	u.observe("context_edit", Item{"tokens_after_est": 40000})
-	if !strings.HasSuffix(ansi.Strip(u.footer()), "20%") || u.s.State.Context != 136000 {
+	if !strings.HasSuffix(ansi.Strip(u.footer()), "20%/200k") || u.s.State.Context != 136000 {
 		t.Fatal(u.footer())
 	}
 	u.observe("compaction", Item{"estimated_tokens_after": 30000})
-	if !strings.HasSuffix(ansi.Strip(u.footer()), "15%") {
+	if !strings.HasSuffix(ansi.Strip(u.footer()), "15%/200k") {
 		t.Fatal(u.footer())
 	}
 	u.observe("usage", Item{"context": 80000, "cost": .42, "known": true, "auth": "chatgpt"})
-	if !strings.HasSuffix(ansi.Strip(u.footer()), "40%   ≈$0.42") {
+	if !strings.HasSuffix(ansi.Strip(u.footer()), "40%/200k · ≈$0.42") {
 		t.Fatal(u.footer())
 	}
 	u.c.Model, u.c.Window = "not-a-known-model", 0
-	if strings.Contains(u.footer(), "%") || strings.Contains(u.footer(), "200K") {
+	if strings.Contains(u.footer(), "%") || strings.Contains(u.footer(), "200k") {
 		t.Fatal("invented a context window")
 	}
 }

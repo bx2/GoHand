@@ -159,12 +159,10 @@ func windowLabel(tokens int) string {
 	case tokens >= 1_000_000:
 		return strconv.FormatFloat(float64(tokens)/1e6, 'f', -1, 64) + "M"
 	default:
-		return strconv.Itoa(tokens/1000) + "K"
+		return strconv.Itoa(tokens/1000) + "k"
 	}
 }
 
-// Shrink the bar before hiding the cost and shortcut hint. Transient
-// messages and the paid speed badge take priority on small screens.
 func (u *app) footer() string {
 	w := u.screen.Width
 	model := "  " + text(u.c.Model)
@@ -192,7 +190,7 @@ func (u *app) footer() string {
 		return ansi.Truncate(model, max(0, room), "…")
 	}
 	left := modelLabel(w-2-ansi.StringWidth(badge)) + badge
-	hint := dim + "? for shortcuts"
+	hint, shortHint := "", ""
 	switch {
 	case u.searching:
 		got := "type to search"
@@ -206,89 +204,77 @@ func (u *app) footer() string {
 	case u.flash != "":
 		hint = warn + text(u.flash)
 	case u.editor.Vim && u.editor.Normal:
-		hint = accent + "-- NORMAL --" + dim + " · i or a to type"
+		shortHint = accent + "-- NORMAL --" + dim
+		hint = shortHint + " · i or a to type"
 	case strings.HasPrefix(u.editor.Text, "!"):
 		hint = shellColor + bold + "! shell" + reset + dim + " · the model sees the output · !! keeps it private"
+		shortHint = shellColor + "!" + dim + " model sees output · !! private"
 	case u.busy():
 		hint = dim + "enter queues a message"
 	}
-	keepHint := u.flash != "" || u.searching
 	m := u.s.State
-	cost := ""
-	if m.Known && m.Cost >= .01 {
-		cost = u.s.Cost()
-	}
-	ratio := 0.0
-	size, percent := "", ""
-	bar := 0
-	used := m.Context
-	if u.estimate > 0 {
-		used = u.estimate
-	}
+	size, right := "", ""
 	if window := u.c.Window; window > 0 {
+		used := m.Context
+		if u.estimate > 0 {
+			used = u.estimate
+		}
 		size = windowLabel(window)
-		ratio = min(1., float64(max(0, used))/float64(window))
-		percent = fmt.Sprintf("%.0f%%", ratio*100)
-		switch {
-		case w >= 140:
-			bar = 48
-		case w >= 100:
-			bar = 40
-		case w >= 90:
-			bar = 24
-		case w >= 72:
-			bar = 16
-		}
+		ratio := float64(max(0, min(used, window))) / float64(window)
+		right = fmt.Sprintf("%.0f%%/%s", ratio*100, size)
 	}
-	metrics := responseLabel(m.LastResponse, true)
-	for pass := 0; pass < 4; pass++ {
-		lhs := left
-		if pass < 3 || keepHint {
-			lhs += reset + "   " + hint
-		}
-		rhs := ""
-		if pass < 2 {
-			rhs = cost
-		}
-		if pass == 0 && metrics != "" {
-			lhs += reset + dim + "   " + metrics
-		}
-		if size != "" {
-			if rhs != "" {
-				rhs = "   " + rhs
-			}
-			label := fmt.Sprintf(" %4s", percent)
-			room := w - 4 - ansi.StringWidth(lhs+size+" "+label+rhs)
-			if n := min(room, bar); pass < 2 && n >= 8 {
-				on := int(float64(n)*ratio + .5)
-				if ratio >= .005 {
-					on = max(1, on)
-				}
-				rhs = size + " " + accent + strings.Repeat("━", on) + rule + strings.Repeat("━", n-on) + reset + " " + dim + label[1:] + rhs
-			} else {
-				rhs = size + " · " + percent + rhs
-			}
-		}
-		if pass == 3 && !keepHint && size != "" && ansi.StringWidth(lhs+rhs) > w-4 {
-			room := w - 4 - ansi.StringWidth(badge+rhs)
-			if room < 4 {
-				rhs = size
-				room = w - 4 - ansi.StringWidth(badge+rhs)
-			}
-			if room < 4 {
-				lhs = strings.TrimPrefix(badge, " · ")
-			} else {
-				lhs = modelLabel(room) + badge
-			}
-		}
-		if gap := w - 2 - ansi.StringWidth(lhs+rhs); gap >= 2 {
-			return dim + lhs + reset + strings.Repeat(" ", gap) + dim + rhs
-		}
+	if shortHint != "" && ansi.StringWidth(left+hint+right)+3 > w-4 {
+		hint = shortHint
 	}
-	if keepHint {
+	if hint != "" && ansi.StringWidth(left+hint+right)+3 <= w-4 {
+		left += reset + "   " + hint
+	} else if u.flash != "" || u.searching {
 		return ansi.Truncate("  "+hint, w, "…")
+	} else if size != "" && ansi.StringWidth(left+right) > w-4 {
+		room := w - 4 - ansi.StringWidth(badge+right)
+		if room < 4 {
+			right = size
+			room = w - 4 - ansi.StringWidth(badge+right)
+		}
+		if room < 4 {
+			left = strings.TrimPrefix(badge, " · ")
+		} else {
+			left = modelLabel(room) + badge
+		}
 	}
-	return dim + ansi.Truncate(left, w-2, "…")
+	room := w - 4 - ansi.StringWidth(left)
+	if ansi.StringWidth(right) > room {
+		return dim + ansi.Truncate(left, w-2, "…")
+	}
+	add := func(field string) {
+		if field == "" {
+			return
+		}
+		if right != "" {
+			field = " · " + field
+		}
+		if ansi.StringWidth(right+field) <= room {
+			right += field
+		}
+	}
+	r := m.LastResponse
+	if r.FirstTextMS > 0 {
+		add("TTFT " + latency(r.FirstTextMS))
+	} else if r.FirstPreviewMS > 0 {
+		add("first preview " + latency(r.FirstPreviewMS))
+	}
+	if percent := cachePercent(r); percent != "" {
+		add(percent + " cached")
+	}
+	if m.Known && m.Cost >= .01 {
+		add(u.s.Cost())
+	}
+	const shortcuts = "   ? for shortcuts"
+	if hint == "" && ansi.StringWidth(shortcuts+right) <= room {
+		left += reset + dim + shortcuts
+	}
+	gap := w - 2 - ansi.StringWidth(left+right)
+	return dim + left + reset + strings.Repeat(" ", gap) + dim + right
 }
 
 func (u *app) menuRows(h int) []string {

@@ -42,8 +42,7 @@ func TestWindowControls(t *testing.T) {
 	u.key("\x1b-")
 	check(272000, "Already at minimum context window for this model")
 	u.key("\x1b=")
-	check(500000, "500K ━")
-	check(500000, "27%")
+	check(500000, "27%/500k")
 	u.submit("/window")
 	if u.panel == nil || !u.panel.Window || u.panel.Index != 1 || len(u.panel.Choices) != 3 || !strings.Contains(u.panel.Choices[1].Hint, "500K tokens · current") {
 		t.Fatal(u.panel)
@@ -62,8 +61,7 @@ func TestWindowControls(t *testing.T) {
 	u.submit("/window")
 	u.key(termui.Larger)
 	u.key(termui.Enter)
-	check(872000, "872K ━")
-	check(872000, "16%")
+	check(872000, "16%/872k")
 	u.key(termui.Larger)
 	check(872000, "Already at maximum context window for this model")
 	u.cancel = func() {}
