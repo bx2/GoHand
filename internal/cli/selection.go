@@ -59,6 +59,7 @@ type cell struct{ row, col int }
 
 type selection struct {
 	runs            textRuns
+	links           linkSpans
 	top, end, width int // visible transcript, excluding the scrollback hint
 	start, tip      cell
 	last            cell
@@ -66,11 +67,12 @@ type selection struct {
 	dragging, word  bool
 	edge            int
 	nextScroll      time.Time
-	image           *previewImage
+	target          clickTarget
+	click           cell
 }
 
 func (s *selection) clear() {
-	*s = selection{runs: s.runs, top: s.top, end: s.end, width: s.width}
+	*s = selection{runs: s.runs, links: s.links, top: s.top, end: s.end, width: s.width}
 }
 
 func (s *selection) bounds() (a, b cell, ok bool) {
@@ -326,8 +328,8 @@ func (u *app) mouse(k string) {
 	x--
 	y--
 	s := &u.selection
-	pressed := s.image
-	s.image = nil
+	pressed := s.target
+	s.target = clickTarget{}
 	now := time.Now()
 	switch code {
 	case 64:
@@ -339,13 +341,18 @@ func (u *app) mouse(k string) {
 	case 0:
 		if strings.HasSuffix(k, "M") {
 			s.press(x, y, now)
-			if image := u.imageAt(x, y); image != nil {
-				s.last, s.image = cell{y, x}, image
+			if !s.word {
+				s.click, s.target = cell{y, x}, u.targetAt(x, y)
 			}
 			return
 		}
-		if pressed != nil && strings.HasSuffix(k, "m") && s.last == (cell{y, x}) && u.imageAt(x, y) == pressed {
-			u.openImage(pressed.url)
+		if pressed != (clickTarget{}) && strings.HasSuffix(k, "m") && s.click == (cell{y, x}) && u.targetAt(x, y) == pressed {
+			s.dragging, s.edge = false, 0
+			if pressed.image != "" {
+				u.openImage(pressed.image)
+			} else {
+				u.openLink(pressed.link)
+			}
 			return
 		}
 		if !s.dragging {

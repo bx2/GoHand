@@ -27,9 +27,17 @@ Other terminals, multiplexers such as tmux and screen, and small windows show th
 
 If the reply finishes first, GoHand sends the queued messages as a follow-up. If you interrupt instead, GoHand returns undelivered messages to the editor.
 
+## Open a link
+
+Click a link label or the address beside it. GoHand opens HTTP and HTTPS links in your default browser. A link that wraps onto the next line still opens the full address. To copy the text instead, drag across it.
+
+Click an image path such as `figures/chart.png` or a link to a local document, such as a PDF or HTML report, to open it in your default app. Relative paths start in the project folder. GoHand doesn't open executable files or directories.
+
+If the terminal selects text instead, enter `/mouse` to turn GoHand's mouse controls back on. Opening links and attachments doesn't send a model request or interrupt a reply. GoHand can't launch desktop apps over SSH.
+
 ## Open an attached image
 
-In Kitty or Ghostty, click a thumbnail in the input or conversation to open the full attachment in your default image app. If the terminal selects text instead, enter `/mouse` to turn GoHand's mouse controls back on. Opening an image doesn't send a request or interrupt a reply. This shortcut isn't available over SSH.
+Click an attachment marker such as `[Image #1]` in the input or your message to open it in your default image app. In Kitty and Ghostty, you can also click the thumbnail. A marker in the model's reply isn't an attachment.
 
 GoHand saves new attachments in the session's `image-blobs` folder. Identical images share a file, but each attachment still appears in its message. Keep the folder with the session and use **Save As** in your image app if you want to edit a copy. The saved version may be smaller than the original if GoHand resized it for sending.
 

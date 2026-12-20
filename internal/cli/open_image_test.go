@@ -8,14 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"gohand/internal/model"
 	"gohand/internal/termui"
 )
 
-func TestClickAttachment(t *testing.T) {
-	u := sessionApp(t, "http://127.0.0.1:1")
-	u.screen.Width, u.screen.Height = 100, 40
-	u.screen.Graphics, u.screen.Mouse = true, true
+func mockOpener(t *testing.T) string {
+	t.Helper()
 	bin := t.TempDir()
 	log := filepath.Join(bin, "opened")
 	t.Setenv("TEST_OPEN", log)
@@ -26,7 +26,15 @@ func TestClickAttachment(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", bin)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
+func TestClickAttachment(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Width, u.screen.Height = 100, 40
+	u.screen.Graphics, u.screen.Mouse = true, true
+	log := mockOpener(t)
 	t.Setenv("TMPDIR", t.TempDir())
 	draft, other := previewPNG(t, 810, 500), previewPNG(t, 90, 160)
 	u.addImage(draft)
@@ -131,5 +139,59 @@ func TestDeliveredPreviewUsesDraftPixels(t *testing.T) {
 	u.frame()
 	if len(u.queued) != 0 || u.loadingThumbnail || len(u.placements) != 1 || u.placements[0].Image != before || u.placements[0].Y >= u.viewport {
 		t.Fatal("redrew a delivered draft instead of moving it")
+	}
+}
+
+func TestClickImageMarkers(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Mouse = true
+	u.screen.Width, u.screen.Height = 70, 35
+	t.Setenv("TMPDIR", t.TempDir())
+	log := mockOpener(t)
+	draft, other := previewPNG(t, 20, 45), previewPNG(t, 45, 20)
+	u.addImage(draft)
+	saved := model.SnapshotParts(u.s.Path, []Item{{"type": "input_image", "image_url": model.DataURL(other)}})
+	u.observe("user", Item{"text": "saved [Image #1]", "attachments": saved})
+	u.push("assistant", "not saved [Image #1]")
+	u.push("user", "literal [Image #1]")
+	rows, _, _ := u.frame()
+	var hits int
+	for y, row := range rows {
+		left, _, ok := strings.Cut(ansi.Strip(row), "[Image #1]")
+		if !ok {
+			continue
+		}
+		x := ansi.StringWidth(left) + 4
+		if strings.Contains(left, "not saved") || strings.Contains(left, "literal") {
+			if u.targetAt(x, y) != (clickTarget{}) {
+				t.Fatal("opened literal marker", left)
+			}
+			continue
+		}
+		want := draft
+		if strings.Contains(left, "saved") {
+			want = other
+		}
+		mouseAt(u, "down", x, y)
+		u.frame()
+		mouseAt(u, "up", x, y)
+		select {
+		case ev := <-u.events:
+			ev.done()
+		case <-time.After(3 * time.Second):
+			t.Fatal("marker did not open", left)
+		}
+		path, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err, u.flash)
+		}
+		got, err := os.ReadFile(string(path))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatal("wrong image", err)
+		}
+		hits++
+	}
+	if hits != 2 || u.loadingThumbnail || len(u.placements) != 0 {
+		t.Fatal("marker-only mode", hits)
 	}
 }

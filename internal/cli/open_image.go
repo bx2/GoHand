@@ -9,7 +9,6 @@ import (
 )
 
 // Test only painted cells, including the cropped portion of a scrolled image.
-// A marker in the chat, a file name or a URL is never itself a click target.
 func (u *app) imageAt(x, y int) *previewImage {
 	if !u.previewsEnabled() {
 		return nil
@@ -35,7 +34,7 @@ func (u *app) imageAt(x, y int) *previewImage {
 }
 
 func (u *app) openImage(ref string) {
-	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
+	if overSSH() {
 		u.show("Can't open a local image viewer over SSH")
 		return
 	}
@@ -47,20 +46,39 @@ func (u *app) openImage(ref string) {
 		}
 		u.imageTemp = dir
 	}
-	home, temp, ctx, events := u.s.Path, u.imageTemp, u.ctx, u.events
+	home, temp := u.s.Path, u.imageTemp
+	u.openExternal("image", func() (string, error) { return model.ImageFile(home, ref, temp) })
+}
+
+func (u *app) openLink(raw string) {
+	if overSSH() {
+		u.show("Can't open links on your desktop over SSH")
+		return
+	}
+	dir := u.c.Dir
+	u.openExternal("link", func() (string, error) { return linkDestination(dir, raw) })
+}
+
+func overSSH() bool { return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" }
+
+func desktopOpener() string {
+	if runtime.GOOS == "darwin" {
+		return "open"
+	}
+	return "xdg-open"
+}
+
+func (u *app) openExternal(kind string, resolve func() (string, error)) {
+	home, ctx, events := u.s.Path, u.ctx, u.events
 	go func() {
-		path, err := model.ImageFile(home, ref, temp)
+		path, err := resolve()
 		if err == nil {
-			name := "xdg-open"
-			if runtime.GOOS == "darwin" {
-				name = "open"
-			}
-			err = exec.CommandContext(ctx, name, path).Run()
+			err = exec.CommandContext(ctx, desktopOpener(), path).Run()
 		}
 		select {
 		case events <- event{done: func() {
 			if err != nil && u.s.Path == home {
-				u.show("Couldn't open the image in the default app")
+				u.show("Couldn't open the " + kind + " in the default app")
 			}
 		}}:
 		case <-ctx.Done():

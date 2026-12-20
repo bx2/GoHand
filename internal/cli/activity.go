@@ -183,6 +183,8 @@ func (t *timeline) clippedText(prefix, line string, room int) string {
 	plain := ansi.Strip(shown)
 	if shown != line {
 		plain = strings.TrimSuffix(plain, "…")
+	} else if strings.Contains(plain, "://") {
+		t.links.plain(len(t.rows), ansi.StringWidth(prefix), plain, []string{plain})
 	}
 	t.runs = append(t.runs, textRun{row: len(t.rows), col: ansi.StringWidth(prefix), text: strings.TrimRight(plain, " "), before: "\n"})
 	return shown
@@ -266,6 +268,7 @@ func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) 
 		t.outputs[body] = block
 	}
 	t.runs.appendAt(block.runs, len(t.rows), 0)
+	t.links.appendAt(block.links, len(t.rows), 0)
 	t.rows = append(t.rows, block.rows...)
 }
 
@@ -415,6 +418,7 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 	}
 	t.gutter(rule+branch+reset, rule+rest+reset, title)
 	t.runs.appendAt(failures.runs, len(t.rows), 0)
+	t.links.appendAt(failures.links, len(t.rows), 0)
 	t.rows = append(t.rows, failures.rows...)
 	if failed > 3 {
 		t.gutter(rule+indent, rule+indent, dim+fmt.Sprintf("… and %d more failed (ctrl+o for every command)", failed-3))

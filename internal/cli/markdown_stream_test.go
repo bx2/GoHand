@@ -13,8 +13,8 @@ func checkPreview(t *testing.T, m *markdownCache, source, shown string, width in
 	got := m.streaming(0, source, width)
 	var final markdownCache
 	want := final.lines(0, shown, width)
-	if !slices.Equal(got.rows, want.rows) || !slices.Equal(got.runs, want.runs) {
-		t.Fatalf("stream %q, settled %q:\n got %q\nwant %q\nruns %v vs %v", source, m.stream.head.source, got.rows, want.rows, got.runs, want.runs)
+	if !slices.Equal(got.rows, want.rows) || !slices.Equal(got.runs, want.runs) || !slices.Equal(got.links, want.links) {
+		t.Fatalf("stream %q, settled %q:\n got %q\nwant %q\nruns %v vs %v\nlinks %v vs %v", source, m.stream.head.source, got.rows, want.rows, got.runs, want.runs, got.links, want.links)
 	}
 	return got
 }

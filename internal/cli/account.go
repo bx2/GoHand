@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -131,14 +130,9 @@ func (s service) logout(ctx context.Context) (string, error) {
 }
 
 func browser(url string) {
-	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
-		return
+	if !overSSH() {
+		go exec.Command(desktopOpener(), url).Run()
 	}
-	name := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		name = "open"
-	}
-	go exec.Command(name, url).Run()
 }
 
 func identity(a *auth.Account) string {

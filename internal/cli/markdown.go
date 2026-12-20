@@ -55,10 +55,39 @@ func syntaxStyles(light bool) *md.Chroma {
 	}
 }
 
+type markdownLinks struct {
+	tags    map[string]string
+	targets map[string]string
+}
+
+func (l *markdownLinks) add(target string) {
+	if l.tags[target] != "" {
+		return
+	}
+	if l.tags == nil {
+		l.tags = make(map[string]string)
+		l.targets = make(map[string]string)
+	}
+	tag := ansi.SetHyperlink(strconv.Itoa(len(l.tags) + 1))
+	l.tags[target], l.targets[tag] = tag, target
+}
+
+func (l markdownLinks) tag(seq string) string {
+	if len(l.tags) == 0 || !strings.HasPrefix(seq, "\x1b]8;") || !strings.HasSuffix(seq, "\a") {
+		return ""
+	}
+	if seq == ansi.ResetHyperlink() || l.targets[seq] != "" {
+		return seq
+	}
+	_, target, _ := strings.Cut(seq[4:len(seq)-1], ";")
+	return l.tags[target]
+}
+
 type renderedReply struct {
 	source string
 	rows   []string
 	runs   textRuns
+	links  linkSpans
 }
 
 type markdownCache struct {
@@ -106,8 +135,12 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 	if out == "" {
 		return reply
 	}
+	var links markdownLinks
+	if m.renderer != nil {
+		links = m.renderer.links
+	}
 	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
-		line = markdownLine(strings.TrimRight(line, " "))
+		line = markdownLine(strings.TrimRight(line, " "), links)
 		if line == "" && len(reply.rows) == 0 {
 			continue
 		}
@@ -121,7 +154,7 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 			if len(grids[0].lines) == 0 {
 				grids = grids[1:]
 			}
-			reply.rows = append(reply.rows, prefix+line)
+			reply.rows = append(reply.rows, prefix+reply.links.markdown(row, col, line, links.targets))
 			continue
 		}
 		lines := []string{line}
@@ -129,9 +162,10 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 			lines = strings.Split(lipgloss.Wrap(line, room, ""), "\n")
 		}
 		reply.runs.wrapped(row, col, line, lines)
-		for _, part := range lines {
-			reply.rows = append(reply.rows, prefix+part)
+		for i, part := range lines {
+			reply.rows = append(reply.rows, prefix+reply.links.markdown(row+i, col, part, links.targets))
 		}
+		reply.links.plain(row, col, line, lines)
 	}
 	return reply
 }
@@ -144,7 +178,7 @@ func (reply renderedReply) trimmed() renderedReply {
 	return reply
 }
 
-func markdownLine(line string) string {
+func markdownLine(line string, links markdownLinks) string {
 	if !strings.Contains(line, "\x1b") {
 		return safe(line)
 	}
@@ -154,6 +188,12 @@ func markdownLine(line string) string {
 		seq, width, n, _ := ansi.DecodeSequence(line, 0, nil)
 		line = line[n:]
 		if width == 0 && !replySGR.MatchString(seq) {
+			if tag := links.tag(seq); tag != "" {
+				b.WriteString(tag)
+				if tag == ansi.ResetHyperlink() {
+					end = b.Len()
+				}
+			}
 			continue
 		}
 		adjacentReset := end > 0 && end == b.Len() && (seq == reset || seq == ansi.ResetStyle)

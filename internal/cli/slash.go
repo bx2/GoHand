@@ -41,7 +41,7 @@ var builtins = []choice{
 	{Label: "/skills", Hint: "the skills a new session here is told about"},
 	{Label: "/theme", Hint: "dark or light colours, or auto (the terminal's)"},
 	{Label: "/vim", Hint: "vim keys in the input, or back to the usual ones"},
-	{Label: "/mouse", Hint: "turn mouse capture off (the terminal selects) or back on (wheel scrolls, drag copies)"},
+	{Label: "/mouse", Hint: "toggle mouse controls: click links, drag to copy, scroll with the wheel"},
 	{Label: "/help", Hint: "commands and keys"},
 }
 
@@ -159,7 +159,7 @@ func (u *app) slash(cmd, arg string) bool {
 		on := !u.screen.Mouse
 		u.screen.SetMouse(on)
 		u.save("mouse", on)
-		u.show(map[bool]string{true: "Mouse on · wheel scrolls, drag copies", false: "Mouse off · the terminal selects"}[on])
+		u.show(map[bool]string{true: "Mouse on · click links, drag to copy, wheel scrolls", false: "Mouse off · the terminal selects"}[on])
 	case "/vim":
 		u.editor.Vim = !u.editor.Vim
 		u.editor.Normal = false
