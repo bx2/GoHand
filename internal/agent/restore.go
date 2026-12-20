@@ -68,6 +68,7 @@ func (a *Agent) restoreTurn(index int, point rewindPoint, hash string) error {
 	s.State.Context = 0
 	s.State.LastResponse = session.ResponseStats{}
 	s.State.Deadline = 0
+	s.State.PersistentPrefix = point.PersistentPrefix
 	s.State.Pending = point.Recovery != nil
 	t := transcript{items: point.Items, hash: hash}
 	err := s.WithTranscriptBackup(func() error {

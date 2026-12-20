@@ -211,7 +211,7 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 			break
 		}
 	}
-	result := digest(r.Config, last.With(Item{"output": output}))
+	result := r.digest(cl.Kind == "chatgpt", last.With(Item{"output": output}))
 	result.Steered = consumed
 	result.Earlier = earlier
 	// A queued steer may still have acknowledgments or an implicit

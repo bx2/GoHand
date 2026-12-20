@@ -306,7 +306,10 @@ func (a *Agent) Preconnect(ctx context.Context) {
 }
 
 func (a *Agent) request() model.Request {
-	r := model.Request{Config: a.Config, ID: a.Session.CacheID, Prompt: a.prompt, Home: a.Session.Path, Items: a.items, Tools: a.tools, Steerable: a.Terminal}
+	r := model.Request{
+		Config: a.Config, ID: a.Session.CacheID, Prompt: a.prompt, Home: a.Session.Path,
+		Items: a.items, Tools: a.tools, Steerable: a.Terminal, PersistentPrefix: a.Session.State.PersistentPrefix,
+	}
 	if a.Session.State.Deadline > 0 {
 		r.Deadline = time.Unix(a.Session.State.Deadline, 0)
 	}

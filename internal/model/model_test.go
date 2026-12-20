@@ -333,3 +333,36 @@ func TestChatCacheReporting(t *testing.T) {
 		}
 	}
 }
+
+func TestPersistentPrefixScope(t *testing.T) {
+	base := request(t, config.Responses, config.OpenAI)
+	base.Config.Model, base.Config.Effort = config.PersistentModel, "high"
+	base.PersistentPrefix = true
+	base.Items = append(base.Items, Assistant(config.Responses, "done").With(Item{"id": "prior", "phase": "final_answer"}), Item{"type": "current_time_reminder"})
+	before := obj.Compact(base.Items)
+	for _, tc := range []struct {
+		name string
+		plan bool
+		edit func(*Request)
+	}{
+		{"ordinary only", true, func(r *Request) { r.PersistentPrefix = false }},
+		{"API key", false, func(r *Request) {}},
+		{"other model", true, func(r *Request) { r.Config.Model = "other" }},
+		{"cache disabled", true, func(r *Request) { r.Config.Cache = false }},
+		{"no tools", true, func(r *Request) { r.Tools = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := base
+			tc.edit(&r)
+			body := r.Body(tc.plan, false)
+			input := body.Objects("input")
+			if len(input) != 2 || input[1]["phase"] != nil || input[1]["id"] != nil || body["tool_choice"] != nil || len(body.Objects("tools")) != len(r.Tools) || obj.Compact(r.Items) != before {
+				t.Fatal(body)
+			}
+		})
+	}
+	body := base.Body(true, false)
+	if in := body.Objects("input"); len(in) != 2 || in[1]["phase"] != "final_answer" || in[1]["id"] != nil || body.Get("tool_choice")["mode"] != "auto" || obj.Compact(base.Items) != before {
+		t.Fatal(body)
+	}
+}

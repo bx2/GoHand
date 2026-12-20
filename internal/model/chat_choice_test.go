@@ -28,7 +28,7 @@ data: [DONE]
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := digest(config.Config{Provider: config.Chat}, data)
+	r := Request{Config: config.Config{Provider: config.Chat}}.digest(false, data)
 	if visible.String() != "answer" || r.Text != "answer" || len(r.Calls) != 0 || r.Usage.Int("output_tokens") != 12 {
 		t.Fatalf("display %q, result %+v", visible.String(), r)
 	}
@@ -40,7 +40,7 @@ func TestChatLengthCutoffDropsCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := digest(config.Config{Provider: config.Chat}, data)
+	r := Request{Config: config.Config{Provider: config.Chat}}.digest(false, data)
 	if len(r.Calls) != 0 || len(Open(r.Items)) != 0 || r.Text != "partial" || r.Status != "incomplete" {
 		t.Fatalf("cut off call retained: %+v", r)
 	}
@@ -62,7 +62,7 @@ data: [DONE]
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := digest(config.Config{Provider: tc.provider}, data)
+			r := Request{Config: config.Config{Provider: tc.provider}}.digest(false, data)
 			if len(r.Calls) != 0 || len(Open(r.Items)) != 0 || r.Status != "incomplete" {
 				t.Fatalf("unfinished call retained: %+v", r)
 			}

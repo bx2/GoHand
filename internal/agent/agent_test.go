@@ -614,3 +614,69 @@ func TestInteractiveInstructionFiles(t *testing.T) {
 		t.Fatal("incorrect prompt or stale first-turn instructions")
 	}
 }
+
+func TestPersistentPrefixResumeAndRewind(t *testing.T) {
+	a, _ := conversation(t, Item{"model": config.PersistentModel, "reasoning_effort": "high"},
+		[]Item{say("ordinary")}, []Item{say("persistent").With(Item{"phase": "final_answer"})},
+		[]Item{say("after").With(Item{"phase": "commentary"}), {"type": "function_call", "name": "curr_time", "namespace": "clock", "call_id": "blocked", "arguments": "{}"}},
+		[]Item{say("done")})
+	usePlan := func(a *Agent) {
+		a.Client.Credentials = func(context.Context, config.Config, string) (string, string, error) {
+			return "fixture-key", "chatgpt", nil
+		}
+	}
+	effort := func(e string) {
+		t.Helper()
+		c := a.Config
+		c.Steering = false
+		c.Effort = e
+		if err := a.Update(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	usePlan(a)
+	effort("high")
+	submit(t, a, "ordinary first")
+	check := func(want bool) {
+		t.Helper()
+		body := a.request().Body(true, false)
+		if got := body.Get("tool_choice")["type"] == "allowed_tools"; got != want || a.Session.State.PersistentPrefix != want {
+			t.Fatalf("want preserved prefix %v, got %v, state %+v", want, got, a.Session.State)
+		}
+	}
+	check(false)
+	effort("persistent")
+	effort("high")
+	check(false)
+	effort("persistent")
+	submit(t, a, "use persistent")
+	effort("high")
+	s, err := session.Open(a.Session.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err = New(s, a.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Terminal = true
+	usePlan(a)
+	check(true)
+	submit(t, a, "now high")
+	check(true)
+	text := obj.Compact(a.request().Body(true, false)["input"])
+	if !strings.Contains(text, "unknown tool clock.curr_time") || strings.Contains(text, "<persistent_mode>") || a.Session.State.Deadline != 0 {
+		t.Fatal("ordinary mode enabled persistent features:", text)
+	}
+	if !strings.Contains(text, `"phase":"final_answer"`) || !strings.Contains(text, `"phase":"commentary"`) {
+		t.Fatal(text)
+	}
+	if err := a.Rewind(2); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := a.Rewind(1); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
