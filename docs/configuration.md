@@ -27,6 +27,24 @@ Don't overwrite an existing file. GoHand also saves folder trust, provider choic
 
 **New and resumed sessions.** New sessions read your personal settings. A matching entry in `model_options` overrides the general model settings. You can override effort, speed, and window for one session with command-line options. Changing effort or speed in the terminal leaves your personal defaults unchanged. Resuming restores the session's saved provider, model, effort, speed, and folder trust. The terminal reads your current display and connection preferences even on resume. The `config.json` inside a session folder is a snapshot, not a template for personal settings.
 
+## Use your own instruction files
+
+To share instructions with other agents, add either or both paths to your personal `config.json`:
+
+```json
+{
+  "system_prompt_path": "~/.agents/SYSTEM.md",
+  "global_agents_path": "~/.agents/AGENTS.md"
+}
+```
+
+- `system_prompt_path` replaces GoHand's [built-in base prompt](../internal/agent/prompt.md). GoHand still adds interactive and progress instructions when enabled. You can use `{transcript_path}` for the session's editable transcript and `{image_part}` for the provider's image format.
+- `global_agents_path` tells GoHand to read this file instead of `AGENTS.md` in your GoHand settings directory. GoHand sends up to 40,000 characters as user instructions on the first turn, before any trusted project instructions. Folder trust doesn't limit personal instructions.
+
+Use an absolute path, `~/` for your home directory, or a path relative to the directory containing `config.json`. GoHand doesn't look in the project for these files. A missing, unreadable, or empty file prevents a new session from starting. Run `gohand doctor` to check the paths. Remove the setting or set it to `""` to restore the default.
+
+Start a new session with `/new` to use your changes. Resuming or forking keeps the saved system prompt and conversation. GoHand reads the personal instructions again if you rewind to the first message.
+
 ## Choose what to send before Enter
 
 By default, GoHand opens a WebSocket when you start typing a message in an idle terminal. The service receives authentication headers and, when enabled, a session ID. GoHand sends no model request, project context, conversation history, draft, or attachments until you submit. It skips local commands, sign-in prompts and searches, and keeps an existing healthy connection.

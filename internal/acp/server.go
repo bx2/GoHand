@@ -196,7 +196,7 @@ func (s *server) open(p item, load bool) item {
 			return invalid()
 		}
 		cfg.Project = trusted
-		sess, err = session.Create(cfg, true, agent.Prompt(true))
+		sess, err = agent.CreateSession(cfg, true)
 		if err != nil {
 			return internalError()
 		}

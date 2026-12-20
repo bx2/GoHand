@@ -147,6 +147,9 @@ type Config struct {
 	Compaction     obj.Object   `json:"compaction,omitempty"`
 	ModelOptions   obj.Object   `json:"model_options,omitempty"`
 	Defaults       obj.Object   `json:"model_defaults,omitempty"`
+
+	SystemPromptPath string `json:"system_prompt_path,omitempty"`
+	GlobalAgentsPath string `json:"global_agents_path,omitempty"`
 }
 
 func defaults() Config {
@@ -230,7 +233,7 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 		c.Base = OpenRouter
 		c.Model = RouterModel
 	}
-	keys := []string{"reasoning_effort", "max_cost_usd", "bash_timeout_s", "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates", "send_reasoning"}
+	keys := []string{"system_prompt_path", "global_agents_path", "reasoning_effort", "max_cost_usd", "bash_timeout_s", "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates", "send_reasoning"}
 	if Provider(settings.String("provider")) == name {
 		keys = append(keys, "api_base", "auth", "api_key_env", "model", "request_extra", "max_output_tokens", "context_window", "image_max_bytes", "model_options", "service_tier")
 	}

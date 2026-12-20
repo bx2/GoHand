@@ -84,6 +84,9 @@ func doctor(ctx context.Context, o options) int {
 		row("✓", "shell", shell)
 	}
 	c, err := config.New(o.dir, true, o.settings, nil)
+	if err == nil {
+		_, err = c.SessionPrompt()
+	}
 	if err != nil {
 		row("✗", "settings", err.Error())
 	} else if auth.Problem(c) != nil {
