@@ -25,6 +25,23 @@ cp -n config.example.json ~/.gohand/config.json
 
 Don't overwrite an existing file. GoHand also saves folder trust, provider choices, and preferences you change in the terminal there. Delete a key to restore its current default. Copying the full example pins explicit values, including the model and API address.
 
+## Set defaults for new sessions
+
+Group these four settings under `defaults`. Keep `model_options`, `api_base`, and other settings at the top level.
+
+```json
+{
+  "defaults": {
+    "provider": "openai-responses",
+    "model": "gpt-6.3-astra",
+    "reasoning_effort": "medium",
+    "service_tier": "default"
+  }
+}
+```
+
+Existing top-level values still work. If a key appears in both places, the grouped value wins. GoHand groups these keys when it saves preferences.
+
 **New and resumed sessions.** New sessions read your personal settings. A matching entry in `model_options` overrides the general model settings. You can override effort, speed, and window for one session with command-line options. Changing effort or speed in the terminal leaves your personal defaults unchanged. Resuming restores the session's saved provider, model, effort, speed, and folder trust. The terminal reads your current display and connection preferences even on resume. The `config.json` inside a session folder is a snapshot, not a template for personal settings.
 
 ## Use your own instruction files
@@ -57,13 +74,13 @@ Use [the sign-in commands](../README.md#build-and-start) to switch providers. Ch
 
 | Setting | Default | How to use it |
 | --- | --- | --- |
-| `provider` | `"openai-responses"` | `openai` also selects Responses. `openrouter` or `openai-chat` selects Chat Completions. |
+| `defaults.provider` | `"openai-responses"` | `openai` also selects Responses. `openrouter` or `openai-chat` selects Chat Completions. |
 | `api_base` | `"https://api.openai.com/v1"` | Provider base URL, without `/responses` or `/chat/completions`. OpenRouter defaults to `https://openrouter.ai/api/v1`. |
 | `auth` | `"auto"` | Use an available ChatGPT sign-in or API key. Choose `chatgpt` for OpenAI only, `api_key` for a key, or `none` for a service that doesn't require credentials. |
 | `api_key_env` | `""` | Name of the variable, not its value. Automatic names are `OPENAI_API_KEY` and `OPENROUTER_API_KEY` at their respective official endpoints. Set a name explicitly for a custom endpoint. |
-| `model` | `"gpt-6.1-sol"` | Model ID for new sessions. OpenRouter defaults to `anthropic/claude-opus-5.5`. Run `gohand models` to list choices. |
-| `reasoning_effort` | `"high"` | Supported levels vary by model. Use `/effort` to see the choices. |
-| `service_tier` | `""` | Leave empty to inherit the service default. `default` requests Standard, `priority` requests Fast, and `ultrafast` requests Ultrafast on supported models. [Faster speeds can cost more](guide.md#change-speed). |
+| `defaults.model` | `"gpt-6.1-sol"` | Model ID for new sessions. OpenRouter defaults to `anthropic/claude-opus-5.5`. Run `gohand models` to list choices. |
+| `defaults.reasoning_effort` | `"high"` | Supported levels vary by model. Use `/effort` to see the choices. |
+| `defaults.service_tier` | `""` | Leave empty to inherit the service default. `default` requests Standard, `priority` requests Fast, and `ultrafast` requests Ultrafast on supported models. [Faster speeds can cost more](guide.md#change-speed). |
 | `context_window` | `0` | Use the model catalog. A positive token count sets a local budget, not the provider's limit. |
 | `max_output_tokens` | `0` | Omit the output limit. A positive value caps output tokens where supported. ChatGPT sign-in omits this field on Responses. |
 | `image_max_bytes` | `4000000` | Size target in bytes when preparing an attachment. |
