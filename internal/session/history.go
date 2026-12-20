@@ -443,7 +443,7 @@ func (s Session) fork() (branch Session, err error) {
 			os.RemoveAll(branch.Path)
 		}
 	}()
-	for _, name := range []string{TranscriptFile, RecoveryFile, "images", "image-blobs", "log/outputs", "snapshots.git", ".checkpoints"} {
+	for _, name := range []string{TranscriptFile, RecoveryFile, "images", "image-blobs", "log/outputs", ".checkpoints"} {
 		src := s.File(name)
 		info, e := os.Lstat(src)
 		if errors.Is(e, os.ErrNotExist) {

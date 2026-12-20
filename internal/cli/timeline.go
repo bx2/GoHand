@@ -378,22 +378,6 @@ func (u *app) layoutHistory() timeline {
 			t.contextEdit(e)
 		case "compaction":
 			t.note("Summarized earlier messages", dim)
-		case "diff":
-			for _, line := range strings.Split(text(body), "\n") {
-				color := dim
-				if strings.HasPrefix(line, "+") {
-					color = good
-				} else if strings.HasPrefix(line, "-") {
-					color = bad
-				} else if strings.HasPrefix(line, "@@") {
-					color = accent
-				}
-				lead := "  "
-				if t.inTurn {
-					lead = rule + indent
-				}
-				t.content(lead+color, lead+color, line)
-			}
 		case "interrupt":
 			t.close(bad + "Interrupted" + dim + " · tell the model what to do instead")
 		case "error":

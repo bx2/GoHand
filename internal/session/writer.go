@@ -54,16 +54,9 @@ func (s Session) EditTranscript(edit func(string) error) error {
 
 // RecordRewind keeps the checkpoint and history boundary in one append. The
 // checkpoint includes cumulative charges, even when returning to turn zero.
-func (s Session) RecordRewind(index int, withFiles bool) error {
-	var undo Event
-	if withFiles {
-		undo = s.record("undo", Event{"index": index})
-	}
+func (s Session) RecordRewind(index int) error {
 	checkpoint := s.record("checkpoint", Event{"state": s.State, "status": s.Status})
 	boundary := s.record("rewind", Event{"users": index, "index": index, "first": s.State.Fresh})
-	if withFiles {
-		return appendEvent(s.File(HistoryFile), undo, checkpoint, boundary)
-	}
 	return appendEvent(s.File(HistoryFile), checkpoint, boundary)
 }
 

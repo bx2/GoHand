@@ -278,15 +278,18 @@ func terminalRewind(t *testing.T, s *sandbox) {
 	term.send("\x1b\x1b")
 	term.wait("Rewind")
 	term.send("\r")
-	term.wait("Restore code and conversation")
+	term.wait("Rewind conversation")
 	term.send("\r")
 	term.wait("Rewound to before")
-	if files.Exists(created) {
-		t.Fatal("rewind left file behind")
+	if got := files.Text(created); got != "hello\n" {
+		t.Fatalf("rewind changed the working file: %q", got)
 	}
 	term.send("\x15retry\r")
 	term.wait("Worked for")
 	term.quit()
+	if _, err := os.Lstat(filepath.Join(s.home, "snapshots")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected file snapshot store: %v", err)
+	}
 }
 
 // A saved session can request WebSockets even for a loopback endpoint. Test

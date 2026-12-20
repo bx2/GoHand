@@ -14,7 +14,6 @@ import (
 	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/session"
-	"gohand/internal/snapshot"
 )
 
 func TestHeadlessTaskMatchesFirstRequest(t *testing.T) {
@@ -88,7 +87,7 @@ func TestHeadlessTaskMatchesFirstRequest(t *testing.T) {
 			t.Fatalf("got model input %q, want %q", got, want)
 		}
 	}
-	if !slices.Equal(s.Prompts(), []string{"first task", "second task"}) || len(snapshot.Entries(s)) != 0 || files.Text(s.File("task.md")) != task {
-		t.Fatal("headless resume changed task.md, captured files, or leaked instructions to history", s.Prompts())
+	if !slices.Equal(s.Prompts(), []string{"first task", "second task"}) || files.Text(s.File("task.md")) != task {
+		t.Fatal("headless resume changed task.md or leaked instructions to history", s.Prompts())
 	}
 }

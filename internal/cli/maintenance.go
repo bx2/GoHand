@@ -72,7 +72,7 @@ func doctor(ctx context.Context, o options) int {
 	if b, err := exec.CommandContext(short, "git", "--version").Output(); err == nil {
 		row("✓", "git", strings.TrimSpace(string(b)))
 	} else {
-		row("!", "git", "not found (/undo snapshots disabled)")
+		row("!", "git", "not found (optional)")
 	}
 	shell, _ := exec.LookPath("bash")
 	if shell == "" {
@@ -137,7 +137,7 @@ func doctor(ctx context.Context, o options) int {
 	row("✓", "tools", fmt.Sprintf("editor=%s, clipboard=%s, node=%s", editor, clip, node))
 	var total int64
 	var parts []string
-	for _, name := range []string{"sessions", "snapshots", "trash"} {
+	for _, name := range []string{"sessions", "trash"} {
 		if size := diskUsage(os.DirFS(config.Home()), name); size > 0 {
 			total += size
 			parts = append(parts, name+" "+sizeString(size))
@@ -180,24 +180,24 @@ func cleanup(o options) int {
 	defer home.Close()
 	var freed int64
 	var actions int
-	remove := func(path, label string) {
+	remove := func(path string) {
 		size := diskUsage(home.FS(), path)
 		verb := "would remove"
 		if !*dry {
 			if err := home.RemoveAll(path); err != nil {
-				fmt.Fprintf(os.Stderr, "  could not remove %s: %v\n", safe(label), err)
+				fmt.Fprintf(os.Stderr, "  could not remove %s: %v\n", safe(path), err)
 				return
 			}
 			verb = "removed"
 		}
 		actions++
 		freed += size
-		fmt.Printf("  %s %s (%s)\n", verb, safe(label), sizeString(size))
+		fmt.Printf("  %s %s (%s)\n", verb, safe(path), sizeString(size))
 	}
 	// Ignore any link on the way to a candidate. os.Root guards against a
 	// concurrent replacement escaping the home between checking and removing.
 	realDir := func(name string) bool { st, e := home.Lstat(name); return e == nil && st.IsDir() }
-	for _, kind := range []string{"trash", "sessions", "snapshots"} {
+	for _, kind := range []string{"trash", "sessions"} {
 		if !realDir(kind) {
 			continue
 		}
@@ -216,7 +216,7 @@ func cleanup(o options) int {
 					}
 				}
 				if info.ModTime().Before(before) {
-					remove(path, path)
+					remove(path)
 				}
 			case "sessions":
 				out := path + "/log/outputs"
@@ -236,20 +236,9 @@ func cleanup(o options) int {
 					continue
 				}
 				if current, err := home.Lstat(path + "/" + session.HistoryFile); err == nil && current.ModTime().Before(before) {
-					remove(out, out)
+					remove(out)
 				}
 				lock.Close()
-			case "snapshots":
-				if !e.IsDir() || !info.ModTime().Before(before) {
-					continue
-				}
-				b, err := home.ReadFile(path + "/workdir")
-				if err != nil || !filepath.IsAbs(string(b)) {
-					continue
-				}
-				if _, err = os.Stat(string(b)); os.IsNotExist(err) {
-					remove(path, path+" (missing workdir)")
-				}
 			}
 		}
 	}

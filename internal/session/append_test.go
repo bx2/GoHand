@@ -10,8 +10,6 @@ import (
 	"gohand/internal/files"
 )
 
-// A short batch write can include the entire undo line. Use a child for the
-// file size limit so the test cannot interfere with other writes in the suite.
 func TestShortRewindAppend(t *testing.T) {
 	if os.Getenv("GOHAND_SHORT_APPEND_TEST") != "1" {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestShortRewindAppend$")
@@ -33,7 +31,7 @@ func TestShortRewindAppend(t *testing.T) {
 	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordRewind(0, true); err == nil {
+	if err := s.RecordRewind(0); err == nil {
 		t.Fatal("expected short append")
 	}
 	if got := files.Text(path); got != before {

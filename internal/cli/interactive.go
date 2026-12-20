@@ -378,9 +378,7 @@ func (u *app) ask(title, sub, initial string, secret bool, done func(string)) {
 func (u *app) startTurn(m agent.Message) {
 	a, c := u.a, u.c
 	u.work("Thinking", func(ctx context.Context) completion {
-		turn := cliTurn(c, m)
-		turn.CaptureFiles = true
-		result := a.RunTurn(ctx, turn)
+		result := a.RunTurn(ctx, cliTurn(c, m))
 		shell.Hook(ctx, "post_turn", c.Dir, a.Session.ID, Item{"status": result.Status, "summary": result.Summary})
 		return func() queueAction {
 			took := time.Since(u.started)
@@ -538,8 +536,6 @@ func (u *app) observe(kind string, d Item) {
 	case "compaction":
 		u.estimate = d.Int("estimated_tokens_after")
 		u.say("Summarized earlier messages · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens")
-	case "snapshot_failed":
-		u.say("No file checkpoint for this turn. /undo may show an earlier turn. " + d.String("error"))
 	case "compaction_failed":
 		u.say("Could not summarize: " + d.String("error"))
 	case "reasoning_summary":

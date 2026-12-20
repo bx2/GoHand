@@ -82,9 +82,15 @@ func TestLocksAndForkIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Mkdir(s.File("snapshots.git"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	b, err := s.Fork()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Lstat(b.File("snapshots.git")); !os.IsNotExist(err) {
+		t.Fatalf("fork copied a legacy file snapshot store: %v", err)
 	}
 	if b.CacheID == s.CacheID || b.Title != "first (branch)" {
 		t.Fatal(b.Title)

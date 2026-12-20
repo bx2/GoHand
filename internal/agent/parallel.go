@@ -63,7 +63,7 @@ func (a *Agent) parallel(ctx context.Context, jobs []bashJob, info Item) string 
 		go func() { done <- completion{i, job.run(ctx, c, s)} }()
 	}
 	// Drain even on cancellation: no child may still be writing when Submit
-	// releases the session lock or the terminal takes its next snapshot.
+	// releases the session lock.
 	results := make([]Item, len(jobs))
 	for n := range jobs {
 		r := <-done
