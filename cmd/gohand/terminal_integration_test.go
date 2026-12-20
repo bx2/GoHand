@@ -40,7 +40,11 @@ type terminal struct {
 
 func (s *sandbox) launch(t *testing.T, args ...string) *terminal {
 	t.Helper()
-	cmd := s.command(t, args...)
+	return launchTerminal(t, s.command(t, args...))
+}
+
+func launchTerminal(t *testing.T, cmd *exec.Cmd) *terminal {
+	t.Helper()
 	master, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 108, Rows: 34})
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +168,38 @@ func terminalResume(t *testing.T, s *sandbox) {
 	if !strings.Contains(page, model.DataURL(png)) || !strings.Contains(page, "<strong>saved</strong>") {
 		t.Fatal("export lost image or answer")
 	}
+}
+
+func terminalEditPastes(t *testing.T, s *sandbox) {
+	png := []byte("\x89PNG\r\n\x1a\nfixture")
+	if err := files.Write(filepath.Join(s.dir, "shot.png"), png); err != nil {
+		t.Fatal(err)
+	}
+	long := "/help " + strings.Repeat("a", 1501)
+	lines := strings.Repeat("line 🍎\n", 20) + "original"
+	draft := long + " with " + lines + " [Image #1] please"
+	s.provider(t, nil, func(w http.ResponseWriter, req message) {
+		parts := req.Objects("input")[0].Objects("content")
+		want := strings.Replace(draft, "original", "edited", 1)
+		if len(parts) != 2 || !strings.HasSuffix(parts[0].String("text"), want) || parts[1]["image_url"] != model.DataURL(png) {
+			t.Error("lost the external edit or image attachment")
+		}
+		reply(answer("done"))(w, req)
+	})
+	cmd := s.command(t)
+	cmd.Env = append(cmd.Env, `VISUAL=sh -c 'cp "$1" draft && sed "s/original/edited/" draft > "$1"' editor`)
+	term := launchTerminal(t, cmd)
+	paste := func(s string) string { return "\x1b[200~" + s + "\x1b[201~" }
+	term.send(paste(long) + "with " + paste(lines) + paste("shot.png") + "please")
+	term.wait("[Pasted text #2 +21 lines]")
+	term.send("\x07")
+	term.wait("edited [Image #1] please")
+	if got := files.Text(filepath.Join(s.dir, "draft")); got != draft {
+		t.Errorf("unexpected editor input: %q", got)
+	}
+	term.send("\r")
+	term.wait("Worked for")
+	term.quit()
 }
 
 func terminalQueue(t *testing.T, s *sandbox) {
