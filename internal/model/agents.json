@@ -1,0 +1,57 @@
+[
+  {
+    "type": "function",
+    "name": "spawn_agent",
+    "strict": false,
+    "description": "Start an independent GoHand agent in the background and return its id. It has the same tools (including bash, parallel and spawn_agent), working directory, permissions, project instructions, skills and MCP access, but not your conversation. Give it a self-contained task and coordinate writes. Continue your own work, then use wait_agent before finishing. For independent shell commands alone, use parallel.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "task": {"type": "string", "description": "What to do, relevant context and what to report back."},
+        "model": {"type": "string", "description": "Omit or use 'inherit' to use your model (default). Only override with an exact model ID when requested. Never guess a model name."},
+        "effort": {"type": "string", "description": "Omit or use 'inherit' for your reasoning effort. Only override with a supported effort level."}
+      },
+      "required": ["task"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "send_message",
+    "description": "Give additional instructions to a running agent you started. Delivery may wait until its next model request.",
+    "parameters": {
+      "type": "object",
+      "properties": {"id": {"type": "string"}, "message": {"type": "string"}},
+      "required": ["id", "message"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "list_agents",
+    "description": "Check tasks and status of the agents you started this turn without waiting.",
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": false}
+  },
+  {
+    "type": "function",
+    "name": "wait_agent",
+    "strict": false,
+    "description": "Wait for the specified agents and return their results and usage in order. Omit ids to wait for all agents you started this turn. A new message can interrupt the wait; agents marked running have not finished.",
+    "parameters": {
+      "type": "object",
+      "properties": {"ids": {"type": "array", "items": {"type": "string"}, "minItems": 1}},
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "cancel_agent",
+    "description": "Stop an agent you started and its descendants. Wait for them to exit. Does not undo file changes.",
+    "parameters": {
+      "type": "object",
+      "properties": {"id": {"type": "string"}},
+      "required": ["id"],
+      "additionalProperties": false
+    }
+  }
+]

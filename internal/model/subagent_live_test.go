@@ -42,7 +42,7 @@ func TestLiveSubagentConnections(t *testing.T) {
 		err               error
 		previous          string
 	}
-	run := func(r Request, previous string, zero time.Time) sample {
+	run := func(r Request, previous string, zero time.Time, keepOpen bool) sample {
 		x := sample{start: time.Since(zero)}
 		cl := NewClient()
 		cl.Kind = kind
@@ -67,10 +67,10 @@ func TestLiveSubagentConnections(t *testing.T) {
 		if err != nil {
 			return sample{err: err}
 		}
-		if len(r.Items) > 1 || previous != "" {
-			defer s.close()
-		} else {
+		if keepOpen {
 			t.Cleanup(s.close)
+		} else {
+			defer s.close()
 		}
 		stop := context.AfterFunc(ctx, s.close)
 		defer stop()
@@ -94,14 +94,14 @@ func TestLiveSubagentConnections(t *testing.T) {
 		cost, known := c.Cost(in, cached, 0, out)
 		t.Logf("%s first=%dms end=%dms ttft=%dms in=%d cached=%v out=%d cost=%.6f known=%v correct=%v", label, x.first.Milliseconds(), x.end.Milliseconds(), (x.first - x.start).Milliseconds(), in, u.Get("input_tokens_details")["cached_tokens"], out, cost, known, strings.HasPrefix(strings.TrimSpace(x.result.Text), marker))
 	}
-	seed := run(parent, "", time.Now())
+	seed := run(parent, "", time.Now(), true)
 	report("seed", seed)
 	if seed.previous == "" || strings.TrimSpace(seed.result.Text) != marker {
 		t.Fatal("no valid seed response")
 	}
 	child := parent
 	child.Items = []Item{Note(c.Provider, "Repeat the marker.")}
-	report("other socket with previous_response_id", run(child, seed.previous, time.Now()))
+	report("other socket with previous_response_id", run(child, seed.previous, time.Now(), false))
 	for _, n := range []int{1, 2, 4, 8} {
 		samples := make([]sample, n)
 		var wg sync.WaitGroup
@@ -117,7 +117,7 @@ func TestLiveSubagentConnections(t *testing.T) {
 				}
 				r.Items = append([]Item{prefix}, seed.result.Items...)
 				r.Items = append(r.Items, Note(c.Provider, fmt.Sprintf("Task %d-%d. Output the marker, then count from 1 to 30 separated by spaces.", n, i)))
-				samples[i] = run(r, "", zero)
+				samples[i] = run(r, "", zero, false)
 			})
 		}
 		wg.Wait()

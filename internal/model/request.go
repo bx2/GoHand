@@ -17,11 +17,18 @@ import (
 //go:embed bash.json
 var bashData []byte
 
+//go:embed agents.json
+var agentData []byte
+var agentTools []Item
+
 //go:embed clock.json
 var clockData []byte
 var bashTool, clock Item
 
 func init() {
+	if err := json.Unmarshal(agentData, &agentTools); err != nil {
+		panic(err)
+	}
 	if err := json.Unmarshal(bashData, &bashTool); err != nil {
 		panic(err)
 	}
@@ -48,7 +55,7 @@ func Tools(user string) []Item {
 			}},
 		},
 	}
-	return []Item{bash, parallel}
+	return append([]Item{bash, parallel}, agentTools...)
 }
 
 func UTC(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") }

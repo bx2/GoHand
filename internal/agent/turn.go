@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"gohand/internal/model"
@@ -107,10 +108,19 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	a.flush()
 	a.Session.State.Deadline = 0
 	a.partial.Reset()
+	if a.team == nil {
+		if turn.InitialContext != nil {
+			turn.InitialContext = sync.OnceValues(turn.InitialContext)
+		}
+		a.team = &agentTeam{root: a.Session, initial: turn.InitialContext, notify: a.notify, cost: a.Session.State.Cost, known: a.Session.State.Known}
+		defer func() { a.team = nil }()
+	}
 	if err := a.beginTurn(turn); err != nil {
 		return failed(err)
 	}
 	result := a.loop(ctx, turn.HeadlessTask)
+	a.collectPending(true)
+	a.children = nil
 	if ctx.Err() != nil {
 		a.items, _ = model.Pair(a.Config.Provider, a.items, "[interrupted by the user before this finished]")
 		if cut := strings.TrimSpace(a.partial.String()); cut != "" {

@@ -68,6 +68,15 @@ func (u *app) progress(now time.Time) []string {
 			rows = append(rows, ansi.Truncate(rule+" │  "+dim+label, w, "…"))
 		}
 	}
+	if len(u.agents) > 0 && !u.closing {
+		limit := min(3, max(0, u.screen.Height-7-len(u.queued)-len(rows)))
+		for _, agent := range u.agents[:min(limit, len(u.agents))] {
+			rows = append(rows, ansi.Truncate(rule+" │  "+dim+agentLine(agent), w, "…"))
+		}
+		if n := len(u.agents) - limit; n > 0 && limit > 0 {
+			rows = append(rows, ansi.Truncate(rule+" │  "+dim+fmt.Sprintf("+%d more running", n), w, "…"))
+		}
+	}
 	if u.running != "" {
 		since := " · " + elapsed(now.Sub(u.phase))
 		rows = append(rows, rule+" │  "+shellColor+"$ "+reset+ansi.Truncate(text(u.running), max(1, w-8-ansi.StringWidth(since)), "…")+dim+since)

@@ -124,7 +124,7 @@ func jsonListener(kind string, d Item) {
 		d = d.Pick("name", "args")
 	case "tool_end":
 		d = d.Pick("name", "result", "results")
-	case "model_call", "context_edit", "retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed":
+	case "agent_progress", "model_call", "context_edit", "retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed":
 	default:
 		return
 	}
@@ -146,11 +146,28 @@ func bashHeader(args Item) string {
 	return header
 }
 
+func agentLine(d Item) string {
+	label := d.String("status")
+	if label == "running" {
+		label = d.String("activity")
+	}
+	u := d.Get("usage")
+	if n := u.Int("input_tokens") + u.Int("output_tokens"); n > 0 {
+		label += " · " + count(n) + " tokens"
+	}
+	line := "Agent " + d.String("id") + " · " + label + " · " + d.String("task")
+	return strings.Join(strings.Fields(safe(line)), " ")
+}
+
 func plainActivity() func(string, Item) {
 	printed := false
 	return func(kind string, d Item) {
 		var line string
 		switch kind {
+		case "agent_progress":
+			if d["status"] != "running" || d["activity"] == "Starting" {
+				line = " ├─ " + agentLine(d)
+			}
 		case "assistant":
 			line = " ├─ " + d.String("text")
 		case "done":

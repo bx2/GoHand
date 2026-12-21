@@ -35,6 +35,7 @@ type queuedMessage struct {
 }
 
 type app struct {
+	agents                    []Item
 	running                   string
 	preview                   Item
 	phase                     time.Time
@@ -487,6 +488,18 @@ func (u *app) observe(kind string, d Item) {
 		u.replyBuffer.Reset()
 		u.live = ""
 		u.push("assistant", d.String("text"))
+	case "agent_progress":
+		i := slices.IndexFunc(u.agents, func(v Item) bool { return v["id"] == d["id"] })
+		switch {
+		case d["status"] != "running":
+			if i >= 0 {
+				u.agents = slices.Delete(u.agents, i, i+1)
+			}
+		case i >= 0:
+			u.agents[i] = d
+		default:
+			u.agents = append(u.agents, d)
+		}
 	case "tool_start":
 		u.log = append(u.log, d.With(Item{"type": "tool_call"}))
 		u.activity = "Running"
@@ -495,6 +508,8 @@ func (u *app) observe(kind string, d Item) {
 		u.output = d.String("output")
 		if d["name"] == "parallel" {
 			u.activity = "Running in parallel"
+		} else if d["name"] == "wait_agent" {
+			u.activity = "Waiting for agents"
 		}
 	case "parallel_progress":
 		if i, ok := linkCommands(u.log).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {
