@@ -29,9 +29,11 @@ In each direction, 20 of 20 matched histories had a cache hit, up from 7 of 20. 
 
 ## Phase 3: Explore new capabilities
 
-- [ ] **Next: Check native parallel subagent support.** Verify what the API and ChatGPT sign-in allow, including concurrency, parent context reuse, and per-agent model and effort selection.
-- [ ] Prototype independent read-only investigations. Compare task success, elapsed time, and token usage against one agent using parallel commands on the same historical tasks.
-- [ ] If the prototype shows a benefit, add progress, cancellation, and per-agent usage reporting before considering write access.
+- [x] **Check parallel subagent support.** Use client-side agent loops, not a provider-hosted subagent tool. In a December 21, 2026 pilot with `gpt-6.3-astra` and ChatGPT sign-in, 2, 4, and 8 simultaneous WebSocket requests all returned the expected marker. High and medium effort worked together. In the eight-request batch, the last stream started returning text before the first finished. All four requests sharing the warmed session and cache key reused 2,688 of 2,891 input tokens each; none of the four with fresh keys reported cache reads. A second connection rejected the parent's `previous_response_id`. These are synthetic observations, not a concurrency limit or a speedup estimate.
+- [x] **Run independent agents in the background.** Parents and children can use Bash, `parallel`, and delegation. Each child has its own editable transcript and connection. See [Delegate tasks to background agents](docs/guide.md#delegate-tasks-to-background-agents). In a live smoke test, the parent and two children each used `parallel` to create two files. All six files had the expected contents.
+- [x] **Fork a subagent locally.** Keep `fresh` as the default. Use `context: "fork"` to replay the current conversation and attachments up to the request that starts the agent. The child continues on its own connection.
+- [x] **Compare single-agent and two-worker runs.** In an [18-run pilot](internal/agent/testdata/replay/PILOT.md), each mode produced two passing patches out of six. Median elapsed time including limits was 108 seconds for single, 146 for fresh and 124 for fork. Only 2 of 12 forked workers saw a cache hit on their first request. The pilot used short reconstructed histories and fixed assignments.
+- [ ] **Next:** Test autonomous delegation on larger tasks with longer, already cached histories. Check the acceptance criteria against the prompts before running. Compare time, success and usage when the parent can choose not to delegate.
 - [ ] Run multiple conversations on one WebSocket using separate streams.
 - [ ] Fork a response chain to explore alternatives without resending the shared context.
 

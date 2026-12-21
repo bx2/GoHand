@@ -131,6 +131,18 @@ func (a *Agent) account(u Item, purpose string) {
 		data["purpose"] = purpose
 	}
 	a.record("model_call", data)
+	if g := a.team; g != nil {
+		g.charge(cost, known)
+		// Child sessions live below the parent, not in the global session
+		// index. Append each actual charge once for gohand usage --days.
+		if a.Session.Path != g.root.Path {
+			root := g.root
+			root.State.Turn = a.Session.State.Turn
+			if err := root.Append("model_call", data.With(Item{"agent_id": a.Session.ID})); err != nil && a.issue == nil {
+				a.issue = err
+			}
+		}
+	}
 	if a.Terminal {
 		a.notify("usage", Item{"last_response": m.LastResponse, "usage": m.Usage, "context": m.Context, "cost": m.Cost, "known": m.Known, "auth": m.Auth, "estimate": a.Estimate})
 	}
@@ -141,10 +153,14 @@ func (a *Agent) costStop() string {
 	if budget == nil {
 		return ""
 	}
-	if !a.Session.State.Known {
+	cost, known := a.Session.State.Cost, a.Session.State.Known
+	if a.team != nil {
+		cost, known = a.team.spent()
+	}
+	if !known {
 		return fmt.Sprintf("Cannot enforce max_cost_usd=%g: the session cost is unknown", *budget)
 	}
-	if a.Session.State.Cost >= *budget {
+	if cost >= *budget {
 		return fmt.Sprintf("max_cost_usd=%g reached", *budget)
 	}
 	return ""
@@ -338,6 +354,12 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			return failed(err)
 		}
 		if len(r.Calls) == 0 && r.Status != "incomplete" {
+			// A premature final reply must not orphan work or silently drop a
+			// child's report. Return outstanding results before the last reply.
+			if reports := a.collectPending(false); len(reports) > 0 {
+				a.appendContext("[harness] Outstanding subagent results:\n"+obj.Compact(reports), nil)
+				continue
+			}
 			status := "replied"
 			if task {
 				status = "done"

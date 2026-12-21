@@ -54,6 +54,12 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	return m
 }
 
+func (a *Agent) hasPending() bool {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	return len(a.inbox) > 0
+}
+
 func (a *Agent) TakePending() []QueuedInput {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()

@@ -59,6 +59,22 @@ GoHand can run 2 to 8 Bash commands at once with the `parallel` tool. For exampl
 
 The commands share your working folder. Run them in sequence if they edit the same files or need each other's output. Each command has its own timeout. A failure doesn't stop the others. Press **Ctrl+O** to see individual commands and their output in request order, or **Esc** to stop the whole turn.
 
+## Delegate tasks to background agents
+
+Ask GoHand to split work that needs several steps. For example:
+
+> Start two subagents. Have one implement the API handler and its tests, and the other update the CLI and its tests. Use parallel commands where useful. While they work, update the examples. Wait for both reports and run the full test suite.
+
+Each agent can edit files, run Bash and `parallel`, use skills and MCP servers, and start other agents. **All agents work in the same folder with your permissions.** Give them different files to change, or ask them to use separate Git worktrees.
+
+By default, agents start with the project instructions and their assigned task (`context: "fresh"`). When earlier decisions matter, ask GoHand to “fork this conversation into a subagent” (`context: "fork"`). The child starts with the parent's current conversation, including earlier tool results and attachments, up to the request that started the agent. It doesn't see other commands from that same batch or later messages. Forking uses more of the child's context window and can increase input token usage. Both modes keep subsequent conversations separate.
+
+Agents use the parent's model and reasoning effort by default. You can ask for a different model on the same provider or a different effort for a particular task.
+
+Watch the terminal for each running agent's ID, activity, and token count. Send a follow-up to redirect or stop one agent, for example, “Ask the CLI agent to skip the examples.” **Esc** stops the whole turn, including any agents it started. Stopping an agent doesn't undo its edits.
+
+GoHand collects the reports before it finishes the turn. Session totals include the agents' usage, but the context meter shows only the main conversation. Each agent keeps its own transcript and command logs under `agents/ID/` in its parent's session folder. With `--json`, look for `agent_progress` events.
+
 ## Choose a model and effort
 
 - Run `gohand status` to see which credentials are available. `gohand models` asks the selected service for its model list. `gohand models --sync` updates the local pricing and limits catalog from models.dev instead.

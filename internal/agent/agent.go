@@ -61,8 +61,11 @@ func (o Outcome) OK() bool     { return o.Status == "replied" || o.Status == "do
 func failed(err error) Outcome { return Outcome{"error", err.Error()} }
 
 type Agent struct {
-	trace session.Recorder
-	timer responseTimer
+	team     *agentTeam
+	children []*subagent
+	notifyMu sync.Mutex
+	trace    session.Recorder
+	timer    responseTimer
 	transcript
 	Session            session.Session
 	Config             config.Config
@@ -144,8 +147,10 @@ func (a *Agent) load(s session.Session) error {
 	}
 	prompt := string(raw)
 	if a.Config.SystemPromptPath == "" {
-		// Sessions created before parallel keep a copy of the old tool list.
-		prompt = strings.ReplaceAll(prompt, "\nTool: bash.\n", "\nTools: bash and parallel.\n")
+		// Older sessions keep a copy of their original tool list.
+		for _, old := range []string{"Tool: bash.", "Tools: bash and parallel."} {
+			prompt = strings.ReplaceAll(prompt, "\n"+old+"\n", "\nTools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and cancel_agent.\n")
+		}
 	}
 	a.prompt = strings.NewReplacer("{transcript_path}", s.File(session.TranscriptFile), "{image_part}", part).Replace(prompt)
 	if a.Config.Progress {
@@ -197,6 +202,9 @@ func (a *Agent) ApplyCatalog(ctx context.Context, wait bool) bool {
 func (a *Agent) Items() []Item { return slices.Clone(a.items) }
 func (a *Agent) notify(kind string, d Item) {
 	if a.Notify != nil {
+		// Child progress can arrive while the parent is streaming.
+		a.notifyMu.Lock()
+		defer a.notifyMu.Unlock()
 		a.Notify(kind, d)
 	}
 }
@@ -395,10 +403,7 @@ func (a *Agent) Wait(ctx context.Context, ms any) string {
 	timer := time.NewTimer(min(time.Duration(val)*time.Millisecond, time.Until(time.Unix(a.Session.State.Deadline, 0))))
 	defer timer.Stop()
 	for {
-		a.inboxMu.Lock()
-		pending := len(a.inbox) > 0
-		a.inboxMu.Unlock()
-		if pending {
+		if a.hasPending() {
 			return "Sleep interrupted by a user message."
 		}
 		select {

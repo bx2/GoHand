@@ -168,10 +168,27 @@ func appendEvent(path string, first Event, rest ...Event) error {
 }
 
 func Create(c config.Config, interactive bool, prompt string) (Session, error) {
-	now := time.Now()
-	id := now.Format("20060102-150405") + "-" + files.ID(3)
-	s := Session{ID: id, Path: config.Path("sessions", id), CacheID: files.UUIDHex(), Created: now, Dir: c.Dir, Interactive: interactive, State: State{Known: true}}
-	if err := os.MkdirAll(config.Path("sessions"), 0700); err != nil {
+	id := time.Now().Format("20060102-150405") + "-" + files.ID(3)
+	return create(c, interactive, prompt, config.Path("sessions"), id, files.UUIDHex())
+}
+
+// A child gets a private writer, transcript and logs, never a second entry
+// in the session picker. The parent already owns its writer lock.
+func (s Session) CreateChild(c config.Config) (Session, error) {
+	prompt, err := os.ReadFile(s.File("prompt.md"))
+	if err != nil {
+		return Session{}, err
+	}
+	key := s.CacheID
+	if c.Provider != config.Responses {
+		key = files.UUIDHex()
+	}
+	return create(c, false, string(prompt), s.File("agents"), files.ID(4), key)
+}
+
+func create(c config.Config, interactive bool, prompt, root, id, cacheID string) (Session, error) {
+	s := Session{ID: id, Path: filepath.Join(root, id), CacheID: cacheID, Created: time.Now(), Dir: c.Dir, Interactive: interactive, State: State{Known: true}}
+	if err := os.MkdirAll(root, 0700); err != nil {
 		return s, err
 	}
 	if err := os.Mkdir(s.Path, 0700); err != nil {

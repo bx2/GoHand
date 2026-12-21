@@ -110,7 +110,7 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int) error {
 		case a.Config.Persistent() && m.Auth == "chatgpt" && name == "clock.sleep":
 			result = a.Wait(ctx, args["duration_ms"])
 		default:
-			result = "unknown tool " + name
+			result = a.agentTool(ctx, name, args)
 		}
 	}
 	if ctx.Err() != nil {
