@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -63,7 +62,7 @@ type selection struct {
 	start, tip      cell
 	last            cell
 	pressed         time.Time
-	dragging, word  bool
+	dragging        bool
 	edge            int
 	nextScroll      time.Time
 	image           *previewImage
@@ -78,14 +77,11 @@ func (s *selection) bounds() (a, b cell, ok bool) {
 	if a.row > b.row || a.row == b.row && a.col > b.col {
 		a, b = b, a
 	}
-	return a, b, a != b || s.word
+	return a, b, a != b
 }
-
-var selectableWord = regexp.MustCompile(`[\pL\pM\pN_./~:@%+=-]+`)
 
 func (s *selection) press(x, y int, now time.Time) {
 	at := cell{s.top + y, x}
-	twice := s.last == at && now.Sub(s.pressed) < 400*time.Millisecond
 	s.clear()
 	if y < 0 || at.row >= s.end {
 		return
@@ -95,23 +91,10 @@ func (s *selection) press(x, y int, now time.Time) {
 		return
 	}
 	s.start, s.tip, s.last, s.pressed, s.dragging = at, at, at, now, true
-	if !twice {
-		return
-	}
-	for _, r := range line {
-		for _, match := range selectableWord.FindAllStringIndex(r.text, -1) {
-			lo := r.col + ansi.StringWidth(r.text[:match[0]])
-			hi := lo + ansi.StringWidth(r.text[match[0]:match[1]])
-			if x >= lo && x < hi {
-				s.start.col, s.tip.col, s.word = lo, hi-1, true
-				return
-			}
-		}
-	}
 }
 
 func (s *selection) move(x, y int, now time.Time) {
-	if !s.dragging || s.word || s.end <= s.top {
+	if !s.dragging || s.end <= s.top {
 		return
 	}
 	row := s.top + y
@@ -326,6 +309,11 @@ func (u *app) mouse(k string) {
 	x--
 	y--
 	s := &u.selection
+	if code == 35 {
+		u.hover = u.paragraphAt(x, y)
+		return
+	}
+	u.hover = nil
 	pressed := s.image
 	s.image = nil
 	now := time.Now()
@@ -338,6 +326,15 @@ func (u *app) mouse(k string) {
 		s.move(x, y, now) // left button held
 	case 0:
 		if strings.HasSuffix(k, "M") {
+			if y == u.screen.Height-1 && x < u.counterWidth && !u.busy() {
+				u.reviewTopics()
+				return
+			}
+			if p := u.paragraphAt(x, y); p != nil && !s.dragging && s.start == s.tip && s.last == (cell{s.top + y, x}) && now.Sub(s.pressed) < 400*time.Millisecond {
+				s.clear()
+				u.startTopic(*p)
+				return
+			}
 			s.press(x, y, now)
 			if image := u.imageAt(x, y); image != nil {
 				s.last, s.image = cell{y, x}, image
