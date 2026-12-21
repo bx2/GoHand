@@ -71,22 +71,26 @@ func TestTopicRoundTrip(t *testing.T) {
 		t.Fatal(visibleLines(rows))
 	}
 	mouseAt(u, "down", 1, len(rows)-1)
-	for _, key := range []string{termui.Enter, termui.Down, termui.Enter, termui.Down, termui.Enter} {
-		u.key(key)
-	}
-	if _, err := os.Stat(branches[0].Path); !os.IsNotExist(err) || len(u.pendingTopics()) != 1 {
-		t.Fatal(err, u.topics)
-	}
+	u.key(termui.Down)
+	u.key(" ")
 	u.key(termui.Enter)
-	u.key(termui.Enter)
+	u.key(termui.Esc)
+	if len(u.pendingTopics()) != 2 || u.panel == nil || !u.panel.Checked[1] {
+		t.Fatal("cancel lost selection")
+	}
+	u.key("e")
 	if u.panel == nil || !u.panel.WrapInput || u.panel.Input.Text != "Keep this answer" {
 		t.Fatal("missing pending decision editor")
 	}
 	u.key("!")
 	u.key(termui.Enter)
+	u.key(termui.Enter)
 	u.key(termui.Down)
 	u.key(termui.Enter)
 	finishImageTurn(t, u)
+	if _, err := os.Stat(branches[0].Path); !os.IsNotExist(err) {
+		t.Fatal("unchecked branch survived", err)
+	}
 	prompts := root.Prompts()
 	if len(prompts) != 2 || !strings.Contains(prompts[1], "Keep this answer!") || strings.Contains(prompts[1], "Discard") || strings.Contains(prompts[1], "private discussion") || len(u.pendingTopics()) != 0 {
 		t.Fatal(prompts, u.topics)

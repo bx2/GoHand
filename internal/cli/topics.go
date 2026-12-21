@@ -9,7 +9,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"gohand/internal/agent"
-	"gohand/internal/obj"
 	"gohand/internal/session"
 )
 
@@ -210,53 +209,65 @@ func (u *app) reviewTopics() {
 		u.show("No pending decisions")
 		return
 	}
-	var rows []choice
-	for _, t := range pending {
-		rows = append(rows, choice{Label: obj.Clip(text(t.Focus), 40), Hint: text(t.Decision)})
-	}
-	rows = append(rows, choice{Label: "Reconcile remaining decisions"}, choice{Label: "Drop all"})
-	u.choose(fmt.Sprintf("Pending decisions [%d]", len(pending)), "Enter to inspect a decision · Esc to leave pending", rows, 0, func(i int, _ string) {
-		switch i {
-		case -1:
-			return
-		case len(pending):
-			u.reconcile(pending)
-		case len(pending) + 1:
-			u.confirmDrop(pending)
-		default:
-			t := pending[i]
-			u.choose("Review decision", text(t.Decision)+"\n\n"+text(t.Focus), choices([]string{"Edit decision", "Drop this decision", "Back"}), 0, func(i int, _ string) {
-				if i == 0 {
-					u.editDecision(t.Decision, func(value string) {
-						if err := u.s.EditDecision(t, strings.TrimSpace(value)); err != nil {
-							u.error(err)
-							return
-						}
-						u.reviewTopics()
-					})
-				} else if i == 1 {
-					u.confirmDrop([]session.Topic{t})
-				} else {
-					u.reviewTopics()
-				}
-			})
-		}
-	})
+	u.reviewSelection(pending, make([]bool, len(pending)), 0)
 }
 
-func (u *app) confirmDrop(list []session.Topic) {
-	u.choose(fmt.Sprintf("Permanently delete %d decision(s) and their branches?", len(list)), "Project files won't change.", choices([]string{"Cancel", "Drop"}), 0, func(i int, _ string) {
-		if i == 1 {
-			for _, t := range list {
+func (u *app) reviewSelection(pending []session.Topic, checked []bool, index int) {
+	var rows []choice
+	for _, t := range pending {
+		rows = append(rows, choice{Label: text(t.Focus), Hint: text(t.Decision)})
+	}
+	u.choose(fmt.Sprintf("Pending decisions [%d]", len(pending)), "Reconcile checked decisions. Permanently drop unchecked branches.", rows, index, func(i int, _ string) {
+		if i < 0 {
+			return
+		}
+		var keep, drop []session.Topic
+		for j, t := range pending {
+			if checked[j] {
+				keep = append(keep, t)
+			} else {
+				drop = append(drop, t)
+			}
+		}
+		if len(drop) == 0 {
+			u.reconcile(keep)
+			return
+		}
+		u.choose(fmt.Sprintf("Reconcile %d · Drop %d", len(keep), len(drop)), "Unchecked decisions and their branches will be permanently deleted. Project files won't change.", choices([]string{"Cancel", "Confirm"}), 0, func(j int, _ string) {
+			if j != 1 {
+				u.reviewSelection(pending, checked, i)
+				return
+			}
+			for _, t := range drop {
 				if err := u.s.DropTopic(t); err != nil {
 					u.loadTopics()
 					u.error(err)
 					return
 				}
 			}
-		}
-		u.reviewTopics()
+			u.loadTopics()
+			if len(keep) > 0 {
+				u.reconcile(keep)
+			}
+		})
 	})
+	panel := u.panel
+	panel.Checked = checked
+	panel.EditChoice = func(i int) {
+		t := pending[i]
+		u.editDecision(t.Decision, func(value string) {
+			value = strings.TrimSpace(value)
+			if err := u.s.EditDecision(t, value); err != nil {
+				u.loadTopics()
+				u.error(err)
+				return
+			}
+			pending[i].Decision = value
+			u.loadTopics()
+			panel.Choices[i].Hint = text(value)
+			u.panel = panel
+		})
+	}
 }
 
 func (u *app) reconcile(list []session.Topic) {
