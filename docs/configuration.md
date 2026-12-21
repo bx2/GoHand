@@ -27,7 +27,7 @@ Don't overwrite an existing file. GoHand also saves folder trust, provider choic
 
 ## Set defaults for new sessions
 
-Group these four settings under `defaults`. Keep `model_options`, `api_base`, and other settings at the top level.
+Group these four settings under `defaults`. Keep `model_options` and `api_base` at the top level.
 
 ```json
 {
@@ -46,14 +46,18 @@ Existing top-level values still work. If a key appears in both places, the group
 
 ## Use your own instruction files
 
-To share instructions with other agents, add either or both paths to your personal `config.json`:
+To share instructions with other agents, add either or both paths under `globals` in your personal `config.json`:
 
 ```json
 {
-  "system_prompt_path": "~/.agents/SYSTEM.md",
-  "global_agents_path": "~/.agents/AGENTS.md"
+  "globals": {
+    "system_prompt_path": "~/.agents/SYSTEM.md",
+    "global_agents_path": "~/.agents/AGENTS.md"
+  }
 }
 ```
+
+Existing top-level paths still work. If you set a path in both places, `globals` takes precedence. GoHand moves top-level paths into `globals` when it saves preferences.
 
 - `system_prompt_path` replaces GoHand's [built-in base prompt](../internal/agent/prompt.md). GoHand still adds interactive and progress instructions when enabled. You can use `{transcript_path}` for the session's editable transcript and `{image_part}` for the provider's image format.
 - `global_agents_path` tells GoHand to read this file instead of `AGENTS.md` in your GoHand settings directory. GoHand sends up to 40,000 characters as user instructions on the first turn, before any trusted project instructions. Folder trust doesn't limit personal instructions.

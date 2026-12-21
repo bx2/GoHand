@@ -92,3 +92,30 @@ func TestGroupedDefaults(t *testing.T) {
 		t.Fatal(raw)
 	}
 }
+
+func TestGroupedGlobals(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	path := config.Path("config.json")
+	if err := files.Write(path, []byte(`{"system_prompt_path":"old","global_agents_path":"personal.md","globals":{"system_prompt_path":"system.md","future":true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	s, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.New(t.TempDir(), false, s, nil)
+	if err != nil || c.SystemPromptPath != "system.md" || c.GlobalAgentsPath != "personal.md" {
+		t.Fatal(s, err)
+	}
+	if err := config.Save(map[string]any{"model": "changed"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := files.Object(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := raw.Get("globals")
+	if len(raw) != 2 || raw.Get("defaults")["model"] != "changed" || g["system_prompt_path"] != "system.md" || g["global_agents_path"] != "personal.md" || !g.Bool("future") {
+		t.Fatal(raw)
+	}
+}

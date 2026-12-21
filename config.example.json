@@ -5,14 +5,16 @@
     "reasoning_effort": "high",
     "service_tier": ""
   },
+  "globals": {
+    "system_prompt_path": "",
+    "global_agents_path": ""
+  },
   "api_base": "https://api.openai.com/v1",
   "auth": "auto",
   "api_key_env": "",
   "context_window": 0,
   "max_output_tokens": 0,
   "image_max_bytes": 4000000,
-  "system_prompt_path": "",
-  "global_agents_path": "",
   "progress_updates": null,
   "send_reasoning": null,
   "request_extra": {},

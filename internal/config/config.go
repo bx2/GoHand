@@ -49,19 +49,24 @@ func Init() error {
 	return nil
 }
 
-var defaultKeys = []string{"provider", "model", "reasoning_effort", "service_tier"}
+var settingGroups = map[string][]string{
+	"defaults": {"provider", "model", "reasoning_effort", "service_tier"},
+	"globals":  {"system_prompt_path", "global_agents_path"},
+}
 
-// Keep the runtime view flat. Only personal settings use the defaults group.
-func flattenDefaults(o obj.Object) error {
-	if _, ok := o["defaults"]; !ok {
-		return nil
+// Only personal settings use groups. Grouped keys take precedence over legacy flat keys.
+func flattenSettings(o obj.Object) error {
+	for name, keys := range settingGroups {
+		if _, ok := o[name]; !ok {
+			continue
+		}
+		group := o.Get(name)
+		if group == nil {
+			return fmt.Errorf("%s must be an object", name)
+		}
+		maps.Copy(o, group.Pick(keys...))
+		delete(o, name)
 	}
-	group := o.Get("defaults")
-	if group == nil {
-		return errors.New("defaults must be an object")
-	}
-	maps.Copy(o, group.Pick(defaultKeys...))
-	delete(o, "defaults")
 	return nil
 }
 
@@ -71,7 +76,7 @@ func Load() (obj.Object, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w. Fix it, or move the file away to start from the defaults.", err)
 	}
-	if err = flattenDefaults(s); err != nil {
+	if err = flattenSettings(s); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
 	}
 	if err = validateCompaction(s["compaction"]); err != nil {
@@ -83,19 +88,21 @@ func Load() (obj.Object, error) {
 // Update edits the same flat view returned by Load under the settings lock.
 func Update(edit func(obj.Object) error) error {
 	return files.Update(Path("config.json"), func(o obj.Object) error {
-		group := o.Get("defaults").Without(defaultKeys...)
-		if err := flattenDefaults(o); err != nil {
+		original := maps.Clone(o)
+		if err := flattenSettings(o); err != nil {
 			return err
 		}
 		if err := edit(o); err != nil {
 			return err
 		}
-		group = group.With(o.Pick(defaultKeys...))
-		for _, key := range defaultKeys {
-			delete(o, key)
-		}
-		if len(group) > 0 {
-			o["defaults"] = group
+		for name, keys := range settingGroups {
+			group := original.Get(name).Without(keys...).With(o.Pick(keys...))
+			for _, key := range keys {
+				delete(o, key)
+			}
+			if len(group) > 0 {
+				o[name] = group
+			}
 		}
 		return nil
 	})
