@@ -107,7 +107,7 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 ## Resume, branch, or rewind
 
-Run `gohand` to start a new conversation. To return to a saved conversation, run the `gohand --resume ID` command printed when you quit. You can also find the ID with `/status` before you quit.
+Run `gohand` to start a new conversation. To return to a saved conversation, run the `gohand --resume ID` command printed when you quit. Enter `/session` before you quit to see the resume command, session title, start time, model, working directory, and where GoHand saves the session.
 
 | To | Run |
 | --- | --- |

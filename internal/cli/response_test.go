@@ -125,3 +125,18 @@ func TestCompactFooterKeepsActiveHints(t *testing.T) {
 	u.flash = "Saved"
 	check("Saved")
 }
+
+func TestSessionViewWhileBusy(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.screen.Width, u.screen.Height = 240, 30
+	u.s.Title = "Review notes"
+	u.cancel = func() {}
+	u.log = nil
+	u.submit("/session")
+	out := visibleLines(u.conversation())
+	for _, want := range []string{u.s.Title, u.s.Created.Local().Format("2006-01-02 15:04 MST"), u.c.Model, u.c.Dir, u.s.Path, "gohand --resume " + u.s.ID} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %s", want, out)
+		}
+	}
+}

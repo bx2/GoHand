@@ -28,6 +28,7 @@ var builtins = []choice{
 	{Label: "/export", Hint: "save this session as a web page (or Markdown: /export notes.md)"},
 	{Label: "/new", Hint: "start a new session in this directory"},
 	{Label: "/rename", Hint: "give this session a title"},
+	{Label: "/session", Hint: "session ID, title, start time, model, directories and resume command"},
 	{Label: "/status", Hint: "model, credentials, context and cost of this session"},
 	{Label: "/quit", Hint: "leave (Ctrl-D also works)"},
 	{Label: "/model", Hint: "switch the model"},
@@ -57,7 +58,7 @@ func (u *app) slash(cmd, arg string) bool {
 	if !slices.ContainsFunc(builtins, func(v choice) bool { return v.Label == cmd }) {
 		return false
 	}
-	if u.busy() && !slices.Contains([]string{"/quit", "/help", "/thinking", "/theme", "/mouse", "/vim", "/copy", "/usage", "/status", "/skills"}, cmd) {
+	if u.busy() && !slices.Contains([]string{"/quit", "/help", "/thinking", "/theme", "/mouse", "/vim", "/copy", "/usage", "/session", "/status", "/skills"}, cmd) {
 		u.editor.Set(strings.TrimSpace(cmd + " " + arg))
 		u.show(cmd + " runs once the model is done; it is back in the input (esc stops the model)")
 		return true
@@ -69,7 +70,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 6: "Session", 10: "Model", 15: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 6: "Session", 11: "Model", 16: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
@@ -93,6 +94,13 @@ func (u *app) slash(cmd, arg string) bool {
 		} else {
 			u.rename(arg)
 		}
+	case "/session":
+		title := u.s.Title
+		if title == "" {
+			title = "Untitled"
+		}
+		u.say(fmt.Sprintf("Session %s · %s\nStarted %s · %s · %s\nWorking directory: %s\nSession directory: %s\nResume: gohand --resume %s",
+			u.s.ID, title, u.s.Created.Local().Format("2006-01-02 15:04 MST"), u.c.Model, u.c.Effort, u.c.Dir, u.s.Path, u.s.ID))
 	case "/status", "/usage":
 		if cmd == "/status" {
 			store, _ := auth.Read()
