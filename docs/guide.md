@@ -20,7 +20,7 @@ In Kitty and Ghostty, GoHand shows small previews above the input while you edit
 
 When your message appears in the conversation, its previews appear just below it. Scroll up or press **Alt+↑** to revisit earlier messages and their images, even after you resume a session. GoHand uses the saved attachments, so you don't need the original files.
 
-Other terminals, multiplexers such as tmux and screen, and small windows show the markers without previews. You can still send the images. To use markers only in every terminal, set `"image_previews": false` in `~/.gohand/config.json` and restart GoHand.
+Other terminals, multiplexers such as tmux and screen, and small windows show the markers without previews. You can still send the images. To use markers only in every terminal, set `terminal.image_previews` to `false` in `~/.gohand/config.json` and restart GoHand.
 
 - **Steering** means GoHand is sending the follow-up to the running response. You can't take it back while it's on its way.
 - **At the next step** means the message is queued locally. This happens while a tool runs or if the service doesn't support steering. Press **Up** with an empty input to edit the last queued message, including its images.
@@ -41,7 +41,7 @@ GoHand can also open unsent images and images embedded in older sessions. When i
 
 ## Control when GoHand connects
 
-By default, GoHand opens a WebSocket while you type in supported interactive sessions. The service receives connection headers, including authentication and a session ID when enabled. No model request starts until you submit. To wait until you submit before connecting, set `"preconnect": false` in `~/.gohand/config.json` and restart GoHand.
+By default, GoHand opens a WebSocket while you type in supported interactive sessions. The service receives connection headers, including authentication and a session ID when enabled. No model request starts until you submit. To wait until you submit before connecting, set `network.preconnect` to `false` in `~/.gohand/config.json` and restart GoHand.
 
 GoHand reuses the connection between tool calls and messages. When the earlier context matches, GoHand sends only new input, such as a tool result, along with the previous response ID. If the connection drops or you change earlier context, GoHand sends the current context from your local transcript. You don't need to select a faster speed, and sending less data doesn't necessarily reduce billed tokens.
 
@@ -134,9 +134,9 @@ Editing context isn't a way to erase sensitive information. History, traces, and
 
 Request tracing is **off by default**. Traces can include earlier messages, images, and tool output. GoHand saves new request data in the session’s `traces` folder and can still read older traces embedded in `session.jsonl`. When backing up or moving a session, copy the entire folder, including `traces` and `image-blobs`.
 
-1. Set `"trace_requests": true` in `~/.gohand/config.json` and restart GoHand. The setting applies to new and resumed sessions, including scripts and editor connections.
+1. Set `debug.trace_requests` to `true` in `~/.gohand/config.json` and restart GoHand. The setting applies to new and resumed sessions, including scripts and editor connections.
 2. Reproduce the issue. Run `gohand trace ID` to list recorded requests or `gohand trace ID --verify` to check that GoHand can reconstruct them.
-3. Set `"trace_requests": false` or remove the setting and restart GoHand. You can still inspect existing traces. Turning tracing off doesn't shrink old logs.
+3. Set `debug.trace_requests` to `false` or remove the setting and restart GoHand. You can still inspect existing traces. Turning tracing off doesn't shrink old logs.
 
 ## Run a task in a script
 

@@ -599,7 +599,7 @@ func TestInteractiveInstructionFiles(t *testing.T) {
 	if err := os.Remove(personal); err != nil {
 		t.Fatal(err)
 	}
-	if result := a.RunTurn(t.Context(), turn); result.OK() || !strings.Contains(result.Summary, "global_agents_path") || !a.First() || len(*requests) != 0 {
+	if result := a.RunTurn(t.Context(), turn); result.OK() || !strings.Contains(result.Summary, "globals.agents_path") || !a.First() || len(*requests) != 0 {
 		t.Fatal("missing file did not stop the first turn", result)
 	}
 	if err := files.Write(personal, []byte("at submission")); err != nil {

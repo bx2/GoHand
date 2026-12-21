@@ -40,7 +40,7 @@ func modelCommand(ctx context.Context, o options) int {
 			return failure(fmt.Errorf("Could not sync model catalog: %w", err))
 		}
 		if n == 0 {
-			fmt.Println("Catalog sync is disabled (`model_catalog_url` is empty/null) or returned no entries.")
+			fmt.Println("Catalog sync is disabled (`models.catalog_url` is empty/null) or returned no entries.")
 		} else {
 			fmt.Printf("Synced %d model entries into %s.\n", n, config.Path("models.json"))
 		}

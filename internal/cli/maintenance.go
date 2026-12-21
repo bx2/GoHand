@@ -71,12 +71,12 @@ func doctorInstructions(c config.Config, row func(string, string, string)) {
 			row("✓", label, fallback)
 		}
 	}
-	check("SYSTEM.md", "system_prompt_path", c.SystemPromptPath, "built-in system prompt")
+	check("SYSTEM.md", "globals.system_prompt_path", c.SystemPromptPath, "built-in system prompt")
 	agents := "no global instructions"
 	if path := config.Path("AGENTS.md"); files.Exists(path) {
 		agents = "default: " + path
 	}
-	check("global AGENTS.md", "global_agents_path", c.GlobalAgentsPath, agents)
+	check("global AGENTS.md", "globals.agents_path", c.GlobalAgentsPath, agents)
 }
 
 func doctor(ctx context.Context, o options) int {

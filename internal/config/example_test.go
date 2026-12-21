@@ -4,6 +4,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"gohand/internal/config"
@@ -115,7 +116,56 @@ func TestGroupedGlobals(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := raw.Get("globals")
-	if len(raw) != 2 || raw.Get("defaults")["model"] != "changed" || g["system_prompt_path"] != "system.md" || g["global_agents_path"] != "personal.md" || !g.Bool("future") {
+	if len(raw) != 2 || raw.Get("defaults")["model"] != "changed" || g["system_prompt_path"] != "system.md" || g["agents_path"] != "personal.md" || !g.Bool("future") {
 		t.Fatal(raw)
+	}
+}
+
+func TestMigratePersonalSettings(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	path := config.Path("config.json")
+	if err := files.Write(path, []byte(`{
+  "globals":{"global_agents_path":"personal.md"},
+  "api_base":"https://example.org", "send_reasoning":true, "api":{"resend_reasoning":null,"future":true},
+  "image_max_bytes":12345, "unbounded_connection_retries":true,"network":{"retry_until_connected":false},
+  "thinking":"full", "notify":"bell", "session_titles":"off", "bash_timeout_s":40,
+  "model_options":{"xyz":{"image_max_bytes":5678,"request_extra":{"custom":1}}},
+  "compaction":{"enabled":true,"use_custom_threshold":false},"trace_requests":true,
+  "custom":true
+ }`)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before["send_reasoning"] != nil || before["unbounded_connection_retries"] != false || before.Get("compaction")["enabled"] != false || before["global_agents_path"] != "personal.md" {
+		t.Fatal(before)
+	}
+	if err := config.Save(nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := files.Object(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"globals.agents_path": "personal.md", "api.base_url": "https://example.org", "api.future": true, "api.resend_reasoning": nil,
+		"limits.max_image_bytes": float64(12345), "network.retry_until_connected": false, "terminal.reasoning_display": "full", "terminal.notifications": "bell",
+		"sessions.auto_titles": "off", "shell.timeout_s": float64(40), "debug.trace_requests": true, "compaction.use_custom_threshold": false,
+	}
+	for key, v := range want {
+		group, name, _ := strings.Cut(key, ".")
+		if got, ok := raw.Get(group)[name]; !ok || got != v {
+			t.Errorf("%s: got %v, want %v", key, got, v)
+		}
+	}
+	model := raw.Get("models").Get("overrides").Get("xyz")
+	if model.Int("max_image_bytes") != 5678 || model.Get("extra_params").Int("custom") != 1 || !raw.Bool("custom") || len(raw) != 11 {
+		t.Fatal(raw)
+	}
+	after, err := config.Load()
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatal(before, after, err)
 	}
 }

@@ -62,7 +62,7 @@ func trace(o options) int {
 	if count == 0 {
 		msg := s.ID + " has no recorded requests."
 		if !o.settings.Bool("trace_requests") {
-			msg += fmt.Sprintf(` To record future requests, set "trace_requests": true in %s and restart GoHand.`, safe(config.Path("config.json")))
+			msg += fmt.Sprintf(` To record future requests, set "trace_requests": true under "debug" in %s and restart GoHand.`, safe(config.Path("config.json")))
 		}
 		return failure(errors.New(msg))
 	}

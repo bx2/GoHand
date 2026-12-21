@@ -95,7 +95,7 @@ func (s service) save(key string, makeDefault bool) (string, error) {
 	}
 	msg := fmt.Sprintf("Saved in %s (only your account can read it). It is used when %s is not set in the environment.", config.Path("auth.json"), s.env)
 	if s.provider == "" {
-		return msg + fmt.Sprintf("\nName it in the settings that use it: \"api_key_env\": %q.", s.env), nil
+		return msg + fmt.Sprintf("\nName it in the settings that use it: \"key_env\": %q under \"api\".", s.env), nil
 	}
 	if makeDefault || !others {
 		if err = s.defaults(); err != nil {

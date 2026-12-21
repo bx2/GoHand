@@ -56,7 +56,7 @@ func SetTrust(dir string, trust bool) error {
 		level = "trusted"
 	}
 	key := ProjectKey(dir)
-	return files.Update(Path("config.json"), func(o obj.Object) error { o["projects"] = o.Get("projects").With(obj.Object{key: level}); return nil })
+	return Update(func(o obj.Object) error { o["projects"] = o.Get("projects").With(obj.Object{key: level}); return nil })
 }
 
 func ProjectFiles(dir string) []string {
@@ -197,8 +197,8 @@ func (c *Config) UseInstructionDefaults() []string {
 			*setting = ""
 		}
 	}
-	check("system_prompt_path", &c.SystemPromptPath, "Using the built-in system prompt.")
-	check("global_agents_path", &c.GlobalAgentsPath, "Using the default AGENTS.md if present.")
+	check("globals.system_prompt_path", &c.SystemPromptPath, "Using the built-in system prompt.")
+	check("globals.agents_path", &c.GlobalAgentsPath, "Using the default AGENTS.md if present.")
 	return warnings
 }
 
@@ -235,15 +235,15 @@ func CheckInstruction(key, path string) (string, error) {
 }
 
 func (c Config) SessionPrompt() (string, error) {
-	_, prompt, err := instructionFile("system_prompt_path", c.SystemPromptPath)
+	_, prompt, err := instructionFile("globals.system_prompt_path", c.SystemPromptPath)
 	if err == nil {
-		_, err = CheckInstruction("global_agents_path", c.GlobalAgentsPath)
+		_, err = CheckInstruction("globals.agents_path", c.GlobalAgentsPath)
 	}
 	return prompt, err
 }
 
 func ContextBlock(c Config, mcpNote string) (string, error) {
-	path, text, err := instructionFile("global_agents_path", c.GlobalAgentsPath)
+	path, text, err := instructionFile("globals.agents_path", c.GlobalAgentsPath)
 	if err != nil {
 		return "", err
 	}

@@ -49,65 +49,6 @@ func Init() error {
 	return nil
 }
 
-var settingGroups = map[string][]string{
-	"defaults": {"provider", "model", "reasoning_effort", "service_tier"},
-	"globals":  {"system_prompt_path", "global_agents_path"},
-}
-
-// Only personal settings use groups. Grouped keys take precedence over legacy flat keys.
-func flattenSettings(o obj.Object) error {
-	for name, keys := range settingGroups {
-		if _, ok := o[name]; !ok {
-			continue
-		}
-		group := o.Get(name)
-		if group == nil {
-			return fmt.Errorf("%s must be an object", name)
-		}
-		maps.Copy(o, group.Pick(keys...))
-		delete(o, name)
-	}
-	return nil
-}
-
-func Load() (obj.Object, error) {
-	p := Path("config.json")
-	s, err := files.Object(p)
-	if err != nil {
-		return nil, fmt.Errorf("%w. Fix it, or move the file away to start from the defaults.", err)
-	}
-	if err = flattenSettings(s); err != nil {
-		return nil, fmt.Errorf("%s: %w", p, err)
-	}
-	if err = validateCompaction(s["compaction"]); err != nil {
-		return nil, fmt.Errorf("%s: %w", p, err)
-	}
-	return s, nil
-}
-
-// Update edits the same flat view returned by Load under the settings lock.
-func Update(edit func(obj.Object) error) error {
-	return files.Update(Path("config.json"), func(o obj.Object) error {
-		original := maps.Clone(o)
-		if err := flattenSettings(o); err != nil {
-			return err
-		}
-		if err := edit(o); err != nil {
-			return err
-		}
-		for name, keys := range settingGroups {
-			group := original.Get(name).Without(keys...).With(o.Pick(keys...))
-			for _, key := range keys {
-				delete(o, key)
-			}
-			if len(group) > 0 {
-				o[name] = group
-			}
-		}
-		return nil
-	})
-}
-
 func Save(changes obj.Object) error {
 	return Update(func(o obj.Object) error { maps.Copy(o, changes); return nil })
 }
@@ -407,7 +348,7 @@ func validateCompaction(value any) error {
 	}
 	if v, ok := m["enabled"]; ok {
 		if _, ok := v.(bool); !ok {
-			return errors.New("compaction.enabled must be true or false")
+			return errors.New("compaction.use_custom_threshold must be true or false")
 		}
 	}
 	if v, ok := m["model_overrides"]; ok {
