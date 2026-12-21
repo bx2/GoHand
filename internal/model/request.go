@@ -101,9 +101,9 @@ func (r Request) responseInput(plan bool) []Item {
 				continue
 			}
 			if keepPhase {
-				it = it.Without("id")
+				it = it.Without("id", "channel")
 			} else {
-				it = it.Without("id", "phase")
+				it = it.Without("id", "channel", "phase")
 			}
 		}
 		items = append(items, it)
