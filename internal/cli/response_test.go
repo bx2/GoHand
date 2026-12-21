@@ -33,7 +33,7 @@ func TestResponseUsageView(t *testing.T) {
 	u.c.Window = 272000
 	last := session.ResponseStats{Input: 40000, Cached: 30000, CacheReported: true, FirstTextMS: 250, DurationMS: 1450, Attempts: 1}
 	u.observe("usage", Item{"usage": session.Usage{Input: 100000, Cached: 90000, Calls: 3}, "last_response": last, "context": 40000, "auth": "chatgpt", "known": true, "cost": .42})
-	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "15%/272k · TTFT 250ms · 75.0% cached · ≈$0.42") {
+	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "15%/272k · TTFT 250ms · ♻ 75.0% · ≈$0.42") {
 		t.Fatal(got)
 	}
 	for _, cmd := range []string{"/usage", "/status"} {
@@ -83,17 +83,17 @@ func TestCompactResponseFooter(t *testing.T) {
 		if w >= 50 && !strings.Contains(got, "70%/272k · TTFT 1.42s") {
 			t.Fatalf("missing timing at %d: %q", w, got)
 		}
-		if w >= 65 && !strings.HasSuffix(got, "70%/272k · TTFT 1.42s · 96.9% cached") {
+		if w >= 65 && !strings.HasSuffix(got, "70%/272k · TTFT 1.42s · ♻ 96.9%") {
 			t.Fatalf("missing metrics at %d: %q", w, got)
 		}
 	}
 	u.s.State.LastResponse.FirstTextMS = 0
 	u.screen.Width = 65
-	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "70%/272k · TTFP 983ms · 96.9% cached") {
+	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "70%/272k · TTFP 983ms · ♻ 96.9%") {
 		t.Fatal(got)
 	}
 	u.c.Window = 0
-	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "TTFP 983ms · 96.9% cached") || strings.Contains(got, "%/") {
+	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "TTFP 983ms · ♻ 96.9%") || strings.Contains(got, "%/") {
 		t.Fatal(got)
 	}
 }
