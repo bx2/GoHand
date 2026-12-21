@@ -264,7 +264,7 @@ func (u *app) footer() string {
 		add("TTFP " + latency(r.FirstPreviewMS))
 	}
 	if percent := cachePercent(r); percent != "" {
-		add(percent + " cached")
+		add("♻ " + percent)
 	}
 	if m.Known && m.Cost >= .01 {
 		add(u.s.Cost())
