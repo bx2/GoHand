@@ -62,7 +62,7 @@ func TestPersistent(t *testing.T) {
 	r.Config.Stream = false
 	r.Config.MaxOutput = 2048
 	r.Deadline = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	r.Items = append(r.Items, Item{"type": "current_time_reminder", "id": "time"}, Item{"type": "reasoning", "id": "encrypted", "encrypted_content": "enc"}, Item{"type": "reasoning"}, Assistant(config.Responses, "working").With(Item{"id": "m1", "phase": "commentary"}))
+	r.Items = append(r.Items, Item{"type": "current_time_reminder", "id": "time"}, Item{"type": "reasoning", "id": "encrypted", "encrypted_content": "enc"}, Item{"type": "reasoning"}, Assistant(config.Responses, "working").With(Item{"id": "m1", "channel": "analysis", "phase": "commentary"}))
 	before := obj.Compact(r.Items)
 	hosted := r.Body(false, false)
 	local := r.Body(true, false)
@@ -70,7 +70,7 @@ func TestPersistent(t *testing.T) {
 		t.Fatal(hosted)
 	}
 	in := hosted.Objects("input")
-	if len(in) != 4 || in[1]["id"] != "time" || in[2]["id"] != nil || in[3]["phase"] != "commentary" {
+	if len(in) != 4 || in[1]["id"] != "time" || in[2]["id"] != nil || in[3]["channel"] != nil || in[3]["phase"] != "commentary" {
 		t.Fatal(in)
 	}
 	if !local.Bool("stream") || local.Get("reasoning")["effort"] != "disabled" || local["max_output_tokens"] != nil || len(local.Objects("tools")) != 3 || local.Objects("tools")[2]["type"] != "namespace" {
@@ -83,7 +83,7 @@ func TestPersistent(t *testing.T) {
 	r.Config.Effort = "high"
 	fixed := r.Body(false, false)
 	in = fixed.Objects("input")
-	if len(in) != 3 || in[2]["phase"] != nil || len(fixed.Objects("tools")) != 2 || obj.Compact(r.Items) != before {
+	if len(in) != 3 || in[2]["channel"] != nil || in[2]["phase"] != nil || len(fixed.Objects("tools")) != 2 || obj.Compact(r.Items) != before {
 		t.Fatal(in)
 	}
 }
