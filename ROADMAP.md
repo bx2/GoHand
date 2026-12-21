@@ -29,9 +29,10 @@ In each direction, 20 of 20 matched histories had a cache hit, up from 7 of 20. 
 
 ## Phase 3: Explore new capabilities
 
-- [ ] **Next: Check native parallel subagent support.** Verify what the API and ChatGPT sign-in allow, including concurrency, parent context reuse, and per-agent model and effort selection.
-- [ ] Prototype independent read-only investigations. Compare task success, elapsed time, and token usage against one agent using parallel commands on the same historical tasks.
-- [ ] If the prototype shows a benefit, add progress, cancellation, and per-agent usage reporting before considering write access.
+- [x] **Check parallel subagent support.** Use client-side agent loops, not a provider-hosted subagent tool. In a December 21, 2026 pilot with `gpt-6.3-astra` and ChatGPT sign-in, 2, 4, and 8 simultaneous WebSocket requests all returned the expected marker. High and medium effort worked together. In the eight-request batch, the last stream started returning text before the first finished. All four requests sharing the warmed session and cache key reused 2,688 of 2,891 input tokens each; none of the four with fresh keys reported cache reads. A second connection rejected the parent's `previous_response_id`. These are synthetic observations, not a concurrency limit or a speedup estimate.
+- [ ] **Next: Run independent agents in the background.** Give parents and children the same tools, including Bash, `parallel`, and delegation. Share the working directory, not the editable transcript or connection. Support messaging, waiting, cancellation, progress, and usage accounting.
+- [ ] Compare real development tasks with one agent using parallel commands versus multiple agents, including concurrent edits and tests. Measure task success, elapsed time, and total usage.
+- [ ] Compare focused task briefs with replaying shared parent context. Check cache reuse before changing the default.
 - [ ] Run multiple conversations on one WebSocket using separate streams.
 - [ ] Fork a response chain to explore alternatives without resending the shared context.
 
