@@ -3,11 +3,12 @@
     "type": "function",
     "name": "spawn_agent",
     "strict": false,
-    "description": "Start an independent GoHand agent in the background and return its id. It has the same tools (including bash, parallel and spawn_agent), working directory, permissions, project instructions, skills and MCP access, but not your conversation. Give it a self-contained task and coordinate writes. Continue your own work, then use wait_agent before finishing. For independent shell commands alone, use parallel.",
+    "description": "Start an independent GoHand agent in the background and return its id. It has the same tools (including bash, parallel and spawn_agent), working directory, permissions, project instructions, skills and MCP access. Give it a self-contained task by default. Fork only when it needs earlier conversation details. Coordinate writes. Continue your own work, then use wait_agent before finishing. For independent shell commands alone, use parallel.",
     "parameters": {
       "type": "object",
       "properties": {
         "task": {"type": "string", "description": "What to do, relevant context and what to report back."},
+        "context": {"type": "string", "enum": ["fresh", "fork"], "description": "fresh (default): task and environment only. fork: start from your current model context before this tool batch. Both continue independently."},
         "model": {"type": "string", "description": "Omit or use 'inherit' to use your model (default). Only override with an exact model ID when requested. Never guess a model name."},
         "effort": {"type": "string", "description": "Omit or use 'inherit' for your reasoning effort. Only override with a supported effort level."}
       },

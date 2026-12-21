@@ -67,7 +67,9 @@ Ask GoHand to split work that needs several steps. For example:
 
 Each agent can edit files, run Bash and `parallel`, use skills and MCP servers, and start other agents. **All agents work in the same folder with your permissions.** Give them different files to change, or ask them to use separate Git worktrees.
 
-Agents start with the project instructions and the task GoHand gives them, not a copy of the conversation. They use the parent's model and reasoning effort by default. You can ask for a different model on the same provider or a different effort for a particular task.
+By default, agents start with the project instructions and their assigned task (`context: "fresh"`). When earlier decisions matter, ask GoHand to “fork this conversation into a subagent” (`context: "fork"`). The child starts with the parent's current conversation, including earlier tool results and attachments, up to the request that started the agent. It doesn't see other commands from that same batch or later messages. Forking uses more of the child's context window and can increase input token usage. Both modes keep subsequent conversations separate.
+
+Agents use the parent's model and reasoning effort by default. You can ask for a different model on the same provider or a different effort for a particular task.
 
 Watch the terminal for each running agent's ID, activity, and token count. Send a follow-up to redirect or stop one agent, for example, “Ask the CLI agent to skip the examples.” **Esc** stops the whole turn, including any agents it started. Stopping an agent doesn't undo its edits.
 

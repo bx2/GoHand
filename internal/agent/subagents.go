@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 
+	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/obj"
 	"gohand/internal/session"
@@ -51,10 +54,40 @@ type subagent struct {
 	collected bool
 }
 
+// Fork the accepted model input, not the editable file or the unpaired tool
+// batch currently being dispatched. A steer can add user input during a call.
+// Persist before New so neither the slice nor any nested maps are shared.
+func (a *Agent) forkChild(s session.Session, c config.Config) error {
+	end := a.Session.State.Count
+	if end < 0 || end > len(a.items) {
+		return fmt.Errorf("invalid fork boundary: %d items in a %d-item transcript", end, len(a.items))
+	}
+	for i := end; i < len(a.items); i++ {
+		if a.items[i]["role"] == "user" {
+			end = i + 1
+		}
+	}
+	items := a.items[:end]
+	if c.Model != a.Config.Model {
+		items, _ = model.StripReasoning(items)
+	}
+	if err := model.CopySnapshots(a.Session.Path, s.Path, items); err != nil {
+		return fmt.Errorf("copying fork attachments: %w", err)
+	}
+	return files.WriteJSON(s.File(session.TranscriptFile), Item{"items": items})
+}
+
 func (a *Agent) spawn(ctx context.Context, args Item) string {
 	task := args.String("task")
-	if strings.TrimSpace(task) == "" || len(args.Without("task", "model", "effort")) != 0 {
-		return "spawn_agent: provide a task and optional model and effort"
+	if strings.TrimSpace(task) == "" || len(args.Without("task", "model", "effort", "context")) != 0 {
+		return "spawn_agent: provide a task and optional context, model and effort"
+	}
+	mode := args.String("context")
+	if args["context"] == nil {
+		mode = "fresh"
+	}
+	if mode != "fresh" && mode != "fork" {
+		return "spawn_agent: context must be fresh or fork"
 	}
 	c := a.Config
 	for _, key := range []string{"model", "effort"} {
@@ -79,7 +112,7 @@ func (a *Agent) spawn(ctx context.Context, args Item) string {
 		return "spawn_agent: " + stop
 	}
 	// Resolve lazily on the parent goroutine, including on a resumed turn.
-	if a.team.initial != nil {
+	if mode == "fresh" && a.team.initial != nil {
 		if _, err := a.team.initial(); err != nil {
 			return "spawn_agent: " + err.Error()
 		}
@@ -88,8 +121,20 @@ func (a *Agent) spawn(ctx context.Context, args Item) string {
 	if err != nil {
 		return "spawn_agent: " + err.Error()
 	}
+	turn := Turn{Message: Message{Text: task}, InitialContext: a.team.initial, HeadlessTask: true}
+	if mode == "fork" {
+		if err := a.forkChild(s, c); err != nil {
+			os.RemoveAll(s.Path)
+			return "spawn_agent: " + err.Error()
+		}
+		s.State.PersistentPrefix = a.Session.State.PersistentPrefix && c.Model == a.Config.Model
+		turn.InitialContext = func() (string, error) {
+			return "[harness] You are a subagent. The conversation above is a snapshot from your parent, not a request to repeat its work. Agent IDs belong to the parent. Complete only this delegated task and report the result:\n\n", nil
+		}
+	}
 	worker, err := New(s, c)
 	if err != nil {
+		os.RemoveAll(s.Path)
 		return "spawn_agent: " + err.Error()
 	}
 	worker.Terminal, worker.team = a.Terminal, a.team
@@ -101,11 +146,11 @@ func (a *Agent) spawn(ctx context.Context, args Item) string {
 	run, cancel := context.WithCancel(ctx)
 	child := &subagent{id: s.ID, task: task, path: s.Path, cancel: cancel, done: make(chan struct{}), worker: worker}
 	a.children = append(a.children, child)
-	go child.run(run, worker)
-	return obj.Compact(Item{"id": s.ID, "status": "started", "model": c.Model, "effort": c.Effort, "session": s.Path})
+	go child.run(run, worker, turn)
+	return obj.Compact(Item{"id": s.ID, "status": "started", "context": mode, "model": c.Model, "effort": c.Effort, "session": s.Path})
 }
 
-func (j *subagent) run(ctx context.Context, a *Agent) {
+func (j *subagent) run(ctx context.Context, a *Agent, turn Turn) {
 	defer close(j.done)
 	defer j.cancel()
 	defer a.Client.Close()
@@ -125,7 +170,6 @@ func (j *subagent) run(ctx context.Context, a *Agent) {
 		}
 	}
 	progress("running", "Starting")
-	turn := Turn{Message: Message{Text: j.task}, InitialContext: a.team.initial, HeadlessTask: true}
 	for {
 		j.result = a.RunTurn(ctx, turn)
 		j.mu.Lock()
