@@ -49,58 +49,6 @@ func Init() error {
 	return nil
 }
 
-var defaultKeys = []string{"provider", "model", "reasoning_effort", "service_tier"}
-
-// Keep the runtime view flat. Only personal settings use the defaults group.
-func flattenDefaults(o obj.Object) error {
-	if _, ok := o["defaults"]; !ok {
-		return nil
-	}
-	group := o.Get("defaults")
-	if group == nil {
-		return errors.New("defaults must be an object")
-	}
-	maps.Copy(o, group.Pick(defaultKeys...))
-	delete(o, "defaults")
-	return nil
-}
-
-func Load() (obj.Object, error) {
-	p := Path("config.json")
-	s, err := files.Object(p)
-	if err != nil {
-		return nil, fmt.Errorf("%w. Fix it, or move the file away to start from the defaults.", err)
-	}
-	if err = flattenDefaults(s); err != nil {
-		return nil, fmt.Errorf("%s: %w", p, err)
-	}
-	if err = validateCompaction(s["compaction"]); err != nil {
-		return nil, fmt.Errorf("%s: %w", p, err)
-	}
-	return s, nil
-}
-
-// Update edits the same flat view returned by Load under the settings lock.
-func Update(edit func(obj.Object) error) error {
-	return files.Update(Path("config.json"), func(o obj.Object) error {
-		group := o.Get("defaults").Without(defaultKeys...)
-		if err := flattenDefaults(o); err != nil {
-			return err
-		}
-		if err := edit(o); err != nil {
-			return err
-		}
-		group = group.With(o.Pick(defaultKeys...))
-		for _, key := range defaultKeys {
-			delete(o, key)
-		}
-		if len(group) > 0 {
-			o["defaults"] = group
-		}
-		return nil
-	})
-}
-
 func Save(changes obj.Object) error {
 	return Update(func(o obj.Object) error { maps.Copy(o, changes); return nil })
 }
@@ -400,7 +348,7 @@ func validateCompaction(value any) error {
 	}
 	if v, ok := m["enabled"]; ok {
 		if _, ok := v.(bool); !ok {
-			return errors.New("compaction.enabled must be true or false")
+			return errors.New("compaction.use_custom_threshold must be true or false")
 		}
 	}
 	if v, ok := m["model_overrides"]; ok {

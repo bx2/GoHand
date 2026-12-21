@@ -5,52 +5,78 @@
     "reasoning_effort": "high",
     "service_tier": ""
   },
-  "api_base": "https://api.openai.com/v1",
-  "auth": "auto",
-  "api_key_env": "",
-  "context_window": 0,
-  "max_output_tokens": 0,
-  "image_max_bytes": 4000000,
-  "system_prompt_path": "",
-  "global_agents_path": "",
-  "progress_updates": null,
-  "send_reasoning": null,
-  "request_extra": {},
-  "model_options": {},
-  "model_catalog_url": "https://models.dev/api.json",
 
-  "trace_requests": false,
-  "preconnect": true,
-  "request_max_retries": 4,
-  "stream_max_retries": 5,
-  "unbounded_connection_retries": true,
-  "retry_budget_s": null,
-  "stream_idle_timeout_ms": 300000,
+  "globals": {
+    "system_prompt_path": "",
+    "agents_path": ""
+  },
+
+  "api": {
+    "base_url": "https://api.openai.com/v1",
+    "auth": "auto",
+    "key_env": "",
+    "extra_params": {},
+    "resend_reasoning": null
+  },
+
+  "limits": {
+    "context_window": 0,
+    "max_output_tokens": 0,
+    "max_image_bytes": 4000000,
+    "max_cost_usd": null
+  },
+
+  "network": {
+    "preconnect": true,
+    "request_max_retries": 4,
+    "stream_max_retries": 5,
+    "retry_until_connected": true,
+    "retry_budget_s": null,
+    "stream_idle_timeout_ms": 300000
+  },
+
+  "terminal": {
+    "theme": "auto",
+    "editor_mode": "emacs",
+    "reasoning_display": "off",
+    "mouse": true,
+    "image_previews": true,
+    "notifications": "bell"
+  },
+
+  "sessions": {
+    "auto_titles": "auto",
+    "progress_updates": null
+  },
+
+  "shell": {
+    "timeout_s": 120,
+    "environment": {
+      "inherit": "all",
+      "ignore_default_excludes": true,
+      "exclude": [],
+      "include_only": [],
+      "set": {}
+    }
+  },
 
   "compaction": {
-    "enabled": false,
+    "use_custom_threshold": false,
     "threshold_tokens": null,
     "reserve_tokens": 16384,
     "keep_recent_tokens": 20000,
     "model_overrides": {}
   },
 
-  "theme": "auto",
-  "editor_mode": "emacs",
-  "thinking": "off",
-  "mouse": true,
-  "image_previews": true,
-  "notify": "bell",
-  "session_titles": "auto",
-
-  "bash_timeout_s": 120,
-  "shell_environment_policy": {
-    "inherit": "all",
-    "ignore_default_excludes": true,
-    "exclude": [],
-    "include_only": [],
-    "set": {}
+  "models": {
+    "catalog_url": "https://models.dev/api.json",
+    "overrides": {}
   },
+
+  "debug": {
+    "trace_requests": false
+  },
+
   "hooks": {},
   "mcp_servers": {},
   "projects": {}

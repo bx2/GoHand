@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"gohand/internal/config"
-	"gohand/internal/files"
 	"gohand/internal/mcp"
 	"gohand/internal/obj"
 )
@@ -63,7 +62,7 @@ func mcpCommand(ctx context.Context, o options) int {
 				spec[k] = values
 			}
 		}
-		err := files.Update(config.Path("config.json"), func(v Item) error {
+		err := config.Update(func(v Item) error {
 			entries := v.Get("mcp_servers").With(nil)
 			if action == "remove" {
 				if entries[name] == nil {

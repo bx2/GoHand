@@ -59,7 +59,7 @@ func TestInvalidInstructionPath(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := c.SessionPrompt(); err == nil || !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), path) {
+			if _, err := c.SessionPrompt(); err == nil || !strings.Contains(err.Error(), "globals."+strings.TrimPrefix(key, "global_")) || !strings.Contains(err.Error(), path) {
 				t.Errorf("%s=%q: %v", key, path, err)
 			}
 		}

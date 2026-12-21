@@ -9,8 +9,8 @@ GoHand works without a configuration file. To change a default, edit `~/.gohand/
 
    ```json
    {
-     "image_previews": false,
-     "preconnect": false
+     "terminal": {"image_previews": false},
+     "network": {"preconnect": false}
    }
    ```
 
@@ -25,9 +25,11 @@ cp -n config.example.json ~/.gohand/config.json
 
 Don't overwrite an existing file. GoHand also saves folder trust, provider choices, and preferences you change in the terminal there. Delete a key to restore its current default. Copying the full example pins explicit values, including the model and API address.
 
+Names such as `network.preconnect` mean the `preconnect` key inside the `network` object. Existing flat settings still work. Grouped values take precedence, even when set to `false` or `null`. GoHand migrates old keys when it saves preferences. Back up your file first if you plan to use an older version.
+
 ## Set defaults for new sessions
 
-Group these four settings under `defaults`. Keep `model_options`, `api_base`, and other settings at the top level.
+Group these four settings under `defaults`.
 
 ```json
 {
@@ -40,23 +42,23 @@ Group these four settings under `defaults`. Keep `model_options`, `api_base`, an
 }
 ```
 
-Existing top-level values still work. If a key appears in both places, the grouped value wins. GoHand groups these keys when it saves preferences.
-
-**New and resumed sessions.** New sessions read your personal settings. A matching entry in `model_options` overrides the general model settings. You can override effort, speed, and window for one session with command-line options. Changing effort or speed in the terminal leaves your personal defaults unchanged. Resuming restores the session's saved provider, model, effort, speed, and folder trust. The terminal reads your current display and connection preferences even on resume. The `config.json` inside a session folder is a snapshot, not a template for personal settings.
+**New and resumed sessions.** New sessions read your personal settings. A matching entry in `models.overrides` overrides the general model settings. You can override effort, speed, and window for one session with command-line options. Changing effort or speed in the terminal leaves your personal defaults unchanged. Resuming restores the session's saved provider, model, effort, speed, and folder trust. The terminal reads your current display and connection preferences even on resume. The `config.json` inside a session folder is a snapshot, not a template for personal settings.
 
 ## Use your own instruction files
 
-To share instructions with other agents, add either or both paths to your personal `config.json`:
+To share instructions with other agents, add either or both paths under `globals` in your personal `config.json`:
 
 ```json
 {
-  "system_prompt_path": "~/.agents/SYSTEM.md",
-  "global_agents_path": "~/.agents/AGENTS.md"
+  "globals": {
+    "system_prompt_path": "~/.agents/SYSTEM.md",
+    "agents_path": "~/.agents/AGENTS.md"
+  }
 }
 ```
 
 - `system_prompt_path` replaces GoHand's [built-in base prompt](../internal/agent/prompt.md). GoHand still adds interactive and progress instructions when enabled. You can use `{transcript_path}` for the session's editable transcript and `{image_part}` for the provider's image format.
-- `global_agents_path` tells GoHand to read this file instead of `AGENTS.md` in your GoHand settings directory. GoHand sends up to 40,000 characters as user instructions on the first turn, before any trusted project instructions. Folder trust doesn't limit personal instructions.
+- `agents_path` tells GoHand to read this file instead of `AGENTS.md` in your GoHand settings directory. GoHand sends up to 40,000 characters as user instructions on the first turn, before any trusted project instructions. Folder trust doesn't limit personal instructions.
 
 Use an absolute path, `~/` for your home directory, or a path relative to the directory containing `config.json`. GoHand doesn't look in the project for these files. If a file is missing, GoHand warns you and continues without asking. It uses the built-in system prompt or your settings directory’s `AGENTS.md` (if present) for the missing override. GoHand keeps your configured paths and tries them again next session. An empty or unreadable file still prevents startup. Run `gohand doctor` to check the paths. Remove the setting or set it to `""` to restore the default.
 
@@ -66,64 +68,67 @@ Start a new session with `/new` to use your changes. Resuming or forking keeps t
 
 By default, GoHand opens a WebSocket when you start typing a message in an idle terminal. The service receives authentication headers and, when enabled, a session ID. GoHand sends no model request, project context, conversation history, draft, or attachments until you submit. It skips local commands, sign-in prompts and searches, and keeps an existing healthy connection.
 
-To wait until you submit before connecting, set `"preconnect": false` and restart GoHand. This preference also applies when you resume a session. It doesn't disable normal prompt caching or connection reuse after submission.
+To wait until you submit before connecting, set `network.preconnect` to `false` and restart GoHand. This preference also applies when you resume a session. It doesn't disable normal prompt caching or connection reuse after submission.
 
 ## Choose a provider and model
 
-Use [the sign-in commands](../README.md#build-and-start) to switch providers. Changing just `provider` in the full example can leave the old endpoint and model in place. Never put an API key in `config.json`.
+Use [the sign-in commands](../README.md#build-and-start) to switch providers. Changing just `defaults.provider` in the full example can leave the old endpoint and model in place. Never put an API key in `config.json`.
 
 | Setting | Default | How to use it |
 | --- | --- | --- |
 | `defaults.provider` | `"openai-responses"` | `openai` also selects Responses. `openrouter` or `openai-chat` selects Chat Completions. |
-| `api_base` | `"https://api.openai.com/v1"` | Provider base URL, without `/responses` or `/chat/completions`. OpenRouter defaults to `https://openrouter.ai/api/v1`. |
-| `auth` | `"auto"` | Use an available ChatGPT sign-in or API key. Choose `chatgpt` for OpenAI only, `api_key` for a key, or `none` for a service that doesn't require credentials. |
-| `api_key_env` | `""` | Name of the variable, not its value. Automatic names are `OPENAI_API_KEY` and `OPENROUTER_API_KEY` at their respective official endpoints. Set a name explicitly for a custom endpoint. |
+| `api.base_url` | `"https://api.openai.com/v1"` | Provider base URL, without `/responses` or `/chat/completions`. OpenRouter defaults to `https://openrouter.ai/api/v1`. |
+| `api.auth` | `"auto"` | Use an available ChatGPT sign-in or API key. Choose `chatgpt` for OpenAI only, `api_key` for a key, or `none` for a service that doesn't require credentials. |
+| `api.key_env` | `""` | Name of the variable, not its value. Automatic names are `OPENAI_API_KEY` and `OPENROUTER_API_KEY` at their respective official endpoints. Set a name explicitly for a custom endpoint. |
 | `defaults.model` | `"gpt-6.1-sol"` | Model ID for new sessions. OpenRouter defaults to `anthropic/claude-opus-5.5`. Run `gohand models` to list choices. |
 | `defaults.reasoning_effort` | `"high"` | Supported levels vary by model. Use `/effort` to see the choices. |
 | `defaults.service_tier` | `""` | Leave empty to inherit the service default. `default` requests Standard, `priority` requests Fast, and `ultrafast` requests Ultrafast on supported models. [Faster speeds can cost more](guide.md#change-speed). |
-| `context_window` | `0` | Use the model catalog. A positive token count sets a local budget, not the provider's limit. |
-| `max_output_tokens` | `0` | Omit the output limit. A positive value caps output tokens where supported. ChatGPT sign-in omits this field on Responses. |
-| `image_max_bytes` | `4000000` | Size target in bytes when preparing an attachment. |
-| `progress_updates` | `null` | Use the mode default: on for interactive sessions, off for `-p`. Set `true` or `false` to override. |
-| `send_reasoning` | `null` | Automatically decide whether to resend earlier reasoning fields in Chat Completions. Set `true` or `false` to override. |
-| `request_extra` | `{}` | Extra Chat Completions request fields. They can replace generated fields. Not used for Responses. |
-| `model_options` | `{}` | Override settings by exact model ID, as shown below. |
-| `model_catalog_url` | `"https://models.dev/api.json"` | Source for `gohand models --sync`. Use `null` or `""` to disable sync. |
+| `limits.context_window` | `0` | Use the model catalog. A positive token count sets a local budget, not the provider's limit. |
+| `limits.max_output_tokens` | `0` | Omit the output limit. A positive value caps output tokens where supported. ChatGPT sign-in omits this field on Responses. |
+| `limits.max_image_bytes` | `4000000` | Size target in bytes when preparing an attachment. |
+| `limits.max_cost_usd` | `null` | Stop making model calls once the recorded session cost reaches this amount in USD. A request can exceed the limit. If GoHand can’t determine the cost, it stops. |
+| `sessions.progress_updates` | `null` | Use the mode default: on for interactive sessions, off for `-p`. Set `true` or `false` to override. |
+| `api.resend_reasoning` | `null` | Automatically decide whether to resend earlier reasoning fields in Chat Completions. Set `true` or `false` to override. |
+| `api.extra_params` | `{}` | Extra Chat Completions request fields. They can replace generated fields. Not used for Responses. |
+| `models.overrides` | `{}` | Override settings by exact model ID, as shown below. |
+| `models.catalog_url` | `"https://models.dev/api.json"` | Source for `gohand models --sync`. Use `null` or `""` to disable sync. |
 
 For example, increase the window only for GPT-6.3 Astra:
 
 ```json
 {
-  "model_options": {
-    "gpt-6.3-astra": {"context_window": 500000}
+  "models": {
+    "overrides": {
+      "gpt-6.3-astra": {"context_window": 500000}
+    }
   }
 }
 ```
 
-Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `max_output_tokens`, `image_max_bytes`, and `request_extra`. You can also use `/window` and `/speed` in the terminal.
+Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `max_output_tokens`, `max_image_bytes`, and `extra_params`. You can also use `/window` and `/speed` in the terminal.
 
 ## Record requests for debugging
 
-`trace_requests` defaults to `false`. Set it to `true` and restart to [record and verify model requests](guide.md#record-model-requests-for-debugging) for new and resumed sessions, including scripts and editor connections. Traces can contain messages, images and tool results.
+`debug.trace_requests` defaults to `false`. Set it to `true` and restart to [record and verify model requests](guide.md#record-model-requests-for-debugging) for new and resumed sessions, including scripts and editor connections. Traces can contain messages, images and tool results.
 
 ## Control retries and timeouts
 
 | Setting | Default | How to use it |
 | --- | --- | --- |
-| `request_max_retries` | `4` | Retry eligible connection and server errors before a response. |
-| `stream_max_retries` | `5` | Retry interrupted streams and other eligible failures. |
-| `unbounded_connection_retries` | `true` | Keep waiting for the network after ordinary connection retries. Turn off to stop after the configured limits. |
-| `retry_budget_s` | `null` | No separate limit on total retry waits. Set seconds to cap waiting, not generation time. |
-| `stream_idle_timeout_ms` | `300000` | Wait up to five minutes between stream events before treating a response as stalled. |
-| `bash_timeout_s` | `120` | Default timeout in seconds for a Bash tool call. |
+| `network.request_max_retries` | `4` | Retry eligible connection and server errors before a response. |
+| `network.stream_max_retries` | `5` | Retry interrupted streams and other eligible failures. |
+| `network.retry_until_connected` | `true` | Keep waiting for the network after ordinary connection retries. Turn off to stop after the configured limits. |
+| `network.retry_budget_s` | `null` | No separate limit on total retry waits. Set seconds to cap waiting, not generation time. |
+| `network.stream_idle_timeout_ms` | `300000` | Wait up to five minutes between stream events before treating a response as stalled. |
+| `shell.timeout_s` | `120` | Default timeout in seconds for a Bash tool call. |
 
 ## Manage long conversations
 
-Set these keys inside `compaction`. GoHand can still summarize at the model window limit, on overflow, or when you enter `/compact`, even when `enabled` is `false`. Summaries use model tokens.
+Set these keys inside `compaction`. GoHand can still summarize at the model window limit, on overflow, or when you enter `/compact`, even when `use_custom_threshold` is `false`. Summaries use model tokens.
 
 | Key | Default | How to use it |
 | --- | --- | --- |
-| `enabled` | `false` | Enable an earlier custom threshold. |
+| `use_custom_threshold` | `false` | Enable an earlier custom threshold. |
 | `threshold_tokens` | `null` | Use the window minus the reserve. Set a positive token count for an earlier threshold. |
 | `reserve_tokens` | `16384` | Leave this much room for the reply. |
 | `keep_recent_tokens` | `20000` | Target amount of recent context to retain without summarizing. |
@@ -133,19 +138,19 @@ Set these keys inside `compaction`. GoHand can still summarize at the model wind
 
 | Setting | Default | Choices |
 | --- | --- | --- |
-| `theme` | `"auto"` | `auto`, `dark`, `light`. Change it with `/theme`. |
-| `editor_mode` | `"emacs"` | `emacs` or `vim`. Toggle with `/vim`. |
-| `thinking` | `"off"` | `off` or `full` for available reasoning summaries. |
-| `mouse` | `true` | Toggle terminal mouse controls with `/mouse`. |
-| `image_previews` | `true` | Set to `false` to show only attachment markers in Kitty and Ghostty. |
-| `notify` | `"bell"` | For turns lasting at least 30 seconds, use `bell`, `system` (macOS), or `off`. |
-| `session_titles` | `"auto"` | Set to `off` to skip automatic title generation, which can use a separate model request. |
+| `terminal.theme` | `"auto"` | `auto`, `dark`, `light`. Change it with `/theme`. |
+| `terminal.editor_mode` | `"emacs"` | `emacs` or `vim`. Toggle with `/vim`. |
+| `terminal.reasoning_display` | `"off"` | `off` or `full` for available reasoning summaries. |
+| `terminal.mouse` | `true` | Toggle terminal mouse controls with `/mouse`. |
+| `terminal.image_previews` | `true` | Set to `false` to show only attachment markers in Kitty and Ghostty. |
+| `terminal.notifications` | `"bell"` | For turns lasting at least 30 seconds, use `bell`, `system` (macOS), or `off`. |
+| `sessions.auto_titles` | `"auto"` | Set to `off` to skip automatic title generation, which can use a separate model request. |
 
 ## Configure shell commands, hooks, and folder trust
 
-**GoHand runs commands with your permissions.** Environment filtering isn't a sandbox. By default Bash tools inherit your environment, which can include credentials. `shell_environment_policy` controls what the tools inherit. It doesn't filter commands you enter yourself with `!` or `!!`.
+**GoHand runs commands with your permissions.** Environment filtering isn't a sandbox. By default Bash tools inherit your environment, which can include credentials. `shell.environment` controls what the tools inherit. It doesn't filter commands you enter yourself with `!` or `!!`.
 
-| Key in `shell_environment_policy` | Default | How to use it |
+| Key in `shell.environment` | Default | How to use it |
 | --- | --- | --- |
 | `inherit` | `"all"` | Choose `all`, `core` for a smaller set such as home, path and locale, or `none`. |
 | `ignore_default_excludes` | `true` | Set to `false` to exclude variable names containing `KEY`, `SECRET`, or `TOKEN`. |

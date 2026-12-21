@@ -12,7 +12,7 @@ func TestWindowPreferences(t *testing.T) {
 	dir := t.TempDir()
 	const sol = "gpt-6.2-sol"
 	settings := obj.Object{"model": PersistentModel, "context_window": 120000, "model_options": obj.Object{
-		PersistentModel: obj.Object{"context_window": 400000, "reasoning_effort": "high", "service_tier": "fast"},
+		PersistentModel: obj.Object{"context_window": 400000, "reasoning_effort": "high", "service_tier": "fast", "image_max_bytes": 987654},
 		sol:             obj.Object{"context_window": 500000},
 	}}
 	if err := Save(settings); err != nil {
@@ -37,7 +37,7 @@ func TestWindowPreferences(t *testing.T) {
 		t.Fatal("catalog replaced the chosen window", c.Window)
 	}
 	if err = files.Update(Path("config.json"), func(o obj.Object) error {
-		o.Get("model_options").Get(PersistentModel)["max_output_tokens"] = 12345
+		o.Get("models").Get("overrides").Get(PersistentModel)["max_output_tokens"] = 12345
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestWindowPreferences(t *testing.T) {
 	}
 	for _, source := range []obj.Object{settings, loaded} {
 		c, err := New(dir, true, source, nil)
-		if err != nil || c.Window != 872000 || c.Speed() != "fast" || c.Effort != "high" || c.MaxOutput != 12345 {
+		if err != nil || c.Window != 872000 || c.Speed() != "fast" || c.Effort != "high" || c.MaxOutput != 12345 || c.ImageLimit != 987654 {
 			t.Fatalf("lost settings: %+v, %v", c, err)
 		}
 		if err = c.SetModel(sol); err != nil || c.Window != 500000 || c.WindowName() != "default" || c.SetWindow("extended") == nil {
