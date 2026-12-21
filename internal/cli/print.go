@@ -59,7 +59,7 @@ func responseLabel(r session.ResponseStats) string {
 		fields = append(fields, "TTFT "+latency(r.FirstTextMS))
 	}
 	if r.FirstPreviewMS > 0 {
-		fields = append(fields, "first preview "+latency(r.FirstPreviewMS))
+		fields = append(fields, "TTFP "+latency(r.FirstPreviewMS))
 	}
 	if r.DurationMS > 0 {
 		fields = append(fields, "total "+latency(r.DurationMS))

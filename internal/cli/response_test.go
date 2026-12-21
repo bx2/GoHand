@@ -18,8 +18,8 @@ func TestResponseLabel(t *testing.T) {
 		{session.ResponseStats{}, ""},
 		{session.ResponseStats{Input: 512, CacheReported: true}, "0 of 512 input tokens cached (0.0%)"},
 		{session.ResponseStats{Input: 512, DurationMS: 93}, "cache not reported · total 93ms"},
-		{session.ResponseStats{Input: 40000, Cached: 30000, CacheReported: true, FirstPreviewMS: 904, FirstTextMS: 1401, DurationMS: 2350, Attempts: 2}, "30,000 of 40,000 input tokens cached (75.0%) · TTFT 1.40s · first preview 904ms · total 2.35s · 2 attempts"},
-		{session.ResponseStats{FirstTextMS: 900, FirstPreviewMS: 1000, DurationMS: 8800}, "cache not reported · TTFT 900ms · first preview 1.00s · total 8.80s"},
+		{session.ResponseStats{Input: 40000, Cached: 30000, CacheReported: true, FirstPreviewMS: 904, FirstTextMS: 1401, DurationMS: 2350, Attempts: 2}, "30,000 of 40,000 input tokens cached (75.0%) · TTFT 1.40s · TTFP 904ms · total 2.35s · 2 attempts"},
+		{session.ResponseStats{FirstTextMS: 900, FirstPreviewMS: 1000, DurationMS: 8800}, "cache not reported · TTFT 900ms · TTFP 1.00s · total 8.80s"},
 	} {
 		if s := responseLabel(tc.stats); s != tc.full {
 			t.Errorf("full %q, want %q", s, tc.full)
@@ -88,11 +88,12 @@ func TestCompactResponseFooter(t *testing.T) {
 		}
 	}
 	u.s.State.LastResponse.FirstTextMS = 0
-	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "70%/272k · first preview 983ms · 96.9% cached") {
+	u.screen.Width = 65
+	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "70%/272k · TTFP 983ms · 96.9% cached") {
 		t.Fatal(got)
 	}
 	u.c.Window = 0
-	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "first preview 983ms · 96.9% cached") || strings.Contains(got, "%/") {
+	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "TTFP 983ms · 96.9% cached") || strings.Contains(got, "%/") {
 		t.Fatal(got)
 	}
 }
