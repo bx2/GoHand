@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"gohand/internal/session"
 	"gohand/internal/termui"
 )
@@ -91,5 +93,36 @@ func TestTopicRoundTrip(t *testing.T) {
 	}
 	if _, err := os.Stat(branches[1].Path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTopicHoverMarkdown(t *testing.T) {
+	u := screenApp(t)
+	u.screen.Width = 65
+	u.push("assistant", "F8 All tests passed and `/tmp/gohand-test` is rebuilt. I’ll push the fix to [PR #18](https://github.com/bx2/GoHand/pull/18).")
+	before, _, _ := u.frame()
+	u.hover = &u.layoutCache.frame.paragraphs[0]
+	rows, _, _ := u.frame()
+	if visibleLines(before) != visibleLines(rows) || u.hover.end < 2 {
+		t.Fatal("expected unchanged wrapped text")
+	}
+	for _, line := range rows[:u.hover.end] {
+		active := false
+		for rest := line; len(rest) > 0; {
+			seq, width, n, _ := ansi.DecodeSequence(rest, 0, nil)
+			rest = rest[n:]
+			switch seq {
+			case band:
+				active = true
+			case reset, ansi.ResetStyle, "\x1b[49m":
+				active = false
+			}
+			if width > 0 && !active {
+				t.Fatalf("highlight lost at %q in %q", seq, line)
+			}
+		}
+		if active {
+			t.Fatal("highlight leaked beyond row")
+		}
 	}
 }

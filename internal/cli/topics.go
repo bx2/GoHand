@@ -98,8 +98,10 @@ func (u *app) paintTopics(rows []string, t timeline, top int) {
 			rows[j] = good + " ✓  " + reset + ansi.Cut(rows[j], 4, t.width)
 		}
 		if u.hover == &t.paragraphs[i] && !u.selection.dragging && !u.busy() {
+			// Markdown and the timeline use different spellings of SGR reset.
+			restore := strings.NewReplacer(reset, reset+band, ansi.ResetStyle, ansi.ResetStyle+band)
 			for j := max(p.first, top); j < min(p.end, top+len(rows)); j++ {
-				rows[j-top] = band + strings.ReplaceAll(rows[j-top], reset, reset+band) + reset
+				rows[j-top] = band + restore.Replace(rows[j-top]) + reset
 			}
 		}
 	}
