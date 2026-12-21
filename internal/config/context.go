@@ -228,10 +228,16 @@ func instructionFile(key, path string) (string, string, error) {
 	return path, text, nil
 }
 
+// CheckInstruction validates an override and returns its resolved path without its contents.
+func CheckInstruction(key, path string) (string, error) {
+	resolved, _, err := instructionFile(key, path)
+	return resolved, err
+}
+
 func (c Config) SessionPrompt() (string, error) {
 	_, prompt, err := instructionFile("system_prompt_path", c.SystemPromptPath)
 	if err == nil {
-		_, _, err = instructionFile("global_agents_path", c.GlobalAgentsPath)
+		_, err = CheckInstruction("global_agents_path", c.GlobalAgentsPath)
 	}
 	return prompt, err
 }

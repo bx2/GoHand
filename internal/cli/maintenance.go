@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -15,6 +16,7 @@ import (
 
 	"gohand/internal/auth"
 	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/session"
 )
 
@@ -55,6 +57,28 @@ func proxyDisplay(raw string) string {
 	return raw
 }
 
+func doctorInstructions(c config.Config, row func(string, string, string)) {
+	check := func(label, key, setting, fallback string) {
+		path, err := config.CheckInstruction(key, setting)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			row("✗", label, err.Error()+"; using "+fallback)
+		case err != nil:
+			row("✗", label, err.Error())
+		case path != "":
+			row("✓", label, "override: "+path)
+		default:
+			row("✓", label, fallback)
+		}
+	}
+	check("SYSTEM.md", "system_prompt_path", c.SystemPromptPath, "built-in system prompt")
+	agents := "no global instructions"
+	if path := config.Path("AGENTS.md"); files.Exists(path) {
+		agents = "default: " + path
+	}
+	check("global AGENTS.md", "global_agents_path", c.GlobalAgentsPath, agents)
+}
+
 func doctor(ctx context.Context, o options) int {
 	if len(o.args) != 0 {
 		return problem(fmt.Errorf("usage: gohand doctor"))
@@ -85,7 +109,7 @@ func doctor(ctx context.Context, o options) int {
 	}
 	c, err := config.New(o.dir, true, o.settings, nil)
 	if err == nil {
-		_, err = c.SessionPrompt()
+		doctorInstructions(c, row)
 	}
 	if err != nil {
 		row("✗", "settings", err.Error())
