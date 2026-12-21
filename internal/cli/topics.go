@@ -70,12 +70,10 @@ func (u *app) paragraphAt(x, y int) *paragraph {
 	if i == len(paragraphs) || paragraphs[i].first > row {
 		return nil
 	}
-	for _, r := range s.runs.between(row, row+1) {
-		if x >= r.col && x < r.col+ansi.StringWidth(r.text) {
-			return &paragraphs[i]
-		}
+	if x < 0 || x >= s.width {
+		return nil
 	}
-	return nil
+	return &paragraphs[i]
 }
 
 func (p paragraph) matches(t session.Topic) bool {
@@ -100,7 +98,9 @@ func (u *app) paintTopics(rows []string, t timeline, top int) {
 			// Markdown and the timeline use different spellings of SGR reset.
 			restore := strings.NewReplacer(reset, reset+band, ansi.ResetStyle, ansi.ResetStyle+band)
 			for j := max(p.first, top); j < min(p.end, top+len(rows)); j++ {
-				rows[j-top] = band + restore.Replace(rows[j-top]) + reset
+				line := rows[j-top]
+				padding := strings.Repeat(" ", max(0, t.width-ansi.StringWidth(line)))
+				rows[j-top] = band + restore.Replace(line) + padding + reset
 			}
 		}
 	}

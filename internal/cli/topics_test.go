@@ -105,12 +105,20 @@ func TestTopicHoverMarkdown(t *testing.T) {
 	u.screen.Width = 65
 	u.push("assistant", "F8 All tests passed and `/tmp/gohand-test` is rebuilt. I’ll push the fix to [PR #18](https://github.com/bx2/GoHand/pull/18).")
 	before, _, _ := u.frame()
-	u.hover = &u.layoutCache.frame.paragraphs[0]
+	u.s.ID = "hover-test"
+	u.hover = u.paragraphAt(u.screen.Width-1, 0)
+	u.s.ID = ""
+	if u.hover == nil {
+		t.Fatal("right edge did not trigger hover")
+	}
 	rows, _, _ := u.frame()
 	if visibleLines(before) != visibleLines(rows) || u.hover.end < 2 {
 		t.Fatal("expected unchanged wrapped text")
 	}
 	for _, line := range rows[:u.hover.end] {
+		if ansi.StringWidth(line) != u.screen.Width {
+			t.Fatalf("hover did not fill row: %q", line)
+		}
 		active := false
 		for rest := line; len(rest) > 0; {
 			seq, width, n, _ := ansi.DecodeSequence(rest, 0, nil)
