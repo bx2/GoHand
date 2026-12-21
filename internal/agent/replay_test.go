@@ -21,6 +21,8 @@ import (
 	"gohand/internal/session"
 )
 
+const autonomousPrompt = `You are a Go developer in a disposable copy of GoHand. The working directory contains the project without Git metadata. The Go toolchain and dependencies are available offline, along with Python 3 and standard shell tools, not apply_patch. Network access and files outside the workspace are unavailable. The requested deliverables include focused tests, formatted Go changes and a brief report of the change and verification.`
+
 const replayPrompt = `You are a Go developer working in a disposable copy of GoHand. Implement the assigned change in this working directory. Work independently. Use bash and parallel. Do not delegate unless the latest assignment explicitly allows delegation. Files are already checked out, without Git metadata. Do not use Git, network, external services or files outside this workspace. The Go toolchain and dependencies are available offline. Use focused tests and gofmt. Python 3 and standard shell tools are available, not apply_patch. Minimize redundant reads, use small command outputs. Do not modify unrelated files. Finish with a brief report of the change and verification.`
 
 const replayLimit = 3 * time.Minute
@@ -31,11 +33,14 @@ type replayTrial struct {
 	repeat int
 }
 
-// Each task is its own block. Across six blocks each mode takes every
-// position twice. Randomize blocks and mode order reproducibly.
-func scheduleReplay(tasks []replayTask, repeats int, seed uint64) []replayTrial {
+// Each task and repetition is one block. Balance positions across the
+// six blocks, reversing the autonomous pair for the second repetition.
+func scheduleReplay(tasks []replayTask, repeats int, seed uint64, experiment string) []replayTrial {
 	rng := rand.New(rand.NewPCG(seed, 1))
 	modes := []string{"single", "fresh", "fork"}
+	if experiment == "autonomous" {
+		modes = []string{"single", "unified"}
+	}
 	rng.Shuffle(len(modes), func(i, j int) { modes[i], modes[j] = modes[j], modes[i] })
 	var blocks [][]replayTrial
 	for rep := range repeats {
@@ -44,7 +49,7 @@ func scheduleReplay(tasks []replayTask, repeats int, seed uint64) []replayTrial 
 			for j := range modes {
 				block = append(block, replayTrial{task, modes[(i+rep+j)%len(modes)], rep + 1})
 			}
-			if rep%2 != 0 {
+			if rep%2 != 0 && len(modes) > 2 {
 				slices.Reverse(block)
 			}
 			blocks = append(blocks, block)
@@ -63,7 +68,7 @@ func TestReplaySchedule(t *testing.T) {
 	tasks = []replayTask{{Name: "a"}, {Name: "b"}, {Name: "c"}}
 	positions := map[string][3]int{}
 	seen := map[string]bool{}
-	for i, trial := range scheduleReplay(tasks, 2, 42) {
+	for i, trial := range scheduleReplay(tasks, 2, 42, "fixed") {
 		k := fmt.Sprint(trial.task.Name, trial.repeat, trial.mode)
 		if seen[k] {
 			t.Fatal("duplicate", k)
@@ -156,6 +161,20 @@ func watchReplay(dir string, start time.Time) func(Item) {
 func (trial replayTrial) run(t *testing.T, b replayBox, token, experiment string) Item {
 	t.Helper()
 	checkoutReplay(t, b.src, trial.task.Fix+"^")
+	a := b.liveAgent(t, token, experiment)
+	row := trial.play(t, a, experiment)
+	if row["workers_ms"] != nil {
+		row["before_review"] = b.grade(t, trial.task, filepath.Join(b.root, "before-review"), true)
+	}
+	visible := b.grade(t, trial.task, b.src, false)
+	hidden := b.grade(t, trial.task, b.src, true)
+	row["visible"], row["hidden"] = visible, hidden
+	row["success"] = row["status"] == "done" && row["timeout"] == false && visible.Passed && hidden.Passed && row["deviations"] == nil
+	return row
+}
+
+func (b replayBox) liveAgent(t *testing.T, token, experiment string) *Agent {
+	t.Helper()
 	b.installShell(t)
 	c, err := config.New(b.src, false, nil, Item{
 		"model": config.PersistentModel, "auth": "chatgpt", "reasoning_effort": "medium",
@@ -166,7 +185,12 @@ func (trial replayTrial) run(t *testing.T, b replayBox, token, experiment string
 		t.Fatal(err)
 	}
 	c.Shell = &config.ShellPolicy{Inherit: "none", Set: b.env}
-	s, err := session.Create(c, false, replayPrompt)
+	prompt := replayPrompt
+	if experiment == "autonomous" {
+		prompt = autonomousPrompt
+		c.MaxTurns = 24
+	}
+	s, err := session.Create(c, false, prompt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,22 +199,14 @@ func (trial replayTrial) run(t *testing.T, b replayBox, token, experiment string
 		t.Fatal(err)
 	}
 	a.Terminal = true
-	defer a.Client.Close()
+	t.Cleanup(a.Close)
 	a.Client.Credentials = func(_ context.Context, c config.Config, rejected string) (string, string, error) {
 		if c.Base != config.OpenAI || rejected != "" {
 			return "", "", fmt.Errorf("invalid replay credentials or endpoint")
 		}
 		return token, "chatgpt", nil
 	}
-	row := trial.play(t, a, experiment)
-	if row["workers_ms"] != nil {
-		row["before_review"] = b.grade(t, trial.task, filepath.Join(b.root, "before-review"), true)
-	}
-	visible := b.grade(t, trial.task, b.src, false)
-	hidden := b.grade(t, trial.task, b.src, true)
-	row["visible"], row["hidden"] = visible, hidden
-	row["success"] = row["status"] == "done" && row["timeout"] == false && visible.Passed && hidden.Passed && row["deviations"] == nil
-	return row
+	return a
 }
 
 func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
@@ -205,33 +221,48 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 		"experiment": experiment, "model": c.Model, "effort": c.Effort, "speed": c.Speed(),
 		"history_estimate": estimate(history),
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), replayLimit)
+	limit := replayLimit
+	if experiment == "autonomous" {
+		limit = 5 * time.Minute
+	}
+	row["time_limit_s"], row["max_turns"] = int(limit.Seconds()), c.MaxTurns
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
 	start := time.Now()
 	row["started_utc"] = start.UTC().Format(time.RFC3339)
 	finishWatch := watchReplay(c.Dir, start)
-	var spans []Item
+	var spans, tools []Item
 	a.Notify = func(k string, d Item) {
+		ms := time.Since(start).Milliseconds()
 		switch k {
 		case "agent_progress":
-			spans = append(spans, d.Pick("id", "status").With(Item{"ms": time.Since(start).Milliseconds()}))
-		case "tool_start":
-			if row["first_parent_tool_ms"] == nil {
-				row["first_parent_tool_ms"] = time.Since(start).Milliseconds()
+			// One interval per run. Do not retain prompts or activity text.
+			if d["status"] != "running" || d["activity"] == "Starting" {
+				spans = append(spans, d.Pick("id", "parent", "status", "context").With(Item{"ms": ms}))
 			}
+		case "tool_start", "tool_end":
+			if row["first_parent_tool_ms"] == nil {
+				row["first_parent_tool_ms"] = ms
+			}
+			tools = append(tools, Item{"event": k, "name": d["name"], "ms": ms})
 		}
 	}
 	var out Outcome
 	before := filepath.Join(filepath.Dir(c.Dir), "before-review")
 	err := a.withWriter(func() error {
+		if experiment == "autonomous" {
+			// Exactly the same input in both arms. Vary only the tools.
+			a.items = history[:len(history)-1]
+			assignment := strings.TrimSpace(trial.task.Request + " " + trial.task.Criteria)
+			out = a.submit(ctx, Turn{Message: Message{Text: assignment}, HeadlessTask: true})
+			return nil
+		}
 		a.items = history
 		a.Session.State.Count = len(history)
 		assignment := "Implement the request above yourself, including tests and integration. Do not delegate."
 		if trial.mode != "single" && experiment == "fixed" {
 			// Start the same actual workers with the same briefs, then freeze their
 			// output for later grading. No hidden tests or answers enter the review.
-			a.team = &agentTeam{root: a.Session, notify: a.notify, known: true}
-			defer a.collectPending(true)
 			for _, brief := range trial.task.Assignments {
 				result := a.spawn(ctx, Item{"task": brief, "context": trial.mode})
 				var spawned Item
@@ -239,23 +270,29 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 					return fmt.Errorf("spawn: %s", result)
 				}
 			}
-			reports := a.collectPending(false)
+			// Grading requires a stable tree, even if a worker sends mail.
+			a.Drain(ctx)
+			reports, err := a.waitAgents(ctx, nil)
+			if err != nil {
+				return err
+			}
 			row["workers_ms"] = time.Since(start).Milliseconds()
 			if err := os.CopyFS(before, os.DirFS(c.Dir)); err != nil {
 				return err
 			}
 			assignment = "Your two subagents have finished. Review and integrate their changes, fix remaining issues and verify the original request. Do not delegate further. Reports:\n" + obj.Compact(reports)
-		} else if trial.mode != "single" {
-			assignment = fmt.Sprintf("Implement the request above. Decide whether and how to delegate. If using spawn_agent, use context %q with the same model and effort. Review and integrate all changes.", trial.mode)
 		}
 		out = a.submit(ctx, Turn{Message: Message{Text: assignment}, HeadlessTask: true})
 		return nil
 	})
+	row["parent_ms"] = time.Since(start).Milliseconds()
+	a.Drain(ctx)
+	row["elapsed_ms"] = time.Since(start).Milliseconds()
+	row["parent_tools"] = tools
 	finishWatch(row)
 	if err != nil {
 		t.Fatal(err)
 	}
-	row["elapsed_ms"] = time.Since(start).Milliseconds()
 	row["status"], row["timeout"] = out.Status, ctx.Err() != nil
 	row["usage"], row["context"], row["agents"] = a.Session.State.UsageFields(), a.Session.State.Context, spans
 	events, err := a.Session.Events()
@@ -268,9 +305,13 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 		if ev["type"] != "model_call" {
 			continue
 		}
-		calls = append(calls, ev.Without("type", "timestamp"))
+		calls = append(calls, ev.Without("type", "timestamp", "worker_delta"))
 		if ev["model"] != c.Model || ev.String("reasoning_effort") != "" && ev["reasoning_effort"] != c.Effort {
-			unexpected = append(unexpected, "model or effort override")
+			if trial.mode == "unified" && ev.String("agent_id") != "" {
+				row["worker_override"] = true
+			} else {
+				unexpected = append(unexpected, "model or effort override")
+			}
 		}
 	}
 	if experiment == "fixed" || trial.mode == "single" {
@@ -287,10 +328,6 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 		if got != expected {
 			unexpected = append(unexpected, "wrong worker count")
 		}
-	} else {
-		// Observe what actually ran, including nested delegation. A request
-		// to use fork is not proof the model chose it. Zero workers is valid.
-		unexpected = append(unexpected, trial.checkDelegation(t, a.Session, events)...)
 	}
 	if len(unexpected) > 0 {
 		row["deviations"] = unexpected
@@ -302,32 +339,17 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 	return row
 }
 
-func (trial replayTrial) checkDelegation(t *testing.T, s session.Session, events []Item) []string {
+func replayToken(t *testing.T) string {
 	t.Helper()
-	var deviations []string
-	for _, ev := range events {
-		if ev["type"] != "tool_result" || ev["name"] != "spawn_agent" {
-			continue
-		}
-		var child Item
-		if json.Unmarshal([]byte(ev.String("result")), &child) != nil || child["status"] != "started" {
-			continue
-		}
-		if child["context"] != trial.mode {
-			deviations = append(deviations, "unexpected child context: "+child.String("context"))
-		}
-		id := child.String("id")
-		if !filepath.IsLocal(id) || filepath.Base(id) != id || id == "." {
-			t.Fatal("invalid child ID")
-		}
-		worker := session.Session{Path: filepath.Join(s.File("agents"), id)}
-		nested, err := worker.Events()
-		if err != nil {
-			t.Fatal(err)
-		}
-		deviations = append(deviations, trial.checkDelegation(t, worker, nested)...)
+	cfg, err := config.New(".", false, nil, Item{"model": config.PersistentModel, "auth": "chatgpt"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return deviations
+	token, kind, err := auth.Token(t.Context(), cfg, "")
+	if err != nil || kind != "chatgpt" || token == "" {
+		t.Fatalf("ChatGPT sign-in required: %v", err)
+	}
+	return token
 }
 
 func TestReplayAgents(t *testing.T) {
@@ -352,22 +374,15 @@ func TestReplayAgents(t *testing.T) {
 	defer f.Close()
 	tasks := replayTasks(t)
 	warm := replayPreflight(t, tasks)
-	for i, trial := range scheduleReplay(tasks, 2, 42) {
-		cfg, err := config.New(".", false, nil, Item{"model": config.PersistentModel, "auth": "chatgpt"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		token, kind, err := auth.Token(t.Context(), cfg, "")
-		if err != nil || kind != "chatgpt" || token == "" {
-			t.Fatalf("ChatGPT sign-in required: %v", err)
-		}
+	for i, trial := range scheduleReplay(tasks, 2, 42, experiment) {
+		token := replayToken(t)
 		name := fmt.Sprintf("%02d-%s-%s-%d", i+1, trial.task.Name, trial.mode, trial.repeat)
 		if !t.Run(name, func(t *testing.T) {
 			row := trial.run(t, newReplayBox(t, warm), token, experiment)
 			if err := json.NewEncoder(f).Encode(row); err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("%s: %v, %vms, success=%v", name, row["status"], row["elapsed_ms"], row["success"])
+			t.Logf("%s: %v, %vms, success=%v, worker events=%d, calls=%d", name, row["status"], row["elapsed_ms"], row["success"], len(row.Objects("agents")), len(row.Objects("calls")))
 			if row["deviations"] != nil {
 				t.Fatalf("unexpected replay configuration: %v", row["deviations"])
 			}
@@ -386,14 +401,14 @@ func TestReplayStrategies(t *testing.T) {
 	for _, tc := range []struct {
 		mode, experiment, actual string
 		calls                    int
-		mismatch                 bool
 	}{
-		{"single", "fixed", "", 1, false},
-		{"fresh", "fixed", "fresh", 3, false},
-		{"fork", "fixed", "fork", 3, false},
-		{"fresh", "autonomous", "", 1, false},
-		{"fork", "autonomous", "fork", 3, false},
-		{"fork", "autonomous", "fresh", 3, true},
+		{"single", "fixed", "", 1},
+		{"fresh", "fixed", "fresh", 3},
+		{"fork", "fixed", "fork", 3},
+		{"single", "autonomous", "", 1},
+		{"unified", "autonomous", "", 1},
+		{"unified", "autonomous", "fork", 3},
+		{"unified", "autonomous", "fresh", 3},
 	} {
 		t.Run(tc.mode+"-"+tc.experiment+"-"+tc.actual, func(t *testing.T) {
 			a, _ := conversation(t, nil)
@@ -417,6 +432,9 @@ func TestReplayStrategies(t *testing.T) {
 				if first != task.History {
 					t.Errorf("missing history: %q", first)
 				}
+				if tc.experiment == "autonomous" && results["join"] == "" && (last != task.Request || len(items) != 3) {
+					t.Errorf("unexpected autonomous instructions: %q", last)
+				}
 				if tc.experiment == "autonomous" && tc.actual != "" && results["join"] == "" {
 					return []Item{agentCall("spawn_agent", "a", Item{"task": task.Assignments[0], "context": tc.actual}), agentCall("wait_agent", "join", Item{})}
 				}
@@ -426,9 +444,25 @@ func TestReplayStrategies(t *testing.T) {
 				return []Item{say("reviewed")}
 			})
 			row := trial.play(t, a, tc.experiment)
-			if row["status"] != "done" || row.Get("usage").Int("model_calls") != tc.calls || (row["deviations"] != nil) != tc.mismatch {
+			if row["status"] != "done" || row.Get("usage").Int("model_calls") != tc.calls || row["deviations"] != nil {
 				t.Fatal(row)
 			}
 		})
+	}
+}
+
+func TestAutonomousReplaySchedule(t *testing.T) {
+	tasks := []replayTask{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+	runs := scheduleReplay(tasks, 2, 42, "autonomous")
+	if len(runs) != 12 {
+		t.Fatal(len(runs))
+	}
+	first := map[string]string{}
+	for i := 0; i < len(runs); i += 2 {
+		a, b := runs[i], runs[i+1]
+		if a.task.Name != b.task.Name || a.repeat != b.repeat || a.mode == b.mode || first[a.task.Name] == a.mode {
+			t.Fatal(runs)
+		}
+		first[a.task.Name] = a.mode
 	}
 }

@@ -1,6 +1,6 @@
 # GoHand subagent pilot, December 21, 2026
 
-**Keep fresh context as the default. Use a fork when the child needs earlier decisions.** Forked teams made the first edit sooner in this pilot, but neither team strategy improved the number of passing patches or beat the single agent's median elapsed time. The three tasks are too few to establish a general speed or quality ranking.
+**This pilot forced two workers to finish before the parent began review.** Under those assignments, forked teams made the first edit sooner, but neither team strategy improved the number of passing patches or beat the single agent's median elapsed time. This does not rank subagents in general. See the [autonomous follow-up](AUTONOMOUS.md) for what happened when the model could choose.
 
 ## Results
 
@@ -28,6 +28,6 @@ In a separate package check, all 18 final candidates retained the original passi
 
 The harness used a new cache key for each attempt, shared within a team. It did **not** prewarm the parent history. Two of 12 forked children reported first-call cache reads (13,824 of 68,818 input tokens in total), versus zero of 12 fresh children. The parent ran later: all five fork reviewers with first-call usage reported a cache hit. Later calls within a conversation account for much of the overall cache reuse. The totals don't show how often a child would hit an already warm parent cache.
 
-The next comparison should let the parent decide whether to delegate. Use tasks with independent work and decisions buried in longer, already cached histories. Specify the expected terminal behavior explicitly. Don't infer a P95 or change defaults from two repetitions per task.
+These two repetitions per task cannot establish a P95 or determine the best context default. Longer, already cached histories with earlier decisions remain untested.
 
 [Reproduce the tables](README.md#inspect-the-saved-pilot-without-using-quota) from [the saved measurements](pilot.jsonl). The data omits prompts, commands, paths and original agent IDs. It retains call metrics and the start and end of each worker's lifetime. The separate post-run diagnostics above aren't part of the scoring harness.

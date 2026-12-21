@@ -21,12 +21,12 @@ import (
 )
 
 type replayTask struct {
-	Name, Fix, Request, History string
-	Sources, Assignments        []string
-	Package, Filter             string
-	Accept                      []string
-	Documentation               string
-	reference                   map[string][]byte
+	Name, Fix, Request, History, Criteria string
+	Sources, Assignments                  []string
+	Package, Filter                       string
+	Accept                                []string
+	Documentation                         string
+	reference                             map[string][]byte
 }
 
 func replayTasks(t *testing.T) []replayTask {

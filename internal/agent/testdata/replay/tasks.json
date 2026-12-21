@@ -18,6 +18,7 @@
     "name": "paste",
     "fix": "b06d866586bea7019b86d350d7ae90002ba2d30b",
     "request": "Ctrl-G currently opens the external editor with [Pasted ...] markers instead of the full text. Expand long pastes before editing. Preserve inline image attachments, spacing, multiple pastes and edits through submission. Add regression coverage.",
+    "criteria": "Before Ctrl-G keep the compact paste markers. After saving the external edit, the terminal draft must show the edited text inline alongside the image marker and trailing text, not collapse it back to paste markers. Enter submits it literally, even if it starts with /help.",
     "history": "Long pastes should stay compact in the terminal draft. The problem is specifically what Ctrl-G sends to the external editor. Edited text must survive submitting it alongside image attachments; a literal slash command at the start of pasted content must remain text.",
     "sources": ["internal/cli/input.go"],
     "assignments": [
@@ -32,6 +33,7 @@
     "name": "table",
     "fix": "c1d19f65ba8f8c2475511164afaba05426a851df",
     "request": "Fix the GoHand Markdown table selection panic on narrow terminals: index out of range [4] with length 4 in tableText.consume. Keep complete cells, copied TSV and width constraints when borders get clipped. At widths too narrow for a table preserve all fields via the existing stacked layout. Add regression tests.",
+    "criteria": "Four-column tables with six-letter values must fit and copy as TSV at widths 32 through 37. At 23 columns a four-column row with one-letter headings and three-letter values must stack as one Heading: value line per field, without grid borders.",
     "history": "The failure happens when the rendered right border of a four-column Markdown table has been clipped. A simple bounds guard that loses the last value is not enough. Preserve style, wrap and aligned selections, including bold cell contents. Check widths in the low thirties and a very narrow width near 23.",
     "sources": ["internal/cli/table.go", "internal/cli/markdown.go", "internal/cli/markdown_test.go"],
     "assignments": [
