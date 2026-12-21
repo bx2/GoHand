@@ -111,7 +111,7 @@ When the model finishes, hover over a paragraph in its reply. Double-click the h
 
 Enter `/resolve` to ask the model for a short decision. Edit it and press Enter to approve, or press Esc to keep discussing. Approval returns you to the root and marks the paragraph with a check. To return without deciding, enter `/root`. Double-click the same paragraph to reopen the branch.
 
-The status line shows the number of pending decisions, for example `[3]`. Click the count or enter `/reconcile` to review them. Select a decision to inspect or drop it. **Drop** permanently deletes that decision and its branch. **Drop all** deletes all pending decisions and their branches. Neither action undoes file changes.
+The status line shows the number of pending decisions, for example `[3]`. Click the count or enter `/reconcile` to review them. Select a decision to inspect, edit, or drop it. **Drop** permanently deletes that decision and its branch. **Drop all** deletes all pending decisions and their branches. Neither action undoes file changes.
 
 Select **Reconcile remaining decisions** to send the approved decisions together, without the branch discussions. The root model checks for conflicts and updates its recommendations. Until you reconcile, the root model doesn't see the decisions.
 

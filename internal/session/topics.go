@@ -150,3 +150,17 @@ func (s Session) DropTopic(t Topic) error {
 		return slices.Delete(list, i, i+1), nil
 	})
 }
+
+func (s Session) EditDecision(t Topic, value string) error {
+	if value == "" {
+		return errors.New("empty decision")
+	}
+	return s.updateTopics(func(list []Topic) ([]Topic, error) {
+		i := slices.Index(list, t)
+		if i < 0 || t.Reconciled || t.Decision == "" {
+			return nil, errors.New("decision changed; review again")
+		}
+		list[i].Decision = value
+		return list, nil
+	})
+}

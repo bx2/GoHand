@@ -172,7 +172,7 @@ func (u *app) resolveTopic() {
 		return
 	}
 	u.topicTurn("Summarize our decision about the following topic in one short, self-contained sentence. Return only the proposed decision. Do not use tools.\n\n"+u.topic.Focus, func(reply string) {
-		u.ask("Edit decision · Enter to approve · Esc to keep discussing", text(reply), strings.Join(strings.Fields(text(reply)), " "), false, func(decision string) {
+		u.editDecision(reply, func(decision string) {
 			root, err := session.Find(u.topic.Root)
 			if err == nil {
 				err = root.ResolveTopic(u.topic, strings.TrimSpace(decision))
@@ -184,6 +184,11 @@ func (u *app) resolveTopic() {
 			u.open(root, false, false)
 		})
 	})
+}
+
+func (u *app) editDecision(value string, save func(string)) {
+	u.ask("Edit decision", "", text(value), false, save)
+	u.panel.WrapInput = true
 }
 
 func (u *app) pendingTopics() []session.Topic {
@@ -218,8 +223,16 @@ func (u *app) reviewTopics() {
 			u.confirmDrop(pending)
 		default:
 			t := pending[i]
-			u.choose("Review decision", text(t.Decision)+"\n\n"+text(t.Focus), choices([]string{"Back", "Drop this decision"}), 0, func(i int, _ string) {
-				if i == 1 {
+			u.choose("Review decision", text(t.Decision)+"\n\n"+text(t.Focus), choices([]string{"Edit decision", "Drop this decision", "Back"}), 0, func(i int, _ string) {
+				if i == 0 {
+					u.editDecision(t.Decision, func(value string) {
+						if err := u.s.EditDecision(t, strings.TrimSpace(value)); err != nil {
+							u.error(err)
+							return
+						}
+						u.reviewTopics()
+					})
+				} else if i == 1 {
 					u.confirmDrop([]session.Topic{t})
 				} else {
 					u.reviewTopics()
