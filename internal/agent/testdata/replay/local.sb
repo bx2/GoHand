@@ -1,0 +1,10 @@
+(version 1)
+;; Only for replayed shell commands and grading. The model client runs outside.
+(allow default)
+(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
+(deny file-write* network*)
+(allow file-read-metadata)
+(allow file-read* (subpath (param "GOROOT")) (subpath (param "MODULES")))
+(allow file-read* file-write* (subpath (param "WORK")) (literal "/dev/null") (literal "/dev/tty") (literal "/dev/ptmx") (regex #"^/dev/(tty|pty)[a-zA-Z0-9]+$"))
+(allow network-bind network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))
