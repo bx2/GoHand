@@ -129,11 +129,18 @@ func terminal(ctx context.Context, o options) int {
 				used += u.s.Cost() + " · "
 			}
 		}
-		fmt.Printf("Session saved · %sgohand --resume %s\n", used, u.s.ID)
+		fmt.Printf("Session saved · %sgohand --resume %s\n", used, u.resumeID())
 	} else if u.flash != "" {
 		return problem(errors.New(u.flash))
 	}
 	return 0
+}
+
+func (u *app) resumeID() string {
+	if u.topic.Root != "" {
+		return u.topic.Root
+	}
+	return u.s.ID
 }
 
 func (u *app) open(s session.Session, fork, initial bool) {

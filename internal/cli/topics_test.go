@@ -168,7 +168,15 @@ func TestResumeActiveTopic(t *testing.T) {
 	}
 	u.a.Client.Close()
 	v := &app{ctx: t.Context(), events: make(chan event, 32), opts: u.opts}
-	v.open(root, false, true)
+	v.opts.id = u.resumeID()
+	if v.opts.id != root.ID {
+		t.Fatalf("exit suggested %s, want root %s", v.opts.id, root.ID)
+	}
+	saved, err := v.opts.earlier()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.open(saved, false, true)
 	if v.s.ID != branch.ID || len(v.pendingTopics()) != 0 {
 		t.Fatal(v.s.ID, v.log)
 	}
@@ -181,7 +189,7 @@ func TestResumeActiveTopic(t *testing.T) {
 		t.Fatal("direct topic resume not remembered")
 	}
 	v.open(root, true, true)
-	if v.topic.Root != "" || v.s.ID == branch.ID || v.s.ID == root.ID {
+	if v.resumeID() != v.s.ID || v.topic.Root != "" || v.s.ID == branch.ID || v.s.ID == root.ID {
 		t.Fatal("ordinary fork redirected")
 	}
 	if err := branch.Remove(false); err != nil {
