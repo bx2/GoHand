@@ -6,7 +6,11 @@ import json
 import statistics
 
 
-MODES = {"fixed": ("single", "fresh", "fork"), "autonomous": ("single", "unified")}
+MODES = {
+    "fixed": ("single", "fresh", "fork"),
+    "autonomous": ("single", "unified"),
+    "steering": ("single", "unified", "suggested", "required"),
+}
 
 
 def validate(rows):
@@ -25,7 +29,7 @@ def validate(rows):
             if sum(c[field] for c in calls) != u[field]:
                 raise ValueError(f"{field} total mismatch: {key}")
         for c in calls:
-            if r["mode"] == "unified" and c.get("agent_id"):
+            if r["experiment"] != "fixed" and r["mode"] != "single" and c.get("agent_id"):
                 continue  # Worker overrides are experimental outcomes.
             if c["model"] != r["model"] or c.get("reasoning_effort", r["effort"]) != r["effort"]:
                 raise ValueError(f"model or effort changed: {key}")
@@ -35,12 +39,25 @@ def validate(rows):
             count = sum(s["status"] != "running" for s in r["agents"] or [])
             if count != (0 if r["mode"] == "single" else 2):
                 raise ValueError(f"unexpected worker count: {key}")
-        if r["experiment"] == "autonomous":
+        if r["experiment"] != "fixed":
             workers = {s["id"] for s in r["agents"] or [] if s["status"] == "running"}
             if r["mode"] == "single" and workers:
                 raise ValueError(f"single arm delegated: {key}")
             if any(c.get("agent_id") and c["agent_id"] not in workers for c in calls):
                 raise ValueError(f"missing worker start: {key}")
+            if r["experiment"] == "steering":
+                offered = {"bash", "parallel"}
+                if r["mode"] != "single":
+                    offered.update(("spawn_agent", "send_message", "list_agents", "wait_agent", "stop_agent"))
+                starts = [e["name"] for e in r["parent_tools"] or [] if e["event"] == "tool_start"]
+                children = r["worker_tools"] or []
+                used = set(starts) | {e["name"] for e in children}
+                if set(r["offered_tools"]) != offered or not used <= offered:
+                    raise ValueError(f"unexpected tool set: {key}")
+                if any(e["id"] not in workers for e in children) or len(starts) + len(children) != u["tool_calls"]:
+                    raise ValueError(f"missing tool activity: {key}")
+                if r["warmup"]["input_tokens"] <= 0:
+                    raise ValueError(f"unrecorded warm-up: {key}")
             if not 0 <= r["parent_ms"] <= r["elapsed_ms"]:
                 raise ValueError(f"invalid parent duration: {key}")
             passed = (r["status"] == "done" and not r["timeout"] and
@@ -142,10 +159,112 @@ def paired_results(groups):
           f"Median paired change: {statistics.median(deltas)/1000:+.1f} s (including failures).")
 
 
+def activity(r):
+    """Intersect worker lifetimes with measured parent intervals, counting overlaps once."""
+    active = set()
+    windows = []
+    previous = 0
+    for ev in r["agents"] or []:
+        name, now = ev["id"], ev["ms"]
+        if not previous <= now <= r["elapsed_ms"]:
+            raise ValueError("worker activity out of order or outside trial")
+        previous = now
+        if ev["status"] == "running":
+            if not active:
+                start = now
+            if name in active:
+                raise ValueError("duplicate worker start")
+            active.add(name)
+        else:
+            if name not in active:
+                raise ValueError("worker stopped before starting")
+            active.remove(name)
+            if not active:
+                windows.append((start, now))
+    if active:
+        raise ValueError("worker never stopped")
+
+    def during(a, b):
+        return sum(max(0, min(b, end) - max(a, begin)) for begin, end in windows)
+
+    totals = collections.Counter()
+    for stream in (r["parent_steps"], r["parent_tools"]):
+        current = None
+        for ev in stream or []:
+            now = ev["ms"]
+            if ev["event"] in ("model_call", "tool_start"):
+                # A failed request may be followed by a retry without reported usage.
+                current = (ev.get("name", "model"), now)
+            elif current:
+                label, start = current
+                totals[label] += during(start, now)
+                current = None
+        if current and current[0] == "wait_agent":
+            totals["wait_agent"] += during(current[1], r["parent_ms"])
+    totals["live"] = sum(end - begin for begin, end in windows)
+    totals["tail"] = max(0, r["parent_ms"] - windows[-1][1]) if windows else None
+    totals["drain"] = r["elapsed_ms"] - r["parent_ms"]
+    return totals
+
+
+def steering_results(rows):
+    conditions = {(r["task"], r["fix"], r["repeat"], r["history_estimate"], r["time_limit_s"], r["max_turns"]) for r in rows}
+    if len(conditions) != 1:
+        raise ValueError("expected one matched steering block")
+    print("| Mode | Passed | Parent (s) | All done (s) | Parent + worker calls | Input | Uncached | Output |")
+    print("|---|---|---:|---:|---:|---:|---:|---:|")
+    for r in rows:
+        u = r["usage"]
+        parent = [c for c in r["calls"] if not c.get("agent_id")]
+        print(f"| {r['mode']} | {'yes' if r['success'] else 'no'} | {seconds(r['parent_ms'])} | {seconds(r['elapsed_ms'])} | "
+              f"{len(parent)} + {len(r['calls'])-len(parent)} | {u['input_tokens']:,} | {u['input_tokens']-u['cached_tokens']:,} | "
+              f"{u['output_tokens']:,} |")
+    print("\n| Mode | Fresh / fork workers | Parent bash / parallel | Worker bash / parallel | Messages | Any worker live (s) | Parent model / shell / wait during workers (s) | Parent after workers (s) | Drain (s) |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for r in rows:
+        t = activity(r)
+        workers = {e["id"]: e["context"] for e in r["agents"] or [] if e["status"] == "running"}
+        contexts = collections.Counter(workers.values())
+        p = collections.Counter(e["name"] for e in r["parent_tools"] or [] if e["event"] == "tool_start")
+        w = collections.Counter(e["name"] for e in r["worker_tools"] or [])
+        print(f"| {r['mode']} | {contexts['fresh']} / {contexts['fork']} | {p['bash']} / {p['parallel']} | "
+              f"{w['bash']} / {w['parallel']} | {p['send_message'] + w['send_message']} | {seconds(t['live'])} | "
+              f"{seconds(t['model'])} / {seconds(t['bash']+t['parallel'])} / {seconds(t['wait_agent'])} | "
+              f"{seconds(t['tail'])} | {seconds(t['drain'])} |")
+    print("\nWorker time includes I/O and waits. Parent intervals measure wall time, not useful work. Messages count send_message calls.")
+    print("\n| Mode | Role | Calls | First call cached / input | Uncached input | Output |")
+    print("|---|---|---:|---:|---:|---:|")
+    for r in rows:
+        roles = {"root": "parent"}
+        roles.update({e["id"]: e["context"] for e in r["agents"] or [] if e["status"] == "running"})
+        for name, role in roles.items():
+            calls = [c for c in r["calls"] if c.get("agent_id", "root") == name]
+            first = f"{calls[0]['cached_tokens']:,} / {calls[0]['input_tokens']:,}" if calls else "—"
+            uncached = sum(c["input_tokens"] - c["cached_tokens"] for c in calls)
+            outputs = sum(c["output_tokens"] for c in calls)
+            print(f"| {r['mode']} | {role} | {len(calls)} | {first} | {uncached:,} | {outputs:,} |")
+    print()
+    print(f"Excluded {len(rows)} separate warm-up calls: {sum(r['warmup']['input_tokens'] for r in rows):,} input and "
+          f"{sum(r['warmup']['output_tokens'] for r in rows):,} output tokens.")
+    for row in rows:
+        if row["mode"] == "required" and not row["agents"]:
+            print("Required delegation was not observed. Patch correctness is scored separately.")
+    if any(r.get("worker_override") for r in rows):
+        print("Workers used model or effort overrides. See individual call records.")
+    if len(rows) < len(MODES["steering"]):
+        print("Incomplete steering block: some modes are missing.")
+    print("\n| Task | Rep | Mode | Parent calls | Worker status (calls) | Failed checks |")
+    print("|---|---|---|---:|---|---|")
+    for r in rows:
+        print(details(r))
+
+
 def summarize(rows):
     experiment, model, effort, speed = validate(rows)
     modes = MODES[experiment]
     print(f"{len(rows)} trials · {experiment} · {model} · {effort} · {speed}\n")
+    if experiment == "steering":
+        return steering_results(rows)
     print("| Task | Rep | Mode | Parent status | Workers¹ | Visible | Hidden | Success | Seconds | First edit² | Calls | Input | Uncached | Output |")
     print("|---|---:|---|---|---|---|---|---|---:|---:|---:|---:|---:|---:|")
     groups = collections.defaultdict(list)

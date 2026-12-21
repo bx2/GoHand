@@ -29,9 +29,13 @@ type replayTask struct {
 	reference                             map[string][]byte
 }
 
-func replayTasks(t *testing.T) []replayTask {
+func replayTasks(t *testing.T, experiment string) []replayTask {
 	t.Helper()
-	b, err := os.ReadFile("testdata/replay/tasks.json")
+	name := "tasks.json"
+	if experiment == "steering" {
+		name = "settings.json"
+	}
+	b, err := os.ReadFile(filepath.Join("testdata/replay", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,10 +43,13 @@ func replayTasks(t *testing.T) []replayTask {
 	if err := json.Unmarshal(b, &tasks); err != nil {
 		t.Fatal(err)
 	}
+	if experiment == "steering" && (len(tasks) != 1 || tasks[0].Name != "settings" || tasks[0].Package != "internal/config") {
+		t.Fatal("expected the settings migration fixture")
+	}
 	seen := map[string]bool{}
 	for _, task := range tasks {
 		_, err := hex.DecodeString(task.Fix)
-		if err != nil || len(task.Fix) != 40 || len(task.Assignments) != 2 || len(task.Accept) == 0 ||
+		if err != nil || len(task.Fix) != 40 || (experiment != "steering" && len(task.Assignments) != 2) || len(task.Accept) == 0 || len(task.Sources) == 0 ||
 			task.Filter == "" || task.Name == "" || seen[task.Name] || !filepath.IsLocal(task.Package) ||
 			slices.ContainsFunc(task.Sources, func(p string) bool { return !filepath.IsLocal(p) }) {
 			t.Fatalf("invalid replay task: %s", task.Name)
@@ -271,6 +278,13 @@ func replayPreflight(t *testing.T, tasks []replayTask) string {
 		checkoutReplay(t, before, task.Fix+"^")
 		checkoutReplay(t, after, task.Fix)
 		task.reference = referenceTests(t, after, task.Package)
+		if task.Name == "settings" {
+			checks, err := os.ReadFile("testdata/replay/settings_checks.go")
+			if err != nil {
+				t.Fatal(err)
+			}
+			task.reference["settings_replay_test.go"] = checks
+		}
 		tasks[i].reference = task.reference
 		// Only test failure is evidence for a useful fixture, not a missing toolchain.
 		red := b.grade(t, task, before, true)
@@ -293,7 +307,7 @@ func TestReplayPreflight(t *testing.T) {
 	if os.Getenv("GOHAND_REPLAY") != "check" {
 		t.Skip("set GOHAND_REPLAY=check for historical red/green controls")
 	}
-	replayPreflight(t, replayTasks(t))
+	replayPreflight(t, replayTasks(t, os.Getenv("GOHAND_REPLAY_EXPERIMENT")))
 }
 
 func TestReplayInstallTests(t *testing.T) {

@@ -33,13 +33,16 @@ type replayTrial struct {
 	repeat int
 }
 
-// Each task and repetition is one block. Balance positions across the
-// six blocks, reversing the autonomous pair for the second repetition.
+// Each task and repetition is one block. Randomize the four steering
+// arms once; balance positions across repetitions of the smaller tasks.
 func scheduleReplay(tasks []replayTask, repeats int, seed uint64, experiment string) []replayTrial {
 	rng := rand.New(rand.NewPCG(seed, 1))
 	modes := []string{"single", "fresh", "fork"}
-	if experiment == "autonomous" {
+	switch experiment {
+	case "autonomous":
 		modes = []string{"single", "unified"}
+	case "steering":
+		modes = []string{"single", "unified", "suggested", "required"}
 	}
 	rng.Shuffle(len(modes), func(i, j int) { modes[i], modes[j] = modes[j], modes[i] })
 	var blocks [][]replayTrial
@@ -60,7 +63,7 @@ func scheduleReplay(tasks []replayTask, repeats int, seed uint64, experiment str
 }
 
 func TestReplaySchedule(t *testing.T) {
-	tasks := replayTasks(t)
+	tasks := replayTasks(t, "fixed")
 	if len(tasks) == 0 {
 		t.Fatal("no replay fixtures")
 	}
@@ -186,9 +189,12 @@ func (b replayBox) liveAgent(t *testing.T, token, experiment string) *Agent {
 	}
 	c.Shell = &config.ShellPolicy{Inherit: "none", Set: b.env}
 	prompt := replayPrompt
-	if experiment == "autonomous" {
+	if experiment != "fixed" {
 		prompt = autonomousPrompt
 		c.MaxTurns = 24
+		if experiment == "steering" {
+			c.MaxTurns = 48
+		}
 	}
 	s, err := session.Create(c, false, prompt)
 	if err != nil {
@@ -222,8 +228,17 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 		"history_estimate": estimate(history),
 	}
 	limit := replayLimit
-	if experiment == "autonomous" {
+	switch experiment {
+	case "autonomous":
 		limit = 5 * time.Minute
+	case "steering":
+		limit = 10 * time.Minute
+		row["warmup"] = warmReplay(t, a, history)
+		var offered []string
+		for _, tool := range a.tools {
+			offered = append(offered, tool.String("name"))
+		}
+		row["offered_tools"] = offered
 	}
 	row["time_limit_s"], row["max_turns"] = int(limit.Seconds()), c.MaxTurns
 	ctx, cancel := context.WithTimeout(t.Context(), limit)
@@ -231,7 +246,7 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 	start := time.Now()
 	row["started_utc"] = start.UTC().Format(time.RFC3339)
 	finishWatch := watchReplay(c.Dir, start)
-	var spans, tools []Item
+	var spans, tools, steps []Item
 	a.Notify = func(k string, d Item) {
 		ms := time.Since(start).Milliseconds()
 		switch k {
@@ -239,8 +254,18 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 			// One interval per run. Do not retain prompts or activity text.
 			if d["status"] != "running" || d["activity"] == "Starting" {
 				spans = append(spans, d.Pick("id", "parent", "status", "context").With(Item{"ms": ms}))
+				if experiment == "steering" {
+					t.Logf("%dms: worker %s %s %s", ms, d.String("id"), d.String("context"), d.String("status"))
+				}
+			}
+		case "model_call", "usage":
+			if experiment == "steering" {
+				steps = append(steps, Item{"event": k, "ms": ms})
 			}
 		case "tool_start", "tool_end":
+			if experiment == "steering" && k == "tool_start" {
+				t.Logf("%dms: parent %s", ms, d.String("name"))
+			}
 			if row["first_parent_tool_ms"] == nil {
 				row["first_parent_tool_ms"] = ms
 			}
@@ -250,11 +275,10 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 	var out Outcome
 	before := filepath.Join(filepath.Dir(c.Dir), "before-review")
 	err := a.withWriter(func() error {
-		if experiment == "autonomous" {
-			// Exactly the same input in both arms. Vary only the tools.
+		if experiment != "fixed" {
+			// No scripted work allocation, wait or review in either model-led experiment.
 			a.items = history[:len(history)-1]
-			assignment := strings.TrimSpace(trial.task.Request + " " + trial.task.Criteria)
-			out = a.submit(ctx, Turn{Message: Message{Text: assignment}, HeadlessTask: true})
+			out = a.submit(ctx, Turn{Message: Message{Text: trial.assignment()}, HeadlessTask: true})
 			return nil
 		}
 		a.items = history
@@ -289,6 +313,23 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 	a.Drain(ctx)
 	row["elapsed_ms"] = time.Since(start).Milliseconds()
 	row["parent_tools"] = tools
+	if experiment == "steering" {
+		row["parent_steps"] = steps
+		// Read journals only after draining. Store tool names, not arguments.
+		var workerTools []Item
+		for _, w := range a.Workers() {
+			events, err := (session.Session{Path: w.String("session")}).Events()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range events {
+				if e["type"] == "tool_call" {
+					workerTools = append(workerTools, Item{"id": w.String("id"), "name": e.String("name")})
+				}
+			}
+		}
+		row["worker_tools"] = workerTools
+	}
 	finishWatch(row)
 	if err != nil {
 		t.Fatal(err)
@@ -307,7 +348,7 @@ func (trial replayTrial) play(t *testing.T, a *Agent, experiment string) Item {
 		}
 		calls = append(calls, ev.Without("type", "timestamp", "worker_delta"))
 		if ev["model"] != c.Model || ev.String("reasoning_effort") != "" && ev["reasoning_effort"] != c.Effort {
-			if trial.mode == "unified" && ev.String("agent_id") != "" {
+			if experiment != "fixed" && trial.mode != "single" && ev.String("agent_id") != "" {
 				row["worker_override"] = true
 			} else {
 				unexpected = append(unexpected, "model or effort override")
@@ -360,7 +401,7 @@ func TestReplayAgents(t *testing.T) {
 	if experiment == "" {
 		experiment = "fixed"
 	}
-	if experiment != "fixed" && experiment != "autonomous" {
+	if experiment != "fixed" && experiment != "autonomous" && experiment != "steering" {
 		t.Fatal("unknown experiment")
 	}
 	dest := os.Getenv("GOHAND_REPLAY_OUT")
@@ -372,9 +413,12 @@ func TestReplayAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	tasks := replayTasks(t)
+	tasks, repeats := replayTasks(t, experiment), 2
+	if experiment == "steering" {
+		repeats = 1
+	}
 	warm := replayPreflight(t, tasks)
-	for i, trial := range scheduleReplay(tasks, 2, 42, experiment) {
+	for i, trial := range scheduleReplay(tasks, repeats, 42, experiment) {
 		token := replayToken(t)
 		name := fmt.Sprintf("%02d-%s-%s-%d", i+1, trial.task.Name, trial.mode, trial.repeat)
 		if !t.Run(name, func(t *testing.T) {

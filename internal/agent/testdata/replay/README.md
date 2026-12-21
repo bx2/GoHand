@@ -1,12 +1,13 @@
 # Compare agent tools on historical GoHand tasks
 
-The replay runs the current GoHand agent against the parent of each fix in [tasks.json](tasks.json). It uses the requirements and source excerpts named in that file to reconstruct a short conversation. It doesn't load your saved chats. Each trial gets a new directory without Git history, a copy of the same warmed Go build cache, and a new prompt cache key. The agents in a trial share the working directory and cache key.
+The replay runs the current GoHand agent against the first parent of each fix in [the smaller tasks](tasks.json) or [the settings migration](settings.json). It reconstructs a conversation from the requirements and source excerpts listed in the fixture. It doesn't load your saved chats. Each trial gets a new directory without Git history, a copy of the same warmed Go build cache, and a new prompt cache key. The agents in a trial share the working directory and cache key.
 
 ## Inspect the saved pilot without using quota
 
-Read the [autonomous comparison](AUTONOMOUS.md) or [fixed-assignment pilot](PILOT.md). Regenerate either report from the repository root with Python 3.9 or later:
+Read the [steering comparison](STEERING.md), [autonomous comparison](AUTONOMOUS.md) or [fixed-assignment pilot](PILOT.md). Recompute the tables from the saved measurements with Python 3.9 or later. Run these commands from the repository root:
 
 ```sh
+python3 internal/agent/testdata/replay/report.py internal/agent/testdata/replay/steering.jsonl
 python3 internal/agent/testdata/replay/report.py internal/agent/testdata/replay/autonomous.jsonl
 python3 internal/agent/testdata/replay/report.py internal/agent/testdata/replay/pilot.jsonl
 ```
@@ -33,6 +34,23 @@ python3 internal/agent/testdata/replay/report.py results.jsonl
 ```
 
 Choose a new absolute output path for each run. The runner repeats the local controls, then writes one JSON line per completed attempt. It keeps earlier results if interrupted. Ordinary `go test ./...` uses a simulated provider and skips live and platform-specific checks.
+
+## Compare steering on a larger feature
+
+The `steering` study uses [one cross-package feature](settings.json) and four attempts in a seeded order. `single` has Bash and `parallel`. `unified` has those and all agent tools. They get identical requests. `suggested` and `required` add one sentence each to the last user message, not the system prompt. See the [exact wording and warm-up](../../replay_steering_test.go). No worker is started by the benchmark, even in `required`. A passing patch and compliance with the request to delegate are separate outcomes.
+
+To check the larger fixture **without model calls**, run:
+
+```sh
+GOHAND_REPLAY=check GOHAND_REPLAY_EXPERIMENT=steering \
+  go test -count=1 -timeout=5m -v -run '^TestReplayPreflight$' ./internal/agent
+```
+
+To repeat the live study, replace `autonomous` with `steering` in the [live pilot command](#run-the-live-pilot). This uses ChatGPT quota. Each attempt starts with a separate untimed model call using the same source history and cache key as the scored parent. The warm-up uses a different connection. Its output is discarded, and no requested tools run. Check the first scored call’s cache reads rather than assuming a hit. Each attempt has ten minutes for the whole team and 48 model steps per turn. Both the timer and token totals include workers through shutdown, not the warm-up or external grading.
+
+The visible check runs the candidate’s `internal/config` tests. The hidden check runs the shipped configuration tests and [additional checks](settings_checks.go) through the public configuration and CLI entry points. They cover mixed files, updates, trust and MCP writes, `doctor` output and fallback, and the example and guides. The historical CLI test uses a private helper, so the additional checks call `cli.Run` instead of requiring a particular helper name. The score is not a full repository test.
+
+The offline report counts actual worker starts, not just tool calls. It combines overlapping worker lifetimes before counting parent activity. Model time runs from a parent request to reported usage and includes network time. Shell time counts the parent’s `bash` and `parallel` tool intervals. Waiting counts explicit `wait_agent` intervals, not a parent using Bash to poll. Parent time after the last worker and worker time after the parent replies are shown separately. These are elapsed intervals, not measures of useful work. Run `python3 -B internal/agent/testdata/replay/test_report.py` to check the calculations.
 
 ## Compare autonomous choices
 
