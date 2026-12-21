@@ -431,7 +431,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 			u.counterWidth = len(counter)
 			prefix = accent + counter + reset
 		} else if u.topic.Root != "" {
-			prefix = accent + "⑂ · /resolve or /root" + reset
+			prefix = accent + "⑂: /resolve" + reset + " or " + accent + "/root" + reset
 		}
 		rows = append(rows, prefix+u.footerWidth(max(4, w-ansi.StringWidth(prefix))))
 	}

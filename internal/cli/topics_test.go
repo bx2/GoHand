@@ -145,7 +145,7 @@ func TestTopicFooterAndSeparators(t *testing.T) {
 		u.topic.Root = tc.root
 		u.editor.Set(tc.draft)
 		rows, _, _ := u.bottom()
-		if strings.Contains(visibleLines(rows), "⑂ · /resolve or /root") != (tc.root != "") || strings.Count(strings.Join(rows, "\n"), tc.color+strings.Repeat("─", u.screen.Width)) != 2 {
+		if strings.HasPrefix(rows[len(rows)-1], accent+"⑂: /resolve"+reset+" or "+accent+"/root"+reset) != (tc.root != "") || strings.Count(strings.Join(rows, "\n"), tc.color+strings.Repeat("─", u.screen.Width)) != 2 {
 			t.Fatalf("unexpected input area: %q", rows)
 		}
 	}
