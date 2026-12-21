@@ -36,10 +36,13 @@ func TestResponseUsageView(t *testing.T) {
 	if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "15%/272k · TTFT 250ms · 75.0% cached · ≈$0.42") {
 		t.Fatal(got)
 	}
-	for _, cmd := range []string{"/usage", "/status"} {
+	for _, cmd := range []string{"/usage", "/session", "/status"} {
 		u.log = nil
 		u.submit(cmd)
 		out := visibleLines(u.conversation())
+		if strings.Contains(out, "Resume: gohand --resume ") != (cmd != "/usage") {
+			t.Fatal(cmd, out)
+		}
 		if !strings.Contains(out, "3 model calls") || !strings.Contains(out, "30,000 of 40,000 input tokens cached (75.0%)") || !strings.Contains(out, "total 1.45s") {
 			t.Fatal(cmd, out)
 		}

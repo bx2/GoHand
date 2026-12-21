@@ -82,7 +82,7 @@ Faster speeds cost more. The picker only lists speeds supported by the model. Av
 
 ## Check cache reuse and response time
 
-Enter `/usage` or `/status` to see the last model response below your session totals. For example, `30,000 of 40,000 input tokens cached (75.0%)` means the provider reused three quarters of that response's input. **Cache not reported** means the provider didn't give a usable count. It's different from a measured 0%. If any call lacks a cache count, GoHand shows **cache total unknown** for the session.
+Enter `/usage` or `/session` to see the last model response below your session totals. For example, `30,000 of 40,000 input tokens cached (75.0%)` means the provider reused three quarters of that response's input. **Cache not reported** means the provider didn't give a usable count. It's different from a measured 0%. If any call lacks a cache count, GoHand shows **cache total unknown** for the session.
 
 **TTFT** (time to first token) measures how long GoHand waits to receive the first chunk of nonblank response text. A chunk can contain several tokens. If the provider sends all the text at once, TTFT reflects when that reply arrives. **TTFP** (time to first preview) measures how long GoHand waits for the first tool preview. **Total** ends when the model finishes its response. Times start when GoHand submits the model request, include retries, and exclude tool execution. One task can use several model responses. A summary made by `/compact` counts toward your session totals but doesn't replace the last response.
 
@@ -97,7 +97,7 @@ Enter `/window` between turns to choose how much conversation GoHand can keep be
 | GPT-6.3 Astra | 272K | 500K | 872K |
 | GPT-6.2 Sol | 500K | — | 872K |
 
-In the bottom bar, `70%/272k` means you’ve used 70% of a 272,000-token window. Enter `/status` for token counts.
+In the bottom bar, `70%/272k` means you’ve used 70% of a 272,000-token window. Enter `/usage` for token counts.
 
 A larger window doesn't raise your account's input limit or restore messages already summarized. [Longer requests can cost more](https://developers.openai.com/api/docs/pricing).
 
@@ -107,7 +107,7 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 ## Resume, branch, or rewind
 
-Run `gohand` to start a new conversation. To return to a saved conversation, run the `gohand --resume ID` command printed when you quit. Enter `/session` before you quit to see the resume command, session title, start time, model, working directory, and where GoHand saves the session.
+Run `gohand` to start a new conversation. To return to a saved conversation, run the `gohand --resume ID` command printed when you quit. Enter `/session` (also `/status`) before you quit to see the resume command, session title, start time, model, working directory, and where GoHand saves the session.
 
 | To | Run |
 | --- | --- |
