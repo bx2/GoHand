@@ -84,9 +84,9 @@ Faster speeds cost more. The picker only lists speeds supported by the model. Av
 
 Enter `/usage` or `/status` to see the last model response below your session totals. For example, `30,000 of 40,000 input tokens cached (75.0%)` means the provider reused three quarters of that response's input. **Cache not reported** means the provider didn't give a usable count. It's different from a measured 0%. If any call lacks a cache count, GoHand shows **cache total unknown** for the session.
 
-**TTFT** (time to first token) measures how long GoHand waits to receive the first chunk of nonblank response text. A chunk can contain several tokens. If the provider sends all the text at once, TTFT reflects when that reply arrives. **First preview** shows how long GoHand waited for the first tool preview. **Total** ends when the model finishes its response. Times start when GoHand submits the model request, include retries, and exclude tool execution. One task can use several model responses. A summary made by `/compact` counts toward your session totals but doesn't replace the last response.
+**TTFT** (time to first token) measures how long GoHand waits to receive the first chunk of nonblank response text. A chunk can contain several tokens. If the provider sends all the text at once, TTFT reflects when that reply arrives. **TTFP** (time to first preview) measures how long GoHand waits for the first tool preview. **Total** ends when the model finishes its response. Times start when GoHand submits the model request, include retries, and exclude tool execution. One task can use several model responses. A summary made by `/compact` counts toward your session totals but doesn't replace the last response.
 
-The bottom bar shows `70%/272k · TTFT 1.42s · 96.9% cached` when there's room. If the response contains only tool calls, you'll see the first preview time instead of TTFT.
+The bottom bar shows `70%/272k · TTFT 1.42s · 96.9% cached` when there's room. If the response contains only tool calls, you'll see TTFP instead of TTFT.
 
 ## Change the context window
 

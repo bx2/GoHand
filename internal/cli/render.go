@@ -261,7 +261,7 @@ func (u *app) footer() string {
 	if r.FirstTextMS > 0 {
 		add("TTFT " + latency(r.FirstTextMS))
 	} else if r.FirstPreviewMS > 0 {
-		add("first preview " + latency(r.FirstPreviewMS))
+		add("TTFP " + latency(r.FirstPreviewMS))
 	}
 	if percent := cachePercent(r); percent != "" {
 		add(percent + " cached")
