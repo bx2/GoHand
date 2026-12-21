@@ -35,6 +35,7 @@ type queuedMessage struct {
 }
 
 type app struct {
+	topicUI
 	running                   string
 	preview                   Item
 	phase                     time.Time
@@ -212,6 +213,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.scroll = 0
 	a.Notify = func(k string, d Item) { u.events <- event{kind: k, data: d} }
 	a.Start(u.ctx)
+	u.loadTopics()
 	for _, warning := range warnings {
 		u.say(warning)
 	}
@@ -383,6 +385,10 @@ func (u *app) ask(title, sub, initial string, secret bool, done func(string)) {
 }
 
 func (u *app) startTurn(m agent.Message) {
+	u.startTurnWithResult(m, nil)
+}
+
+func (u *app) startTurnWithResult(m agent.Message, after func(string)) {
 	a, c := u.a, u.c
 	u.work("Thinking", func(ctx context.Context) completion {
 		result := a.RunTurn(ctx, cliTurn(c, m))
@@ -411,6 +417,9 @@ func (u *app) startTurn(m agent.Message) {
 				}
 			}
 			if result.OK() {
+				if after != nil && !u.quitting {
+					after(result.Summary)
+				}
 				return sendQueued
 			}
 			return restoreDraft

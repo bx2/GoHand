@@ -85,13 +85,14 @@ func (u *app) welcome(w int) []string {
 }
 
 type timeline struct {
-	width   int
-	rows    []string
-	runs    textRuns
-	strips  []timelineStrip
-	outputs map[string]timeline
-	inTurn  bool
-	last    string
+	paragraphs []paragraph
+	width      int
+	rows       []string
+	runs       textRuns
+	strips     []timelineStrip
+	outputs    map[string]timeline
+	inTurn     bool
+	last       string
 }
 
 func (t *timeline) gap(kind string) {
@@ -315,6 +316,7 @@ func (u *app) layoutHistory() timeline {
 		t.rows = u.welcome(w)
 	}
 	var started time.Time
+	replyIndex := 0
 	links := linkCommands(u.log)
 	for pos := 0; pos < len(u.log); pos++ {
 		e := u.log[pos]
@@ -332,7 +334,10 @@ func (u *app) layoutHistory() timeline {
 			t.message(body, true)
 			u.reserveImages(&t, pos, e)
 		case "assistant":
-			t.reply(u.markdown.lines(pos, body, w-4))
+			replyIndex++
+			reply := u.markdown.lines(pos, body, w-4)
+			t.reply(reply)
+			t.indexParagraphs(reply, replyIndex)
 		case "tool_call":
 			t.gap("tool")
 			switch e.String("name") {

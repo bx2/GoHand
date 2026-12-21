@@ -66,6 +66,7 @@ func (u *app) key(k string) {
 		u.mouse(k)
 		return
 	}
+	u.hover = nil
 	u.selection.clear()
 	if u.panel != nil {
 		u.panel.Key(k)

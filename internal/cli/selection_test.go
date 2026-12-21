@@ -101,7 +101,7 @@ func TestSelectionDragAndClipboard(t *testing.T) {
 	}
 	mouseAt(u, "down", 11, 0)
 	mouseAt(u, "up", 11, 0)
-	if clip() != "bold" {
+	if clip() != "First" {
 		t.Fatalf("double click: %q", clip())
 	}
 }

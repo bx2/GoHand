@@ -113,7 +113,7 @@ func (t *Terminal) Reset() { t.prev = nil }
 func (t *Terminal) SetMouse(on bool) {
 	t.Mouse = on
 	if on {
-		fmt.Print("\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+		fmt.Print("\x1b[?1000h\x1b[?1003h\x1b[?1006h")
 	} else {
 		fmt.Print("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l")
 	}

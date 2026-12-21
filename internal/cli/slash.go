@@ -22,6 +22,9 @@ import (
 var builtins = []choice{
 	{Label: "/copy", Hint: "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)"},
 	{Label: "/fork", Hint: "copy this conversation into a new session and go on there (also /branch)"},
+	{Label: "/resolve", Hint: "propose a decision in this topic branch"},
+	{Label: "/root", Hint: "return to the root conversation"},
+	{Label: "/reconcile", Hint: "review pending decisions, drop unwanted ones and reconcile the rest"},
 	{Label: "/context", Hint: "open the model's editable transcript in $EDITOR"},
 	{Label: "/compact", Hint: "summarize older messages now and keep recent context (uses model tokens)"},
 	{Label: "/thinking", Hint: "show the model's reasoning summaries (full) or leave them out"},
@@ -69,7 +72,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 6: "Session", 10: "Model", 15: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 9: "Session", 13: "Model", 18: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
@@ -85,6 +88,12 @@ func (u *app) slash(cmd, arg string) bool {
 		u.opts.settings = settings
 		u.opts.dir = u.c.Dir
 		u.open(session.Session{}, false, false)
+	case "/resolve":
+		u.resolveTopic()
+	case "/root":
+		u.returnToRoot()
+	case "/reconcile":
+		u.reviewTopics()
 	case "/fork":
 		u.open(u.s, true, false)
 	case "/rename":

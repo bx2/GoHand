@@ -47,7 +47,7 @@ GoHand reuses the connection between tool calls and messages. When the earlier c
 
 ## Copy conversation text
 
-Drag across a message, code block, table, or command output. GoHand highlights the text and copies it when you release the mouse button. Double-click to copy a word. To select beyond the visible conversation, hold the pointer at the top or bottom edge while dragging.
+Drag across a message, code block, table, or command output. GoHand highlights the text and copies it when you release the mouse button. To select beyond the visible conversation, hold the pointer at the top or bottom edge while dragging.
 
 GoHand leaves out menus, the input area, the status line, and timeline decorations. It rejoins lines that wrap to fit the terminal and keeps line breaks in code. To use your terminal’s own selection instead, enter `/mouse`. Enter it again to restore GoHand’s mouse controls.
 
@@ -104,6 +104,16 @@ A larger window doesn't raise your account's input limit or restore messages alr
 **Switch to a smaller window.** Enter `/window default` or choose a smaller preset. GoHand checks the estimated conversation size plus space for the reply (16,384 tokens by default). For example, 490K tokens plus that reserve won't fit in 500K. GoHand keeps the larger window without dropping messages or calling the model. To make room, enter `/compact` while the larger window is active, then try again. Summarizing uses model tokens.
 
 **Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model. To set the window for just one session, use `gohand --model gpt-6.3-astra --window extended` or `gohand --resume ID --window maximum`.
+
+## Explore a topic without interrupting the conversation
+
+When the model finishes, hover over a paragraph in its reply. Double-click the highlighted paragraph to open a branch with the current conversation and the paragraph quoted in your input. Add your question and press Enter. Branches share project files, so edits you make in a branch also affect the root.
+
+Enter `/resolve` to ask the model for a short decision. Edit it and press Enter to approve, or press Esc to keep discussing. Approval returns you to the root and marks the paragraph with a check. To return without deciding, enter `/root`. Double-click the same paragraph to reopen the branch.
+
+The status line shows the number of pending decisions, for example `[3]`. Click the count or enter `/reconcile` to review them. Select a decision to inspect or drop it. **Drop** permanently deletes that decision and its branch. **Drop all** deletes all pending decisions and their branches. Neither action undoes file changes.
+
+Select **Reconcile remaining decisions** to send the approved decisions together, without the branch discussions. The root model checks for conflicts and updates its recommendations. Until you reconcile, the root model doesn't see the decisions.
 
 ## Resume, branch, or rewind
 

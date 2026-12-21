@@ -1,0 +1,88 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+
+	"gohand/internal/session"
+	"gohand/internal/termui"
+)
+
+func TestTopicRoundTrip(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(Item{"status": "completed", "output": []Item{{"type": "message", "role": "assistant", "content": []Item{{"type": "output_text", "text": "F1 First topic.\n\nF2 Second topic."}}}}, "usage": Item{"input_tokens": 120, "output_tokens": 20}})
+	}))
+	defer server.Close()
+	u := sessionApp(t, server.URL)
+	palette(false)
+	u.screen.Width, u.screen.Height, u.screen.Mouse = 82, 50, true
+	u.submit("What are the findings?")
+	finishImageTurn(t, u)
+	root := u.s
+	var branches []session.Session
+	for i, decision := range []string{"Discard this answer", "Keep this answer"} {
+		rows, _, _ := u.frame()
+		if len(u.layoutCache.frame.paragraphs) != 2 {
+			t.Fatal(visibleLines(rows), u.layoutCache.frame.paragraphs)
+		}
+		p := u.layoutCache.frame.paragraphs[i]
+		y := p.first - u.selection.top
+		u.key(fmt.Sprintf("\x1b[<35;6;%dM", y+1))
+		hover, _, _ := u.frame()
+		if hover[y] == rows[y] {
+			t.Fatal("no hover")
+		}
+		for range 2 {
+			mouseAt(u, "down", 5, y)
+			mouseAt(u, "up", 5, y)
+		}
+		if u.topic.Root != root.ID || u.editor.Text != "> "+p.focus+"\n\n" {
+			t.Fatal(u.topic, u.editor.Text, u.log)
+		}
+		branches = append(branches, u.s)
+		u.editor.Set(u.editor.Text + "private discussion")
+		u.key(termui.Enter)
+		finishImageTurn(t, u)
+		u.submit("/resolve")
+		finishImageTurn(t, u)
+		if u.panel == nil || !u.panel.Prompt || u.panel.Input.Text == "" {
+			t.Fatal("missing decision", u.log)
+		}
+		u.panel.Input.Set(decision)
+		u.key(termui.Enter)
+		if u.s.ID != root.ID || len(u.pendingTopics()) != i+1 {
+			t.Fatal(u.s.ID, u.topics, u.log)
+		}
+	}
+	if len(root.Prompts()) != 1 {
+		t.Fatal(root.Prompts())
+	}
+	u.open(root, false, false)
+	rows, _, _ := u.frame()
+	if !strings.Contains(rows[len(rows)-1], "[2]") {
+		t.Fatal(visibleLines(rows))
+	}
+	mouseAt(u, "down", 1, len(rows)-1)
+	for _, key := range []string{termui.Enter, termui.Down, termui.Enter, termui.Down, termui.Enter} {
+		u.key(key)
+	}
+	if _, err := os.Stat(branches[0].Path); !os.IsNotExist(err) || len(u.pendingTopics()) != 1 {
+		t.Fatal(err, u.topics)
+	}
+	u.key(termui.Down)
+	u.key(termui.Enter)
+	finishImageTurn(t, u)
+	prompts := root.Prompts()
+	if len(prompts) != 2 || !strings.Contains(prompts[1], "Keep this answer") || strings.Contains(prompts[1], "Discard") || strings.Contains(prompts[1], "private discussion") || len(u.pendingTopics()) != 0 {
+		t.Fatal(prompts, u.topics)
+	}
+	if _, err := os.Stat(branches[1].Path); err != nil {
+		t.Fatal(err)
+	}
+}
