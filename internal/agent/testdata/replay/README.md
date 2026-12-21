@@ -2,6 +2,14 @@
 
 The replay runs the current GoHand agent against the parent of each fix in [tasks.json](tasks.json). It uses the requirements and source excerpts named in that file to reconstruct a short conversation. It doesn't load your saved chats. Each trial gets a new directory without Git history, a copy of the same warmed Go build cache, and a new prompt cache key. The agents in a trial share the working directory and cache key.
 
+## Inspect the saved pilot without using quota
+
+Read the [December 2026 pilot](PILOT.md), or regenerate the tables from the repository root with Python 3.9 or later:
+
+```sh
+python3 internal/agent/testdata/replay/report.py internal/agent/testdata/replay/pilot.jsonl
+```
+
 ## Check the fixtures locally
 
 Use a full Git checkout on macOS with the Go toolchain from `go.mod`, Git, `rg`, Python 3.9 or later, `sandbox-exec`, and an APFS temporary directory. Run these commands from the repository root:
