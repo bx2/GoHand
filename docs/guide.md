@@ -71,9 +71,17 @@ By default, agents start with the project instructions and their assigned task (
 
 Agents use the parent's model and reasoning effort by default. You can ask for a different model on the same provider or a different effort for a particular task.
 
-Watch the terminal for each running agent's ID, activity, and token count. Send a follow-up to redirect or stop one agent, for example, “Ask the CLI agent to skip the examples.” **Esc** stops the whole turn, including any agents it started. Stopping an agent doesn't undo its edits.
+**Agents can keep editing files after GoHand replies.** The terminal shows their IDs, activity and token counts even while you type your next request. You can ask GoHand to wait for results, but it doesn't have to. The parent receives completion reports at its next model step or, if idle, on your next turn. Reports alone don’t start a new root turn.
 
-GoHand collects the reports before it finishes the turn. Session totals include the agents' usage, but the context meter shows only the main conversation. Each agent keeps its own transcript and command logs under `agents/ID/` in its parent's session folder. With `--json`, look for `agent_progress` events.
+To talk to a worker directly:
+
+1. Enter `/subagents` and select a conversation. Use **Page Up** and **Page Down** to scroll.
+2. Type a message and press **Enter**. A running worker receives it during generation when supported or at the next step. A finished or stopped worker resumes with its previous conversation. Agents can also message each other directly.
+3. Press **Ctrl+C** in the worker view to stop just that worker. Its edits and conversation remain, and other workers continue. Press **Esc** to return to the parent.
+
+In the parent view, **Esc** during a turn interrupts the parent and all running workers. Closing or switching sessions stops background work. Worker IDs and pending messages last only while that session is open. Each worker’s saved transcript and logs remain under `agents/ID/` in its parent's session folder.
+
+Session totals include worker usage. The context meter shows only the main conversation. For scripts, `-p` lets workers finish before the process exits, without starting another parent review. With `--json`, look for `agent_progress` events.
 
 ## Choose a model and effort
 

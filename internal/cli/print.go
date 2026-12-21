@@ -323,6 +323,10 @@ func headless(ctx context.Context, o options) int {
 	}
 	a.Start(ctx)
 	out := a.RunTurn(ctx, turn)
+	if out.OK() {
+		a.Drain(ctx)
+	}
+	a.Close()
 	s = a.Session
 	if ctx.Err() != nil {
 		return 130

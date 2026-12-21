@@ -401,7 +401,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 		}
 		return
 	}
-	if u.busy() {
+	if u.busy() || len(u.agents) > 0 {
 		rows = append(rows, rule+" ┆")
 		rows = append(rows, u.progress(time.Now())...)
 	}
@@ -455,6 +455,9 @@ func (u *app) bottom() (rows []string, x, y int) {
 }
 
 func (u *app) frame() ([]string, int, int) {
+	if u.view != nil {
+		return u.workerFrame()
+	}
 	w, h := u.screen.Width, u.screen.Height
 	t := u.layout()
 	body := t.rows

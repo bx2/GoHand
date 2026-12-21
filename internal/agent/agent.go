@@ -62,7 +62,8 @@ func failed(err error) Outcome { return Outcome{"error", err.Error()} }
 
 type Agent struct {
 	team     *agentTeam
-	children []*subagent
+	self     *subagent
+	initial  func() (string, error)
 	notifyMu sync.Mutex
 	trace    session.Recorder
 	timer    responseTimer
@@ -103,6 +104,7 @@ func New(s session.Session, c config.Config) (*Agent, error) {
 	if err := a.load(s); err != nil {
 		return nil, err
 	}
+	a.initTeam()
 	return a, nil
 }
 
@@ -148,8 +150,8 @@ func (a *Agent) load(s session.Session) error {
 	prompt := string(raw)
 	if a.Config.SystemPromptPath == "" {
 		// Older sessions keep a copy of their original tool list.
-		for _, old := range []string{"Tool: bash.", "Tools: bash and parallel."} {
-			prompt = strings.ReplaceAll(prompt, "\n"+old+"\n", "\nTools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and cancel_agent.\n")
+		for _, old := range []string{"Tool: bash.", "Tools: bash and parallel.", "Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and cancel_agent."} {
+			prompt = strings.ReplaceAll(prompt, "\n"+old+"\n", "\nTools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and stop_agent.\n")
 		}
 	}
 	a.prompt = strings.NewReplacer("{transcript_path}", s.File(session.TranscriptFile), "{image_part}", part).Replace(prompt)
@@ -275,6 +277,9 @@ func (a *Agent) withWriter(fn func() error) error {
 			return err
 		}
 		a.issue = nil
+		if a.team != nil && a.self == nil {
+			a.team.refresh(a.Session.State)
+		}
 		return fn()
 	})
 }

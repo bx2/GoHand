@@ -1,10 +1,17 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"gohand/internal/obj"
+	"gohand/internal/termui"
 )
 
 func TestSubagentActivity(t *testing.T) {
@@ -23,5 +30,89 @@ func TestSubagentActivity(t *testing.T) {
 	u.observe("agent_progress", Item{"id": "1", "status": "done"})
 	if got := view(); strings.Contains(got, "Agent 1") || !strings.Contains(got, "Agent 3") || strings.Contains(got, "more running") {
 		t.Fatal(got)
+	}
+}
+
+func TestSubagentViewDuringIdleParent(t *testing.T) {
+	var calls atomic.Int32
+	active := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req Item
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		calls.Add(1)
+		input := obj.Compact(req["input"])
+		answer := "parent reply"
+		switch {
+		case strings.Contains(input, "direct follow-up"):
+			if !strings.Contains(input, "worker task") {
+				t.Error("worker context lost")
+			}
+			answer = "resumed reply"
+		case strings.Contains(input, "function_call_output"):
+		case strings.Contains(input, "worker task"):
+			close(active)
+			<-r.Context().Done()
+			return
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(Item{"status": "completed", "output": []Item{{"type": "function_call", "call_id": "spawn", "name": "spawn_agent", "arguments": `{"task":"worker task"}`}}})
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(Item{"status": "completed", "output": []Item{{"type": "message", "role": "assistant", "content": []Item{{"type": "output_text", "text": answer}}}}})
+	}))
+	defer srv.Close()
+	u := sessionApp(t, srv.URL)
+	defer u.closeAgent()
+	u.screen.Width, u.screen.Height = 90, 30
+	u.submit("parent")
+	event := func() {
+		v := nextShellEvent(t, u)
+		if v.done != nil {
+			v.done()
+		} else {
+			u.observe(v.kind, v.data)
+		}
+	}
+	for u.busy() || len(u.agents) == 0 {
+		event()
+	}
+	select {
+	case <-active:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no live worker")
+	}
+	rows, _, _ := u.frame()
+	if !strings.Contains(visibleLines(rows), "Background agents") || u.activityRow >= 0 {
+		t.Fatal(visibleLines(rows))
+	}
+	u.editor.Set("saved parent draft")
+	u.slash("/subagents", "")
+	if u.panel == nil {
+		t.Fatal("no picker")
+	}
+	u.key(termui.Enter)
+	if u.view == nil {
+		t.Fatal("no worker view")
+	}
+	u.key("\x03")
+	for u.view.status != "stopped" {
+		event()
+	}
+	u.key(termui.Paste + "direct follow-up")
+	u.key(termui.Enter)
+	for u.view.status != "done" {
+		event()
+	}
+	rows, _, _ = u.frame()
+	if !strings.Contains(visibleLines(rows), "resumed reply") {
+		t.Fatal(visibleLines(rows))
+	}
+	u.key(termui.Esc)
+	if u.view != nil || u.busy() || u.editor.Text != "saved parent draft" || calls.Load() != 4 || u.s.State.Calls != 3 || len(u.s.Prompts()) != 1 {
+		t.Fatal(u.editor.Text, calls.Load(), u.s.State)
 	}
 }

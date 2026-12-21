@@ -217,6 +217,7 @@ func (a *Agent) save(status string) error {
 }
 
 func (a *Agent) saveStatus(status string) error {
+	a.syncWorkers()
 	a.Session.Status = status
 	return a.Session.Append("checkpoint", Item{"state": a.Session.State, "status": status})
 }

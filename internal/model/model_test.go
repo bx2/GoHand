@@ -32,7 +32,7 @@ func TestParallelToolSchema(t *testing.T) {
 	for _, provider := range []string{config.Responses, config.Chat} {
 		r := request(t, provider, "https://example.test")
 		tools := r.Body(false, false).Objects("tools")
-		names := []string{"bash", "parallel", "spawn_agent", "send_message", "list_agents", "wait_agent", "cancel_agent"}
+		names := []string{"bash", "parallel", "spawn_agent", "send_message", "list_agents", "wait_agent", "stop_agent"}
 		if len(tools) != len(names) {
 			t.Fatal(tools)
 		}

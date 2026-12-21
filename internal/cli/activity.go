@@ -52,6 +52,9 @@ func (u *app) activityLine(now time.Time) string {
 func (u *app) progress(now time.Time) []string {
 	w := u.screen.Width
 	rows := []string{u.activityLine(now)}
+	if !u.busy() && len(u.agents) > 0 {
+		rows[0] = dim + "  Background agents · can edit files · /subagents"
+	}
 	if u.preview != nil && !u.closing {
 		// Show the latest descriptions, not the command text. Keep room
 		// for the prompt and queued messages on short terminals.

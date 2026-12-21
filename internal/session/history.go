@@ -65,6 +65,7 @@ func (u State) UsageFields() obj.Object {
 }
 
 type State struct {
+	Workers          WorkerUsage   `json:"workers,omitzero"`
 	PersistentPrefix bool          `json:"persistent_prefix,omitempty"`
 	Fresh            bool          `json:"fresh,omitempty"`
 	LastResponse     ResponseStats `json:"last_response,omitzero"`
@@ -259,7 +260,8 @@ func clipTitle(text string) string {
 }
 
 type metadata struct {
-	RequestHash                        string `json:"sha256"`
+	WorkerDelta                        *WorkerUsage `json:"worker_delta"`
+	RequestHash                        string       `json:"sha256"`
 	Type, ID, CWD, Status, Title, Text string
 	CacheID                            string    `json:"session_id"`
 	Timestamp                          time.Time `json:"timestamp"`
@@ -292,13 +294,21 @@ func (s *Session) apply(e metadata) {
 		}
 	case "trace_request":
 		s.LastRequest = e.RequestHash
+	case "model_call", "worker_usage":
+		if e.WorkerDelta != nil {
+			s.State.AddWorkers(*e.WorkerDelta)
+		}
 	case "tool_call":
 		s.State.Tools++
 	case "tool_result":
 		s.State.Bash = max(s.State.Bash, e.Bash)
 	case "tool_batch", "checkpoint", "finish", "fork":
 		if e.State != nil {
+			workers := s.State.Workers
 			s.State = *e.State
+			if e.Type != "fork" {
+				s.State.IncludeWorkers(workers)
+			}
 		}
 		s.Status = e.Status
 	}

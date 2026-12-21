@@ -215,16 +215,24 @@ func TestCancelNestedAgents(t *testing.T) {
 						cancel()
 						return nil
 					}
-					return []Item{agentCall("cancel_agent", "stop", Item{"id": spawnedID(t, results["start"])})}
+					return []Item{agentCall("stop_agent", "stop", Item{"id": spawnedID(t, results["start"])})}
 				}
-				if !strings.Contains(results["stop"], "cancelled") {
+				if !strings.Contains(results["stop"], "stopped") {
 					t.Error(results)
 				}
 				return []Item{say("ok")}
 			})
 			out := a.Submit(ctx, Message{Text: "parent"}, false)
-			if interrupt != (out.Status == "interrupted") || (!interrupt && !out.OK()) || files.Exists(filepath.Join(a.Config.Dir, "should-not-run")) || len(a.children) > 0 {
+			if interrupt != (out.Status == "interrupted") || (!interrupt && !out.OK()) || files.Exists(filepath.Join(a.Config.Dir, "should-not-run")) {
 				t.Fatal(out)
+			}
+			if !interrupt {
+				select {
+				case <-exited:
+					t.Fatal("stopping one worker also stopped its descendant")
+				default:
+				}
+				a.Close()
 			}
 			select {
 			case <-exited:
@@ -270,24 +278,58 @@ func TestSubagentSharedCost(t *testing.T) {
 	}
 }
 
-func TestSubagentAutomaticJoin(t *testing.T) {
+func TestSubagentOutlivesParentTurn(t *testing.T) {
 	a, _ := conversation(t, nil)
+	t.Cleanup(a.Close)
+	release := make(chan struct{})
+	ready := make(chan struct{})
 	teamProvider(t, a, func(ctx context.Context, req Item, task string, results map[string]string) []Item {
 		if task == "child" {
-			return []Item{say("important report")}
+			close(ready)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				t.Error("worker cancelled by normal foreground completion")
+			}
+			return []Item{say("report while idle")}
 		}
 		if results["spawn"] == "" {
 			return []Item{agentCall("spawn_agent", "spawn", Item{"task": "child"})}
 		}
-		if strings.Contains(obj.Compact(req["input"]), "important report") {
-			return []Item{say("included report")}
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return nil
 		}
-		return []Item{say("premature answer")}
+		input := obj.Compact(req["input"])
+		if strings.Contains(input, "another turn") {
+			if strings.Count(input, "report while idle") != 1 {
+				t.Errorf("expected one automatic report: %s", input)
+			}
+			return []Item{say("received")}
+		}
+		return []Item{say("still running")}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	if out := a.Submit(ctx, Message{Text: "root"}, false); out.Summary != "included report" || a.Session.State.Calls != 4 {
-		t.Fatal(out, a.Session.State)
+	submit(t, a, "parent")
+	if a.Session.State.Calls != 2 {
+		t.Fatal(a.Session.State)
+	}
+	close(release)
+	select {
+	case <-a.team.children[0].run.done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("worker stalled")
+	}
+	if len(a.TakePending()) != 0 {
+		t.Fatal("agent report became a user prompt")
+	}
+	s, err := session.Open(a.Session.Path)
+	if err != nil || s.State.Calls != 3 || s.State.Cost != 0.03 {
+		t.Fatal(s.State, err)
+	}
+	submit(t, a, "another turn")
+	if a.Session.State.Calls != 4 || a.Session.State.Cost != 0.04 {
+		t.Fatal(a.Session.State)
 	}
 }
 
@@ -307,7 +349,7 @@ func TestSubagentWaitYieldsToNewInstructions(t *testing.T) {
 			if !strings.Contains(results["wait"], "running") || !strings.Contains(obj.Compact(req["input"]), "please cancel") {
 				t.Errorf("no follow-up: %v", results)
 			}
-			return []Item{agentCall("cancel_agent", "cancel", Item{"id": spawnedID(t, results["spawn"])})}
+			return []Item{agentCall("stop_agent", "cancel", Item{"id": spawnedID(t, results["spawn"])})}
 		}
 		return []Item{say("done")}
 	})
@@ -333,7 +375,7 @@ func TestInvalidSubagentArguments(t *testing.T) {
 		agentCall("send_message", "send", Item{"id": "unknown", "message": "new"}),
 		agentCall("wait_agent", "invalid", Item{"ids": []any{"unknown"}}),
 		agentCall("wait_agent", "empty", Item{"ids": []any{}}),
-		agentCall("cancel_agent", "missing", Item{}),
+		agentCall("stop_agent", "missing", Item{}),
 	}, []Item{say("ok")})
 	submit(t, a, "parent")
 	if len(*requests) != 2 || files.Exists(a.Session.File("agents")) || len(model.Open(a.items)) > 0 {

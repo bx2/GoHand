@@ -1,0 +1,199 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"gohand/internal/obj"
+)
+
+func (a *Agent) agentTool(ctx context.Context, name string, args Item) string {
+	switch name {
+	case "spawn_agent":
+		return a.spawn(ctx, args)
+	case "list_agents":
+		if len(args) != 0 {
+			return "list_agents: expected no arguments"
+		}
+		return obj.Compact(a.directory())
+	case "send_message":
+		if len(args) != 2 || args.String("id") == "" || strings.TrimSpace(args.String("message")) == "" {
+			return "send_message: expected id and message"
+		}
+		return a.send(ctx, a.agentID(), args.String("id"), args.String("message"))
+	case "wait_agent":
+		ids, ok := args["ids"].([]any)
+		if len(args) > 0 && (len(args) != 1 || !ok || len(ids) == 0) {
+			return "wait_agent: expected ids, a nonempty array of agent IDs, or no arguments"
+		}
+		reports, err := a.waitAgents(ctx, ids)
+		if err != nil {
+			return "wait_agent: " + err.Error()
+		}
+		return obj.Compact(reports)
+	case "stop_agent":
+		if len(args) != 1 || args.String("id") == "" {
+			return "stop_agent: expected only id"
+		}
+		return a.stop(ctx, args.String("id"))
+	default:
+		return "unknown tool " + name
+	}
+}
+
+func (a *Agent) directory() []Item {
+	g := a.team
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	status := "idle"
+	if g.active {
+		status = "running"
+	}
+	list := []Item{{"id": "root", "status": status, "self": a.self == nil}}
+	for _, j := range g.children {
+		info := j.info("running")
+		if !j.running() {
+			info = j.run.report.Without("result")
+		}
+		info["self"] = a.self == j
+		list = append(list, info)
+	}
+	return list
+}
+
+func (a *Agent) send(ctx context.Context, from, id, message string) string {
+	g := a.team
+	if id == "parent" && a.self != nil {
+		id = a.self.parent.agentID()
+	}
+	if id == a.agentID() {
+		return "send_message: sender and recipient are the same"
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if id == "root" {
+		g.owner.post(from, Item{"message": message}, nil)
+		return "Message queued for root"
+	}
+	j := g.find(id)
+	if j == nil {
+		return "send_message: unknown agent"
+	}
+	if g.stopping || ctx.Err() != nil || j.run.report == nil && j.run.ctx.Err() != nil {
+		return "send_message: agent stopping"
+	}
+	j.worker.post(from, Item{"message": message}, nil)
+	if j.run.report != nil {
+		j.start(Turn{mailOnly: true, HeadlessTask: true})
+		return "Resumed " + id
+	}
+	return "Message queued for " + id
+}
+
+func (a *Agent) stop(ctx context.Context, id string) string {
+	g := a.team
+	g.mu.Lock()
+	j := g.find(id)
+	if j == nil {
+		g.mu.Unlock()
+		return "stop_agent: unknown worker"
+	}
+	r := j.run
+	r.cancel()
+	g.mu.Unlock()
+	if a == j.worker {
+		return "Stopping"
+	}
+	select {
+	case <-r.done:
+		a.consumeReports([]*agentRun{r})
+		return obj.Compact(r.report)
+	case <-ctx.Done():
+		return "stop_agent: interrupted"
+	}
+}
+
+func (a *Agent) consumeReports(runs []*agentRun) {
+	a.takeInputs(func(q QueuedInput) bool { return q.mail != nil && slices.Contains(runs, q.mail.completion) })
+}
+
+// Snapshot the selected runs, not just worker IDs. A peer can wake an idle
+// worker without changing the report returned to an earlier waiter.
+func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
+	g := a.team
+	g.mu.Lock()
+	var selected []*subagent
+	if len(ids) == 0 {
+		for _, j := range g.children {
+			if j.parent == a {
+				selected = append(selected, j)
+			}
+		}
+	} else {
+		for _, v := range ids {
+			id, _ := v.(string)
+			j := g.find(id)
+			if j == nil || j == a.self || slices.Contains(selected, j) {
+				g.mu.Unlock()
+				return nil, fmt.Errorf("invalid or duplicate worker %q", id)
+			}
+			selected = append(selected, j)
+		}
+	}
+	var runs []*agentRun
+	for _, j := range selected {
+		runs = append(runs, j.run)
+	}
+	g.mu.Unlock()
+	for _, r := range runs {
+		for !a.interruptWait(runs) && ctx.Err() == nil {
+			select {
+			case <-r.done:
+				goto next
+			case <-a.wake:
+			case <-ctx.Done():
+			}
+		}
+	next:
+	}
+	reports := make([]Item, 0, len(runs))
+	var completed []*agentRun
+	for i, r := range runs {
+		select {
+		case <-r.done:
+			reports = append(reports, r.report)
+			completed = append(completed, r)
+		default:
+			reports = append(reports, selected[i].info("running"))
+		}
+	}
+	a.consumeReports(completed)
+	return reports, nil
+}
+
+// Workers is a snapshot for the terminal. It never touches a running agent's
+// mutable session. Only directory IDs can be addressed, never arbitrary paths.
+func (a *Agent) Workers() []Item {
+	if a.team == nil {
+		return nil
+	}
+	return a.directory()[1:]
+}
+
+// MessageWorker delivers a terminal follow-up directly, without invoking the
+// parent model. The same handoff handles active, finishing and idle workers.
+func (a *Agent) MessageWorker(ctx context.Context, id, body string) string {
+	return a.send(ctx, "user", id, body)
+}
+
+// StopWorker requests interruption without blocking the terminal event loop.
+func (a *Agent) StopWorker(id string) {
+	g := a.team
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if j := g.find(id); j != nil {
+		j.run.cancel()
+	}
+}
