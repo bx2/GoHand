@@ -109,7 +109,7 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 When the model finishes, hover over a paragraph in its reply. Double-click the highlighted paragraph to open a branch with the current conversation and the paragraph quoted in your input. Add your question and press Enter. Branches share project files, so edits you make in a branch also affect the root.
 
-Enter `/resolve` to ask the model for a short decision. Edit it and press Enter to approve, or press Esc to keep discussing. Approval returns you to the root and marks the paragraph with a check. To return without deciding, enter `/root`. Double-click the same paragraph to reopen the branch.
+Enter `/resolve` to ask the model for a short decision. Edit it and press Enter to approve, or press Esc to keep discussing. Approval returns you to the root and marks the paragraph with a check. To return without deciding, enter `/root`. Double-click the same paragraph to reopen the branch. If you exit from a topic, `gohand --resume` with the root ID reopens that topic. Use `/root` or approve a decision before exiting to resume at the root instead.
 
 The status line shows the number of pending decisions, for example `[3]`. Click the count or enter `/reconcile` to review them. Use the arrow keys to move, Space to check decisions to reconcile, and `e` to edit. Press Esc to leave the decisions pending.
 

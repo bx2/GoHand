@@ -58,7 +58,7 @@ func TestTopicRoundTrip(t *testing.T) {
 		}
 		u.panel.Input.Set(decision)
 		u.key(termui.Enter)
-		if u.s.ID != root.ID || len(u.pendingTopics()) != i+1 {
+		if u.s.ID != root.ID || root.InteractiveResume().ID != root.ID || len(u.pendingTopics()) != i+1 {
 			t.Fatal(u.s.ID, u.topics, u.log)
 		}
 	}
@@ -148,5 +148,46 @@ func TestTopicFooterAndSeparators(t *testing.T) {
 		if strings.Contains(visibleLines(rows), "⑂ · /resolve or /root") != (tc.root != "") || strings.Count(strings.Join(rows, "\n"), tc.color+strings.Repeat("─", u.screen.Width)) != 2 {
 			t.Fatalf("unexpected input area: %q", rows)
 		}
+	}
+}
+
+func TestResumeActiveTopic(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	root := u.s
+	if err := root.Rename("Saved root"); err != nil {
+		t.Fatal(err)
+	}
+	u.startTopic(paragraph{reply: 1, index: 1, focus: "First"})
+	branch := u.s
+	if branch.ID == root.ID {
+		t.Fatal(u.log)
+	}
+	u.submit("/exit")
+	if !u.quitting {
+		t.Fatal("exit did not quit")
+	}
+	u.a.Client.Close()
+	v := &app{ctx: t.Context(), events: make(chan event, 32), opts: u.opts}
+	v.open(root, false, true)
+	if v.s.ID != branch.ID || len(v.pendingTopics()) != 0 {
+		t.Fatal(v.s.ID, v.log)
+	}
+	v.submit("/root")
+	if v.s.ID != root.ID || root.InteractiveResume().ID != root.ID {
+		t.Fatal("root return did not clear active topic")
+	}
+	v.open(branch, false, true)
+	if root.InteractiveResume().ID != branch.ID {
+		t.Fatal("direct topic resume not remembered")
+	}
+	v.open(root, true, true)
+	if v.topic.Root != "" || v.s.ID == branch.ID || v.s.ID == root.ID {
+		t.Fatal("ordinary fork redirected")
+	}
+	if err := branch.Remove(false); err != nil {
+		t.Fatal(err)
+	}
+	if root.InteractiveResume().ID != root.ID {
+		t.Fatal("missing topic blocked root")
 	}
 }

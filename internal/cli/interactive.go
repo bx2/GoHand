@@ -154,6 +154,10 @@ func (u *app) open(s session.Session, fork, initial bool) {
 			return
 		}
 	}
+	previousRoot := u.topic.Root
+	if initial && !fork && s.ID != "" {
+		s = s.InteractiveResume()
+	}
 	o := u.opts
 	o.fork = false
 	if !initial && s.ID != "" {
@@ -214,6 +218,15 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	a.Notify = func(k string, d Item) { u.events <- event{kind: k, data: d} }
 	a.Start(u.ctx)
 	u.loadTopics()
+	if u.topic.Root != "" {
+		root, err := session.Find(u.topic.Root)
+		if err == nil {
+			err = root.SetActiveTopic(u.s.ID)
+		}
+		u.error(err)
+	} else if previousRoot == u.s.ID && previousRoot != "" {
+		u.error(u.s.SetActiveTopic(""))
+	}
 	for _, warning := range warnings {
 		u.say(warning)
 	}

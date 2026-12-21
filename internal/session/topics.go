@@ -164,3 +164,42 @@ func (s Session) EditDecision(t Topic, value string) error {
 		return list, nil
 	})
 }
+
+// Keep navigation separate from decisions: moving between conversations
+// must not invalidate another terminal's pending decision review.
+const activeTopicFile = "active-topic.json"
+
+func (s Session) SetActiveTopic(branch string) error {
+	return s.WithWriter(func(root Session) error {
+		if branch == "" {
+			err := os.Remove(root.File(activeTopicFile))
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		return files.WriteJSON(root.File(activeTopicFile), branch)
+	})
+}
+
+// InteractiveResume follows only a registered child with a matching backlink.
+// A deleted or stale target must never prevent access to the root.
+func (s Session) InteractiveResume() Session {
+	var id string
+	if files.ReadJSON(s.File(activeTopicFile), &id) != nil || id == "" {
+		return s
+	}
+	list, err := s.Topics()
+	if err != nil {
+		return s
+	}
+	for _, t := range list {
+		if t.Branch == id {
+			if b, err := t.OpenBranch(s); err == nil {
+				return b
+			}
+			break
+		}
+	}
+	return s
+}
