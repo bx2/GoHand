@@ -406,6 +406,9 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = append(rows, u.progress(time.Now())...)
 	}
 	color := rule
+	if u.topic.Root != "" {
+		color = accent
+	}
 	if strings.HasPrefix(u.editor.Text, "!") {
 		color = shellColor
 	}
@@ -428,7 +431,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 			u.counterWidth = len(counter)
 			prefix = accent + counter + reset
 		} else if u.topic.Root != "" {
-			prefix = accent + "topic · /resolve · /root" + reset
+			prefix = accent + "⑂ · /resolve or /root" + reset
 		}
 		rows = append(rows, prefix+u.footerWidth(max(4, w-ansi.StringWidth(prefix))))
 	}

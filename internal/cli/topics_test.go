@@ -138,3 +138,15 @@ func TestTopicHoverMarkdown(t *testing.T) {
 		}
 	}
 }
+
+func TestTopicFooterAndSeparators(t *testing.T) {
+	u := screenApp(t)
+	for _, tc := range []struct{ root, draft, color string }{{"", "", rule}, {"parent", "", accent}, {"parent", "!pwd", shellColor}} {
+		u.topic.Root = tc.root
+		u.editor.Set(tc.draft)
+		rows, _, _ := u.bottom()
+		if strings.Contains(visibleLines(rows), "⑂ · /resolve or /root") != (tc.root != "") || strings.Count(strings.Join(rows, "\n"), tc.color+strings.Repeat("─", u.screen.Width)) != 2 {
+			t.Fatalf("unexpected input area: %q", rows)
+		}
+	}
+}
