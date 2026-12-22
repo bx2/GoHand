@@ -201,6 +201,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		m.Turn++
 		for {
+			modelID, window := c.Model, c.Window
 			if !compacted && !retrying {
 				a.compact(ctx, "")
 			}
@@ -222,9 +223,9 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			if a.issue != nil {
 				return failed(a.issue)
 			}
-			// Summaries and saves can take time. Settle overlapping edits
-			// and budget and persist any new input before making the call.
-			if retrying || !a.addPendingInput(ctx) {
+			// A summary or save can overlap fresh input or a change to the
+			// model's compaction policy. Recheck both before the continuation.
+			if retrying || !a.addPendingInput(ctx) && c.Model == modelID && c.Window == window {
 				break
 			}
 		}

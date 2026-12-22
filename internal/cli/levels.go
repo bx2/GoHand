@@ -94,10 +94,10 @@ func (u *app) changeLevel(next config.Config, field string) {
 	}
 	// The idle UI owns both configs. Paint immediately while the session saves
 	// the selection, and settle the write before another key can start a turn.
-	previous, a := u.c, u.a
+	previous, s := u.c, u.s
 	u.c, u.a.Config = next, next
 	done := make(chan error, 1)
-	go func() { done <- a.SaveLevel(next, field) }()
+	go func() { done <- s.SaveLevel(next, field) }()
 	u.levelSave = func() error {
 		if err := <-done; err != nil {
 			u.c, u.a.Config = previous, previous

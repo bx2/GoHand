@@ -145,15 +145,6 @@ func (a *Agent) takeSettings() *PendingSettings {
 // must use the same fresh transcript and writer lock as an explicit switch.
 func (a *Agent) TemporaryModel() bool { return a.resumeFrom != "" }
 
-func (a *Agent) SaveLevel(c config.Config, field string) error {
-	lock, err := a.Session.Lock()
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	return a.Session.SaveLevelsLocked(c, field)
-}
-
 func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...string) error {
 	if !selectModel && a.resumeFrom == "" {
 		return a.Session.SaveLevelsLocked(c, fields...)

@@ -63,6 +63,14 @@ func (a *Agent) inputHeld() bool {
 	return a.rejected || slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return q.Restore })
 }
 
+// InputHeld lets the terminal distinguish queued messages from drafts that
+// will need confirmation, including messages submitted after the rejection.
+func (a *Agent) InputHeld() bool {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	return a.inputHeld()
+}
+
 // AcknowledgeSettings is called only after the terminal settles its latest
 // preview. Hold all input submitted under a rejected or superseded preview
 // until then. Retracting those drafts frees subsequent messages.

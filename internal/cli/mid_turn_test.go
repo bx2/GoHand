@@ -414,6 +414,9 @@ func TestFollowUpDuringRejectedPreview(t *testing.T) {
 				ev := nextShellEvent(t, u)
 				u.observe(ev.kind, ev.data)
 			}
+			if lines := visibleLines(u.progress(time.Now())); !strings.Contains(lines, "held") || strings.Contains(lines, "at the next step") {
+				t.Error("rejected prompt still shown as ready to send", lines)
+			}
 			u.key(termui.Up)
 			if u.editor.Text != "for Sol only" {
 				t.Fatal("could not retract rejected draft")
@@ -1165,5 +1168,43 @@ func TestPendingSpeedAlongsideSuggestions(t *testing.T) {
 	rows, _, _ := u.bottom()
 	if text := visibleLines(rows); len(u.menu) == 0 || !strings.Contains(text, u.menu[0].Label) || !strings.Contains(text, "pending") || !strings.Contains(text, "⚡") {
 		t.Fatal("missing autocomplete or pending speed", text)
+	}
+}
+
+func TestDelayedShellFinishesDuringIdleLevelSave(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.userShell("!printf 'shared-%s' 'result'")
+	shell := nextShellEvent(t, u)
+	u.cancel = nil
+	u.key(termui.Faster)
+	shell.done()
+	if u.levelSave != nil || !strings.Contains(obj.Compact(u.a.Items()), "shared-result") {
+		t.Fatal("shell completion did not settle the idle save and share its output")
+	}
+	if saved, err := u.s.Config(); err != nil || saved.Speed() != "fast" {
+		t.Fatal("lost idle speed selection", saved.Speed(), err)
+	}
+}
+
+func TestRecoveredDraftHistoryNeedsConfirmation(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.history = []string{"first", "second"}
+	u.historyAt = len(u.history)
+	u.reviewingDraft = true
+	u.editor.Set("first")
+	u.recovered = []string{"second"}
+	u.handleKeys([]string{termui.Up, termui.Enter})
+	if len(u.queued) != 0 || u.editor.Text != "second" || len(u.recovered) != 1 {
+		t.Fatal("submitted an unseen history item", len(u.queued), u.editor.Text, u.recovered)
+	}
+	u.handleKeys([]string{termui.Down, termui.Enter})
+	if len(u.queued) != 0 || u.editor.Text != "first" {
+		t.Fatal("did not preserve the first draft", u.editor.Text)
+	}
+	u.handleKeys([]string{termui.Enter})
+	if len(u.queued) != 1 || u.queued[0].Text != "first" || u.editor.Text != "second" {
+		t.Fatal("expected separate confirmations after recall")
 	}
 }

@@ -42,7 +42,8 @@ func (u *app) handleKeys(keys []string) {
 		if k == termui.Enter && u.panel != panel {
 			continue
 		}
-		if u.reviewingDraft && u.panel == nil && !u.searching && (!visible || len(u.recovered) != remaining) {
+		// History recall can replace a recovered prompt without advancing it.
+		if u.reviewingDraft && u.panel == nil && !u.searching && (!visible || len(u.recovered) != remaining || u.editor.Text != before) {
 			if k == termui.Enter || !u.busy() && (k == termui.Esc || k == "\x03") {
 				continue
 			}
@@ -552,6 +553,8 @@ func (u *app) userShell(s string) {
 				u.a.QueueShell(result)
 				later = "at its next step"
 			} else {
+				// A delayed shell event may arrive before the idle save's next paint.
+				u.finishLevelSave()
 				if err := u.a.ShareShell(result); err != nil {
 					u.error(err)
 					return restoreDraft

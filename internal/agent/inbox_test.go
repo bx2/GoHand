@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"gohand/internal/config"
 	"gohand/internal/model"
 	"gohand/internal/obj"
 )
@@ -248,5 +249,33 @@ func TestSettingsAndInputAtCompactionBoundaries(t *testing.T) {
 	}
 	if len(a.TakePending()) != 0 || !slices.Equal(a.Session.Prompts(), []string{"first", followUp}) {
 		t.Fatal("follow-up was not committed once", a.Session.Prompts())
+	}
+}
+
+func TestSwitchDuringCompactionChecksNewThreshold(t *testing.T) {
+	const target = "gpt-6.2-sol"
+	for _, when := range []string{"compaction_start", "compaction"} {
+		t.Run(when, func(t *testing.T) {
+			budgets := Item{"enabled": true, "threshold_tokens": 30000, "keep_recent_tokens": 20000,
+				"model_overrides": Item{config.Responses + "/" + target: Item{"threshold_tokens": 10000, "keep_recent_tokens": 1000}}}
+			a, requests := conversation(t, Item{"model": "gpt-6.1-sol", "compaction": budgets}, []Item{say("old summary")}, []Item{say("new summary")}, []Item{say("done")})
+			for range 7 {
+				if err := a.AddContext(strings.Repeat("older ", 3600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.Notify = func(kind string, d Item) {
+				if kind == when && a.Config.Model != target {
+					if _, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: target}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			submit(t, a, "first")
+			last := (*requests)[len(*requests)-1]
+			if last["model"] != target || len(last.Objects("tools")) == 0 || estimate(last.Objects("input")) > 10000 {
+				t.Fatal("skipped the new model's threshold", last["model"], len(*requests), estimate(last.Objects("input")))
+			}
+		})
 	}
 }

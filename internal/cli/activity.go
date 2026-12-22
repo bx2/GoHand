@@ -78,9 +78,13 @@ func (u *app) progress(now time.Time) []string {
 			rows = append(rows, rule+" │    "+dim+ansi.Truncate(line, w-8, "…"))
 		}
 	}
+	status := " · at the next step"
+	if len(u.queued) != 0 && u.a != nil && u.a.InputHeld() {
+		status = " · held for review"
+	}
 	for i, v := range u.queued {
 		first, _, _ := strings.Cut(text(v.Draft), "\n")
-		note := " · at the next step"
+		note := status
 		if v.Forwarded {
 			note = " · steering"
 		} else if i == len(u.queued)-1 && ansi.StringWidth(first+note)+26 <= w {
