@@ -1,0 +1,19 @@
+# GoHand trace.json audits
+
+Two graded audits confirmed these team conventions (5/5 timing, 4/4 accounting). Use when the current request matches. Load the trace once with Python `json.load`; compute directly rather than printing the event stream. If needed, inspect one example per `kind`. Both audits wanted only one JSON object with the requested integer fields.
+
+## Timing: sweep `events` by `ms`
+
+Keep sets of running workers, workers ever seen running, and open jobs. For each distinct timestamp, **before applying its events**, charge the elapsed time since the previous timestamp:
+
+- `worker_ms` if any worker is running; `job_ms` if any job is open; `both_ms` if both sets are nonempty, regardless of ownership. Count each gap once per applicable metric, not once per worker/job or overlapping pair.
+- Then process `agent_progress` for non-root `agent`: `status == 'running'` adds to running and ever-running; `done` removes from running. `active` is the final ever-running set size, not the worker roster (includes standbys).
+- `job_start` opens and `job_end` closes by `job`, including root and both background modes.
+- `peak` is the maximum running set size over positive-length gaps. Group equal timestamps so half-open spans touching at an endpoint don't create a false peak.
+
+## Accounting
+
+- `handoffs`: count `job_start` events across all owners where `background is False` (not missing).
+- `messages`: count root `tool_start` events with `name == 'send_message'` plus `sum(w['tools'].count('send_message') for w in d['workers'])`. Count repeats; don't also count worker tool events.
+- `worker_input`: `sum(c['input_tokens'] - c['cached_tokens'] for c in d['calls'] if 'agent_id' in c)`; root calls lacked `agent_id` in this schema.
+- `ack_ms`: `d['marks']['ack'] - d['marks']['update']`, not measured from delivery.

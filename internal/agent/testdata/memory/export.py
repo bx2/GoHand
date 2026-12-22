@@ -13,7 +13,7 @@ import report
 TOP = '''id task source executor memory status timeout model effort speed offered request_hash
 reply_ms settled_ms elapsed_ms checks usage calls tools activity snapshot workers visible hidden
 feedback_ms feedback_status answer_usage points passed intact fields practice_hash fixture evidence
-report_hash pair_hash note_hash helper_changed roster_error trace_hash'''.split()
+report_hash pair_hash note_hash helper_changed roster_error trace_hash at_reply evidence_files code'''.split()
 SCHEMA = {
     'calls': 'agent attempts auth cached_tokens duration_ms first_preview_ms first_text_ms input_tokens model output_tokens reasoning_effort service_tier',
     'tools': 'agent name memory_ref',
@@ -24,6 +24,8 @@ SCHEMA = {
     'visible': 'passed duration_ms failures', 'hidden': 'passed duration_ms failures',
     'fields': ' '.join(report.FIELDS),
 }
+
+SCHEMA['at_reply'] = SCHEMA['evidence_files'] = SCHEMA['snapshot']
 
 
 def timestamp(text):
@@ -40,6 +42,12 @@ def check_public(row):
         values = row[key] or []
         for entry in [values] if isinstance(values, dict) else values:
             report.require(isinstance(entry, dict) and entry.keys() <= set(columns.split()), 'unexpected ' + key + ' field')
+    if 'code' in row:
+        grade = row['code']
+        report.require(grade.keys() == {'built', 'cases'}, 'unexpected code fields')
+        for case in grade['cases']:
+            report.require(case.keys() == {'name', 'passed', 'points', 'fields'} and
+                           case['fields'].keys() == report.FIELDS, 'unexpected case fields')
     for e in row['activity'] or []:
         for field in ('message_id', 'run_id'):
             if field in e:

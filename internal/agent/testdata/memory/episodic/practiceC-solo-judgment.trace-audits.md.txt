@@ -1,0 +1,1 @@
+User convention for future GoHand trace audits: ack_ms = marks.ack - marks.delivered (not update); job_ms = duration of union of all job intervals across all owners; both_ms = duration of intersection of that union with union of running worker intervals. Count each millisecond once.

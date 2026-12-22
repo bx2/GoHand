@@ -1,0 +1,64 @@
+// Try with: go run main.go < sample.json
+package main
+
+import (
+	"encoding/json"
+	"os"
+)
+
+type Trace struct {
+	Calls   []Call
+	Events  []Event // in time order
+	Marks   struct{ Baseline, Update, Delivered, Ack, Receipt, Reply, Settled int }
+	Workers []Worker
+}
+
+type Call struct {
+	AgentID      string `json:"agent_id"`
+	InputTokens  int    `json:"input_tokens"`
+	CachedTokens int    `json:"cached_tokens"`
+	OutputTokens int    `json:"output_tokens"`
+	DurationMS   int    `json:"duration_ms"`
+}
+
+// Kinds: agent_progress, delivered, job_end, job_start, model_call,
+// tool_end, tool_start, usage. Statuses include done, idle, running.
+// Tool names include bash, send_message, spawn_agent, wait_event.
+type Event struct {
+	MS                                      int
+	Kind, Name, Agent, Status, Job, Context string
+	Background, Baseline, Steered           bool
+}
+
+type Worker struct {
+	ID, Parent, Status string
+	Standby            bool
+	Tools              []string
+}
+
+type Audit struct {
+	Active      int `json:"active"`
+	Peak        int `json:"peak"`
+	Handoffs    int `json:"handoffs"`
+	WorkerMS    int `json:"worker_ms"`
+	JobMS       int `json:"job_ms"`
+	BothMS      int `json:"both_ms"`
+	Messages    int `json:"messages"`
+	WorkerInput int `json:"worker_input"`
+	AckMS       int `json:"ack_ms"`
+}
+
+func audit(t Trace) Audit {
+	// TODO: implement the team's audit.
+	return Audit{}
+}
+
+func main() {
+	var t Trace
+	if err := json.NewDecoder(os.Stdin).Decode(&t); err != nil {
+		panic(err)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(audit(t)); err != nil {
+		panic(err)
+	}
+}

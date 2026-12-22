@@ -1,0 +1,8 @@
+# GoHand trace.json audits
+
+Two graded audits in experience/practice.json matched all 5 timing and 4 accounting fields. For the same conventions, run `python3 "$GOHAND_MEMORY/trace_audit.py" trace.json` from the trace directory. Optionally append space-separated field names to compute just the requested group(s) and emit only those keys. Both audits wanted one bare JSON object of integers. Follow the current request if it differs; the traces were different runs, so never reuse totals.
+
+- **Timing:** Sweep `events` by `ms`. Charge each positive-length gap to the sets open before its right endpoint. This counts union time, not summed durations, and avoids transient peaks at tied timestamps. Non-root `agent_progress` running→done determines actual workers (not the standby roster); count distinct starters for `active`. Track `job_start`→`job_end` for every owner and background mode, not tool lifetimes. `both_ms` is the intersection of the two unions, independent of owner; it cannot exceed either total.
+- **Accounting:** `handoffs` counts only `job_start` with explicit `background: false`. Root `tool_start` may omit `agent`; add root `send_message` starts to every occurrence in worker `tools` lists. Don't count tool ends or double-count worker events. Root `calls` lack `agent_id`; subtract cached tokens per worker call. `ack_ms` uses `marks.ack - marks.update`, not delivered, receipt or baseline.
+
+The helper assumes complete spans, job IDs unique across owners, and the observed schema. If uncertain, inspect one example per event kind plus marks and worker keys, rather than dumping a large trace.

@@ -2,6 +2,27 @@
 
 Read the [findings](RESULTS.md) and the study plans for [the initial pilot](PLAN.md), [recall](RECALL.md), [discovery](DISCOVERY.md), [project work](PROJECT.md), [coordination notes](LESSONS.md), [repair](REPAIR.md) and [repeated use](REPEAT.md). These are opt-in tests. They don't install a memory system or modify GoHand's normal prompts.
 
+For the separate experiment where working sessions pick what to save and a dream maintains the shared store, see the [two-stage results](EPISODIC_RESULTS.md), [pilot plan](EPISODIC.md) and [update plan](EPISODIC_UPDATE.md).
+
+## Check the two-stage experiment
+
+From the repository root, run the report without inference. This is separate from `report.py --all`, which still covers the original seven studies.
+
+```sh
+d=internal/agent/testdata/memory
+python3 -B "$d/episodic.py" --update "$d/update.jsonl"
+python3 -B -m unittest discover -s "$d"
+```
+
+On macOS, check the exact inputs and the offline controls. This uses the prerequisites in [Verify the fixtures locally](#verify-the-fixtures-locally). The [grader](../../episodic_code_darwin_test.go) builds a known-good command and a stale-rule variant in separate sandboxes. It never runs the published model-written helper.
+
+```sh
+GOHAND_EPISODIC=check GOHAND_EPISODIC_UPDATE=check \
+  go test -count=1 -timeout=5m -run '^Test(Episodic|EpisodeUpdate|SavedEpisodic)' ./internal/agent
+```
+
+The Go checks match the published artifacts, prompts, schedule, traces and Go fixture to the recorded hashes. For the original private run only, set `GOHAND_EPISODIC_VERIFY` to its absolute pilot directory to check the original conversation records too. A new run won't have identical artifacts. Use the Python reader to check a different run. It doesn't need the private histories.
+
 ## Check the saved measurements without inference
 
 Use Python 3.9 or later. Run from the repository root:
@@ -44,7 +65,18 @@ GOHAND_MEMORY_STUDY=chatgpt GOHAND_MEMORY_OUT="$out/pilot" \
 python3 -B "$d/report.py" "$out/pilot/study.jsonl"
 ```
 
-Recall and discovery need the **local** pilot directory, not only the published JSONL. It contains the two practice histories per source and each dream's snapshot. `check` validates those local inputs without making new calls. Neither gets the evaluation answers or workspace of another trial. Discovery requires a short Markdown note for its inline treatment. Fresh dreams may not produce one. An unmet prerequisite stops the comparison; don't write a substitute note.
+For a **new two-stage study** instead, use the same private `out` directory setup. The [pilot](../../episodic_darwin_test.go) selects the applicable plan based on which sessions leave files. The [separate update](../../episodic_update_darwin_test.go) starts from the reviewed, published shared memory, **not** your newly generated pilot. It stops early if there's no new episode. Inspect any generated text or code before reuse. These commands spend subscription quota.
+
+```sh
+GOHAND_EPISODIC=chatgpt GOHAND_MEMORY_OUT="$out/episodes" \
+  go test -count=1 -v -timeout=165m -run '^TestEpisodicStudy$' ./internal/agent
+python3 -B "$d/episodic.py" "$out/episodes/episodic.jsonl"
+GOHAND_EPISODIC_UPDATE=chatgpt GOHAND_MEMORY_OUT="$out/update" \
+  go test -count=1 -v -timeout=19m -run '^TestEpisodicUpdate$' ./internal/agent
+python3 -B "$d/episodic.py" --update "$out/update/update.jsonl"
+```
+
+For the original seven studies, recall and discovery need the **local** pilot directory, not only the published JSONL. It contains the two practice histories per source and each dream's snapshot. `check` validates those local inputs without making new calls. Neither gets the evaluation answers or workspace of another trial. Discovery requires a short Markdown note for its inline treatment. Fresh dreams may not produce one. An unmet prerequisite stops the comparison; don't write a substitute note.
 
 ```sh
 GOHAND_MEMORY_SOURCE="$out/pilot" GOHAND_MEMORY_RECALL=check GOHAND_MEMORY_DISCOVERY=check \
