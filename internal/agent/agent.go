@@ -78,7 +78,8 @@ type Agent struct {
 	inbox              []QueuedInput
 	rejected           bool // terminal must reconcile pending previews before delivery
 	settings           *PendingSettings
-	resumeFrom         string // saved model behind an explicit --model override
+	latestTaken        *PendingSettings // only this result may rebase the pending batch
+	resumeFrom         string           // saved model behind an explicit --model override
 	nextInputID        int
 	wake               chan struct{}
 	reasoning, partial strings.Builder

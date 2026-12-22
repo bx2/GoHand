@@ -3,7 +3,6 @@ package cli
 import (
 	"cmp"
 	"context"
-	"slices"
 	"strings"
 	"time"
 
@@ -98,20 +97,22 @@ func (u *app) settleQueue(action queueAction) {
 	}
 	// Keep typed drafts separate from expanded prompts. An expansion can
 	// begin with ! or / and would become a command on the next Enter.
-	original := make(map[int]string, len(queued))
+	original := make(map[int]queuedMessage, len(queued))
 	for _, q := range queued {
-		original[q.ID] = q.Draft
+		original[q.ID] = q
 	}
 	var lines, drafts []string
 	var messages []agent.Message
-	images, rejected := false, false
+	images, separate := false, u.reviewingDraft
 	for _, m := range pending {
 		if m.Shell == nil {
 			if m.Restore {
-				action, rejected = restoreDraft, true
+				action = restoreDraft
 			}
+			q := original[m.ID]
+			separate = separate || m.Restore || q.Recovered || strings.HasPrefix(q.Draft, "/")
 			lines = append(lines, m.Text)
-			drafts = append(drafts, cmp.Or(original[m.ID], m.Text))
+			drafts = append(drafts, cmp.Or(q.Draft, m.Text))
 			messages = append(messages, m.Message)
 			images = images || len(m.Images) > 0
 			continue
@@ -134,7 +135,7 @@ func (u *app) settleQueue(action queueAction) {
 		// One Enter confirms one rejected prompt. In particular, never turn
 		// the next prompt or unfinished input into arguments to a slash command.
 		u.menu = nil
-		if rejected || u.reviewingDraft || slices.ContainsFunc(drafts, func(d string) bool { return strings.HasPrefix(d, "/") }) {
+		if separate || strings.HasPrefix(u.editor.Text, "/") {
 			u.reviewingDraft = true
 			u.recovered = append(drafts[1:], u.recovered...)
 			u.editor.Set(drafts[0])
@@ -148,6 +149,7 @@ func (u *app) settleQueue(action queueAction) {
 		// before starting the worker so the first call includes every message.
 		for i, m := range messages[1:] {
 			u.queue(drafts[i+1], m)
+			u.queued[len(u.queued)-1].Recovered = separate
 		}
 		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
 		u.startTurn(messages[0])

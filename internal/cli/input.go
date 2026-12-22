@@ -296,6 +296,7 @@ func (u *app) key(k string) {
 			n := len(u.queued) - 1
 			if u.a.Unqueue(u.queued[n].ID) {
 				ed.Set(u.queued[n].Draft)
+				u.reviewingDraft = u.queued[n].Recovered
 				u.queued = u.queued[:n]
 			} else {
 				u.show("That message is already on its way.")
@@ -488,7 +489,7 @@ func (u *app) submit(raw string) {
 }
 
 func (u *app) queue(draft string, msg agent.Message) {
-	u.queued = append(u.queued, queuedMessage{Draft: draft, QueuedInput: u.a.Queue(msg)})
+	u.queued = append(u.queued, queuedMessage{Draft: draft, Recovered: u.reviewingDraft, QueuedInput: u.a.Queue(msg)})
 }
 
 func (u *app) userShell(s string) {

@@ -71,16 +71,16 @@ func (p PendingSettings) previewFrom(base config.Config) (*PendingSettings, erro
 	return &p, nil
 }
 
-// A rejected edit may already be the basis of a later preview. If the worker
-// hasn't taken that batch, rebuild it from the actual settings. Otherwise
-// wait for its own acknowledgement, keeping input held in the meantime.
-func (a *Agent) RebasePending(c config.Config, pending *PendingSettings) *PendingSettings {
+// An old rejection must never rebase an edit across an intervening model
+// switch. Only the worker result immediately preceding a queued batch may
+// correct it. Both identities are checked under the same lock as takeSettings.
+func (a *Agent) RebasePending(result SettingsResult, pending *PendingSettings) *PendingSettings {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	if a.settings != pending {
+	if a.latestTaken != result.Change || a.settings != pending {
 		return pending
 	}
-	a.settings, _ = pending.previewFrom(c) // discard edits for a rejected model
+	a.settings, _ = pending.previewFrom(result.Config) // discard edits for a rejected model
 	return a.settings
 }
 
@@ -105,7 +105,10 @@ func (a *Agent) takeSettings() *PendingSettings {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	s := a.settings
-	a.settings = nil
+	if s != nil {
+		a.latestTaken = s
+		a.settings = nil
+	}
 	return s
 }
 
@@ -220,6 +223,12 @@ func (a *Agent) applyEdit(s Settings, preview config.Config) error {
 		}
 		if err := c.SetModel(s.Model); err != nil {
 			return err
+		}
+		// A rejected window on the old model can remove the model options
+		// that supplied the preview's default effort. Keep the shown value
+		// instead of silently inheriting a different level from the old model.
+		if s.Effort == "" && c.Effort != preview.Effort && preview.Model == s.Model {
+			s.Effort = preview.Effort
 		}
 	}
 	if err := s.configure(&c); err != nil {

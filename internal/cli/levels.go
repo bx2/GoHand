@@ -59,7 +59,7 @@ func (u *app) settingsApplied(r agent.SettingsResult) {
 	if u.pendingSettings == change {
 		u.pendingSettings = nil
 	} else if r.Err != nil && u.pendingSettings != nil {
-		u.pendingSettings = u.a.RebasePending(c, u.pendingSettings)
+		u.pendingSettings = u.a.RebasePending(r, u.pendingSettings)
 	}
 	if u.pendingSettings == nil {
 		if u.c.Model == c.Model {

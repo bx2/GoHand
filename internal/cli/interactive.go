@@ -30,7 +30,8 @@ type event struct {
 	done func()
 }
 type queuedMessage struct {
-	Draft string
+	Draft     string
+	Recovered bool
 	agent.QueuedInput
 }
 

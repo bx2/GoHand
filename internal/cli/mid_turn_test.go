@@ -910,3 +910,87 @@ func TestInterruptPreservesRecoveredDraftBoundaries(t *testing.T) {
 		t.Fatal("interruption merged recovered drafts", u.editor.Text, u.recovered)
 	}
 }
+
+func TestDelayedRejectionAfterSuccessfulSwitch(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/window maximum")
+	u.submit("/speed fast")
+	u.submit("first")
+	request()
+	tool := func(id string) Item {
+		return Item{"type": "function_call", "name": "bash", "call_id": id, "arguments": `{"command":"printf done"}`}
+	}
+	u.submit("/window default")
+	reply(tool("a"), 300000)
+	if next := request(); next["model"] != config.PersistentModel || next["service_tier"] != "fast" {
+		t.Fatal("expected rejection on the original model")
+	}
+	u.submit("/model gpt-6.2-sol high")
+	reply(tool("b"), 300100)
+	if next := request(); next["model"] != "gpt-6.2-sol" || next["service_tier"] != "fast" {
+		t.Fatal("switch did not commit")
+	}
+	// Both worker results are in flight. Neither can replace these edits.
+	u.submit("/speed standard")
+	u.submit("/effort low")
+	for seen := 0; seen < 2; {
+		ev := nextShellEvent(t, u)
+		u.observe(ev.kind, ev.data)
+		if ev.kind == "settings" {
+			seen++
+			if u.pendingSettings == nil || u.c.Model != "gpt-6.2-sol" || u.c.Speed() != "standard" || u.c.Effort != "low" || strings.Contains(u.flash, "high") {
+				t.Fatal("old acknowledgement replaced the new selection", seen, u.footer(), u.flash)
+			}
+		}
+	}
+	reply(tool("c"), 300200)
+	if next := request(); next["model"] != "gpt-6.2-sol" || next["service_tier"] != "default" || next.Get("reasoning")["effort"] != "low" {
+		t.Fatal("lost the downgrade or effort", next["model"], next["service_tier"], next["reasoning"])
+	}
+	reply(model.Assistant(config.Responses, "finished"), 300300)
+	finishImageTurn(t, u)
+	if saved, err := u.s.Config(); err != nil || saved.Speed() != "standard" || saved.Effort != "low" || !strings.Contains(visibleLines(u.conversation()), "/compact") {
+		t.Fatal("expected saved downgrade and an earlier rejection", saved.Speed(), saved.Effort, err)
+	}
+}
+
+func TestRejectedWindowKeepsPreviewedEffort(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model gpt-6.2-sol max")
+	u.submit("first")
+	if first := request(); first.Get("reasoning")["effort"] != "max" {
+		t.Fatal("expected max effort on Sol")
+	}
+	u.submit("/window default")
+	u.submit("/model gpt-6.2-astra")
+	if u.c.Effort != "high" {
+		t.Fatal("expected default effort in preview", u.c.Effort)
+	}
+	reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 490000)
+	if next := request(); next["model"] != u.c.Model || next.Get("reasoning")["effort"] != u.c.Effort {
+		t.Fatal("request differs from preview after window rejection", next["model"], next["reasoning"])
+	}
+	reply(model.Assistant(config.Responses, "finished"), 490100)
+	finishImageTurn(t, u)
+	if saved, err := u.s.Config(); err != nil || saved.Effort != "high" || !strings.Contains(visibleLines(u.conversation()), "/compact") {
+		t.Fatal("expected a rejected window and saved preview effort", saved.Effort, err)
+	}
+}
+
+func TestInterruptAfterRequeuingAllRecoveredDrafts(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.reviewingDraft = true
+	u.editor.Set("one")
+	u.recovered = []string{"two"}
+	u.key(termui.Enter)
+	u.key(termui.Enter)
+	if u.editor.Text != "" || len(u.queued) != 2 || u.reviewingDraft {
+		t.Fatal("expected two requeued drafts")
+	}
+	u.finishWork(nil, true)
+	if u.editor.Text != "one" || len(u.recovered) != 1 || u.recovered[0] != "two" {
+		t.Fatal("interruption merged submitted drafts", u.editor.Text, u.recovered)
+	}
+}

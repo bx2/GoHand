@@ -69,6 +69,7 @@ func (a *Agent) inputHeld() bool {
 func (a *Agent) AcknowledgeSettings(failed bool) {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
+	a.latestTaken = nil
 	if !failed && !a.rejected {
 		return
 	}

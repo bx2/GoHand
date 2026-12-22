@@ -318,7 +318,9 @@ func (u *app) saveDefaultModel(c config.Config) {
 			delete(u.opts.flags, "model")
 		}
 	}
-	u.show("Model: " + c.Model + " · " + c.Effort)
+	if u.pendingSettings == nil {
+		u.show("Model: " + c.Model + " · " + c.Effort)
+	}
 }
 
 func (u *app) modelPicker() {
