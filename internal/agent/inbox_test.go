@@ -153,3 +153,33 @@ func TestInterruptWhileApplyingSettings(t *testing.T) {
 		t.Fatal(out.Status, len(*requests), a.Config.Speed(), pending)
 	}
 }
+
+func TestReselectionDuringSwitchValidation(t *testing.T) {
+	a, _ := conversation(t, Item{"model": "gpt-6.1-sol", "reasoning_effort": "high"})
+	lock, err := a.Session.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	a.Session.State.Context = 260000
+	pending, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: "gpt-5.4-mini", Effort: "low"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The worker has taken Mini but hasn't finished validating its window.
+	first := a.takeSettings()
+	second, err := a.QueueSettings(pending.Preview, Settings{Switch: true, Model: a.Config.Model})
+	if err != nil || second.Preview.Effort != "low" {
+		t.Fatal("expected provisional effort while validation is pending", err)
+	}
+	if result := a.applySettings(first); result.Err == nil || !strings.Contains(result.Err.Error(), "/compact") {
+		t.Fatal("expected budget rejection", result.Err)
+	}
+	// The worker reaches the next checkpoint before the terminal responds.
+	if result := a.applySettings(a.takeSettings()); result.Change != second || result.Err != nil || !result.ModelSelected {
+		t.Fatal("reselection was not applied", result.Err)
+	}
+	if saved, err := a.Session.Config(); err != nil || a.Config.Effort != "high" || saved.Effort != "high" {
+		t.Fatal("inherited rejected model effort", a.Config.Effort, saved.Effort, err)
+	}
+}

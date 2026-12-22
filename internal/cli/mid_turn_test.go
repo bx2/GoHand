@@ -1078,27 +1078,42 @@ func TestInterruptAfterRecallingRejectedDraft(t *testing.T) {
 }
 
 func TestDelayedRejectionStillHonorsActiveDowngrade(t *testing.T) {
-	u, request, reply := settingsApp(t)
-	u.submit("/model gpt-6.1-sol")
-	u.submit("/speed fast")
-	u.submit("first")
-	request()
-	u.submit("/model gpt-5.4-mini")
-	tool := func(id string) Item {
-		return Item{"type": "function_call", "name": "bash", "call_id": id, "arguments": `{"command":"printf done"}`}
+	for _, tc := range []struct {
+		name    string
+		initial any
+	}{
+		{"fast", "fast"},
+		{"provider default", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			u.submit("/model gpt-6.1-sol")
+			if tc.initial != nil {
+				u.submit("/speed fast")
+			}
+			u.submit("first")
+			request()
+			u.submit("/model gpt-5.4-mini")
+			tool := func(id string) Item {
+				return Item{"type": "function_call", "name": "bash", "call_id": id, "arguments": `{"command":"printf done"}`}
+			}
+			reply(tool("a"), 300000)
+			if next := request(); next["model"] != "gpt-6.1-sol" || next["service_tier"] != tc.initial {
+				t.Fatal("expected switch rejection without changing speed")
+			}
+			u.submit("/model gpt-6.1-sol")
+			u.submit("/speed standard")
+			u.submit("/model " + config.PersistentModel)
+			u.submit("/window default")
+			reply(tool("b"), 300100)
+			if next := request(); next["model"] != "gpt-6.1-sol" || next["service_tier"] != "default" {
+				t.Fatal("lost downgrade on second rejected switch", next["model"], next["service_tier"])
+			}
+			reply(model.Assistant(config.Responses, "finished"), 300200)
+			finishImageTurn(t, u)
+			if saved, err := u.s.Config(); err != nil || saved.Tier != "default" {
+				t.Fatal("explicit Standard not persisted", saved.Tier, err)
+			}
+		})
 	}
-	reply(tool("a"), 300000)
-	if next := request(); next["model"] != "gpt-6.1-sol" || next["service_tier"] != "fast" {
-		t.Fatal("expected switch rejection on Fast")
-	}
-	u.submit("/model gpt-6.1-sol")
-	u.submit("/speed standard")
-	u.submit("/model " + config.PersistentModel)
-	u.submit("/window default")
-	reply(tool("b"), 300100)
-	if next := request(); next["model"] != "gpt-6.1-sol" || next["service_tier"] != "default" {
-		t.Fatal("lost downgrade on second rejected switch", next["model"], next["service_tier"])
-	}
-	reply(model.Assistant(config.Responses, "finished"), 300200)
-	finishImageTurn(t, u)
 }

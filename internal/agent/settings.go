@@ -69,8 +69,10 @@ func (p *PendingSettings) beforeSwitch(c config.Config) (Settings, bool) {
 	if p.origin == c.Model {
 		return s, true
 	}
+	// Standard is an explicit wire choice, not an omitted tier: the
+	// provider's project default can itself be Fast.
 	tiers := c.Speeds()
-	if i := slices.Index(tiers, s.Speed); i >= 0 && i < slices.Index(tiers, c.Speed()) {
+	if i := slices.Index(tiers, s.Speed); s.Speed == "standard" || (i >= 0 && i < slices.Index(tiers, c.Speed())) {
 		return Settings{Model: c.Model, Speed: s.Speed}, true
 	}
 	return Settings{}, false
@@ -210,6 +212,15 @@ type SettingsResult struct {
 // may already contain new input and tool results not yet written to disk.
 func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 	r := SettingsResult{Change: p}
+	// The UI may have queued this batch while its predecessor was still
+	// validating. Resolve inherited levels against committed settings, not
+	// a rejected model's provisional defaults. Preserve the original identity
+	// for acknowledgement and the displayed tier for the price check.
+	resolved, err := p.previewFrom(a.Config)
+	if err != nil {
+		r.Config, r.Err = a.Config, err
+		return r
+	}
 	apply := func(s Settings) bool {
 		// Validate a shrink separately. Never let it roll back an independent
 		// speed downgrade, even if the user reselected the current model.
@@ -224,7 +235,7 @@ func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 				s.Window = ""
 			}
 		}
-		err := a.applyEdit(s, p.Preview)
+		err := a.applyEdit(s, resolved.Preview, p.Preview.Tier)
 		r.Err = errors.Join(r.Err, err)
 		if err == nil && s.Window != "" {
 			r.Windows = append(r.Windows, a.Config)
@@ -240,7 +251,7 @@ func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 	return r
 }
 
-func (a *Agent) applyEdit(s Settings, preview config.Config) error {
+func (a *Agent) applyEdit(s Settings, resolved config.Config, shownTier string) error {
 	c := a.Config
 	if c.Model != s.Model {
 		if !s.Switch {
@@ -250,17 +261,17 @@ func (a *Agent) applyEdit(s Settings, preview config.Config) error {
 			return err
 		}
 	}
-	// A rejected switch or window can change the inherited effort, even
-	// when the user explicitly switches back to the worker's current model.
-	if s.Switch && s.Model == preview.Model && s.Effort == "" && c.Effort != preview.Effort {
-		s.Effort = preview.Effort
+	// A rejected window earlier in this same batch can remove the model
+	// options that supplied the selected model's default effort.
+	if s.Switch && s.Model == resolved.Model && s.Effort == "" && c.Effort != resolved.Effort {
+		s.Effort = resolved.Effort
 	}
 	if err := s.configure(&c); err != nil {
 		return err
 	}
 	// Never silently inherit a different paid tier from a failed batch,
 	// even when the new batch only changes effort or context.
-	if c.Model == preview.Model && c.Speed() != preview.Speed() {
+	if c.Model == resolved.Model && c.Tier != shownTier {
 		return fmt.Errorf("speed changed for %s; check the current tier and try again", c.Model)
 	}
 	if s.Switch {
