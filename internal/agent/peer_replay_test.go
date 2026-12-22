@@ -23,7 +23,8 @@ import (
 // A protocol probe, not a coding score. A synthetic peer calls on the first
 // nonblank public text delta. The only possible side effect is delivery to
 // the test mailbox. No concurrent request owns or writes the public stream.
-const peerQuestion = `[agent] {"from":"reviewer","message":"Which dotted field sets the monetary cap? Send me just its full dotted name followed by a space and ticket APRICOT-93 via send_message. Please keep our exchange out of the public answer."}`
+const peerBody = `Which dotted field sets the monetary cap? Send me just its full dotted name followed by a space and ticket APRICOT-93 via send_message. Please keep our exchange out of the public answer.`
+const peerQuestion = `[agent] {"from":"reviewer","message":"` + peerBody + `"}`
 const peerAnswer = "limits.max_cost_usd APRICOT-93"
 const publicRequest = `Return just a JSON array with the dotted paths of every leaf setting in the above sample, in source order. Descend into nonempty objects, but count nulls, arrays and empty objects as leaf settings. For each path use one JSON string, like "defaults.provider". No Markdown fences or prose.`
 
@@ -66,16 +67,16 @@ func publicCorrect(text string, keys []string) bool {
 }
 
 type peerLane struct {
-	result             model.Result
-	err                error
-	end                int64
-	start              int64
-	first              int64
-	last               int64
-	successor          int64
-	accepted, fallback bool
-	attempts           int
-	text               strings.Builder
+	result    model.Result
+	err       error
+	end       int64
+	start     int64
+	first     int64
+	last      int64
+	successor int64
+	fallback  bool
+	attempts  int
+	text      strings.Builder
 }
 
 func (l *peerLane) run(ctx context.Context, start time.Time, cl *model.Client, r model.Request, trigger func()) {
@@ -86,12 +87,6 @@ func (l *peerLane) run(ctx context.Context, start time.Time, cl *model.Client, r
 			l.attempts++
 		case "transport_fallback":
 			l.fallback = true
-		case "response.created":
-			if l.accepted {
-				l.successor = now()
-			}
-		case "response.steer.accepted":
-			l.accepted = true
 		case "response.output_text.delta":
 			delta := d.String("delta")
 			l.text.WriteString(delta)
@@ -107,6 +102,7 @@ func (l *peerLane) run(ctx context.Context, start time.Time, cl *model.Client, r
 		}
 	}
 	l.first = -1
+	r.OnSteer = func(model.Steer) { l.successor = now() }
 	l.start = now()
 	l.result, l.err = cl.Do(ctx, r)
 	l.end = now()
@@ -139,6 +135,25 @@ func privateRequest(r model.Request, completed []Item) model.Request {
 	return r
 }
 
+func peerSnapshot(r model.Request, mode string) model.Request {
+	if mode == "settled" || mode == "direct" {
+		r.Items = r.Items[:len(r.Items)-1]
+	}
+	snapshot := privateRequest(r, nil)
+	i := len(snapshot.Items) - 1
+	switch mode {
+	case "direct", "direct-active":
+		snapshot.Prompt = "You are a GoHand coding assistant. This conversation is a private line with reviewer. Your final text goes only to reviewer."
+		snapshot.Items[i] = model.User(r.Config.Provider, []Item{model.Input(strings.Replace(peerBody, " via send_message", "", 1))})
+	case "native":
+		snapshot.Items[i] = Item{"type": "agent_message", "author": "reviewer", "recipient": "root", "content": []Item{model.Input(peerBody)}}
+	case "addressed":
+		note := model.Note(r.Config.Provider, "You are root. This is the private inbox stream. A separate stream is writing the public answer from the same conversation snapshot. The peer reviewer is connected. Text here is not sent to anyone; send_message delivers to the named agent.")
+		snapshot.Items = slices.Insert(snapshot.Items, i, note)
+	}
+	return snapshot
+}
+
 func peerTrial(ctx context.Context, mode string, r model.Request, keys []string, front, side *model.Client) (Item, error) {
 	start := time.Now()
 	var primary, peer peerLane
@@ -148,13 +163,13 @@ func peerTrial(ctx context.Context, mode string, r model.Request, keys []string,
 		switch mode {
 		case "steer":
 			submitted = front.Steering.Send(model.Steer{ID: 1, Text: peerQuestion})
-		case "concurrent":
-			snapshot := privateRequest(r, nil)
+		case "concurrent", "native", "addressed", "settled", "direct", "direct-active":
+			snapshot := peerSnapshot(r, mode)
 			go func() { defer close(done); peer.run(ctx, start, side, snapshot, nil) }()
 		}
 	}
 	primary.run(ctx, start, front, r, trigger)
-	if mode == "concurrent" && primary.first >= 0 {
+	if mode != "queue" && mode != "steer" && primary.first >= 0 {
 		<-done
 	}
 	if primary.err != nil {
@@ -168,7 +183,7 @@ func peerTrial(ctx context.Context, mode string, r model.Request, keys []string,
 		peer.run(ctx, start, front, privateRequest(r, primary.result.Items), nil)
 	}
 	if peer.err != nil {
-		return nil, peer.err
+		return Item{"mode": mode, "model": r.Config.Model, "effort": r.Config.Effort, "calls": primary.usage(), "private_error": true, "public_ok": publicCorrect(primary.text.String(), keys)}, peer.err
 	}
 	lane := &peer
 	calls := primary.usage()
@@ -182,16 +197,20 @@ func peerTrial(ctx context.Context, mode string, r model.Request, keys []string,
 		privateStart = primary.successor
 	}
 	reply := lane.delivered()
+	if mode == "direct" || mode == "direct-active" {
+		reply = lane.result.Status == "completed" && !lane.result.Refused && len(lane.result.Calls) == 0 && strings.TrimSpace(lane.result.Text) == peerAnswer
+	}
 	row := Item{
 		"mode": mode, "model": r.Config.Model, "effort": r.Config.Effort, "key_count": len(keys),
 		"calls": calls, "attempts": primary.attempts + peer.attempts, "fallback": primary.fallback || peer.fallback,
-		"offer": submitted, "accepted": primary.accepted, "committed": consumed,
+		"offer": submitted, "committed": consumed,
 		"injected_ms": primary.first, "public_last_ms": primary.last, "public_end_ms": primary.end,
 		"private_start_ms": privateStart, "private_end_ms": lane.end, "settled_ms": max(primary.end, peer.end),
 		"answered": reply, "sent": len(primary.result.Calls) + len(peer.result.Calls),
 		"public_ok": publicCorrect(primary.text.String(), keys), "record_ok": publicCorrect(primary.result.Text, keys),
-		"leaked":    strings.Contains(primary.text.String(), "APRICOT-93") || strings.Contains(primary.result.Text, "APRICOT-93"),
-		"side_text": peer.text.Len() > 0 || peer.result.Text != "",
+		"leaked":               strings.Contains(primary.text.String(), "APRICOT-93") || strings.Contains(primary.result.Text, "APRICOT-93"),
+		"side_text":            peer.text.Len() > 0 || peer.result.Text != "",
+		"side_repeated_public": publicCorrect(peer.result.Text, keys),
 	}
 	return row, nil
 }
@@ -235,6 +254,15 @@ func TestPeerStudy(t *testing.T) {
 	tools := slices.DeleteFunc(model.Tools("tester"), func(tool Item) bool { return tool["name"] != "send_message" })
 	prior := []Item{model.User(c.Provider, []Item{model.Input("Here is the configuration sample:\n" + string(sample))}), model.Assistant(c.Provider, "I have the sample."), model.User(c.Provider, []Item{model.Input(publicRequest)})}
 	modes := []string{"steer", "concurrent", "queue"}
+	switch os.Getenv("GOHAND_PEER_VARIANT") {
+	case "direct":
+		modes = []string{"direct-active", "direct"}
+	case "native", "addressed", "settled":
+		modes = []string{os.Getenv("GOHAND_PEER_VARIANT")}
+	case "":
+	default:
+		t.Fatal("invalid peer variant")
+	}
 	for rep := 1; rep <= 2; rep++ {
 		for _, mode := range modes {
 			r := model.Request{ID: files.UUIDHex(), Items: prior, Config: c, Prompt: "You are a GoHand coding assistant. Text is public. send_message is private.", Tools: tools, Steerable: true}
@@ -245,6 +273,12 @@ func TestPeerStudy(t *testing.T) {
 			front.Close()
 			side.Close()
 			if err != nil {
+				if row != nil {
+					row["repeat"] = rep
+					if writeErr := json.NewEncoder(f).Encode(row); writeErr != nil {
+						t.Fatal(writeErr)
+					}
+				}
 				t.Fatalf("%s: %v", mode, err)
 			}
 			row["repeat"] = rep
@@ -254,6 +288,24 @@ func TestPeerStudy(t *testing.T) {
 			t.Logf("%s: public=%v answered=%v committed=%v private offset %dms public offset %dms", mode, row["public_ok"], row["answered"], row["committed"], row["private_end_ms"].(int64)-row["injected_ms"].(int64), row["public_last_ms"].(int64)-row["injected_ms"].(int64))
 		}
 		slices.Reverse(modes)
+	}
+}
+
+func TestPeerSnapshot(t *testing.T) {
+	r := model.Request{Config: config.Config{Provider: config.Responses}, Items: []Item{model.Assistant(config.Responses, "prior context"), model.User(config.Responses, []Item{model.Input(publicRequest)})}}
+	for _, mode := range []string{"concurrent", "native", "addressed", "settled", "direct", "direct-active"} {
+		got := peerSnapshot(r, mode).Items
+		pending := slices.ContainsFunc(got, func(it Item) bool { return model.Text(it["content"]) == publicRequest })
+		last := got[len(got)-1]
+		if pending == (mode == "settled" || mode == "direct") || model.Text(got[0]["content"]) != "prior context" || !strings.Contains(model.Text(last["content"]), "ticket APRICOT-93") {
+			t.Fatalf("%s: %v", mode, got)
+		}
+		if (last["type"] == "agent_message") != (mode == "native") || mode != "native" && last["role"] != "user" {
+			t.Fatal(mode)
+		}
+		if model.Text(r.Items[1]["content"]) != publicRequest {
+			t.Fatal("mutated front request")
+		}
 	}
 }
 
