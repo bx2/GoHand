@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,11 +104,11 @@ func (u *app) settleQueue(action queueAction) {
 	}
 	var lines, drafts []string
 	var messages []agent.Message
-	images := false
+	images, rejected := false, false
 	for _, m := range pending {
 		if m.Shell == nil {
 			if m.Restore {
-				action = restoreDraft
+				action, rejected = restoreDraft, true
 			}
 			lines = append(lines, m.Text)
 			drafts = append(drafts, cmp.Or(original[m.ID], m.Text))
@@ -130,7 +131,15 @@ func (u *app) settleQueue(action queueAction) {
 		if u.editor.Text != "" {
 			drafts = append(drafts, u.editor.Text)
 		}
-		u.editor.Set(strings.Join(drafts, "\n\n"))
+		// One Enter confirms one rejected prompt. In particular, never turn
+		// the next prompt or unfinished input into arguments to a slash command.
+		u.menu = nil
+		if rejected || len(u.recovered) > 0 || slices.ContainsFunc(drafts, func(d string) bool { return strings.HasPrefix(d, "/") }) {
+			u.recovered = append(drafts[1:], u.recovered...)
+			u.editor.Set(drafts[0])
+		} else {
+			u.editor.Set(strings.Join(drafts, "\n\n"))
+		}
 		return
 	}
 	if images {

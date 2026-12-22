@@ -63,24 +63,5 @@ func (u *app) window(step int) {
 }
 
 func (u *app) setWindow(name string) {
-	c := u.c
-	if err := c.SetWindow(name); err != nil {
-		u.error(err)
-		return
-	}
-	if u.busy() {
-		u.queueSettings(agent.Settings{Window: name})
-		return
-	}
-	if err := u.a.Update(c); err != nil {
-		u.flash = ""
-		u.error(err)
-		return
-	}
-	u.c = c
-	if err := c.SaveWindow(u.opts.settings); err != nil {
-		u.error(err)
-		return
-	}
-	u.flash = "" // The footer shows the new size immediately.
+	u.queueSettings(agent.Settings{Window: name})
 }

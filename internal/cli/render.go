@@ -418,7 +418,11 @@ func (u *app) bottom() (rows []string, x, y int) {
 		color = shellColor
 	}
 	line := color + strings.Repeat("─", w)
-	rows = append(rows, "", line)
+	var recovery string
+	if n := len(u.recovered); n > 0 {
+		recovery = dim + ansi.Truncate(fmt.Sprintf(" %d more unsent · review one at a time", n), w, "") + reset
+	}
+	rows = append(rows, recovery, line)
 	at := len(rows)
 	draft, x, y := u.draftRows(max(1, min(12, h-len(rows)-3)))
 	y += len(rows)

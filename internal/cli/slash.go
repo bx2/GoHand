@@ -293,7 +293,6 @@ func (u *app) rename(s string) {
 }
 
 func (u *app) setModel(value string) {
-	c := u.c
 	parts := strings.Fields(value)
 	if len(parts) == 0 {
 		return
@@ -303,26 +302,7 @@ func (u *app) setModel(value string) {
 	if len(parts) > 1 {
 		change.Effort = parts[1]
 	}
-	if u.busy() {
-		u.queueSettings(change)
-		return
-	}
-	if err := c.SetModel(change.Model); err != nil {
-		u.error(err)
-		return
-	}
-	if change.Effort != "" {
-		if err := c.SetEffort(change.Effort); err != nil {
-			u.error(err)
-			return
-		}
-	}
-	if err := u.a.Update(c); err != nil {
-		u.error(err)
-		return
-	}
-	u.useModel(c)
-	u.saveDefaultModel(c)
+	u.queueSettings(change)
 }
 
 func (u *app) saveDefaultModel(c config.Config) {

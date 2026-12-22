@@ -247,6 +247,7 @@ func (u *app) key(k string) {
 			} else {
 				ed.Set("")
 				u.menu = nil
+				u.nextRecovered()
 			}
 			return
 		}
@@ -256,6 +257,7 @@ func (u *app) key(k string) {
 		if time.Since(u.lastEsc) < time.Second {
 			if ed.Text != "" {
 				ed.Set("")
+				u.nextRecovered()
 			} else {
 				u.rewind()
 			}
@@ -287,6 +289,7 @@ func (u *app) key(k string) {
 		u.historyAt = len(u.history)
 		u.scroll = 0
 		u.submit(draft)
+		u.nextRecovered()
 		return
 	case termui.Up:
 		if ed.Text == "" && u.busy() && len(u.queued) > 0 {
@@ -325,6 +328,15 @@ func (u *app) key(k string) {
 		}
 	}
 	u.refreshMenu()
+}
+
+// Advance only after a deliberate submit or discard, never on a worker event.
+func (u *app) nextRecovered() {
+	if u.editor.Text == "" && len(u.recovered) != 0 {
+		u.editor.Set(u.recovered[0])
+		u.recovered = u.recovered[1:]
+		u.menu = nil
+	}
 }
 
 func (u *app) resetMenu() {
@@ -579,6 +591,9 @@ func (u *app) pruneDrafts() {
 		return
 	}
 	mark(u.savedDraft)
+	for _, d := range u.recovered {
+		mark(d)
+	}
 	for _, m := range u.queued {
 		mark(m.Draft)
 	}

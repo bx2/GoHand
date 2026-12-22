@@ -614,3 +614,98 @@ func TestModelDiscoveryCannotReopenPicker(t *testing.T) {
 		t.Fatal("discovery reopened a newer picker after confirmation")
 	}
 }
+
+func TestPickerConfirmedAfterTurnKeepsTemporaryTierTemporary(t *testing.T) {
+	for _, picker := range []string{"/model", "/window"} {
+		t.Run(picker, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			if picker == "/window" {
+				u.submit("/model " + config.PersistentModel)
+			}
+			u.opts.flags = Item{"speed": "fast", "reasoning_effort": "low"}
+			u.open(u.s, false, true)
+			u.submit("first")
+			if req := request(); req["service_tier"] != "fast" {
+				t.Fatal("missing temporary speed")
+			}
+			u.submit(picker)
+			if picker == "/model" {
+				u.panel.Input.Set("gpt-6.2-sol")
+				u.panel.Index = 0
+			} else {
+				u.key(termui.Larger)
+			}
+			reply(model.Assistant(config.Responses, "finished"), 100)
+			finishImageTurn(t, u)
+			u.key(termui.Enter)
+			if u.c.Speed() != "fast" || picker == "/model" && u.c.Model != "gpt-6.2-sol" || picker == "/window" && u.c.WindowName() != "extended" {
+				t.Fatal("wrong live settings", u.c.Model, u.c.WindowName(), u.c.Speed())
+			}
+			selected := u.c
+			u.open(u.s, false, false)
+			if u.c.Model != selected.Model || u.c.Window != selected.Window || u.c.Speed() != "standard" || u.c.Effort != "high" {
+				t.Fatal("saved more than the confirmed selection", u.c.Model, u.c.Window, u.c.Speed(), u.c.Effort)
+			}
+		})
+	}
+}
+
+func TestSwitchChecksBudgetWithoutPresets(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("first")
+	request()
+	u.submit("/model gpt-5.4-mini")
+	if len(u.c.Windows()) != 0 || u.c.Window != 272000 {
+		t.Fatal("expected a known smaller window without presets")
+	}
+	reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 260000)
+	if req := request(); req["model"] != config.DefaultModel || len(req.Objects("tools")) == 0 {
+		t.Fatal("unexpected model switch or paid compaction", req["model"])
+	}
+	reply(model.Assistant(config.Responses, "finished"), 260100)
+	finishImageTurn(t, u)
+	if u.c.Model != config.DefaultModel || !strings.Contains(visibleLines(u.conversation()), "/compact") {
+		t.Fatal("missing budget rejection", u.c.Model)
+	}
+}
+
+func TestRejectedDraftsNeedSeparateConfirmation(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/window maximum")
+	u.submit("first")
+	request()
+	u.submit("/window default")
+	u.submit("/review")
+	u.submit("/init")
+	first, second := u.queued[0].Text, u.queued[1].Text
+	u.key(termui.Paste + "/qui")
+	if len(u.menu) == 0 {
+		t.Fatal("expected pending slash completion")
+	}
+	reply(model.Assistant(config.Responses, "finished"), 490000)
+	finishImageTurn(t, u)
+	rows, _, _ := u.bottom()
+	if len(u.menu) != 0 || u.editor.Text != "/review" || !strings.Contains(visibleLines(rows), "2 more unsent") {
+		t.Fatal("lost draft boundaries or stale menu", u.editor.Text, u.menu, visibleLines(rows))
+	}
+	u.key(termui.Enter)
+	if u.quitting || !u.busy() || u.editor.Text != "/init" {
+		t.Fatal("autocomplete replaced a restored draft", u.editor.Text)
+	}
+	input := obj.Compact(request()["input"])
+	if !strings.Contains(input, strings.Trim(obj.Compact(first), `"`)) || strings.Contains(input, strings.Trim(obj.Compact(second), `"`)) {
+		t.Fatal("did not submit exactly the first expanded prompt")
+	}
+	reply(model.Assistant(config.Responses, "finished"), 490100)
+	finishImageTurn(t, u)
+	u.key(termui.Enter)
+	if !u.busy() || u.editor.Text != "/qui" || len(u.recovered) != 0 {
+		t.Fatal("did not keep the unfinished text separate", u.editor.Text)
+	}
+	if input = obj.Compact(request()["input"]); !strings.Contains(input, strings.Trim(obj.Compact(second), `"`)) || strings.Contains(input, "/qui") {
+		t.Fatal("lost second prompt or sent unfinished text")
+	}
+	reply(model.Assistant(config.Responses, "finished"), 490200)
+	finishImageTurn(t, u)
+}

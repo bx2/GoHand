@@ -45,6 +45,11 @@ func (u *app) queueSettings(change agent.Settings) {
 		u.c = pending.Preview
 	}
 	u.flash = ""
+	// A picker may outlive the turn. Use the same validation and save only
+	// explicit edits regardless of when the user confirms the selection.
+	if !u.busy() {
+		u.settingsApplied(u.a.FinishSettings())
+	}
 }
 
 func (u *app) settingsApplied(r agent.SettingsResult) {

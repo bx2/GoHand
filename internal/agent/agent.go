@@ -328,7 +328,7 @@ func (a *Agent) checkUpdate(c config.Config) error {
 	if !a.Session.Empty() && (old.Provider != c.Provider || old.Base != c.Base) {
 		return errors.New("this conversation stays on its current provider; start a new one with /new")
 	}
-	if old.Provider == c.Provider && (len(old.Windows()) > 0 || len(c.Windows()) > 0) {
+	if old.Provider == c.Provider && (old.Model != c.Model || old.Window != c.Window) {
 		// A new model can reserve more space even at the same window size.
 		previous := old.Window
 		if old.Model != c.Model {
