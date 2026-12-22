@@ -215,3 +215,33 @@ func TestActorJobDoesNotInterruptNextCommand(t *testing.T) {
 		t.Fatalf("one background job resulted in %d handoffs", jobs)
 	}
 }
+
+func TestStandbyFirstSender(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	if err := a.EnableActors(2); err != nil {
+		t.Fatal(err)
+	}
+	teamProvider(t, a, func(_ context.Context, _ Item, task string, _ map[string]string) []Item {
+		switch task {
+		case "root", "first user message", `[agent] {"from":"root","message":"assignment"}`:
+		default:
+			t.Error("wrong first sender:", task)
+		}
+		return []Item{say("ok")}
+	})
+	submit(t, a, "root")
+	workers := a.Workers()
+	id := workers[0].String("id")
+	if !strings.HasPrefix(a.MessageWorker(t.Context(), id, ""), "send_message:") || a.MessageWorker(t.Context(), id, "first user message") != "Started "+id {
+		t.Fatal("user activation")
+	}
+	id = workers[1].String("id")
+	if a.send(t.Context(), "root", id, "assignment") != "Started "+id {
+		t.Fatal("agent activation")
+	}
+	a.Drain(t.Context())
+	if a.WorkerUsage().Calls != 2 {
+		t.Fatal(a.WorkerUsage())
+	}
+}

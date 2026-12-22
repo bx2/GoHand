@@ -159,7 +159,7 @@ func TestLivePrivateLine(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	timer := time.Now()
-	var first, last, answer int64
+	var first, last, answer, heard int64
 	var streamed strings.Builder
 	var id string
 	a.Notify = func(k string, d Item) {
@@ -179,6 +179,12 @@ func TestLivePrivateLine(t *testing.T) {
 				}
 			}
 		}
+		if k == "agent_progress" && d["id"] == id && d["activity"] == "Thinking" && answer != 0 && heard == 0 {
+			heard = ms
+		}
+		if k == "agent_progress" && d["activity"] == "ask_agent" {
+			t.Logf("asked at %dms", ms)
+		}
 		if k == "agent_progress" && d["context"] == "line" && d["status"] == "done" {
 			answer = ms
 		}
@@ -189,8 +195,9 @@ func TestLivePrivateLine(t *testing.T) {
 	w := a.Workers()
 	u := a.Session.State
 	t.Logf("first=%dms private=%dms last=%dms calls=%d input=%d cached=%d output=%d", first, answer, last, u.Calls, u.Input, u.Cached, u.Output)
+	t.Logf("next caller model step after private completion: %dms", heard)
 	if !out.OK() || ctx.Err() != nil || len(w) != 2 || w[0]["id"] != id || w[1]["parent"] != id || w[1]["context"] != "line" || answer <= first || answer >= last {
-		t.Fatalf("missing overlap: %s (%d workers)", out.Status, len(w))
+		t.Errorf("missing overlap: %s (%d workers)", out.Status, len(w))
 	}
 	for _, text := range []string{out.Summary, streamed.String()} {
 		var paths []map[string]string
@@ -220,7 +227,7 @@ func TestLivePrivateLine(t *testing.T) {
 		}
 		t.Logf("%s: %v, correct=%t", j["context"], tools, ok)
 		if !ok || j["context"] == "fresh" && !slices.Equal(tools, []string{"ask_agent", "wait_agent"}) {
-			t.Fatal("unexpected private exchange")
+			t.Error("unexpected private exchange")
 		}
 	}
 	t.Logf("%d exact public fields; the caller received the exact private answer", len(keys))

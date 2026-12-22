@@ -97,7 +97,11 @@ func (a *Agent) send(ctx context.Context, from, id, message string) string {
 	}
 	if j.task == "" {
 		j.task = message
-		j.start(Turn{Message: Message{Text: "[agent] " + obj.Compact(Item{"from": from, "message": message})}, InitialContext: j.worker.initial, HeadlessTask: true})
+		text := message
+		if from != "user" {
+			text = "[agent] " + obj.Compact(Item{"from": from, "message": message})
+		}
+		j.start(Turn{Message: Message{Text: text}, InitialContext: j.worker.initial, HeadlessTask: true})
 		return "Started " + id
 	}
 	j.worker.post(from, Item{"message": message}, nil)
@@ -205,6 +209,9 @@ func (a *Agent) Workers() []Item {
 // MessageWorker delivers a terminal follow-up directly, without invoking the
 // parent model. The same handoff handles active, finishing and idle workers.
 func (a *Agent) MessageWorker(ctx context.Context, id, body string) string {
+	if strings.TrimSpace(body) == "" {
+		return "send_message: expected nonempty text"
+	}
 	return a.send(ctx, "user", id, body)
 }
 
