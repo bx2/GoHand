@@ -155,7 +155,7 @@ func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 			next := a.Config
 			err := next.SetWindow(s.Window)
 			if err == nil {
-				err = a.checkWindow(a.Config.Window, next)
+				err = a.checkWindow(a.Config, next)
 			}
 			if err != nil {
 				r.Err = errors.Join(r.Err, err)

@@ -173,17 +173,35 @@ func (u *app) resolveTopic() {
 		return
 	}
 	u.topicTurn("Summarize our decision about the following topic in one short, self-contained sentence. Return only the proposed decision. Do not use tools.\n\n"+u.topic.Focus, func(reply string) {
-		u.editDecision(reply, func(decision string) {
-			root, err := session.Find(u.topic.Root)
-			if err == nil {
-				err = root.ResolveTopic(u.topic, strings.TrimSpace(decision))
+		// Never replace the picker under the user's next Enter. Confirmation
+		// is a separate action and may switch the terminal to another session.
+		if len(u.queued) != 0 || u.editor.Text != "" || len(u.recovered) != 0 {
+			u.say("Finish your follow-ups, then use /resolve again to confirm a decision.")
+			return
+		}
+		if picker := u.panel; picker != nil {
+			complete := picker.Complete
+			picker.Complete = func(i int, value string) {
+				complete(i, value)
+				u.confirmDecision(reply)
 			}
-			if err != nil {
-				u.error(err)
-				return
-			}
-			u.open(root, false, false)
-		})
+			return
+		}
+		u.confirmDecision(reply)
+	})
+}
+
+func (u *app) confirmDecision(reply string) {
+	u.editDecision(reply, func(decision string) {
+		root, err := session.Find(u.topic.Root)
+		if err == nil {
+			err = root.ResolveTopic(u.topic, strings.TrimSpace(decision))
+		}
+		if err != nil {
+			u.error(err)
+			return
+		}
+		u.open(root, false, false)
 	})
 }
 

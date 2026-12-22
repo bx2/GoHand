@@ -196,15 +196,15 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		a.reload("before the call")
 		a.flush()
 		// Empty replies and provider recovery retry the same logical request.
-		// Pending edits and follow-ups behind them wait for a real boundary.
+		// Defer all fresh input until the next budget and settings check.
 		if !retrying {
 			a.applyPendingSettings()
-		}
-		for _, msg := range a.takeForCall(ctx) {
-			if msg.Shell != nil {
-				a.appendContext(msg.Text, msg.Shell)
-			} else {
-				a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
+			for _, msg := range a.takeForCall(ctx) {
+				if msg.Shell != nil {
+					a.appendContext(msg.Text, msg.Shell)
+				} else {
+					a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
+				}
 			}
 		}
 		m.Turn++

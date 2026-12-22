@@ -80,8 +80,12 @@ func (a *Agent) contextTokens(items []Item) int {
 
 // Check the active transcript under the writer lock. Do not silently run a
 // paid summary, accept an offline edit or truncate history on a shortcut.
-func (a *Agent) checkWindow(previous int, next config.Config) error {
-	if next.Window <= 0 || previous > 0 && next.Window >= previous {
+func (a *Agent) checkWindow(previous, next config.Config) error {
+	// Compare usable budgets, even on resume and on models with no presets.
+	// The new model may need more reserve at the same nominal window size.
+	_, _, before, _ := previous.Budgets()
+	_, _, reserve, _ := next.Budgets()
+	if next.Window <= 0 || previous.Window > 0 && next.Window-reserve >= previous.Window-before {
 		return nil
 	}
 	items := a.items
@@ -102,7 +106,6 @@ func (a *Agent) checkWindow(previous int, next config.Config) error {
 	if !edited && !a.Session.State.Pending {
 		used = max(used, a.Session.State.Context)
 	}
-	_, _, reserve, _ := next.Budgets()
 	if used > next.Window-reserve {
 		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))
 	}

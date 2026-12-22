@@ -709,3 +709,98 @@ func TestRejectedDraftsNeedSeparateConfirmation(t *testing.T) {
 	reply(model.Assistant(config.Responses, "finished"), 490200)
 	finishImageTurn(t, u)
 }
+
+func TestResumeModelChecksEffectiveBudget(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("first")
+	request()
+	reply(model.Assistant(config.Responses, "finished"), 260000)
+	finishImageTurn(t, u)
+	for _, modelID := range []string{"gpt-5.4-mini", "gpt-6.2-sol"} {
+		o := u.opts
+		o.flags = Item{"model": modelID}
+		c, err := o.resolved(u.s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if modelID == "gpt-6.2-sol" {
+			// Same window size, but a larger output reservation.
+			c.Window = u.c.Window
+			c.Compaction = Item{"reserve_tokens": 245000}
+		}
+		if _, err := o.start(u.s, c); err == nil || !strings.Contains(err.Error(), "/compact") {
+			t.Fatal(modelID, "accepted a smaller usable window on resume", err)
+		}
+	}
+	if saved, err := u.s.Config(); err != nil || saved.Model != config.DefaultModel {
+		t.Fatal("rejected override changed the saved session", err, saved.Model)
+	}
+}
+
+func TestEmptyReplyDefersFreshInputWithoutSettings(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("first")
+	request()
+	u.submit("wait for next step")
+	reply(model.Assistant(config.Responses, ""), 100)
+	if strings.Contains(obj.Compact(request()["input"]), "wait for next step") {
+		t.Fatal("retry consumed unbudgeted input")
+	}
+	reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 100)
+	if strings.Count(obj.Compact(request()["input"]), "wait for next step") != 1 {
+		t.Fatal("follow-up didn't reach the next logical step exactly once")
+	}
+	reply(model.Assistant(config.Responses, "finished"), 200)
+	finishImageTurn(t, u)
+}
+
+func TestResolveDoesNotReplacePicker(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("first")
+	request()
+	reply(model.Assistant(config.Responses, "topic"), 100)
+	finishImageTurn(t, u)
+	root := u.s.ID
+	u.startTopic(paragraph{focus: "topic"})
+	if u.topic.Root != root {
+		t.Fatal("could not branch")
+	}
+	u.editor.Set("")
+	u.submit("/resolve")
+	request()
+	u.submit("/speed")
+	u.key(termui.Faster)
+	reply(model.Assistant(config.Responses, "proposed decision"), 120)
+	finishImageTurn(t, u)
+	if u.panel == nil || !u.panel.Speed {
+		t.Fatal("decision displaced the speed picker")
+	}
+	u.key(termui.Enter)
+	if u.s.ID == root || u.c.Speed() != "fast" || u.panel == nil || !u.panel.Prompt || u.panel.Input.Text != "proposed decision" {
+		t.Fatal("Enter should confirm only speed", u.s.ID, u.c.Speed(), u.panel)
+	}
+	u.key(termui.Enter)
+	if u.s.ID != root || len(u.pendingTopics()) != 1 {
+		t.Fatal("decision did not receive its own confirmation")
+	}
+}
+
+func TestModelPickerCannotCrossProviders(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.modelPicker()
+	u.panel.Input.Set(config.PersistentModel)
+	u.panel.Index = 0
+	if err := services[2].defaults(); err != nil {
+		t.Fatal(err)
+	}
+	u.finishWork(func() queueAction { return u.connected(services[2], "connected", nil) }, false)
+	if u.c.Provider != config.Chat || u.panel == nil {
+		t.Fatal("expected to change providers while the picker was open")
+	}
+	u.key(termui.Enter)
+	saved, err := u.s.Config()
+	if err != nil || saved.Model != config.RouterModel || u.c.Model != config.RouterModel || !strings.Contains(u.flash, "reopen") {
+		t.Fatal("accepted a stale model across endpoints", err, u.c.Model, saved.Model, u.flash)
+	}
+}

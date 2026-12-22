@@ -328,19 +328,8 @@ func (a *Agent) checkUpdate(c config.Config) error {
 	if !a.Session.Empty() && (old.Provider != c.Provider || old.Base != c.Base) {
 		return errors.New("this conversation stays on its current provider; start a new one with /new")
 	}
-	if old.Provider == c.Provider && (old.Model != c.Model || old.Window != c.Window) {
-		// A new model can reserve more space even at the same window size.
-		previous := old.Window
-		if old.Model != c.Model {
-			_, _, before, _ := old.Budgets()
-			_, _, after, _ := c.Budgets()
-			if c.Window-after < old.Window-before {
-				previous = 0
-			}
-		}
-		if err := a.checkWindow(previous, c); err != nil {
-			return err
-		}
+	if old.Provider == c.Provider {
+		return a.checkWindow(old, c)
 	}
 	return nil
 }
@@ -391,10 +380,8 @@ func (a *Agent) ResumeWindow(preset string) error {
 		if err != nil {
 			return err
 		}
-		if preset != "" || len(a.Config.Windows()) > 0 {
-			if err := a.checkWindow(saved.Window, a.Config); err != nil {
-				return err
-			}
+		if err := a.checkWindow(saved, a.Config); err != nil {
+			return err
 		}
 		if preset == "" {
 			if saved.Model != a.Config.Model {

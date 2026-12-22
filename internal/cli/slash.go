@@ -326,7 +326,7 @@ func (u *app) modelPicker() {
 	choiceID := u.modelChoice
 	c := u.c
 	show := func(values []string) {
-		u.choose("Model", "Type to filter, or enter a model id", choices(values), slices.Index(values, c.Model), func(i int, s string) {
+		u.chooseLevel("Model", "Type to filter, or enter a model id", choices(values), slices.Index(values, c.Model), func(i int, s string) {
 			if i >= 0 {
 				u.setModel(s)
 			}
