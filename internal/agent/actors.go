@@ -81,7 +81,7 @@ func actorTools(tools []Item, ids []string) []Item {
 			desc, _, _ := strings.Cut(t.String("description"), " For a job that should keep running")
 			params := t.Get("parameters")
 			props := params.Get("properties").With(Item{"background": Item{"type": "boolean", "description": "Return a job ID immediately instead of waiting for output."}})
-			tools[i] = t.With(Item{"strict": false, "parameters": params.With(Item{"properties": props}), "description": desc + " New input also releases a wait without stopping the command. Background output arrives once in your inbox at a model step; it does not start a turn."})
+			tools[i] = t.With(Item{"strict": false, "parameters": params.With(Item{"properties": props}), "description": desc + " User and agent messages release the wait without stopping this command. Background output arrives once in your inbox at a model step; it does not start a turn."})
 		case "send_message":
 			if len(ids) > 0 {
 				tools[i] = t.With(Item{"description": t.String("description") + " Precreated worker IDs: " + strings.Join(ids, ", ") + ". Each starts with the environment and its first message, not your history."})

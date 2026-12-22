@@ -175,3 +175,43 @@ func TestActorExit(t *testing.T) {
 		})
 	}
 }
+
+// A fast result posted during inference must not force every subsequent
+// synchronous command to return a receipt, producing yet another queued job.
+func TestActorJobDoesNotInterruptNextCommand(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	if err := a.EnableActors(0); err != nil {
+		t.Fatal(err)
+	}
+	var jobs int
+	a.Notify = func(k string, d Item) {
+		if k == "job_start" {
+			jobs++
+		}
+	}
+	teamProvider(t, a, func(ctx context.Context, req Item, task string, out map[string]string) []Item {
+		if out["one"] == "" {
+			return []Item{agentCall("bash", "one", Item{"command": "printf 'ONE%s' JOB", "background": true})}
+		}
+		if out["two"] == "" {
+			if !strings.Contains(obj.Compact(req["input"]), "ONEJOB") {
+				if a.waitEvent(ctx, Item{"timeout_s": 2}) != "input available" {
+					t.Error("missed job notification")
+				}
+			} else {
+				a.enqueue(QueuedInput{Message: Message{Text: "[job] already done"}, mail: &agentMail{job: true}})
+			}
+			return []Item{call("two", "echo synchronous")}
+		}
+		if !strings.Contains(out["two"], "synchronous") || strings.Count(obj.Compact(req["input"]), "ONEJOB") != 1 {
+			t.Error("unexpected handoff", out["two"])
+		}
+		return []Item{say("ok")}
+	})
+	submit(t, a, "start")
+	a.Drain(t.Context())
+	if jobs != 1 {
+		t.Fatalf("one background job resulted in %d handoffs", jobs)
+	}
+}

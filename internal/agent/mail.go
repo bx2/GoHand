@@ -47,6 +47,14 @@ func (a *Agent) hasDirectMessage() bool {
 	return slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return q.mail != nil && !q.mail.job && q.mail.completion == nil })
 }
 
+// A command finishing during a model call must not put every subsequent
+// command into the background. Results still wake wait_event immediately.
+func (a *Agent) interruptCommand() bool {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	return slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return q.mail == nil || !q.mail.job })
+}
+
 func (a *Agent) interruptWait(want []*agentRun) bool {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()

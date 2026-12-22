@@ -104,7 +104,7 @@ func (a *Agent) commands(ctx context.Context, jobs []bashJob, info Item, backgro
 		go func() { batch.ready <- commandResult{i, job.run(run, c, s)} }()
 	}
 	for batch.left > 0 {
-		if wake != nil && (background || a.hasPending()) {
+		if wake != nil && (background || a.interruptCommand()) {
 			pending := batch.left
 			if a.handoff(ctx, cancel, batch, info, background) {
 				// Count a handed-off dispatch now; its collector cannot write session state.
