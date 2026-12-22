@@ -196,41 +196,37 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		a.reload("before the call")
 		a.flush()
 		// Empty replies and provider recovery retry the same logical request.
-		// Defer all fresh input until the next budget and settings check.
 		if !retrying {
-			for _, msg := range a.takeForCall(ctx) {
-				if msg.Shell != nil {
-					a.appendContext(msg.Text, msg.Shell)
-				} else {
-					a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
-				}
-			}
+			a.addPendingInput(ctx)
 		}
 		m.Turn++
-		if !compacted && !retrying {
-			a.compact(ctx, "")
-		}
-		if stop := a.costStop(); stop != "" {
-			return Outcome{"stopped_max_cost", stop}
-		}
-		if c.Progress && sent < 3 && silent > 0 && (silent >= 5 || time.Since(since) >= time.Minute) {
-			a.note(prompts["reminder"])
-			silent = 0
-			sent++
-			since = time.Now()
-			a.record("progress_reminder", Item{"count": sent})
-		}
-		if len(a.items) != a.saved || m.Hash != a.hash {
-			if err := a.save("running"); err != nil {
-				return failed(err)
+		for {
+			if !compacted && !retrying {
+				a.compact(ctx, "")
 			}
-		}
-		if a.issue != nil {
-			return failed(a.issue)
-		}
-		// Summarizing and saving can take time. Pick up edits made since then.
-		if !retrying {
-			a.applyPendingSettings()
+			if stop := a.costStop(); stop != "" {
+				return Outcome{"stopped_max_cost", stop}
+			}
+			if c.Progress && sent < 3 && silent > 0 && (silent >= 5 || time.Since(since) >= time.Minute) {
+				a.note(prompts["reminder"])
+				silent = 0
+				sent++
+				since = time.Now()
+				a.record("progress_reminder", Item{"count": sent})
+			}
+			if len(a.items) != a.saved || m.Hash != a.hash {
+				if err := a.save("running"); err != nil {
+					return failed(err)
+				}
+			}
+			if a.issue != nil {
+				return failed(a.issue)
+			}
+			// Summaries and saves can take time. Settle overlapping edits
+			// and budget and persist any new input before making the call.
+			if retrying || !a.addPendingInput(ctx) {
+				break
+			}
 		}
 		if ctx.Err() != nil {
 			return failed(ctx.Err())

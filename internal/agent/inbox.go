@@ -83,18 +83,27 @@ func (a *Agent) AcknowledgeSettings(failed bool) {
 
 // Settle settings and take eligible input at the same boundary. A second
 // edit can arrive during a save; don't let it overtake an earlier follow-up.
-func (a *Agent) takeForCall(ctx context.Context) []QueuedInput {
+func (a *Agent) addPendingInput(ctx context.Context) bool {
 	a.inboxMu.Lock()
 	for a.settings != nil && ctx.Err() == nil {
 		a.inboxMu.Unlock() // Never hold the inbox lock during I/O or notification.
 		a.applyPendingSettings()
 		a.inboxMu.Lock()
 	}
-	defer a.inboxMu.Unlock()
 	if ctx.Err() != nil || a.inputHeld() {
-		return nil
+		a.inboxMu.Unlock()
+		return false
 	}
-	return a.drainInput()
+	messages := a.drainInput()
+	a.inboxMu.Unlock()
+	for _, msg := range messages {
+		if msg.Shell != nil {
+			a.appendContext(msg.Text, msg.Shell)
+		} else {
+			a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
+		}
+	}
+	return len(messages) > 0
 }
 
 func (a *Agent) TakePending() []QueuedInput {

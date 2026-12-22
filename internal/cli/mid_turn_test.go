@@ -776,11 +776,11 @@ func TestResolveDoesNotReplacePicker(t *testing.T) {
 	if u.panel == nil || !u.panel.Speed {
 		t.Fatal("decision displaced the speed picker")
 	}
-	u.key(termui.Enter)
+	u.handleKeys([]string{termui.Enter, termui.Enter})
 	if u.s.ID == root || u.c.Speed() != "fast" || u.panel == nil || !u.panel.Prompt || u.panel.Input.Text != "proposed decision" {
 		t.Fatal("Enter should confirm only speed", u.s.ID, u.c.Speed(), u.panel)
 	}
-	u.key(termui.Enter)
+	u.handleKeys([]string{termui.Enter})
 	if u.s.ID != root || len(u.pendingTopics()) != 1 {
 		t.Fatal("decision did not receive its own confirmation")
 	}

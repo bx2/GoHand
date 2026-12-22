@@ -301,8 +301,9 @@ func (a *Agent) applyEdit(s Settings, resolved config.Config, shownTier string) 
 	return nil
 }
 
+// A save can overlap another selection, including before a summary request.
 func (a *Agent) applyPendingSettings() {
-	if s := a.takeSettings(); s != nil {
+	for s := a.takeSettings(); s != nil; s = a.takeSettings() {
 		r := a.applySettings(s)
 		a.inboxMu.Lock()
 		a.latestResult = &r

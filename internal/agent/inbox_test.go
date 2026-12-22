@@ -208,3 +208,45 @@ func TestSettingsArrivingDuringSaveDoNotSkipInput(t *testing.T) {
 		t.Fatal("settings overtook queued input", next["service_tier"], next["reasoning"], next["input"])
 	}
 }
+
+func TestSettingsAndInputAtCompactionBoundaries(t *testing.T) {
+	a, requests := conversation(t, Item{"compaction": Item{"enabled": true, "threshold_tokens": 10000, "keep_recent_tokens": 1}}, []Item{say("summary")}, []Item{say("answer")})
+	if err := a.AddContext(strings.Repeat("older ", 10000)); err != nil {
+		t.Fatal(err)
+	}
+	const followUp = "stop before further changes"
+	speed := func(tier string) {
+		if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Speed: tier}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Notify = func(kind string, d Item) {
+		switch kind {
+		case "compaction_start":
+			speed("fast")
+		case "compaction":
+			speed("fast")
+			a.Queue(Message{Text: followUp})
+		case "settings":
+			// Simulate a downgrade while the previous choice is being saved.
+			if d["result"].(SettingsResult).Change.Speed == "fast" {
+				speed("standard")
+			}
+		}
+	}
+	submit(t, a, "first")
+	if len(*requests) != 2 || len((*requests)[0].Objects("tools")) != 0 || len((*requests)[1].Objects("tools")) == 0 {
+		t.Fatal("expected a summary and a continuation", len(*requests))
+	}
+	for i, req := range *requests {
+		if req["service_tier"] != "default" {
+			t.Errorf("request %d lost overlapping downgrade: %v", i, req["service_tier"])
+		}
+		if strings.Count(obj.Compact(req["input"]), followUp) != i {
+			t.Errorf("follow-up must appear once in the continuation only (request %d)", i)
+		}
+	}
+	if len(a.TakePending()) != 0 || !slices.Equal(a.Session.Prompts(), []string{"first", followUp}) {
+		t.Fatal("follow-up was not committed once", a.Session.Prompts())
+	}
+}

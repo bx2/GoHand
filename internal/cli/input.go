@@ -31,12 +31,16 @@ import (
 func (u *app) handleKeys(keys []string) {
 	before := u.editor.Text
 	// The screen is painted between reads, never between keys in a read.
-	// A second Enter must not confirm a newly revealed draft or command.
-	visible := u.reviewingDraft && u.panel == nil && !u.searching
+	// A second Enter must not confirm a newly revealed panel or draft.
+	panel := u.panel
+	visible := u.reviewingDraft && panel == nil && !u.searching
 	remaining := len(u.recovered)
 	for _, k := range keys {
 		if u.quitting {
 			return
+		}
+		if k == termui.Enter && u.panel != panel {
+			continue
 		}
 		if u.reviewingDraft && u.panel == nil && !u.searching && (!visible || len(u.recovered) != remaining) {
 			if k == termui.Enter || !u.busy() && (k == termui.Esc || k == "\x03") {
