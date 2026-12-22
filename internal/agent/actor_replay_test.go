@@ -67,8 +67,13 @@ func actorSetup(a *Agent, mode string) error {
 	case "unified":
 	case "actor":
 		return a.EnableActors(0)
-	case "standing":
-		return a.EnableActors(3)
+	case "standing", "lines":
+		if err := a.EnableActors(3); err != nil {
+			return err
+		}
+		if mode == "lines" {
+			return a.EnablePrivateLines()
+		}
 	default:
 		return fmt.Errorf("unknown variant %q", mode)
 	}
@@ -190,7 +195,13 @@ func (c actorCase) play(t *testing.T, b replayBox, a *Agent, mode string) Item {
 	for _, tool := range a.tools {
 		offered = append(offered, tool.String("name"))
 	}
-	row := Item{"offered_tools": offered, "task": c.task.Name, "fix": c.task.Fix, "mode": mode, "model": a.Config.Model, "effort": a.Config.Effort, "speed": a.Config.Speed(), "history": estimate(prior), "max_turns": a.Config.MaxTurns, "limit_s": int(c.deadline.Seconds()), "started_utc": tr.start.UTC().Format(time.RFC3339), "marks": tr.marks, "events": tr.events, "timeout": ctx.Err() != nil, "status": out.Status}
+	row := Item{
+		"task": c.task.Name, "fix": c.task.Fix, "mode": mode, "offered_tools": offered,
+		"model": a.Config.Model, "effort": a.Config.Effort, "speed": a.Config.Speed(),
+		"history": estimate(prior), "max_turns": a.Config.MaxTurns, "limit_s": int(c.deadline.Seconds()),
+		"started_utc": tr.start.UTC().Format(time.RFC3339), "marks": tr.marks, "events": tr.events,
+		"timeout": ctx.Err() != nil, "status": out.Status,
+	}
 	finish(row)
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +258,19 @@ func TestActorStudy(t *testing.T) {
 		t.Skip("opt-in sandbox and model calls only")
 	}
 	cases := actorCases(t)
-	tasks := []replayTask{cases[0].task, cases[1].task}
+	modes := []string{"actor", "single", "standing", "unified"}
+	switch os.Getenv("GOHAND_ACTOR_VARIANT") {
+	case "lines":
+		cases = cases[1:]
+		modes = []string{"lines", "standing"}
+	case "":
+	default:
+		t.Fatal("invalid actor experiment")
+	}
+	tasks := make([]replayTask, len(cases))
+	for i, c := range cases {
+		tasks[i] = c.task
+	}
 	warm := replayPreflight(t, tasks)
 	if flag == "check" {
 		return
@@ -261,7 +284,6 @@ func TestActorStudy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	modes := []string{"actor", "single", "standing", "unified"}
 	for i, c := range cases {
 		c.task = tasks[i]
 		if i == 1 {
@@ -314,4 +336,28 @@ func trMissingUpdate(row Item) bool {
 	_, changed := marks["update"]
 	_, receipt := marks["receipt"]
 	return !changed || !receipt
+}
+
+func TestActorStudyVariants(t *testing.T) {
+	for _, mode := range []string{"single", "unified", "actor", "standing", "lines"} {
+		a, _ := conversation(t, nil)
+		if err := actorSetup(a, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.prepareStandbys(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, tool := range a.tools {
+			names = append(names, tool.String("name"))
+		}
+		n := 0
+		if mode == "standing" || mode == "lines" {
+			n = 3
+		}
+		if len(a.Workers()) != n || len(a.standingIDs) != n || slices.Contains(names, "ask_agent") != (mode == "lines") || slices.Contains(names, "spawn_agent") != (mode != "single") || slices.Contains(names, "wait_event") != (mode == "actor" || n == 3) {
+			t.Fatal(mode, n, names)
+		}
+		a.Close()
+	}
 }
