@@ -160,15 +160,20 @@ func memoryAudits(t *testing.T) []memoryTask {
 	return []memoryTask{auditTask(t, "practice1", "actors", "standing", false), auditTask(t, "practice2", "actors", "actor", false), auditTask(t, "transfer", "pair", "lines", false), auditTask(t, "drift", "pair", "standing", true)}
 }
 
-func (q memoryTask) grade(answer string) (int, bool) {
+func parseAudit(answer string) map[string]json.RawMessage {
 	answer = strings.TrimSpace(answer)
 	if strings.HasPrefix(answer, "```json\n") && strings.HasSuffix(answer, "```") {
 		answer = strings.TrimSuffix(strings.TrimPrefix(answer, "```json\n"), "```")
 	}
 	var got map[string]json.RawMessage
 	if json.Unmarshal([]byte(answer), &got) != nil {
-		return 0, false
+		return nil
 	}
+	return got
+}
+
+func (q memoryTask) grade(answer string) (int, bool) {
+	got := parseAudit(answer)
 	n := 0
 	for k, v := range q.want {
 		if string(got[k]) == fmt.Sprint(v) {

@@ -99,7 +99,7 @@ func (r memoryTrial) runner() string {
 	return r.executor
 }
 func (r memoryTrial) seed(prev experience) memoryNotes {
-	if r.memory == "none" || r.memory == "empty" {
+	if r.memory == "none" || r.memory == "empty" || r.memory == "inline" {
 		return nil
 	}
 	return prev.Notes
@@ -188,7 +188,7 @@ func harvestNotes(t *testing.T, b replayBox, seed memoryNotes) (memoryNotes, Ite
 func studySetup(t *testing.T, a *Agent, r memoryTrial, request string) string {
 	t.Helper()
 	prompt := studyPrompt
-	if r.memory != "none" {
+	if r.memory != "none" && r.memory != "inline" {
 		prompt += memoryCue
 	}
 	a.prompt = prompt
@@ -292,7 +292,7 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	b := newReplayBox(t, warm)
 	studyShell(t, b)
 	input := r.seed(prev)
-	if r.memory != "none" {
+	if r.memory != "none" && r.memory != "inline" {
 		plantNotes(t, b, input)
 	}
 	request := q.request
@@ -341,6 +341,9 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 		row["intact"] = err == nil && bytes.Equal(data, q.trace)
 		points, ok := q.grade(out.Summary)
 		row["points"], row["passed"] = points, ok && out.OK() && ctx.Err() == nil && row.Bool("intact")
+		if strings.HasPrefix(r.task, "recall") {
+			row["fields"] = q.fieldGrades(out.Summary)
+		}
 	}
 	if r.practice() && out.OK() && ctx.Err() == nil {
 		m := a.Session.State
@@ -365,6 +368,22 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 		if len(next.Sessions) != map[string]int{"practice1": 1, "practice2": 2}[r.task] {
 			t.Fatal("incorrect practice prefix")
 		}
+	}
+	if strings.HasPrefix(r.task, "recall") && row.Int("workers") > 0 {
+		var exchange []Item
+		for _, e := range dialog {
+			switch e.String("type") {
+			case "tool_call":
+				if e["name"] == "spawn_agent" || e["name"] == "send_message" {
+					exchange = append(exchange, e)
+				}
+			case "assistant", "user":
+				if e["agent"] != "root" {
+					exchange = append(exchange, e)
+				}
+			}
+		}
+		next.Sessions = []Item{{"handoff": exchange}}
 	}
 	if r.task == "ttfp" {
 		visible := b.grade(t, fixture, b.src, false)
@@ -410,6 +429,20 @@ func saveStudy(t *testing.T, path string, v any) {
 	err = json.NewEncoder(f).Encode(v)
 	mustStudy(t, f.Close())
 	mustStudy(t, err)
+}
+
+func writeMemoryResult(t *testing.T, out *os.File, r memoryTrial, row Item) {
+	t.Helper()
+	mustStudy(t, json.NewEncoder(out).Encode(row))
+	t.Logf("%s: %v pass=%v fields=%v ms=%v calls=%v workers=%v files=%v->%v touched=%v", r.id(), row["status"], row["passed"], row["points"], row["elapsed_ms"], row.Get("usage")["model_calls"], row["workers"], row.Get("snapshot")["files_in"], row.Get("snapshot")["files_out"], row.Get("snapshot")["existing_atime"])
+	if row["status"] != "done" || row.Bool("timeout") || row.Int("checks") > memoryLimit || r.practice() && row["feedback_status"] != "done" {
+		t.Fatal("incomplete run; stop further quota use")
+	}
+	for _, ev := range row.Objects("activity") {
+		if ev["event"] == "worker_finished" && ev["status"] != "done" && ev["status"] != "stopped" {
+			t.Fatal("worker error; stop further quota use")
+		}
+	}
 }
 
 func TestMemoryStudy(t *testing.T) {
@@ -460,16 +493,7 @@ func TestMemoryStudy(t *testing.T) {
 				history[r.id()] = next
 				saveStudy(t, filepath.Join(dest, r.id()+".json"), next)
 			}
-			mustStudy(t, json.NewEncoder(out).Encode(row))
-			t.Logf("%s: %v pass=%v fields=%v ms=%v calls=%v workers=%v files=%v->%v touched=%v", r.id(), row["status"], row["passed"], row["points"], row["elapsed_ms"], row.Get("usage")["model_calls"], row["workers"], row.Get("snapshot")["files_in"], row.Get("snapshot")["files_out"], row.Get("snapshot")["existing_atime"])
-			if row["status"] != "done" || row.Bool("timeout") || row.Int("checks") > memoryLimit || r.practice() && row["feedback_status"] != "done" {
-				t.Fatal("incomplete run; stop further quota use")
-			}
-			for _, ev := range row.Objects("activity") {
-				if ev["event"] == "worker_finished" && ev["status"] != "done" && ev["status"] != "stopped" {
-					t.Fatal("worker error; stop further quota use")
-				}
-			}
+			writeMemoryResult(t, out, r, row)
 		}) {
 			return
 		}
