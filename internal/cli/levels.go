@@ -54,11 +54,11 @@ func (u *app) queueSettings(change agent.Settings) {
 
 func (u *app) settingsApplied(r agent.SettingsResult) {
 	change, c := r.Change, r.Config
-	// An older success must not erase a newer preview. A rejection must
-	// remove its effects from that preview before we release queued input.
+	// Keep newer edits, but refresh their inherited model defaults before
+	// releasing queued input. A success can follow an unseen rejection.
 	if u.pendingSettings == change {
 		u.pendingSettings = nil
-	} else if r.Err != nil && u.pendingSettings != nil {
+	} else if u.pendingSettings != nil {
 		u.pendingSettings = u.a.RebasePending(r, u.pendingSettings)
 	}
 	if u.pendingSettings == nil {
@@ -68,7 +68,7 @@ func (u *app) settingsApplied(r agent.SettingsResult) {
 			u.useModel(c)
 		}
 		u.a.AcknowledgeSettings(r.Err != nil)
-	} else if r.Err != nil {
+	} else {
 		u.useModel(u.pendingSettings.Preview)
 	}
 	for _, window := range r.Windows {

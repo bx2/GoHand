@@ -41,7 +41,7 @@ func TestSharedOutputAtModelBoundary(t *testing.T) {
 	a.Queue(Message{Text: "question one"})
 	shared := a.QueueShell(exampleShell)
 	a.Queue(Message{Text: "question two"})
-	if a.Unqueue(shared.ID) {
+	if _, ok := a.Unqueue(shared.ID); ok {
 		t.Fatal("retracted a command as typed text")
 	}
 	submit(t, a, "primary")

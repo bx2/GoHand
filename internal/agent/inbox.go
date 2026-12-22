@@ -69,7 +69,7 @@ func (a *Agent) inputHeld() bool {
 func (a *Agent) AcknowledgeSettings(failed bool) {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	a.latestTaken = nil
+	a.latestResult = nil
 	if !failed && !a.rejected {
 		return
 	}
@@ -170,16 +170,18 @@ func (a *Agent) requeue(id int) {
 
 // A forwarded message could already be on the wire, even before its
 // acknowledgement. Don't offer it for retraction or confuse two captions.
-func (a *Agent) Unqueue(id int) bool {
+// Return the current inbox entry, including any rejection after enqueue.
+func (a *Agent) Unqueue(id int) (QueuedInput, bool) {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	for i, m := range a.inbox {
 		if m.ID == id && m.Shell == nil && !m.Forwarded {
 			a.inbox = slices.Delete(a.inbox, i, i+1)
-			return true
+			m.Restore = m.Restore || a.rejected
+			return m, true
 		}
 	}
-	return false
+	return QueuedInput{}, false
 }
 
 func (a *Agent) recordContext(text string, shell *ShellOutput) {

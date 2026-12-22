@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"gohand/internal/config"
 )
@@ -22,18 +23,20 @@ type PendingSettings struct {
 	Settings
 	Preview config.Config
 	base    config.Config
+	origin  string // model shown at the start of this batch; never retarget an edit
 	byModel map[string]Settings
 }
 
-// Merge and preview the same immutable batch. Once the worker takes it,
-// later edits start from the displayed configuration, not the pre-switch
-// defaults, even if its acknowledgement hasn't reached the terminal yet.
+// Merge and preview the same immutable batch. Scope edits to the model
+// the user saw, but inherit defaults from the newest committed configuration
+// even if the terminal hasn't processed the worker's result yet.
 func (a *Agent) QueueSettings(base config.Config, next Settings) (*PendingSettings, error) {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
+	origin := base.Model
 	changes := make(map[string]Settings)
 	if prev := a.settings; prev != nil {
-		base = prev.base
+		base, origin = prev.base, prev.origin
 		changes = maps.Clone(prev.byModel)
 		prior := changes[next.Model]
 		next.Switch = next.Switch || prior.Switch
@@ -41,8 +44,11 @@ func (a *Agent) QueueSettings(base config.Config, next Settings) (*PendingSettin
 		next.Speed = cmp.Or(next.Speed, prior.Speed)
 		next.Window = cmp.Or(next.Window, prior.Window)
 	}
+	if r := a.latestResult; r != nil {
+		base = r.Config
+	}
 	changes[next.Model] = next
-	batch := &PendingSettings{Settings: next, byModel: changes}
+	batch := PendingSettings{Settings: next, origin: origin, byModel: changes}
 	pending, err := batch.previewFrom(base)
 	if err != nil {
 		return nil, err
@@ -51,10 +57,31 @@ func (a *Agent) QueueSettings(base config.Config, next Settings) (*PendingSettin
 	return pending, nil
 }
 
+// Only the starting model and final selection participate in a batch. A
+// rejected switch can leave the worker on an intermediate model instead.
+// Don't revive its superseded choices, except an explicit price reduction
+// on the model that will keep running if the new switch also fails.
+func (p *PendingSettings) beforeSwitch(c config.Config) (Settings, bool) {
+	s, ok := p.byModel[c.Model]
+	if !ok || p.Model == c.Model {
+		return Settings{}, false
+	}
+	if p.origin == c.Model {
+		return s, true
+	}
+	tiers := c.Speeds()
+	if i := slices.Index(tiers, s.Speed); i >= 0 && i < slices.Index(tiers, c.Speed()) {
+		return Settings{Model: c.Model, Speed: s.Speed}, true
+	}
+	return Settings{}, false
+}
+
 func (p PendingSettings) previewFrom(base config.Config) (*PendingSettings, error) {
 	preview := base
-	if err := p.byModel[base.Model].configure(&preview); err != nil {
-		return nil, err
+	if current, ok := p.beforeSwitch(base); ok {
+		if err := current.configure(&preview); err != nil {
+			return nil, err
+		}
 	}
 	if p.Model != base.Model {
 		if !p.Switch {
@@ -63,21 +90,21 @@ func (p PendingSettings) previewFrom(base config.Config) (*PendingSettings, erro
 		if err := preview.SetModel(p.Model); err != nil {
 			return nil, err
 		}
-		if err := p.configure(&preview); err != nil {
-			return nil, err
-		}
+	}
+	if err := p.configure(&preview); err != nil {
+		return nil, err
 	}
 	p.base, p.Preview = base, preview
 	return &p, nil
 }
 
-// An old rejection must never rebase an edit across an intervening model
-// switch. Only the worker result immediately preceding a queued batch may
-// correct it. Both identities are checked under the same lock as takeSettings.
+// Rebuild from the most recent worker result, even a success: it can carry
+// corrected defaults from an earlier rejection. An older result must never
+// rebase across another switch. Check both identities under the inbox lock.
 func (a *Agent) RebasePending(result SettingsResult, pending *PendingSettings) *PendingSettings {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	if a.latestTaken != result.Change || a.settings != pending {
+	if a.latestResult == nil || a.latestResult.Change != result.Change || a.settings != pending {
 		return pending
 	}
 	a.settings, _ = pending.previewFrom(result.Config) // discard edits for a rejected model
@@ -106,7 +133,7 @@ func (a *Agent) takeSettings() *PendingSettings {
 	defer a.inboxMu.Unlock()
 	s := a.settings
 	if s != nil {
-		a.latestTaken = s
+		a.latestResult = nil
 		a.settings = nil
 	}
 	return s
@@ -204,10 +231,8 @@ func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 		}
 		return err == nil
 	}
-	if p.Model != a.Config.Model {
-		if current, ok := p.byModel[a.Config.Model]; ok {
-			apply(current)
-		}
+	if current, ok := p.beforeSwitch(a.Config); ok {
+		apply(current)
 	}
 	accepted := apply(p.Settings)
 	r.ModelSelected = accepted && p.Switch
@@ -224,12 +249,11 @@ func (a *Agent) applyEdit(s Settings, preview config.Config) error {
 		if err := c.SetModel(s.Model); err != nil {
 			return err
 		}
-		// A rejected window on the old model can remove the model options
-		// that supplied the preview's default effort. Keep the shown value
-		// instead of silently inheriting a different level from the old model.
-		if s.Effort == "" && c.Effort != preview.Effort && preview.Model == s.Model {
-			s.Effort = preview.Effort
-		}
+	}
+	// A rejected switch or window can change the inherited effort, even
+	// when the user explicitly switches back to the worker's current model.
+	if s.Switch && s.Model == preview.Model && s.Effort == "" && c.Effort != preview.Effort {
+		s.Effort = preview.Effort
 	}
 	if err := s.configure(&c); err != nil {
 		return err
@@ -269,11 +293,10 @@ func (a *Agent) applyEdit(s Settings, preview config.Config) error {
 func (a *Agent) applyPendingSettings() {
 	if s := a.takeSettings(); s != nil {
 		r := a.applySettings(s)
-		if r.Err != nil {
-			a.inboxMu.Lock()
-			a.rejected = true
-			a.inboxMu.Unlock()
-		}
+		a.inboxMu.Lock()
+		a.latestResult = &r
+		a.rejected = a.rejected || r.Err != nil
+		a.inboxMu.Unlock()
 		a.notify("settings", Item{"result": r})
 	}
 }

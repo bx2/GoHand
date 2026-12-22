@@ -944,6 +944,13 @@ func TestDelayedRejectionAfterSuccessfulSwitch(t *testing.T) {
 			}
 		}
 	}
+	// The pending batch must also have inherited the actual window for Astra,
+	// not the rejected shrink that was still visible when selecting Sol.
+	u.submit("/model " + config.PersistentModel)
+	if u.c.Window != 872000 {
+		t.Fatal("inherited rejected context window", u.c.Window)
+	}
+	u.submit("/model gpt-6.2-sol")
 	reply(tool("c"), 300200)
 	if next := request(); next["model"] != "gpt-6.2-sol" || next["service_tier"] != "default" || next.Get("reasoning")["effort"] != "low" {
 		t.Fatal("lost the downgrade or effort", next["model"], next["service_tier"], next["reasoning"])
@@ -993,4 +1000,105 @@ func TestInterruptAfterRequeuingAllRecoveredDrafts(t *testing.T) {
 	if u.editor.Text != "one" || len(u.recovered) != 1 || u.recovered[0] != "two" {
 		t.Fatal("interruption merged submitted drafts", u.editor.Text, u.recovered)
 	}
+}
+
+func TestDelayedRejectionScopesNewBatch(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		intermediate, acknowledge bool
+	}{
+		{"return to original model", false, false},
+		{"superseded paid edit", true, false},
+		{"superseded paid edit after acknowledgment", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			u.submit("/model gpt-6.1-sol high")
+			u.submit("first")
+			request()
+			u.submit("/model gpt-5.4-mini low")
+			tool := func(id string) Item {
+				return Item{"type": "function_call", "name": "bash", "call_id": id, "arguments": `{"command":"printf done"}`}
+			}
+			reply(tool("a"), 260000)
+			if next := request(); next["model"] != "gpt-6.1-sol" || u.c.Model != "gpt-5.4-mini" {
+				t.Fatal("expected switch rejection with UI still behind")
+			}
+			u.submit("/model gpt-6.1-sol")
+			if tc.intermediate {
+				u.submit("/speed fast")
+				u.submit("/model gpt-6.2-sol")
+			}
+			if tc.acknowledge {
+				for {
+					ev := nextShellEvent(t, u)
+					u.observe(ev.kind, ev.data)
+					if ev.kind == "settings" {
+						break
+					}
+				}
+			}
+			if u.c.Speed() != "standard" || u.c.Effort != "high" {
+				t.Fatal("preview inherited superseded settings", u.c.Speed(), u.c.Effort)
+			}
+			reply(tool("b"), 260100)
+			if next := request(); next["model"] != u.c.Model || next["service_tier"] != nil || next.Get("reasoning")["effort"] != u.c.Effort {
+				t.Fatal("unexpected continuation", next["model"], next["service_tier"], next["reasoning"])
+			}
+			reply(model.Assistant(config.Responses, "finished"), 260200)
+			finishImageTurn(t, u)
+			if saved, err := u.s.Config(); err != nil || saved.Model != u.c.Model || saved.Speed() != "standard" || saved.Effort != u.c.Effort {
+				t.Fatal("saved superseded settings", saved.Model, saved.Speed(), saved.Effort, err)
+			}
+		})
+	}
+}
+
+func TestInterruptAfterRecallingRejectedDraft(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("first")
+	request()
+	u.submit("/model gpt-5.4-mini")
+	u.submit("follow-up")
+	reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 260000)
+	request()
+	for u.pendingSettings != nil {
+		ev := nextShellEvent(t, u)
+		u.observe(ev.kind, ev.data)
+	}
+	u.key(termui.Up)
+	u.key(termui.Enter)
+	u.editor.Set("unfinished")
+	u.key(termui.Esc)
+	reply(model.Assistant(config.Responses, "stopped"), 260100)
+	finishImageTurn(t, u)
+	if u.editor.Text != "follow-up" || len(u.recovered) != 1 || u.recovered[0] != "unfinished" {
+		t.Fatal("merged unfinished input into recalled prompt", u.editor.Text, u.recovered)
+	}
+}
+
+func TestDelayedRejectionStillHonorsActiveDowngrade(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model gpt-6.1-sol")
+	u.submit("/speed fast")
+	u.submit("first")
+	request()
+	u.submit("/model gpt-5.4-mini")
+	tool := func(id string) Item {
+		return Item{"type": "function_call", "name": "bash", "call_id": id, "arguments": `{"command":"printf done"}`}
+	}
+	reply(tool("a"), 300000)
+	if next := request(); next["model"] != "gpt-6.1-sol" || next["service_tier"] != "fast" {
+		t.Fatal("expected switch rejection on Fast")
+	}
+	u.submit("/model gpt-6.1-sol")
+	u.submit("/speed standard")
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/window default")
+	reply(tool("b"), 300100)
+	if next := request(); next["model"] != "gpt-6.1-sol" || next["service_tier"] != "default" {
+		t.Fatal("lost downgrade on second rejected switch", next["model"], next["service_tier"])
+	}
+	reply(model.Assistant(config.Responses, "finished"), 300200)
+	finishImageTurn(t, u)
 }

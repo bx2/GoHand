@@ -294,9 +294,9 @@ func (u *app) key(k string) {
 	case termui.Up:
 		if ed.Text == "" && u.busy() && len(u.queued) > 0 {
 			n := len(u.queued) - 1
-			if u.a.Unqueue(u.queued[n].ID) {
+			if m, ok := u.a.Unqueue(u.queued[n].ID); ok {
 				ed.Set(u.queued[n].Draft)
-				u.reviewingDraft = u.queued[n].Recovered
+				u.reviewingDraft = m.Restore || u.queued[n].Recovered
 				u.queued = u.queued[:n]
 			} else {
 				u.show("That message is already on its way.")
