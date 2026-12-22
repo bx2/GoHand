@@ -89,3 +89,13 @@ func TestRepeatAnswerKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestSavedMemoryRepeatInputs(t *testing.T) {
+	tasks := repeatTasks(t)
+	records := savedMemoryRows(t, "repeat")
+	for _, r := range repeatPlan() {
+		if records[r.id()]["trace_hash"] != digest(tasks[r.task].trace) {
+			t.Fatal("mismatched synthetic trace", r.id())
+		}
+	}
+}

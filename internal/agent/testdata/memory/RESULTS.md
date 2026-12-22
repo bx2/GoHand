@@ -1,5 +1,11 @@
 # When did GoHand use experience?
 
+**Start with the bare agent. Make the evidence it lacks available.** On self-contained tasks a single agent already got every answer right. When the request relied on earlier conventions, all 23 completed answers with that history were exact versus none of 17 without it. A file of earlier exchanges was enough. This is evidence for access to missing information, not for always loading memories or scheduling reflection.
+
+The [coding comparison](#prior-work-on-the-same-codebase) favored the original reports over their summary in both matched attempts. [Coordination advice](#did-the-coordination-lesson-change-the-handoff) changed how often parents messaged workers, not their measured accuracy. Ordinary agents [fixed stored tools](#an-ordinary-session-repaired-the-stored-procedure) without another dream. A dream with a useful script finally [recovered its time](#when-did-the-dream-pay-for-itself) on the ninth similar synthetic audit versus raw history. That narrow result doesn't justify a default policy.
+
+[Reproduce the measurements](README.md) or [check the accounting and limits](#what-the-campaign-counted). All seven comparisons are test-only.
+
 ## A bare agent already solved the self-contained tasks
 
 The [pilot](PLAN.md) had 20 practice sessions, eight reflections and 60 fresh evaluations on December 22, 2026. **All 60 evaluations passed.** The 40 audit requests specified all nine definitions. The 20 patches passed focused candidate and held-back tests on the [historical TTFP CLI change](https://github.com/bx2/GoHand/commit/d4a8c95f83774426f5c224259417410ba68197d6). This isn't a claim that every patch passed the whole project test suite.
@@ -53,7 +59,7 @@ The [42 attempts](recall.jsonl) cover two traces for each of three executors per
 
 **A file of prior exchanges was enough for accuracy.** The matched dream saved 37.7 seconds and 11,643 uncached tokens in use. Creating three dreams took 139.2 seconds, 29,439 uncached tokens and 4,436 output tokens. Charging practice and reflection once per executor, the original records cost 294.8 seconds and 95,089 uncached tokens versus 396.2 seconds and 112,885 for the dreams. The separate notes-arm dreams come from different histories.
 
-For Bash only, two correct answers took 47.1 seconds with the raw file versus 23.8 with the dream. The dream alone cost 57.0 seconds. At the observed mean saving, the fifth similar use would recover the time, uncached input and output, compared with raw history. Compared with inline requests and feedback it would take nine uses to recover the time. This extrapolates from **two** tasks, not five or nine actual uses. With requested workers the two dream trials took 61.5 seconds versus 56.5 with raw records and used more output, though less uncached input. That time investment would not pay back at the observed rate.
+For Bash only, two correct answers took 47.1 seconds with the raw file versus 23.8 with the dream. The dream alone cost 57.0 seconds. At the observed mean saving, the fifth similar use would recover the time, uncached input and output, compared with raw history. Compared with inline requests and feedback it would take nine uses to recover the time. This extrapolates from **two** tasks. The [later synthetic repeat test](#when-did-the-dream-pay-for-itself) did not confirm the five-use estimate. With requested workers the two dream trials took 61.5 seconds versus 56.5 with raw records and used more output, though less uncached input. That time investment would not pay back at the observed rate.
 
 ### Communication and incomplete attempts
 
@@ -128,7 +134,7 @@ The [new records](lesson.jsonl) cover only two notes and two traces, using [this
 
 All six original helpers tried to iterate over `workers` without handling `null`. Four other real traces had a null roster. Run unchanged in the offline sandbox, the six programs failed in **24 of 24** combinations on those traces. That's an actual defect in the saved programs, not a mistake by an agent using them. The other two nonpractice traces with lists passed across all six programs.
 
-The [repair comparison](REPAIR.md) started with two of those original folders, one from each of the solo and optional-worker histories. Every session in this new block was Bash-only. Neither working agent was asked to save anything. Both calculated the right answer on the null roster without a recorded `NoneType` iteration error. Both retained the same one-line repair after feedback: iterate over an empty list when the roster is null. One temporarily restored the original helper before committing the change after the grade. A later working session also [corrected the earlier ten-field claim](artifacts/practice2-solo-solo-learn.MEMORY.md.txt). Contrast this with the initial pilot: agents didn't create notes in an empty directory, but they maintained a relevant tool they found there. This wasn't a controlled comparison of empty versus populated directories on identical work.
+The [repair comparison](REPAIR.md) started with two of those original folders, one from each of the solo and optional-worker histories. Every session in this new block was Bash-only. Neither working agent was asked to save anything. Both calculated the right answer on the null roster without a recorded `NoneType` iteration error. Both retained the same one-line repair after feedback: iterate over an empty list when the roster is null. One restored the original helper before submitting the answer, then saved the repair after receiving the grade. A later working session also [corrected the earlier ten-field claim](artifacts/practice2-solo-solo-learn.MEMORY.md.txt). Contrast this with the initial pilot: agents didn't create notes in an empty directory, but they maintained a relevant tool they found there. This wasn't a controlled comparison of empty versus populated directories on identical work.
 
 The [two](artifacts/dream-solo-auto-learn.README.md.txt) [second dreams](artifacts/dream-solo-solo-learn.MEMORY.md.txt) rewrote the notes, leaving both repaired helpers byte-for-byte unchanged. The [snapshot test](../../memory_repair_darwin_test.go) checks the intermediate files against the hashes. The [offline replay](../../memory_scripts_darwin_test.go) checks both [saved](artifacts/practice2-solo-solo-learn.py.txt) [repairs](artifacts/practice2-solo-auto-learn.py.txt) on all ten real traces. Both scored 9/9 on every trace under the practiced definitions, but only 3/9 on the changed definitions. The repair fixed a missing list, not a change of meaning.
 
@@ -139,3 +145,30 @@ The [two](artifacts/dream-solo-auto-learn.README.md.txt) [second dreams](artifac
 | After a second dream | 4/4 | 38.0 | 14 | 14,900 | 733 |
 
 **A better script did not yield a better measured outcome for the agent.** All twelve sessions showed file access, and none left a changed file or a tool result with the observed exception text. The [18 records](repair.jsonl) can't tell whether each evaluator ran the helper, adapted it temporarily or simply read the note. Don't attribute the good answers to a particular route. Preparation added 67.2 seconds and 19,720 uncached tokens for ordinary work including feedback, then 60.3 seconds and 15,730 uncached tokens for the second dreams. These are additional to the original pilot. See the [tested revision](https://github.com/bx2/GoHand/commit/8f52fbf77d587a5d5dfd7fa11120c617e3ed38f6).
+
+## When did the dream pay for itself?
+
+The [repeat test](REPEAT.md) used nine new synthetic traces and one frozen solo history. These are similar inputs with the original definitions, not nine coding projects. Each question started a fresh Bash-only session. The [27 attempts](repeat.jsonl) used [this revision](https://github.com/bx2/GoHand/commit/884663ba71e81249935013e5632271b22168bc04). The same two earlier sessions are common to each source and excluded here. The dream rows include its original creation cost once: 57.029 seconds, 10,693 uncached input tokens and 1,924 output. See the [offline report](README.md) for all three cost boundaries.
+
+| Attempts | Source | Exact | Seconds including reflection | Uncached input | Output |
+|---:|---|---:|---:|---:|---:|
+| 5 | Original records | 5/5 | 85.4 | 23,827 | 2,541 |
+| 5 | Requests and feedback inline | 5/5 | 78.5 | 26,678 | 2,164 |
+| 5 | Dream | 5/5 | 109.1 | 27,686 | 3,002 |
+| 9 | Original records | 9/9 | 160.4 | 43,224 | 4,745 |
+| 9 | Requests and feedback inline | 8/9 | 366.7 | 40,811 recorded | 3,502 recorded |
+| 9 | Dream | 9/9 | 154.4 | 43,147 | 3,887 |
+
+**Five uses were not enough.** Compared with the original records, the dream first recovered output tokens on use seven, uncached input on eight and elapsed time on nine. In use alone the dream was faster on every matched audit, 97.328 seconds in total versus 160.429. Including its creation, the net advantage after nine uses was just **6.072 seconds, 77 uncached input tokens and 858 output tokens**. Total input including cache was higher with reflection (104,442 versus 89,652). These are observed crossings, not a threshold for enabling dreams. One dream, related tasks and a small final margin make the estimate fragile.
+
+On the seventh inline attempt the first request reached the four-minute deadline without a completed model call. No cause was established. The totals include its time but not an estimate of unreported usage. Only cases 21–27 resumed from the same binary. Don't infer payback against this incomplete arm. On the eight tasks where inline and dream both succeeded, inline took 126.7 seconds versus 143.3 with the dream charged once. This excludes the interruption from both sides of that paired comparison, not from the campaign accounting.
+
+## What the campaign counted
+
+The seven blocks ran on December 22, 2026. There were **223 root sessions**: 26 practice or precursor tasks, 11 reflections and 186 evaluations. The [offline report](README.md) counts each once, including trial time to three deadlines and one request ceiling. It does not sum strategies that reuse earlier work. Session elapsed times totaled 7,954.3 seconds, excluding external setup and patch grading. This is measured work time, not the length of the wall-clock study. No evaluation supplied its answer to the next one.
+
+All 1,728 recorded model calls used `gpt-6.3-astra`, medium effort, standard speed and ChatGPT sign-in. There were 1,348 root calls and 380 worker calls, with one recorded attempt apiece and no first-call cache hit in the 222 sessions with a completed call. Totals: 12,391,717 input tokens, 10,157,904 cached, 2,233,813 uncached and 274,189 output. The 11 reflections account for 59 of those calls, 431.9 seconds, 88,162 uncached input and 14,106 output. These counts describe the benchmark, not the development conversation or any unreported use. They aren't a dollar or subscription quota estimate.
+
+Of 48 working sessions offering delegation without asking for it, only the three settings migrations delegated. All 55 sessions with a worker explicitly requested started one. Across the campaign there were 62 workers (61 fresh, one fork), not 62 additional root sessions. The journal matched receipts to all 62 assignments, all 38 direct messages and 58 of 62 completion reports. The four unmatched reports are explained in [the recall section](#communication-and-incomplete-attempts). Delivery is not evidence that a worker improved an answer.
+
+These are exploratory comparisons on one model, a small number of historical tasks and many variations of related traces. Most cells have a single observation. Some later questions were chosen because of earlier results. They don't estimate the prevalence of recurring work, the cost of searching a large archive, or the long-term value of maintaining it.

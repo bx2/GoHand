@@ -59,12 +59,15 @@ def plan():
 
 def at_call_limit(row):
     return (row['task'] in FIXES and row['status'] == 'error' and not row['timeout']
-            and row['checks'] == 91 and len(row['calls']) == 90)
+            and row['checks'] == 91 and len(row['calls'] or []) == 90)
 
 
 def accounting(row, tools):
-    usage, calls = row['usage'], row['calls']
-    require(len(calls) == usage['model_calls'] > 0 and len(tools) == usage['tool_calls'], 'call count')
+    usage, calls = row['usage'], row['calls'] or []
+    require(len(calls) == usage['model_calls'] and len(tools) == usage['tool_calls'], 'call count')
+    if not calls:
+        require(row['timeout'] and row['status'] == 'interrupted' and row['checks'] == 1 and not tools
+                and not row['workers'] and not row['activity'], 'no completed call without a first-request timeout')
     checks, ms = (90, 540000) if row['task'] in FIXES else (48, 240000)
     require(at_call_limit(row) or len(calls) <= row['checks'] <= checks, 'attempt count or limit')
     elapsed = row['elapsed_ms']
@@ -97,7 +100,7 @@ def routing(row, tools, executor):
     require(row['offered'] == offered and all(t['name'] in offered for t in tools), 'wrong tools')
     agents = {'root'} | {f'w{i+1}' for i in range(row['workers'])}
     require(executor not in ('solo', 'parallel') or len(agents) == 1, 'unexpected worker')
-    require({c['agent'] for c in row['calls']} <= agents and all(t['agent'] in agents for t in tools), 'unknown worker')
+    require({c['agent'] for c in row['calls'] or []} <= agents and all(t['agent'] in agents for t in tools), 'unknown worker')
     mail, runs, workers, completed = {}, {}, set(), {}
     spawned = set()
     for ev in row['activity'] or []:
@@ -513,16 +516,16 @@ def show_repeat(rows, practice):
     print('Earlier work common to each source:', cost(totals(base)))
     print('Earlier dream:', cost(totals(setup)))
     block = {m: [r for r in rows if r['memory'] == m] for m in HISTORIES}
-    print('| Uses | Source | Exact | Access* | Work | With reflection | Including both earlier sessions |')
-    print('|---:|---|---:|---:|---|---|---|')
+    print('| Attempts | Source | Exact | Timeout | Access* | Work | With reflection | Including both earlier sessions |')
+    print('|---:|---|---:|---:|---:|---|---|---|')
     for n in (5, 9):
         for m, attempts in block.items():
             selected = attempts[:n]
             s = totals(selected)
             with_setup = selected + (setup if m == 'dream' else [])
-            print(f"| {n} | {m} | {s['wins']}/{n} | {s['access']}/{s['files']} | {cost(s)} | "
+            print(f"| {n} | {m} | {s['wins']}/{n} | {s['timeouts']} | {s['access']}/{s['files']} | {cost(s)} | "
                   f"{cost(totals(with_setup))} | {cost(totals(with_setup + base))} |")
-    print('First use covering reflection / first use that stays ahead through use nine:')
+    print('First use covering reflection / first use that stays ahead through use nine (incomplete = not compared):')
     for m in ('raw', 'inline'):
         print(m, ', '.join(f"{key}: {crossing(block[m], block['dream'], totals(setup), key)}"
                            for key in ('ms', 'uncached', 'output_tokens')))
@@ -604,7 +607,9 @@ def run():
     if t['limits']:
         print(f"Stopped at the call limit: {t['limits']}. Counts as incomplete even if the patch passed.")
     if t['timeouts']:
-        print(f"Interrupted: {t['timeouts']}. Includes time to deadline and recorded calls only; missing usage is unknown.")
+        empty = sum(not r['calls'] for r in rows)
+        print(f"Interrupted: {t['timeouts']} ({empty} before any usage receipt). Includes time to deadline "
+              "and recorded calls only; missing usage is unknown.")
     print(f"Combined physical usage: {len(rows)} runs · {cost(t)} · {t['input_tokens']:,} input, {t['cached_tokens']:,} cached")
 
 

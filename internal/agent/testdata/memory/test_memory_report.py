@@ -204,6 +204,47 @@ class MemoryReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unexpected worker value'):
             handoffs.score(rows, entries)
 
+    def test_repeat_matches_and_limits(self):
+        rows = report.read(report.HERE / 'repeat.jsonl')
+        for row in rows:
+            export.check_public(row)
+        checked = report.validate(rows, practice=self.records, study='repeat')
+        recall = report.read(report.HERE / 'recall.jsonl')
+        report.check_repeat(rows, recall)
+        self.assertEqual(len(checked), 27)
+        self.assertEqual(report.totals(rows)['wins'], 26)
+        missing = checked['recall-sim7-solo-inline']
+        self.assertTrue(missing['timeout'])
+        self.assertFalse(missing['calls'])
+        with self.assertRaisesRegex(ValueError, 'first-request timeout'):
+            report.accounting(dict(missing, timeout=False), [])
+        with self.assertRaisesRegex(ValueError, 'unreconciled'):
+            report.accounting(dict(missing, usage=dict(missing['usage'], input_tokens=1)), [])
+        with self.assertRaisesRegex(ValueError, 'repeat order'):
+            report.check_repeat(rows[::-1], recall)
+        with self.assertRaisesRegex(ValueError, 'unmatched synthetic trace'):
+            report.check_repeat([rows[0], dict(rows[1], trace_hash=rows[3]['trace_hash'])], recall)
+        with self.assertRaisesRegex(ValueError, 'changed repeat evidence'):
+            report.check_repeat([dict(rows[0], practice_hash='other')], recall)
+        groups = {m: [r for r in rows if r['memory'] == m] for m in report.HISTORIES}
+        setup = report.totals([self.records['dream-solo-dream']])
+        for metric, expected in [('ms', '9 / 9'), ('uncached', '8 / 8'), ('output_tokens', '7 / 7')]:
+            self.assertEqual(report.crossing(groups['raw'], groups['dream'], setup, metric), expected)
+            self.assertEqual(report.crossing(groups['inline'], groups['dream'], setup, metric), 'incomplete')
+
+    def test_all_physical_attempts(self):
+        blocks = ('study', 'recall', 'discovery', 'project', 'lesson', 'repair', 'repeat')
+        rows = [r for block in blocks for r in report.read(report.HERE / (block + '.jsonl'))]
+        total = report.totals(rows)
+        self.assertEqual(len({r['id'] for r in rows}), total['runs'])
+        self.assertEqual((total['runs'], total['timeouts'], total['limits']), (223, 3, 1))
+        self.assertEqual((total['workers'], total['model_calls'], total['ms']), (62, 1728, 7954338))
+        calls = [c for row in rows for c in row['calls'] or []]
+        self.assertEqual(sum(c['agent'] != 'root' for c in calls), 380)
+        for field in report.TOKENS:
+            self.assertEqual(sum(c[field] for c in calls), total[field])
+        self.assertEqual((total['input_tokens'], total['uncached'], total['output_tokens']), (12391717, 2233813, 274189))
+
     def test_actual_payback_is_not_a_projection(self):
         def batch(times):
             return [dict(self.records['transfer-solo-dream'], task=i, elapsed_ms=t) for i, t in enumerate(times)]
