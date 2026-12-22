@@ -111,7 +111,12 @@ func robustnessTasks(t *testing.T) []memoryTask {
 
 func savedMemoryRows(t *testing.T, name string) map[string]Item {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata/memory", name+".jsonl"))
+	return memoryRows(t, filepath.Join("testdata/memory", name+".jsonl"))
+}
+
+func memoryRows(t *testing.T, path string) map[string]Item {
+	t.Helper()
+	data, err := os.ReadFile(path)
 	mustStudy(t, err)
 	rows := map[string]Item{}
 	for line := range bytes.Lines(data) {

@@ -1,0 +1,87 @@
+# Compare team memory and reflection
+
+Read the [findings](RESULTS.md) and the study plans for [the initial pilot](PLAN.md), [recall](RECALL.md), [discovery](DISCOVERY.md), [project work](PROJECT.md), [coordination notes](LESSONS.md), [repair](REPAIR.md) and [repeated use](REPEAT.md). These are opt-in tests. They don't install a memory system or modify GoHand's normal prompts.
+
+## Check the saved measurements without inference
+
+Use Python 3.9 or later. Run from the repository root:
+
+```sh
+d=internal/agent/testdata/memory
+python3 -B "$d/report.py" --all
+python3 -B "$d/handoffs.py"
+python3 -B -m unittest discover -s "$d"
+```
+
+Without `--all`, the report reads only the original pilot. `--partial` validates completed rows in an unfinished run, not the missing attempts. It doesn't print a comparison table for an incomplete block. The validator checks the planned conditions, earlier-session references, restored snapshot hashes, prompt consistency, tool inventories, worker runs, paired receipts, grade summaries and per-call token totals. The separate handoff scorer compares the transcribed worker figures to the original traces. Neither script can reconstruct unrecorded text or candidate source patches from the metrics.
+
+The report charges shared setup once to each strategy that uses it. Don't sum strategy totals. The combined physical usage counts each recorded session exactly once and already includes worker calls. A session can contain several model calls. All times exclude repository setup and external grading. Provider usage is not a subscription price.
+
+## Verify the fixtures locally
+
+Use a full Git checkout on macOS, the toolchain from `go.mod`, Git, Python 3, `/usr/bin/sandbox-exec` and an APFS temporary directory. Download Go modules first. The historical controls need the original commits and their parents locally. They don't need sign-in.
+
+```sh
+go mod download
+GOHAND_MEMORY_STUDY=check GOHAND_MEMORY_PROJECT=check \
+  GOHAND_MEMORY_LESSON=check GOHAND_MEMORY_REPAIR=check \
+  go test -count=1 -v -timeout=5m -run '^Test(Memory|SavedMemory|RecallPlan|ProjectPlan|DiscoveryCue|RepeatAnswerKeys)' ./internal/agent
+```
+
+Expect the original CLI, defaults, fallback and migration checkouts to fail named tests that pass on the shipped revisions. The six [archived scripts](artifacts/) are model output stored as text. The opt-in `TestMemoryScripts` checks file hashes, then runs the scripts in disposable offline directories on the two published [follow-up traces](../replay/pair.jsonl) and six other [actor traces](../replay/actors.jsonl), including four with no worker list. Read the files before running them. The default tests don't execute these scripts.
+
+## Run new trials
+
+**These commands consume ChatGPT subscription quota and execute model-generated code.** Use a disposable macOS environment with GoHand already signed in to ChatGPT. The [study profile](local.sb) restricts shell writes to the temporary workspace and denies network access to the shell. The host model client is online. Historical preflight controls also use the existing [replay profile](../replay/local.sb) with local loopback. Neither profile is a VM. The toolchain and Go module cache are readable. The tests don't load personal chat history. Don't put untrusted or private files into the study inputs.
+
+Use a new private destination for every run. The controller creates each output directory and refuses to overwrite an existing one. The plans, task requests and live gates are in [the main runner](../../memory_study_darwin_test.go), [tasks](../../memory_task_test.go), [recall](../../memory_recall_darwin_test.go), [discovery](../../memory_discovery_darwin_test.go) and [project](../../memory_project_darwin_test.go). Run the blocks serially to avoid competing for resources.
+
+```sh
+out=$(mktemp -d /tmp/gohand-study.XXXXXX)
+d=internal/agent/testdata/memory
+GOHAND_MEMORY_STUDY=chatgpt GOHAND_MEMORY_OUT="$out/pilot" \
+  go test -count=1 -v -timeout=165m -run '^TestMemoryStudy$' ./internal/agent
+python3 -B "$d/report.py" "$out/pilot/study.jsonl"
+```
+
+Recall and discovery need the **local** pilot directory, not only the published JSONL. It contains the two practice histories per source and each dream's snapshot. `check` validates those local inputs without making new calls. Neither gets the evaluation answers or workspace of another trial. Discovery requires a short Markdown note for its inline treatment. Fresh dreams may not produce one. An unmet prerequisite stops the comparison; don't write a substitute note.
+
+```sh
+GOHAND_MEMORY_SOURCE="$out/pilot" GOHAND_MEMORY_RECALL=check GOHAND_MEMORY_DISCOVERY=check \
+  go test -count=1 -run '^TestMemory(Recall|Discovery)$' ./internal/agent
+GOHAND_MEMORY_SOURCE="$out/pilot" GOHAND_MEMORY_RECALL=chatgpt GOHAND_MEMORY_OUT="$out/follow" \
+  go test -count=1 -v -timeout=90m -run '^TestMemoryRecall$' ./internal/agent
+GOHAND_MEMORY_SOURCE="$out/pilot" GOHAND_MEMORY_DISCOVERY=chatgpt GOHAND_MEMORY_OUT="$out/show" \
+  go test -count=1 -v -timeout=70m -run '^TestMemoryDiscovery$' ./internal/agent
+```
+
+The independent project study uses two earlier coding tasks instead of the trace audits. It doesn't require any other live block.
+
+```sh
+GOHAND_MEMORY_PROJECT=chatgpt GOHAND_MEMORY_OUT="$out/project" \
+  go test -count=1 -v -timeout=105m -run '^TestMemoryProject$' ./internal/agent
+python3 -B "$d/report.py" "$out/pilot/study.jsonl" \
+  --recall "$out/follow/recall.jsonl" --discovery "$out/show/discovery.jsonl" \
+  --project "$out/project/project.jsonl"
+```
+
+The lesson and repair tests start from the exact [reviewed pilot artifacts](artifacts/), not whatever a new pilot happens to produce. They run independently. The repeated-use test requires your own private practice sessions **and** the corresponding recall measurements. It rejects a mismatch before inference. The published recall metrics alone are not a replacement for the private history.
+
+```sh
+GOHAND_MEMORY_LESSON=chatgpt GOHAND_MEMORY_OUT="$out/lesson" \
+  go test -count=1 -v -timeout=60m -run '^TestMemoryLesson$' ./internal/agent
+GOHAND_MEMORY_REPAIR=chatgpt GOHAND_MEMORY_OUT="$out/repair" \
+  go test -count=1 -v -timeout=85m -run '^TestMemoryRepair$' ./internal/agent
+GOHAND_MEMORY_SOURCE="$out/pilot" GOHAND_MEMORY_RECALL_FILE="$out/follow/recall.jsonl" \
+  GOHAND_MEMORY_REPEAT=chatgpt GOHAND_MEMORY_OUT="$out/repeat" \
+  go test -count=1 -v -timeout=90m -run '^TestMemoryRepeat$' ./internal/agent
+python3 -B "$d/report.py" "$out/pilot/study.jsonl" \
+  --recall "$out/follow/recall.jsonl" --repeat "$out/repeat/repeat.jsonl"
+python3 -B "$d/report.py" --lesson "$out/lesson/lesson.jsonl" --repair "$out/repair/repair.jsonl"
+```
+
+Use the published pilot to validate lesson and repair results, as in the final command. Don't combine those runs with a newly generated pilot when reporting physical usage. A seven-block report requires all sources to agree. Only start a live comparison after reviewing the memory files its agents could execute.
+
+If a runner stops, inspect its log and keep any recorded failure. The runner writes a result before stopping on timeout. Check the last recorded case against the numbered log entries before using a narrower Go subtest selection in a **new** output directory. For example, `-run '^TestMemoryRecall$/^(isolation|run(2[3-9]|3[0-9]|4[0-2]))$'` selects only the remaining recall cases after case 22. Combine the measurement files in schedule order and validate them. Don't resume a block this way if it needs state produced by earlier cases in that block.
+
+Keep the run directory private. It can contain model-generated commands, reports and files. Don't publish its contents directly. To prepare individual **measurement** files for inspection, run `python3 -B "$d/export.py" "$out/pilot/study.jsonl" "$out/study.jsonl"`. This removes absolute times, maps event IDs within each trial and rejects unexpected columns. Review exports manually before sharing. The audit notes and tools in `artifacts` were separately inspected; private conversation records aren't part of the export.

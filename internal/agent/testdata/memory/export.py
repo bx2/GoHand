@@ -13,7 +13,7 @@ import report
 TOP = '''id task source executor memory status timeout model effort speed offered request_hash
 reply_ms settled_ms elapsed_ms checks usage calls tools activity snapshot workers visible hidden
 feedback_ms feedback_status answer_usage points passed intact fields practice_hash fixture evidence
-report_hash pair_hash note_hash helper_changed roster_error'''.split()
+report_hash pair_hash note_hash helper_changed roster_error trace_hash'''.split()
 SCHEMA = {
     'calls': 'agent attempts auth cached_tokens duration_ms first_preview_ms first_text_ms input_tokens model output_tokens reasoning_effort service_tier',
     'tools': 'agent name memory_ref',

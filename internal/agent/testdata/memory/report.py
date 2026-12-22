@@ -20,6 +20,8 @@ LESSONS = ('definitions', 'incident', 'full')
 SEEDS = ('solo', 'auto')
 REPAIR = ('recall-nulljob', 'recall-nullidle')
 VERSIONS = ('original', 'working', 'reflected')
+REPEATS = tuple(f'recall-sim{i}' for i in range(1, 10))
+HISTORIES = ('raw', 'inline', 'dream')
 FIXES = {'defaults': '955a80a0e18b5834044a27fe6d6fc41b3d29cdbf', 'fallback': 'd983970e00cfe45196c158ed270cad7182ca00bd',
          'settings': '5fed0c863758eea72ee7999cbb9c532afa3da089'}
 SOURCES = MEMORY + ('raw', 'inline')
@@ -151,6 +153,29 @@ def repair_plan():
     return runs
 
 
+def repeat_plan():
+    ordered = {}
+    for i, task in enumerate(REPEATS):
+        for j in range(len(HISTORIES)):
+            mem = HISTORIES[(i+j) % len(HISTORIES)]
+            ordered[f'{task}-solo-{mem}'] = 'dream-solo-dream' if mem == 'dream' else 'practice2-solo-none'
+    return ordered
+
+
+def check_repeat(rows, original):
+    sources = {r['memory']: r for r in original if r['task'] == 'recall1' and r['executor'] == 'solo'}
+    order = list(repeat_plan())
+    traces = {}
+    for i, row in enumerate(rows):
+        require(i < len(order) and row['id'] == order[i], 'repeat order')
+        require(row['memory'] in sources, 'missing original recall treatment')
+        source = sources[row['memory']]
+        require(row['request_hash'] == source['request_hash'] and row.get('practice_hash') == source.get('practice_hash')
+                and row['snapshot']['before'] == source['snapshot']['before'], 'changed repeat evidence')
+        require(traces.setdefault(row['task'], row['trace_hash']) == row['trace_hash'], 'unmatched synthetic trace')
+    require(len(set(traces.values())) == len(traces), 'duplicate synthetic trace')
+
+
 def snapshot_hash(files):
     encoded = {k: base64.b64encode(v).decode() for k, v in files.items()}
     return hashlib.sha256(json.dumps(encoded, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -216,7 +241,7 @@ def project(rows, partial=False):
 
 
 def validate(rows, partial=False, practice=None, study='recall'):
-    plans = {'recall': recall_plan, 'discovery': discovery_plan, 'lesson': lesson_plan, 'repair': repair_plan}
+    plans = {'recall': recall_plan, 'discovery': discovery_plan, 'lesson': lesson_plan, 'repair': repair_plan, 'repeat': repeat_plan}
     expected = plan() if practice is None else plans[study]()
     discovery = study == 'discovery'
     repair = study == 'repair'
@@ -229,7 +254,7 @@ def validate(rows, partial=False, practice=None, study='recall'):
         require(src == expected[key] and (not src or src in parent), 'wrong experience: ' + key)
         runner = 'solo' if task == 'dream' else agent
         if row['timeout']:
-            require(task in (*RECALL, *DISCOVERY, *REPAIR) and row['status'] == 'interrupted'
+            require(task in (*RECALL, *DISCOVERY, *REPAIR, *REPEATS) and row['status'] == 'interrupted'
                     and not row['passed'] and row['points'] == 0 and set(row['fields'].values()) == {'missing'},
                     'invalid interrupted audit: ' + key)
         else:
@@ -239,7 +264,7 @@ def validate(rows, partial=False, practice=None, study='recall'):
             require(type(row['roster_error']) is bool and type(row['helper_changed']) is bool, 'missing repair observations')
             require(not row['helper_changed'] or row['snapshot']['after'] != row['snapshot']['before'], 'unchanged helper')
             prompt_class = task if task == 'dream' else 'recall'
-        if practice is not None and task in (*RECALL, *DISCOVERY, *REPAIR):
+        if practice is not None and task in (*RECALL, *DISCOVERY, *REPAIR, *REPEATS):
             if discovery:
                 prompt_class = task, mem, agent
                 if mem == 'path' and task != 'show-recall':
@@ -441,6 +466,45 @@ def show_repair(rows, practice):
               f"{sum(r['helper_changed'] for r in block)} | {cost(s)} | {cost(totals(block + prep))} | {cost(totals(block + prep + common))} |")
 
 
+def crossing(reference, candidate, setup, metric):
+    require(len(reference) == len(candidate) > 0, 'unmatched repeat evaluations')
+    balance = -setup[metric]
+    first = sustained = None
+    for i, (baseline, dream) in enumerate(zip(reference, candidate), 1):
+        require(baseline['task'] == dream['task'], 'unmatched repeat tasks')
+        if not baseline['passed'] or not dream['passed']:
+            return 'incomplete'
+        balance += totals([baseline])[metric] - totals([dream])[metric]
+        if balance >= 0:
+            first = first or i
+            sustained = sustained or i
+        else:
+            sustained = None
+    return f"{first or '—'} / {sustained or '—'}"
+
+
+def show_repeat(rows, practice):
+    print('\nRepeated synthetic audits (new attempts):', cost(totals(rows)))
+    base = list(preparation(practice, 'solo', 'none'))
+    setup = [practice['dream-solo-dream']]
+    print('Earlier work common to each source:', cost(totals(base)))
+    print('Earlier dream:', cost(totals(setup)))
+    block = {m: [r for r in rows if r['memory'] == m] for m in HISTORIES}
+    print('| Uses | Source | Exact | Access* | Work | With reflection | Including both earlier sessions |')
+    print('|---:|---|---:|---:|---|---|---|')
+    for n in (5, 9):
+        for m, attempts in block.items():
+            selected = attempts[:n]
+            s = totals(selected)
+            with_setup = selected + (setup if m == 'dream' else [])
+            print(f"| {n} | {m} | {s['wins']}/{n} | {s['access']}/{s['files']} | {cost(s)} | "
+                  f"{cost(totals(with_setup))} | {cost(totals(with_setup + base))} |")
+    print('First use covering reflection / first use that stays ahead through use nine:')
+    for m in ('raw', 'inline'):
+        print(m, ', '.join(f"{key}: {crossing(block[m], block['dream'], totals(setup), key)}"
+                           for key in ('ms', 'uncached', 'output_tokens')))
+
+
 def show(records):
     rows = list(records.values())
     total = totals(rows)
@@ -482,14 +546,17 @@ def run():
     parser.add_argument('--project', type=Path, help='check the project coding comparison')
     parser.add_argument('--lesson', type=Path, help='check the two coordination notes')
     parser.add_argument('--repair', type=Path, help='check working memory and a second dream')
-    parser.add_argument('--all', action='store_true', help='include all five follow-ups in the same directory')
+    parser.add_argument('--repeat', type=Path, help='check repeated use of the original solo dream')
+    parser.add_argument('--all', action='store_true', help='include all six follow-ups in the same directory')
     args = parser.parse_args()
     records = validate(read(args.file), args.partial)
     show(records)
     rows = list(records.values())
     comparisons = {'recall': (recall_plan, show_recall), 'discovery': (discovery_plan, show_discovery),
-                   'lesson': (lesson_plan, show_lesson), 'repair': (repair_plan, show_repair)}
-    for label in ('recall', 'discovery', 'project', 'lesson', 'repair'):
+                   'lesson': (lesson_plan, show_lesson), 'repair': (repair_plan, show_repair),
+                   'repeat': (repeat_plan, show_repeat)}
+    original = None
+    for label in ('recall', 'discovery', 'project', 'lesson', 'repair', 'repeat'):
         path = args.file.parent / (label + '.jsonl') if args.all else getattr(args, label)
         if not path:
             continue
@@ -499,6 +566,10 @@ def run():
                 show_project(extra)
         else:
             extra = validate(read(path), args.partial, records, label)
+            if label == 'recall':
+                original = extra.values()
+            if label == 'repeat':
+                check_repeat(extra.values(), original if original is not None else read(HERE / 'recall.jsonl'))
             expected, display = comparisons[label]
             if extra.keys() == expected().keys():
                 display(list(extra.values()), records)

@@ -21,6 +21,7 @@ class MemoryReportTests(unittest.TestCase):
         self.assertEqual(len(report.project_plan()), 9)
         self.assertEqual(len(report.lesson_plan()), 12)
         self.assertEqual(len(report.repair_plan()), 18)
+        self.assertEqual(len(report.repeat_plan()), 27)
         with self.assertRaisesRegex(ValueError, 'incomplete'):
             report.validate(self.rows[:-1])
         with self.assertRaisesRegex(ValueError, 'duplicate'):
@@ -138,6 +139,19 @@ class MemoryReportTests(unittest.TestCase):
         timed['ack_ms'] = '4940'
         with self.assertRaisesRegex(ValueError, 'unexpected worker value'):
             handoffs.score(rows, entries)
+
+    def test_actual_payback_is_not_a_projection(self):
+        def batch(times):
+            return [dict(self.records['transfer-solo-dream'], task=i, elapsed_ms=t) for i, t in enumerate(times)]
+        reference = batch([3, 5, 1, 3, 8])
+        candidate = batch([2, 1, 5, 2, 2])
+        self.assertEqual(report.crossing(reference, candidate, {'ms': 5}, 'ms'), '2 / 5')
+        self.assertEqual(report.crossing(reference[:3], candidate[:3], {'ms': 5}, 'ms'), '2 / —')
+        self.assertEqual(report.crossing(reference, candidate, {'ms': 10}, 'ms'), '— / —')
+        candidate[2]['passed'] = False
+        self.assertEqual(report.crossing(reference, candidate, {'ms': 5}, 'ms'), 'incomplete')
+        with self.assertRaisesRegex(ValueError, 'unmatched repeat tasks'):
+            report.crossing(reference, candidate[::-1], {'ms': 5}, 'ms')
 
     def test_payback_is_per_correct_matched_task(self):
         rows = [deepcopy(self.records[f'{t}-solo-{m}']) for t in ('transfer', 'drift') for m in ('dream', 'none')]

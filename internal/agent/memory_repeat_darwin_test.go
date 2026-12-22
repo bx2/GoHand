@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -110,15 +111,29 @@ func TestMemoryRepeat(t *testing.T) {
 	}
 	plan := repeatPlan()
 	src := recallInputs(t, os.Getenv("GOHAND_MEMORY_SOURCE"), plan)
-	original := savedMemoryRows(t, "recall")
+	recall := os.Getenv("GOHAND_MEMORY_RECALL_FILE")
+	if recall == "" {
+		recall = filepath.Join("testdata/memory", "recall.jsonl")
+	}
+	original := memoryRows(t, recall)
 	for _, r := range plan[:3] {
 		row := original["recall1-solo-"+r.memory]
-		if r.memory == "dream" {
-			if digest(src[r.source].Notes) != row.Get("snapshot")["before"] {
-				t.Fatal("wrong original dream")
-			}
-		} else if digest(src[r.source].Sessions) != row["practice_hash"] {
+		prior, request := src[r.source], recallRequest
+		if row["source"] != r.source {
+			t.Fatal("wrong recall source", r.id())
+		}
+		if r.memory != "dream" && digest(prior.Sessions) != row["practice_hash"] {
 			t.Fatal("different practice sessions")
+		}
+		switch r.memory {
+		case "raw":
+			prior.Notes = rawHistory(prior)
+		case "inline":
+			request = recallPrefix(t, r, prior.Sessions) + request
+			prior.Notes = memoryNotes{}
+		}
+		if digest(prior.Notes) != row.Get("snapshot")["before"] || digest(request) != row["request_hash"] {
+			t.Fatal("changed repeat evidence", r.id())
 		}
 	}
 	runFollowup(t, mode, "repeat.jsonl", plan, src, repeatTasks(t))

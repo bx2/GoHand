@@ -151,6 +151,10 @@ func TestMemoryRecall(t *testing.T) {
 	runFollowup(t, mode, "recall.jsonl", plan, sources, tasks)
 }
 
+func rawHistory(prior experience) memoryNotes {
+	return memoryNotes{"practice.json": []byte(obj.Compact(prior.Sessions))}
+}
+
 func runFollowup(t *testing.T, mode, file string, plan []memoryTrial, sources map[string]experience, tasks map[string]memoryTask) {
 	t.Helper()
 	var out *os.File
@@ -178,7 +182,7 @@ func runFollowup(t *testing.T, mode, file string, plan []memoryTrial, sources ma
 		}
 		switch r.memory {
 		case "raw":
-			prior.Notes = memoryNotes{"practice.json": []byte(obj.Compact(prior.Sessions))}
+			prior.Notes = rawHistory(prior)
 		case "inline":
 			q.request = recallPrefix(t, r, prior.Sessions) + q.request
 		}
