@@ -4,22 +4,25 @@ import (
 	"errors"
 	"os"
 	"slices"
-	"strings"
 
+	"gohand/internal/config"
 	"gohand/internal/files"
 )
 
-// Topic metadata stays outside both the model transcript and the copied
-// event log. Ordinary forks never inherit pending decisions or parent links.
+// Root is the immediate parent, including for nested topics. These links
+// live outside the copied event log, so ordinary forks start a separate tree.
 type Topic struct {
 	Root, Branch     string
 	Reply, Paragraph int
-	Focus, Decision  string
-	Reconciled       bool
+	Focus            string
+	// Preserve old decision metadata when appending to an existing tree.
+	Decision   string `json:",omitempty"`
+	Reconciled bool   `json:",omitempty"`
 }
 
 const topicFile = "topic.json"
 const topicsFile = "topics.json"
+const activeTopicFile = "active-topic.json"
 
 func (s Session) Topic() (Topic, error) {
 	var t Topic
@@ -46,35 +49,56 @@ func (s Session) Topics() ([]Topic, error) {
 }
 
 func (s Session) NewTopic(t Topic) (Session, error) {
-	branch, err := s.Fork()
-	if err != nil {
-		return Session{}, err
-	}
-	t.Root, t.Branch = s.ID, branch.ID
-	if err = files.WriteJSON(branch.File(topicFile), t); err != nil {
-		_ = branch.Remove(false)
-		return Session{}, err
-	}
-	err = s.updateTopics(func(list []Topic) ([]Topic, error) {
+	var branch Session
+	err := s.WithWriter(func(parent Session) error {
+		list, err := parent.Topics()
+		if err != nil {
+			return err
+		}
 		for _, old := range list {
-			if old.Reply == t.Reply && old.Paragraph == t.Paragraph && old.Focus == t.Focus {
-				return nil, errors.New("topic already exists; reload the conversation")
+			if old.sameAnchor(t) {
+				if _, err := old.OpenBranch(parent); err == nil {
+					return errors.New("topic already exists; reload the conversation")
+				}
 			}
 		}
-		return append(list, t), nil
+		branch, err = parent.fork()
+		if err != nil {
+			return err
+		}
+		t.Root, t.Branch = parent.ID, branch.ID
+		if err = files.WriteJSON(branch.File(topicFile), t); err == nil {
+			err = files.WriteJSON(parent.File(topicsFile), append(list, t))
+		}
+		if err != nil {
+			_ = branch.Remove(false)
+		}
+		return err
 	})
 	if err != nil {
-		_ = branch.Remove(false)
 		return Session{}, err
 	}
 	return branch, nil
 }
 
-func (t Topic) OpenBranch(root Session) (Session, error) {
-	if t.Root != root.ID || t.Branch == root.ID {
+func (t Topic) sameAnchor(other Topic) bool {
+	return t.Reply == other.Reply && t.Paragraph == other.Paragraph && t.Focus == other.Focus
+}
+
+// Topic links contain exact IDs, not user-supplied session prefixes.
+func openTopic(id string) (Session, error) {
+	s := Session{ID: id, Path: config.Path("sessions", id)}
+	if err := s.checkLocation(); err != nil {
+		return Session{}, err
+	}
+	return Open(s.Path)
+}
+
+func (t Topic) OpenBranch(parent Session) (Session, error) {
+	if t.Root != parent.ID || t.Branch == parent.ID {
 		return Session{}, errors.New("wrong topic parent")
 	}
-	b, err := Find(t.Branch)
+	b, err := openTopic(t.Branch)
 	if err != nil {
 		return Session{}, err
 	}
@@ -82,92 +106,64 @@ func (t Topic) OpenBranch(root Session) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	if link.Root != root.ID || b.ID != t.Branch || link.Focus != t.Focus {
+	if link.Root != parent.ID || !link.sameAnchor(t) {
 		return Session{}, errors.New("topic link changed")
 	}
 	return b, nil
 }
 
-func (s Session) updateTopics(change func([]Topic) ([]Topic, error)) error {
-	return s.WithWriter(func(root Session) error {
-		list, err := root.Topics()
-		if err != nil {
-			return err
-		}
-		next, err := change(list)
-		if err != nil {
-			return err
-		}
-		return files.WriteJSON(root.File(topicsFile), next)
-	})
+type TopicNode struct {
+	Session Session
+	Link    Topic
+	Parent  int // index in the tree, -1 for the root
 }
 
-func (s Session) ResolveTopic(t Topic, decision string) error {
-	if strings.TrimSpace(decision) == "" {
-		return errors.New("empty decision")
-	}
-	return s.updateTopics(func(list []Topic) ([]Topic, error) {
-		if _, err := t.OpenBranch(s); err != nil {
-			return nil, err
+// TopicTree orders whole subtrees newest first, directly after their parent.
+// Only follow reciprocal links. A missing ancestor, stale child or cycle must
+// never make the session we actually opened inaccessible.
+func (s Session) TopicTree() []TopicNode {
+	root := s
+	seen := map[string]bool{s.ID: true}
+	for {
+		link, err := root.Topic()
+		if err != nil || link.Root == "" || seen[link.Root] {
+			break
 		}
-		t.Decision, t.Reconciled = decision, false
-		for i, old := range list {
-			if old.Branch == t.Branch {
-				list[i] = t
-				return list, nil
+		parent, err := openTopic(link.Root)
+		if err != nil {
+			break
+		}
+		children, err := parent.Topics()
+		if err != nil || !slices.ContainsFunc(children, func(t Topic) bool {
+			return t.Root == parent.ID && t.Branch == root.ID && t.sameAnchor(link)
+		}) {
+			break
+		}
+		root = parent
+		seen[root.ID] = true
+	}
+	clear(seen)
+	var tree []TopicNode
+	var visit func(Session, Topic, int)
+	visit = func(node Session, link Topic, parent int) {
+		seen[node.ID] = true
+		i := len(tree)
+		tree = append(tree, TopicNode{node, link, parent})
+		children, _ := node.Topics()
+		for _, t := range slices.Backward(children) {
+			if !seen[t.Branch] {
+				if child, err := t.OpenBranch(node); err == nil {
+					visit(child, t, i)
+				}
 			}
 		}
-		return nil, errors.New("topic not found")
-	})
-}
-
-// Apply only the versions the user reviewed. Another terminal may have
-// resolved a topic while this terminal was showing the review panel.
-func (s Session) ReconcileTopics(reviewed []Topic) error {
-	return s.updateTopics(func(list []Topic) ([]Topic, error) {
-		for i, t := range list {
-			if slices.Contains(reviewed, t) {
-				list[i].Reconciled = true
-			}
-		}
-		return list, nil
-	})
-}
-
-func (s Session) DropTopic(t Topic) error {
-	return s.updateTopics(func(list []Topic) ([]Topic, error) {
-		i := slices.Index(list, t)
-		if i < 0 || t.Decision == "" || t.Reconciled {
-			return nil, errors.New("decision changed; review again")
-		}
-		branch, err := t.OpenBranch(s)
-		if err != nil {
-			return nil, err
-		}
-		if err = branch.Remove(false); err != nil {
-			return nil, err
-		}
-		return slices.Delete(list, i, i+1), nil
-	})
-}
-
-func (s Session) EditDecision(t Topic, value string) error {
-	if value == "" {
-		return errors.New("empty decision")
 	}
-	return s.updateTopics(func(list []Topic) ([]Topic, error) {
-		i := slices.Index(list, t)
-		if i < 0 || t.Reconciled || t.Decision == "" {
-			return nil, errors.New("decision changed; review again")
-		}
-		list[i].Decision = value
-		return list, nil
-	})
+	visit(root, Topic{}, -1)
+	if !seen[s.ID] {
+		return []TopicNode{{Session: s, Parent: -1}}
+	}
+	return tree
 }
-
-// Keep navigation separate from decisions: moving between conversations
-// must not invalidate another terminal's pending decision review.
-const activeTopicFile = "active-topic.json"
 
 func (s Session) SetActiveTopic(branch string) error {
 	return s.WithWriter(func(root Session) error {
@@ -182,23 +178,15 @@ func (s Session) SetActiveTopic(branch string) error {
 	})
 }
 
-// InteractiveResume follows only a registered child with a matching backlink.
-// A deleted or stale target must never prevent access to the root.
-func (s Session) InteractiveResume() Session {
+// Only a root resume follows the saved focus. An explicit branch ID always
+// opens that conversation, even if it has children of its own.
+func (s Session) InteractiveResume(tree []TopicNode) Session {
 	var id string
-	if files.ReadJSON(s.File(activeTopicFile), &id) != nil || id == "" {
-		return s
-	}
-	list, err := s.Topics()
-	if err != nil {
-		return s
-	}
-	for _, t := range list {
-		if t.Branch == id {
-			if b, err := t.OpenBranch(s); err == nil {
-				return b
+	if len(tree) > 1 && tree[0].Session.ID == s.ID && files.ReadJSON(s.File(activeTopicFile), &id) == nil {
+		for _, node := range tree {
+			if node.Session.ID == id {
+				return node.Session
 			}
-			break
 		}
 	}
 	return s

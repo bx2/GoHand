@@ -25,7 +25,7 @@ func elapsed(d time.Duration) string {
 }
 
 func (u *app) activityLine(now time.Time) string {
-	w := u.screen.Width
+	w := u.pane().width
 	label := strings.TrimSuffix(strings.ReplaceAll(text(u.activity), "\n", " "), "…")
 	switch {
 	case u.closing:
@@ -50,13 +50,13 @@ func (u *app) activityLine(now time.Time) string {
 }
 
 func (u *app) progress(now time.Time) []string {
-	w := u.screen.Width
+	w := u.pane().width
 	rows := []string{u.activityLine(now)}
 	if u.preview != nil && !u.closing {
 		// Show the latest descriptions, not the command text. Keep room
 		// for the prompt and queued messages on short terminals.
 		labels, _ := u.preview["descriptions"].([]string)
-		limit := min(3, max(0, u.screen.Height-7-len(u.queued)))
+		limit := min(3, max(0, u.pane().height-7-len(u.queued)))
 		for i := max(0, len(labels)-limit); i < len(labels); i++ {
 			label := strings.Join(strings.Fields(text(labels[i])), " ")
 			if label == "" {

@@ -105,15 +105,15 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 **Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model. To set the window for just one session, use `gohand --model gpt-6.3-astra --window extended` or `gohand --resume ID --window maximum`.
 
-## Explore a topic without interrupting the conversation
+## Explore conversations side by side
 
-When the model finishes, hover over a paragraph in its reply. Double-click the highlighted paragraph to open a branch with the current conversation and the paragraph quoted in your input. Add your question and press Enter. Branches share project files, so edits you make in a branch also affect the root.
+When the model finishes, double-click a paragraph in its reply. A topic opens on the right with that paragraph quoted in the input. Add your question and press Enter. The topic starts with a copy of the current conversation. Later messages stay in that topic, but all topics share project files.
 
-Enter `/resolve` to ask the model for a short decision. Edit it and press Enter to approve, or press Esc to keep discussing. Approval returns you to the root and marks the paragraph with a check. To return without deciding, enter `/root`. Double-click the same paragraph to reopen the branch. If you exit from a topic, `gohand --resume` with the root ID reopens that topic. Use `/root` or approve a decision before exiting to resume at the root instead.
+Click a folded column to expand it, or press Shift+Left or Shift+Right to move between columns. GoHand keeps your draft and scroll position in each column while the app is open. Hover over a dot to preview a message, then click to jump to it. Filled dots show where topics branch off. Scroll over a folded column to see more dots.
 
-The status line shows the number of pending decisions, for example `[3]`. Click the count or enter `/reconcile` to review them. Use the arrow keys to move, Space to check decisions to reconcile, and `e` to edit. Press Esc to leave the decisions pending.
+Double-click another paragraph in any column after expanding it to open a new topic beside it. Existing topics move to the right. Double-click the same paragraph to reopen its topic.
 
-Press Enter to reconcile the checked decisions together, without their branch discussions. If any decisions are unchecked, GoHand asks you to confirm before permanently deleting them and their branches. Leave everything unchecked to drop all. Dropping a branch doesn't undo file changes. The root model checks for conflicts and updates its recommendations. Until you reconcile, the root model doesn't see the decisions.
+To continue after you quit, run the `gohand --resume` command shown on exit. It opens the tree with the last conversation you used in focus. Unsent drafts aren't saved on exit.
 
 ## Resume, branch, or rewind
 

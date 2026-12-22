@@ -309,13 +309,19 @@ func (u *app) mouse(k string) {
 	x--
 	y--
 	s := &u.selection
+	u.hover, u.peek = nil, ""
+	if !s.dragging && u.foldMouse(x, y, code, strings.HasSuffix(k, "M")) {
+		return
+	}
+	screenX, screenY := x, y
+	x -= u.folds.left
+	y -= u.folds.top
 	if code == 35 {
 		if !u.blurred {
 			u.hover = u.paragraphAt(x, y)
 		}
 		return
 	}
-	u.hover = nil
 	pressed := s.image
 	s.image = nil
 	now := time.Now()
@@ -328,22 +334,18 @@ func (u *app) mouse(k string) {
 		s.move(x, y, now) // left button held
 	case 0:
 		if strings.HasSuffix(k, "M") {
-			if y == u.screen.Height-1 && x < u.counterWidth && !u.busy() {
-				u.reviewTopics()
-				return
-			}
 			if p := u.paragraphAt(x, y); p != nil && !s.dragging && s.start == s.tip && s.last == (cell{s.top + y, x}) && now.Sub(s.pressed) < 400*time.Millisecond {
 				s.clear()
 				u.startTopic(*p)
 				return
 			}
 			s.press(x, y, now)
-			if image := u.imageAt(x, y); image != nil {
+			if image := u.imageAt(screenX, screenY); image != nil {
 				s.last, s.image = cell{y, x}, image
 			}
 			return
 		}
-		if pressed != nil && strings.HasSuffix(k, "m") && s.last == (cell{y, x}) && u.imageAt(x, y) == pressed {
+		if pressed != nil && strings.HasSuffix(k, "m") && s.last == (cell{y, x}) && u.imageAt(screenX, screenY) == pressed {
 			u.openImage(pressed.url)
 			return
 		}

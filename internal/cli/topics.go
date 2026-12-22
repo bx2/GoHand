@@ -1,15 +1,13 @@
 package cli
 
 import (
-	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 
-	"gohand/internal/agent"
 	"gohand/internal/session"
+	"gohand/internal/termui"
 )
 
 type paragraph struct {
@@ -19,10 +17,31 @@ type paragraph struct {
 }
 
 type topicUI struct {
-	topic        session.Topic
-	topics       []session.Topic
-	hover        *paragraph
-	counterWidth int
+	tree   []session.TopicNode
+	active int
+	hover  *paragraph
+	views  map[string]*topicView
+	jumpTo *topicPosition
+	folds  foldFrame
+	peek   string
+}
+
+// A folded conversation keeps its editor (including undo history and marker
+// bindings), not a second live agent or a second rendered transcript.
+type topicView struct {
+	editor               *termui.Editor
+	pastes, images       map[string]string
+	nextPaste, nextImage int
+	savedDraft           string
+	historyAt            int
+	position             *topicPosition
+	dots                 []topicDot
+	offset               int
+}
+
+type topicPosition struct {
+	message, offset int
+	link            session.Topic
 }
 
 // Use the same rendered text as drag-copy, including spaces lost to soft
@@ -62,7 +81,7 @@ func (t *timeline) indexParagraphs(reply renderedReply, number int) {
 func (u *app) paragraphAt(x, y int) *paragraph {
 	s := &u.selection
 	row := s.top + y
-	if u.s.ID == "" || u.busy() || u.searching || u.topic.Root != "" || row >= s.end {
+	if u.s.ID == "" || u.busy() || u.searching || y < 0 || row >= s.end {
 		return nil
 	}
 	paragraphs := u.layoutCache.frame.paragraphs
@@ -81,56 +100,23 @@ func (p paragraph) matches(t session.Topic) bool {
 }
 
 func (u *app) paintTopics(rows []string, t timeline, top int) {
-	if u.panel != nil || u.searching || (u.hover == nil && len(u.topics) == 0) {
+	p := u.hover
+	if p == nil || u.panel != nil || u.searching || u.busy() || u.selection.dragging {
 		return
 	}
-	first := sort.Search(len(t.paragraphs), func(i int) bool { return t.paragraphs[i].end > top })
-	for i := first; i < len(t.paragraphs); i++ {
-		p := t.paragraphs[i]
-		if p.first >= top+len(rows) {
-			break
-		}
-		if p.first >= top && slices.ContainsFunc(u.topics, func(t session.Topic) bool { return t.Decision != "" && p.matches(t) }) {
-			j := p.first - top
-			rows[j] = good + " ✓  " + reset + ansi.Cut(rows[j], 4, t.width)
-		}
-		if u.hover == &t.paragraphs[i] && !u.selection.dragging && !u.busy() {
-			// Markdown and the timeline use different spellings of SGR reset.
-			restore := strings.NewReplacer(reset, reset+band, ansi.ResetStyle, ansi.ResetStyle+band)
-			for j := max(p.first, top); j < min(p.end, top+len(rows)); j++ {
-				line := rows[j-top]
-				padding := strings.Repeat(" ", max(0, t.width-ansi.StringWidth(line)))
-				rows[j-top] = band + restore.Replace(line) + padding + reset
-			}
-		}
+	// Markdown and the timeline use different spellings of SGR reset.
+	restore := strings.NewReplacer(reset, reset+band, ansi.ResetStyle, ansi.ResetStyle+band)
+	for j := max(p.first, top); j < min(p.end, top+len(rows)); j++ {
+		line := rows[j-top]
+		padding := strings.Repeat(" ", max(0, t.width-ansi.StringWidth(line)))
+		rows[j-top] = band + restore.Replace(line) + padding + reset
 	}
-}
-
-func (u *app) loadTopics() {
-	u.topicUI = topicUI{}
-	var err error
-	u.topic, err = u.s.Topic()
-	if err != nil {
-		u.error(err)
-		return
-	}
-	u.topics, err = u.s.Topics()
-	u.error(err)
 }
 
 func (u *app) startTopic(p paragraph) {
-	if u.editor.Text != "" {
-		u.show("Clear the draft before branching")
-		return
-	}
-	for _, t := range u.topics {
-		if p.matches(t) {
-			b, err := t.OpenBranch(u.s)
-			if err != nil {
-				u.error(err)
-				return
-			}
-			u.open(b, false, false)
+	for i, node := range u.tree {
+		if node.Parent == u.active && p.matches(node.Link) {
+			u.focusTopic(i, nil)
 			return
 		}
 	}
@@ -145,136 +131,99 @@ func (u *app) startTopic(p paragraph) {
 	}
 }
 
-func (u *app) returnToRoot() {
-	if u.topic.Root == "" {
-		u.show("Already in the root conversation")
+func (u *app) focusTopic(i int, jump *topicPosition) {
+	if i < 0 || i >= len(u.tree) || i == u.active {
 		return
 	}
-	root, err := session.Find(u.topic.Root)
+	if u.busy() {
+		u.show("Switch topics when the model finishes · esc to stop")
+		return
+	}
+	node := u.tree[i]
+	s, err := session.Open(node.Session.Path)
 	if err != nil {
 		u.error(err)
 		return
 	}
-	u.open(root, false, false)
+	u.open(s, false, false)
+	if u.s.ID == s.ID && jump != nil {
+		u.jumpTo = jump
+	}
 }
 
-// Send generated text literally: it is not a slash command, paste marker,
-// shell command or attachment path.
-func (u *app) topicTurn(prompt string, after func(string)) {
-	u.history = append(u.history, prompt)
-	u.historyAt = len(u.history)
-	u.addUser(Item{"text": prompt})
-	u.startTurnWithResult(agent.Message{Text: prompt}, after)
+// Record the top relative to a message, so adding a column and rewrapping
+// earlier messages won't move a reader to a different part of the chat.
+func (u *app) saveView(tree []session.TopicNode) *topicView {
+	editor := u.editor
+	v := &topicView{editor: &editor, pastes: u.pastes, images: u.images,
+		nextPaste: u.nextPaste, nextImage: u.nextImage, savedDraft: u.savedDraft,
+		historyAt: u.historyAt, offset: -1, dots: topicDots(u.log, tree, u.s.ID)}
+	if u.scroll > 0 {
+		rows := u.layoutCache.frame.messages
+		top := u.selection.top
+		i := sort.SearchInts(rows, top+1)
+		if i > 0 {
+			top -= rows[i-1]
+		}
+		v.position = &topicPosition{message: i, offset: top}
+	}
+	return v
 }
 
-func (u *app) resolveTopic() {
-	if u.topic.Root == "" {
-		u.show("Double-click a reply paragraph to start a topic first")
+func (p topicPosition) row(t timeline) int {
+	if p.link.Branch != "" {
+		for _, para := range t.paragraphs {
+			if para.matches(p.link) {
+				return para.first
+			}
+		}
+	}
+	if p.message > 0 && p.message <= len(t.messages) {
+		return t.messages[p.message-1] + p.offset
+	}
+	return p.offset
+}
+
+// Called only after the new agent opened successfully, before resetting the
+// old editor. /new and /fork leave this tree and its drafts behind.
+func (u *app) switchTree(tree []session.TopicNode, next session.Session) {
+	if len(tree) < 2 {
+		u.topicUI = topicUI{}
 		return
 	}
-	u.topicTurn("Summarize our decision about the following topic in one short, self-contained sentence. Return only the proposed decision. Do not use tools.\n\n"+u.topic.Focus, func(reply string) {
-		u.editDecision(reply, func(decision string) {
-			root, err := session.Find(u.topic.Root)
-			if err == nil {
-				err = root.ResolveTopic(u.topic, strings.TrimSpace(decision))
-			}
-			if err != nil {
-				u.error(err)
-				return
-			}
-			u.open(root, false, false)
-		})
-	})
-}
-
-func (u *app) editDecision(value string, save func(string)) {
-	u.ask("Edit decision", "", text(value), false, save)
-	u.panel.WrapInput = true
-}
-
-func (u *app) pendingTopics() []session.Topic {
-	var pending []session.Topic
-	for _, t := range u.topics {
-		if t.Decision != "" && !t.Reconciled {
-			pending = append(pending, t)
+	views := u.views
+	if tree[0].Session.ID != u.resumeID() || views == nil {
+		views = make(map[string]*topicView)
+	}
+	if tree[0].Session.ID == u.resumeID() {
+		views[u.s.ID] = u.saveView(tree)
+	}
+	u.topicUI = topicUI{tree: tree, views: views}
+	for i, node := range tree {
+		if node.Session.ID == next.ID {
+			u.active = i
 		}
 	}
-	return pending
 }
 
-func (u *app) reviewTopics() {
-	u.loadTopics()
-	pending := u.pendingTopics()
-	if len(pending) == 0 {
-		u.show("No pending decisions")
+func (u *app) restoreTopic() {
+	if len(u.tree) == 0 {
 		return
 	}
-	u.reviewSelection(pending, make([]bool, len(pending)), 0)
-}
-
-func (u *app) reviewSelection(pending []session.Topic, checked []bool, index int) {
-	var rows []choice
-	for _, t := range pending {
-		rows = append(rows, choice{Label: text(t.Focus), Hint: text(t.Decision)})
+	if v := u.views[u.s.ID]; v != nil && v.editor != nil {
+		vim := u.editor.Vim
+		u.editor, u.pastes, u.images = *v.editor, v.pastes, v.images
+		u.nextPaste, u.nextImage = v.nextPaste, v.nextImage
+		u.editor.Vim = vim
+		u.editor.Normal = vim && u.editor.Normal
+		u.savedDraft, u.historyAt = v.savedDraft, min(v.historyAt, len(u.history))
+		u.jumpTo = v.position
+		u.refreshMenu()
 	}
-	u.choose(fmt.Sprintf("Pending decisions [%d]", len(pending)), "Reconcile checked decisions. Permanently drop unchecked branches.", rows, index, func(i int, _ string) {
-		if i < 0 {
-			return
-		}
-		var keep, drop []session.Topic
-		for j, t := range pending {
-			if checked[j] {
-				keep = append(keep, t)
-			} else {
-				drop = append(drop, t)
-			}
-		}
-		if len(drop) == 0 {
-			u.reconcile(keep)
-			return
-		}
-		u.choose(fmt.Sprintf("Reconcile %d · Drop %d", len(keep), len(drop)), "Unchecked decisions and their branches will be permanently deleted. Project files won't change.", choices([]string{"Cancel", "Confirm"}), 0, func(j int, _ string) {
-			if j != 1 {
-				u.reviewSelection(pending, checked, i)
-				return
-			}
-			for _, t := range drop {
-				if err := u.s.DropTopic(t); err != nil {
-					u.loadTopics()
-					u.error(err)
-					return
-				}
-			}
-			u.loadTopics()
-			if len(keep) > 0 {
-				u.reconcile(keep)
-			}
-		})
-	})
-	panel := u.panel
-	panel.Checked = checked
-	panel.EditChoice = func(i int) {
-		t := pending[i]
-		u.editDecision(t.Decision, func(value string) {
-			value = strings.TrimSpace(value)
-			if err := u.s.EditDecision(t, value); err != nil {
-				u.loadTopics()
-				u.error(err)
-				return
-			}
-			pending[i].Decision = value
-			u.loadTopics()
-			panel.Choices[i].Hint = text(value)
-			u.panel = panel
-		})
+	delete(u.views, u.s.ID)
+	id := u.s.ID
+	if u.active == 0 {
+		id = ""
 	}
-}
-
-func (u *app) reconcile(list []session.Topic) {
-	var prompt strings.Builder
-	prompt.WriteString("Incorporate these approved decisions into the root conversation. Identify conflicts and update your recommendations.")
-	for i, t := range list {
-		fmt.Fprintf(&prompt, "\n\n%d. %s", i+1, t.Decision)
-	}
-	u.topicTurn(prompt.String(), func(string) { u.error(u.s.ReconcileTopics(list)); u.loadTopics() })
+	u.error(u.tree[0].Session.SetActiveTopic(id))
 }

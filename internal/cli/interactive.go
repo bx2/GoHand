@@ -138,8 +138,8 @@ func terminal(ctx context.Context, o options) int {
 }
 
 func (u *app) resumeID() string {
-	if u.topic.Root != "" {
-		return u.topic.Root
+	if len(u.tree) > 0 {
+		return u.tree[0].Session.ID
 	}
 	return u.s.ID
 }
@@ -162,9 +162,12 @@ func (u *app) open(s session.Session, fork, initial bool) {
 			return
 		}
 	}
-	previousRoot := u.topic.Root
-	if initial && !fork && s.ID != "" {
-		s = s.InteractiveResume()
+	var tree []session.TopicNode
+	if !fork && s.ID != "" {
+		tree = s.TopicTree()
+		if initial {
+			s = s.InteractiveResume(tree)
+		}
 	}
 	o := u.opts
 	o.fork = false
@@ -195,7 +198,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	}
 	if u.a != nil {
 		u.a.Client.Close()
-		if u.s.Empty() && u.s.ID != a.Session.ID {
+		if u.s.Empty() && u.s.ID != a.Session.ID && len(u.tree) == 0 && len(tree) < 2 {
 			_ = u.s.DiscardEmpty()
 		}
 	}
@@ -204,6 +207,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "window")
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
+	u.switchTree(tree, a.Session)
 	u.a, u.s = a, a.Session
 	u.useModel(c)
 	u.estimate, u.bodyLines = a.Estimate, 0
@@ -213,7 +217,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.output, u.tail, u.flash = "", "", ""
 	u.queued = nil
 	u.panel = nil
-	u.searching = false
+	u.searching, u.shortcuts = false, false
 	u.find.Set("")
 	u.editor = termui.Editor{Vim: u.opts.settings["editor_mode"] == "vim"}
 	u.nextPaste, u.nextImage = 0, 0
@@ -224,21 +228,17 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.resetMenu()
 	u.scroll = 0
 	a.Notify = func(k string, d Item) { u.events <- event{kind: k, data: d} }
-	a.Start(u.ctx)
-	u.loadTopics()
-	if u.topic.Root != "" {
-		root, err := session.Find(u.topic.Root)
-		if err == nil {
-			err = root.SetActiveTopic(u.s.ID)
-		}
-		u.error(err)
-	} else if previousRoot == u.s.ID && previousRoot != "" {
-		u.error(u.s.SetActiveTopic(""))
+	if v := u.views[u.s.ID]; v != nil && v.editor != nil {
+		// Refocusing an open conversation shouldn't repeat startup hooks.
+		a.RefreshModels(u.ctx)
+	} else {
+		a.Start(u.ctx)
 	}
+	u.restoreTopic()
 	for _, warning := range warnings {
 		u.say(warning)
 	}
-	if s.ID != "" {
+	if s.ID != "" && (initial || len(u.tree) == 0) {
 		u.say(fmt.Sprintf("Resumed · %d model calls so far · %s · %s", u.s.State.Turn, c.Model, c.Effort))
 	}
 	if fork {
@@ -314,7 +314,7 @@ func (u *app) run() {
 		} else if i := u.activityRow; i >= 0 && accent != "" {
 			// Paint retains the last frame for comparison. Only replace the
 			// status row between events, without laying out the transcript.
-			if line := u.activityLine(time.Now()); line != u.rows[i] {
+			if line := u.folds.wrap(u.activityLine(time.Now()), i); line != u.rows[i] {
 				u.rows = slices.Clone(u.rows)
 				u.rows[i] = line
 				dirty = true
@@ -406,10 +406,6 @@ func (u *app) ask(title, sub, initial string, secret bool, done func(string)) {
 }
 
 func (u *app) startTurn(m agent.Message) {
-	u.startTurnWithResult(m, nil)
-}
-
-func (u *app) startTurnWithResult(m agent.Message, after func(string)) {
 	a, c := u.a, u.c
 	u.work("Thinking", func(ctx context.Context) completion {
 		result := a.RunTurn(ctx, cliTurn(c, m))
@@ -438,9 +434,6 @@ func (u *app) startTurnWithResult(m agent.Message, after func(string)) {
 				}
 			}
 			if result.OK() {
-				if after != nil && !u.quitting {
-					after(result.Summary)
-				}
 				return sendQueued
 			}
 			return restoreDraft
