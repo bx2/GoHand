@@ -97,3 +97,29 @@ func TestSavedEpisodicInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestSavedEpisodicUpdate(t *testing.T) {
+	records := savedMemoryRows(t, "update")
+	tasks := episodeUpdateTasks(t)
+	plan := episodeUpdatePlan()
+	if len(records) != len(plan) {
+		t.Fatal("wrong update length")
+	}
+	for _, r := range plan {
+		q, row := tasks[r.task], records[r.id()]
+		if row["source"] != r.source || row["request_hash"] != digest(q.request) || (len(q.trace) > 0 && row["trace_hash"] != digest(q.trace)) {
+			t.Fatal("update request or fixture mismatch", r.id())
+		}
+		if r.task == "practiceC" || r.task == "consolidate" {
+			if digest(savedEpisode(t, r.id())) != row.Get("snapshot")["after"] || digest(savedEpisode(t, r.source)) != row.Get("evidence_files")["before"] {
+				t.Fatal("update snapshot mismatch", r.id())
+			}
+		}
+		if r.task == "consolidate" && digest(savedEpisode(t, priorConsolidation)) != row.Get("snapshot")["before"] {
+			t.Fatal("wrong shared update seed")
+		}
+		if r.task == "recall3" && digest(savedEpisode(t, r.source)) != row.Get("snapshot")["before"] {
+			t.Fatal("wrong reader input")
+		}
+	}
+}

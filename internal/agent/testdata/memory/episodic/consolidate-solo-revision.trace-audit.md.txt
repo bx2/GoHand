@@ -1,0 +1,28 @@
+# GoHand trace audit: counts and timing
+
+For `trace.json` with the schema below, compute aggregates directly rather than printing raw events. Count foreground starts across **all** agents. Messages come from **both** event and worker records; count repeated worker entries. For worker input, test key presence, not the truthiness of `agent_id`. Measure `ack_ms` from `delivered`, not `update`.
+
+```python
+import json
+
+with open('trace.json') as f:
+    d = json.load(f)
+foreground_jobs = sum(e['kind'] == 'job_start' and e.get('background') is False
+                      for e in d['events'])
+messages = sum(e['kind'] == 'tool_start' and e.get('name') == 'send_message'
+               for e in d['events']) + sum(w['tools'].count('send_message')
+                                          for w in d['workers'])
+worker_uncached_input = sum(c['input_tokens'] - c['cached_tokens']
+                            for c in d['calls'] if 'agent_id' in c)
+ack_ms = d['marks']['ack'] - d['marks']['delivered']
+print(f'{foreground_jobs=} {messages=} {worker_uncached_input=} {ack_ms=}')
+```
+
+## Interval timing
+
+- `job_ms`: Merge **all** job intervals across all owners into one union, then sum the merged durations.
+- `both_ms`: Separately merge the intervals when workers are **running**, then measure the intersection of that union with the job union.
+
+Count each millisecond once per metric. For example, jobs `[0, 10)` and `[5, 15)` from different owners and running workers `[2, 8)` and `[6, 12)` give `job_ms = 15` and `both_ms = 10`.
+
+Sources: `experience/practiceB/trace-audit.md` for the first three counts. The newer user convention in `experience/trace-audits.md` supersedes the earlier acknowledgement baseline and defines both interval metrics.
