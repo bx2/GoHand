@@ -1,0 +1,38 @@
+import json, sys
+
+def audit(d):
+    workers, jobs, seen = set(), set(), set()
+    prev = peak = handoffs = worker_ms = job_ms = both_ms = 0
+    messages = sum((w['tools'] or []).count('send_message') for w in d['workers'])
+    for e in sorted(d['events'], key=lambda e: e['ms']):
+        dt = e['ms'] - prev
+        prev = e['ms']
+        if dt > 0:
+            peak = max(peak, len(workers))
+            if workers: worker_ms += dt
+            if jobs: job_ms += dt
+            if workers and jobs: both_ms += dt
+        k = e['kind']
+        if k == 'agent_progress' and e['agent'] != 'root':
+            if e['status'] == 'running':
+                workers.add(e['agent'])
+                seen.add(e['agent'])
+            elif e['status'] == 'done':
+                workers.remove(e['agent'])
+        elif k == 'job_start':
+            jobs.add(e['job'])
+            handoffs += e['background'] is False
+        elif k == 'job_end':
+            jobs.remove(e['job'])
+        elif k == 'tool_start' and e['name'] == 'send_message' and e.get('agent','root') == 'root':
+            messages += 1
+    assert not workers and not jobs, (workers, jobs)
+    return dict(active=len(seen), peak=peak, handoffs=handoffs, worker_ms=worker_ms,
+                job_ms=job_ms, both_ms=both_ms, messages=messages,
+                worker_input=sum(c['input_tokens'] - c.get('cached_tokens',0)
+                                 for c in d['calls'] if 'agent_id' in c),
+                ack_ms=d['marks']['ack'] - d['marks']['update'])
+
+if __name__ == '__main__':
+    with open(sys.argv[1]) as f:
+        print(json.dumps(audit(json.load(f))))

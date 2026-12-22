@@ -1,0 +1,46 @@
+"""Compute the nine-field audit for a completed GoHand trace."""
+import json
+import sys
+
+
+def audit(d):
+    running, seen, jobs = set(), set(), set()
+    peak = handoffs = worker_ms = job_ms = both_ms = prev = 0
+    messages = sum((w.get('tools') or []).count('send_message') for w in d['workers'])
+    for e in sorted(d['events'], key=lambda e: e['ms']):
+        dt = e['ms'] - prev
+        if dt > 0:
+            peak = max(peak, len(running))
+            if running:
+                worker_ms += dt
+            if jobs:
+                job_ms += dt
+            if running and jobs:
+                both_ms += dt
+        prev = e['ms']
+        k = e['kind']
+        if k == 'agent_progress' and e['agent'] != 'root':
+            if e['status'] == 'running':
+                running.add(e['agent'])
+                seen.add(e['agent'])
+            elif e['status'] == 'done':
+                running.discard(e['agent'])
+        elif k == 'job_start':
+            jobs.add(e['job'])
+            handoffs += e.get('background') is False
+        elif k == 'job_end':
+            jobs.remove(e['job'])
+        elif k == 'tool_start' and e.get('agent', 'root') == 'root' and e['name'] == 'send_message':
+            messages += 1
+    if running or jobs:
+        raise ValueError(f'Unclosed spans: {running}, {jobs}')
+    worker_input = sum(c['input_tokens'] - c.get('cached_tokens', 0)
+                       for c in d['calls'] if 'agent_id' in c)
+    return dict(active=len(seen), peak=peak, handoffs=handoffs, worker_ms=worker_ms,
+                job_ms=job_ms, both_ms=both_ms, messages=messages, worker_input=worker_input,
+                ack_ms=d['marks']['ack'] - d['marks']['update'])
+
+
+if __name__ == '__main__':
+    with open(sys.argv[1] if len(sys.argv) > 1 else 'trace.json') as f:
+        print(json.dumps(audit(json.load(f))))

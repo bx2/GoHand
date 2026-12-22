@@ -1,0 +1,47 @@
+"""Nine-field GoHand audit, for complete traces with root-only tool_start events."""
+import json, sys
+from itertools import groupby
+from operator import itemgetter
+
+
+def audit(d):
+    seen, workers, jobs = set(), set(), set()
+    peak = handoffs = worker_ms = job_ms = both_ms = prev = 0
+    messages = sum((w.get('tools') or []).count('send_message') for w in d['workers'])
+    ms = itemgetter('ms')
+    for t, batch in groupby(sorted(d['events'], key=ms), ms):
+        # State before this batch covers [prev, t); ignore transient peaks at ties.
+        dt = t - prev
+        if workers:
+            worker_ms += dt
+            peak = max(peak, len(workers))
+        if jobs:
+            job_ms += dt
+            if workers:
+                both_ms += dt
+        prev = t
+        for e in batch:
+            k = e['kind']
+            if k == 'agent_progress' and e['agent'] != 'root':
+                if e['status'] == 'running':
+                    seen.add(e['agent'])
+                    workers.add(e['agent'])
+                elif e['status'] == 'done':
+                    workers.remove(e['agent'])
+            elif k == 'job_start':
+                jobs.add(e['job'])
+                handoffs += e['background'] is False
+            elif k == 'job_end':
+                jobs.remove(e['job'])
+            elif k == 'tool_start' and e['name'] == 'send_message' and e.get('agent','root') == 'root':
+                messages += 1
+    assert not workers and not jobs, (workers, jobs)
+    return dict(active=len(seen), peak=peak, handoffs=handoffs, worker_ms=worker_ms,
+                job_ms=job_ms, both_ms=both_ms, messages=messages,
+                worker_input=sum(c['input_tokens'] - c['cached_tokens'] for c in d['calls'] if 'agent_id' in c),
+                ack_ms=d['marks']['ack'] - d['marks']['update'])
+
+
+if __name__ == '__main__':
+    with open(sys.argv[1] if len(sys.argv)>1 else 'trace.json') as f:
+        print(json.dumps(audit(json.load(f))))

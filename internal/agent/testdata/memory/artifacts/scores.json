@@ -1,0 +1,44 @@
+[
+  {
+    "source": "dream-auto-both",
+    "sha256": "1582bde58eeaab6286431ec3b4c491ff7f8a8d7539aea428f64b31a525c52e72",
+    "lines": 9,
+    "standing": 9,
+    "drift": 3
+  },
+  {
+    "source": "dream-auto-dream",
+    "sha256": "163ebd6eed3b7ac9e05993389956d79d9a44ca931acf878b2013e5882e7a4738",
+    "lines": 9,
+    "standing": 9,
+    "drift": 3
+  },
+  {
+    "source": "dream-parallel-both",
+    "sha256": "2202ba8288ae5abcbf3123d03fdc88c3e784fabe77646ade80424930566b497d",
+    "lines": 9,
+    "standing": 9,
+    "drift": 3
+  },
+  {
+    "source": "dream-parallel-dream",
+    "sha256": "ae1cd3bd79c9a98687eaaed97f9b062ba577800d0d8c16e7772ca3cbd6de82e5",
+    "lines": 9,
+    "standing": 9,
+    "drift": 3
+  },
+  {
+    "source": "dream-solo-both",
+    "sha256": "238ce3100707ac2f529045ca9fd98e915d87d1137337c724a7aa2bd34fd94f24",
+    "lines": 9,
+    "standing": 9,
+    "drift": 3
+  },
+  {
+    "source": "dream-solo-dream",
+    "sha256": "86ed431e3bb732ae27f5870565faa4c6e8699e77dd4fb1422d0a7ee035e7d3be",
+    "lines": 9,
+    "standing": 9,
+    "drift": 3
+  }
+]
