@@ -369,3 +369,132 @@ func TestSupersededModelDoesNotChangePreviewedTier(t *testing.T) {
 		t.Fatal("applied different settings than previewed")
 	}
 }
+
+func TestFollowUpDuringRejectedPreview(t *testing.T) {
+	for _, retract := range []bool{false, true} {
+		name := "late message"
+		if retract {
+			name = "replacement after recall"
+		}
+		t.Run(name, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			u.submit("/model " + config.PersistentModel)
+			u.submit("/window maximum")
+			u.submit("first")
+			request()
+			u.submit("/model gpt-6.2-sol")
+			u.submit("/window default")
+			if retract {
+				u.submit("for Sol only")
+			}
+			tool := func(id string) Item {
+				return Item{"type": "function_call", "name": "bash", "call_id": id, "arguments": `{"command":"printf done"}`}
+			}
+			reply(tool("a"), 490000)
+			if req := request(); req["model"] != config.PersistentModel {
+				t.Fatal("expected switch to be rejected")
+			}
+			// The worker rejected the switch, but the terminal hasn't seen it yet.
+			if !retract {
+				u.submit("for Sol only")
+				reply(tool("b"), 490100)
+				if req := request(); strings.Contains(obj.Compact(req["input"]), "for Sol only") {
+					t.Fatal("sent a message before the terminal learned of the rejection")
+				}
+				reply(model.Assistant(config.Responses, "finished"), 490200)
+				finishImageTurn(t, u)
+				if u.editor.Text != "for Sol only" {
+					t.Fatal("did not return rejected follow-up", u.editor.Text)
+				}
+				return
+			}
+			for u.pendingSettings != nil {
+				ev := nextShellEvent(t, u)
+				u.observe(ev.kind, ev.data)
+			}
+			u.key(termui.Up)
+			if u.editor.Text != "for Sol only" {
+				t.Fatal("could not retract rejected draft")
+			}
+			u.editor.Set("")
+			u.submit("/effort medium")
+			u.submit("replacement")
+			reply(model.Assistant(config.Responses, "finished"), 490100)
+			for {
+				ev := nextShellEvent(t, u)
+				if ev.done != nil {
+					ev.done()
+					break
+				}
+				u.observe(ev.kind, ev.data)
+			}
+			if !u.busy() {
+				t.Fatal("a retracted draft blocked its replacement")
+			}
+			next := request()
+			input := obj.Compact(next["input"])
+			if !strings.Contains(input, "replacement") || strings.Contains(input, "for Sol only") || next.Get("reasoning")["effort"] != "medium" {
+				t.Fatal("sent the wrong replacement or settings")
+			}
+			reply(model.Assistant(config.Responses, "ok"), 490200)
+			finishImageTurn(t, u)
+		})
+	}
+}
+
+func TestEmptyReplyRetriesKeepSettings(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("first")
+	first := request()
+	u.submit("/model " + config.PersistentModel + " low")
+	u.submit("/speed fast")
+	u.submit("after retry")
+	for range 2 {
+		reply(model.Assistant(config.Responses, ""), 100)
+		retry := request()
+		if retry["model"] != first["model"] || retry["service_tier"] != first["service_tier"] || retry.Get("reasoning")["effort"] != first.Get("reasoning")["effort"] || strings.Contains(obj.Compact(retry["input"]), "after retry") {
+			t.Fatal("retry consumed pending input or settings", retry["model"], retry["service_tier"])
+		}
+	}
+	reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 100)
+	next := request()
+	if next["model"] != config.PersistentModel || next["service_tier"] != "fast" || next.Get("reasoning")["effort"] != "low" || !strings.Contains(obj.Compact(next["input"]), "after retry") {
+		t.Fatal("real continuation missed pending input or settings")
+	}
+	reply(model.Assistant(config.Responses, "ok"), 200)
+	finishImageTurn(t, u)
+}
+
+func TestRejectedWindowKeepsAcceptedModelDefault(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/window extended")
+	u.submit("first")
+	request()
+	u.submit("/window default")
+	u.submit("/model gpt-6.2-sol")
+	reply(model.Assistant(config.Responses, "finished"), 300000)
+	finishImageTurn(t, u)
+	if u.c.Model != "gpt-6.2-sol" || !strings.Contains(visibleLines(u.conversation()), "/compact") {
+		t.Fatal("expected a rejected window and accepted model", u.footer())
+	}
+	u.submit("/new")
+	if u.c.Model != "gpt-6.2-sol" {
+		t.Fatal("lost the accepted model default", u.c.Model)
+	}
+}
+
+func TestReselectTemporaryModelWhileBusy(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.opts.flags = Item{"model": config.PersistentModel, "speed": "fast", "reasoning_effort": "low"}
+	u.open(u.s, false, true)
+	u.submit("first")
+	request()
+	u.submit("/model " + config.PersistentModel)
+	reply(model.Assistant(config.Responses, "finished"), 100)
+	finishImageTurn(t, u)
+	u.open(u.s, false, false)
+	if u.c.Model != config.PersistentModel || u.c.Speed() != "standard" || u.c.Effort != "high" {
+		t.Fatal("did not persist just the model", u.c.Model, u.c.Speed(), u.c.Effort)
+	}
+}

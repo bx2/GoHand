@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -128,5 +129,27 @@ func TestImageQueuedDuringTool(t *testing.T) {
 	parts := users[0].Objects("content")
 	if len(parts) != 2 || parts[1]["image_url"] != image["image_url"] || strings.Count(obj.Compact(items), image.String("image_url")) != 1 {
 		t.Fatal("queued image missing or duplicated")
+	}
+}
+
+func TestInterruptWhileApplyingSettings(t *testing.T) {
+	a, requests := conversation(t, nil, []Item{call("c1", "printf done")})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a.Notify = func(kind string, d Item) {
+		switch kind {
+		case "tool_start":
+			a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Speed: "fast"})
+			a.Queue(Message{Text: "unsent"})
+		case "settings":
+			cancel()
+		case "delivered":
+			t.Error("delivered a queued message after cancellation")
+		}
+	}
+	out := a.Submit(ctx, Message{Text: "first"}, false)
+	pending := a.TakePending()
+	if out.Status != "interrupted" || len(*requests) != 1 || a.Config.Speed() != "fast" || len(pending) != 1 || pending[0].Text != "unsent" {
+		t.Fatal(out.Status, len(*requests), a.Config.Speed(), pending)
 	}
 }

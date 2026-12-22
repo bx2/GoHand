@@ -140,29 +140,45 @@ func (a *Agent) saveLevelsLocked(c config.Config, fields ...string) error {
 // SettingsResult reports which preferences actually committed. The UI saves
 // personal window preferences only for accepted presets, on their own models.
 type SettingsResult struct {
-	Change  *PendingSettings
-	Config  config.Config
-	Windows []config.Config
-	Err     error
+	Change        *PendingSettings
+	Config        config.Config
+	Windows       []config.Config
+	ModelSelected bool
+	Err           error
 }
 
 // The worker owns the session lock. Don't reload the transcript here: it
 // may already contain new input and tool results not yet written to disk.
 func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 	r := SettingsResult{Change: p}
-	apply := func(s Settings) {
+	apply := func(s Settings) bool {
+		// Validate a shrink separately. Never let it roll back an independent
+		// speed downgrade, even if the user reselected the current model.
+		if s.Model == a.Config.Model && s.Window != "" {
+			next := a.Config
+			err := next.SetWindow(s.Window)
+			if err == nil {
+				err = a.checkWindow(a.Config.Window, next)
+			}
+			if err != nil {
+				r.Err = errors.Join(r.Err, err)
+				s.Window = ""
+			}
+		}
 		err := a.applyEdit(s)
 		r.Err = errors.Join(r.Err, err)
 		if err == nil && s.Window != "" {
 			r.Windows = append(r.Windows, a.Config)
 		}
+		return err == nil
 	}
 	if p.Model != a.Config.Model {
 		if current, ok := p.byModel[a.Config.Model]; ok {
 			apply(current)
 		}
 	}
-	apply(p.Settings)
+	accepted := apply(p.Settings)
+	r.ModelSelected = accepted && p.Switch
 	r.Config = a.Config
 	return r
 }
@@ -181,24 +197,12 @@ func (a *Agent) applyEdit(s Settings) error {
 		}
 		return a.update(c)
 	}
-	// Validate a shrink separately. Never let it roll back an independent
-	// speed downgrade, even if the user reselected the current model.
-	var windowErr error
-	var fields []string
-	if s.Window != "" {
-		next := c
-		if err := next.SetWindow(s.Window); err != nil {
-			return err
-		}
-		windowErr = a.checkWindow(c.Window, next)
-		if windowErr == nil {
-			c = next
-			fields = append(fields, "context_window")
-		}
-		s.Window = ""
-	}
 	if err := s.configure(&c); err != nil {
 		return err
+	}
+	var fields []string
+	if s.Window != "" {
+		fields = append(fields, "context_window")
 	}
 	if s.Effort != "" {
 		fields = append(fields, "reasoning_effort")
@@ -206,13 +210,15 @@ func (a *Agent) applyEdit(s Settings) error {
 	if s.Speed != "" {
 		fields = append(fields, "service_tier")
 	}
-	if len(fields) > 0 {
+	// Explicitly reselecting a temporary --model makes it permanent even
+	// without another edit. Don't persist unrelated startup flags.
+	if len(fields) > 0 || s.Switch && a.resumeFrom != "" {
 		if err := a.saveLevelsLocked(c, fields...); err != nil {
-			return errors.Join(windowErr, fmt.Errorf("could not save session setting: %w", err))
+			return fmt.Errorf("could not save session setting: %w", err)
 		}
 		a.Config = c
 	}
-	return windowErr
+	return nil
 }
 
 func (a *Agent) applyPendingSettings() {
@@ -220,7 +226,7 @@ func (a *Agent) applyPendingSettings() {
 		r := a.applySettings(s)
 		if r.Err != nil {
 			a.inboxMu.Lock()
-			a.holdInput = len(a.inbox) > 0
+			a.rejected = s
 			a.inboxMu.Unlock()
 		}
 		a.notify("settings", Item{"result": r})

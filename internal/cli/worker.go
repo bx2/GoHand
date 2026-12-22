@@ -73,11 +73,9 @@ func (u *app) finishWork(done completion, interrupted bool) {
 		action = done()
 	}
 	u.resetStreams()
-	// Don't automatically send a follow-up on a rejected model or tier.
-	if interrupted || u.settingsFailed {
+	if interrupted {
 		action = restoreDraft
 	}
-	u.settingsFailed = false
 	u.settleQueue(action)
 }
 
@@ -100,6 +98,9 @@ func (u *app) settleQueue(action queueAction) {
 	images := false
 	for _, m := range pending {
 		if m.Shell == nil {
+			if m.Restore {
+				action = restoreDraft
+			}
 			lines = append(lines, m.Text)
 			messages = append(messages, m.Message)
 			images = images || len(m.Images) > 0

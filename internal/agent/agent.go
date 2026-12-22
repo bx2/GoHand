@@ -76,7 +76,7 @@ type Agent struct {
 	issue              error
 	inboxMu            sync.Mutex
 	inbox              []QueuedInput
-	holdInput          bool
+	rejected           *PendingSettings // latest rejection not yet seen by the terminal
 	settings           *PendingSettings
 	resumeFrom         string // saved model behind an explicit --model override
 	nextInputID        int
@@ -419,7 +419,7 @@ func (a *Agent) Wait(ctx context.Context, ms any) string {
 	defer timer.Stop()
 	for {
 		a.inboxMu.Lock()
-		pending := !a.holdInput && len(a.inbox) > 0
+		pending := len(a.inbox) > 0 && !a.inputHeld()
 		a.inboxMu.Unlock()
 		if pending {
 			return "Sleep interrupted by a user message."

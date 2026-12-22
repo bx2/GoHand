@@ -58,10 +58,10 @@ func (u *app) settingsApplied(r agent.SettingsResult) {
 	}
 	if r.Err != nil {
 		u.flash = ""
-		u.settingsFailed = u.settingsFailed || len(u.queued) > 0
+		u.a.AcknowledgeRejection(change)
 		u.error(r.Err)
 	}
-	if change.Switch && c.Model == change.Model && r.Err == nil {
+	if r.ModelSelected {
 		u.saveDefaultModel(c)
 	}
 }

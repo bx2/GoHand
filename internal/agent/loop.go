@@ -176,7 +176,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 	first := m.Turn
 	empty, silent, sent := 0, 0, 0
 	since := time.Now()
-	compacted := false
+	compacted, retrying := false, false
 	for ctx.Err() == nil {
 		if c.Persistent() && m.Deadline > 0 && time.Now().Unix() >= m.Deadline {
 			return Outcome{"error", "The persistent reasoning deadline expired."}
@@ -187,7 +187,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if stop := a.costStop(); stop != "" {
 			return Outcome{"stopped_max_cost", stop}
 		}
-		if a.ApplyCatalog(ctx, a.Config.Window == 0) {
+		if !retrying && a.ApplyCatalog(ctx, a.Config.Window == 0) {
 			a.notify("context_window", Item{"window": a.Config.Window})
 		}
 		if ctx.Err() != nil {
@@ -195,8 +195,12 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		a.reload("before the call")
 		a.flush()
-		a.applyPendingSettings()
-		for _, msg := range a.takeForCall() {
+		// Empty replies and provider recovery retry the same logical request.
+		// Pending edits and follow-ups behind them wait for a real boundary.
+		if !retrying {
+			a.applyPendingSettings()
+		}
+		for _, msg := range a.takeForCall(ctx) {
 			if msg.Shell != nil {
 				a.appendContext(msg.Text, msg.Shell)
 			} else {
@@ -204,7 +208,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			}
 		}
 		m.Turn++
-		if !compacted {
+		if !compacted && !retrying {
 			a.compact(ctx, "")
 		}
 		if stop := a.costStop(); stop != "" {
@@ -226,10 +230,16 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			return failed(a.issue)
 		}
 		// Summarizing and saving can take time. Pick up edits made since then.
-		a.applyPendingSettings()
+		if !retrying {
+			a.applyPendingSettings()
+		}
+		if ctx.Err() != nil {
+			return failed(ctx.Err())
+		}
 		a.notify("model_call", Item{"turn": m.Turn})
 		count, prefix, request := len(a.items), a.inputFingerprint(), a.signature()
 		a.partial.Reset()
+		retrying = true
 		r, err := a.call(ctx)
 		if err != nil {
 			var e *model.Failure
@@ -301,6 +311,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			}
 			continue
 		}
+		retrying = false
 		empty = 0
 		if strings.TrimSpace(r.Text) != "" {
 			silent, sent = 0, 0

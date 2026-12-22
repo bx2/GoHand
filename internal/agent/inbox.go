@@ -29,6 +29,7 @@ type QueuedInput struct {
 	Shell     *ShellOutput
 	ID        int
 	Forwarded bool
+	Restore   bool // submitted under a rejected preview; return to the editor
 }
 
 func (a *Agent) Queue(m Message) QueuedInput { return a.enqueue(QueuedInput{Message: m}) }
@@ -44,7 +45,7 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	m.ID = a.nextInputID
 	// A steer inherits the in-flight model and tier. Keep input behind a
 	// pending settings change or any earlier message waiting for the next call.
-	if a.settings == nil && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
+	if a.settings == nil && !a.inputHeld() && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
 		m.Forwarded = a.Client.Steering.Send(model.Steer{ID: m.ID, Text: m.Text, Images: m.Images})
 	}
 	a.inbox = append(a.inbox, m)
@@ -55,12 +56,34 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	return m
 }
 
-// Don't consume input for a rejected selection, or overtake a setting
-// queued just after the worker checked for changes. The UI drains leftovers.
-func (a *Agent) takeForCall() []QueuedInput {
+// A rejection must block both delivery and steering until the terminal sees
+// it, even if the inbox was empty when the worker rejected the change.
+// Called with inboxMu held.
+func (a *Agent) inputHeld() bool {
+	return a.rejected != nil || slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return q.Restore })
+}
+
+// AcknowledgeRejection pins only the affected drafts. Retracting them frees
+// later input, and an older notification cannot release a newer rejection.
+func (a *Agent) AcknowledgeRejection(change *PendingSettings) {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	if a.holdInput || a.settings != nil {
+	if a.rejected == change {
+		a.rejected = nil
+	}
+	for i, m := range a.inbox {
+		if m.Shell == nil {
+			a.inbox[i].Restore = true
+		}
+	}
+}
+
+// Don't consume input for a rejected selection, or overtake a setting
+// queued just after the worker checked for changes. The UI drains leftovers.
+func (a *Agent) takeForCall(ctx context.Context) []QueuedInput {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	if ctx.Err() != nil || a.inputHeld() || a.settings != nil {
 		return nil
 	}
 	return a.drainInput()
@@ -73,7 +96,6 @@ func (a *Agent) TakePending() []QueuedInput {
 }
 
 func (a *Agent) drainInput() []QueuedInput {
-	a.holdInput = false
 	in := a.inbox
 	a.inbox = nil
 	return in
@@ -151,9 +173,6 @@ func (a *Agent) Unqueue(id int) bool {
 	for i, m := range a.inbox {
 		if m.ID == id && m.Shell == nil && !m.Forwarded {
 			a.inbox = slices.Delete(a.inbox, i, i+1)
-			if len(a.inbox) == 0 {
-				a.holdInput = false
-			}
 			return true
 		}
 	}
