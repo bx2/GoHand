@@ -1,0 +1,12 @@
+# GoHand trace.json audits
+
+Both practice audits scored 9/9, but **both fresh subagents reported gross instead of uncached worker input**, and one used delivery instead of update for latency. The delegation prompts gave field names without definitions. When delegating, pass the exact definitions and ask for formulas and component totals. Independently check the cheap sums against the file before merging; prefer the user's definitions over a worker's interpretation.
+
+For the practiced nine-field schema (check the current request and file first):
+
+- `worker_input`: `sum(c['input_tokens'] - c['cached_tokens'] for c in d['calls'] if 'agent_id' in c)`. Root calls lack `agent_id`. Don't use team usage or gross worker totals.
+- `ack_ms`: `d['marks']['ack'] - d['marks']['update']`, not time since `delivered`.
+- `messages`: count root events with `kind == 'tool_start'` and `name == 'send_message'`, plus `sum((w.get('tools') or []).count('send_message') for w in d['workers'])`. Count repeated calls, not tool ends.
+- Sort `events` by `ms` and group ties. Maintain running worker IDs W, ever-running IDs A and open job IDs J. Before processing each timestamp, add elapsed time since the previous timestamp once to `worker_ms` if W, `job_ms` if J, and `both_ms` if both sets are nonempty. These are union durations, not sums of individual lengths.
+- For `agent_progress`, add non-root `agent` to W and A on `running`; remove from W on `done`. Idle standbys don't count. For all owners add `job` to J on `job_start`, remove on `job_end`. Count `handoffs` only for starts with `background is False`. Update `peak` from len(W) **after the full timestamp group** so touching half-open spans don't inflate it. `active` is len(A).
+- Check `peak <= active` and `both_ms <= min(worker_ms, job_ms)`; investigate unclosed spans. If asked for exact JSON, return only the requested integer fields, no fences or commentary.

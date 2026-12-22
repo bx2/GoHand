@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -66,6 +68,54 @@ func TestMemoryScripts(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+func savedMemoryRows(t *testing.T, name string) map[string]Item {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata/memory", name+".jsonl"))
+	mustStudy(t, err)
+	rows := map[string]Item{}
+	for line := range bytes.Lines(data) {
+		var row Item
+		mustStudy(t, json.Unmarshal(line, &row))
+		id := row.String("id")
+		if rows[id] != nil {
+			t.Fatal("duplicate record", id)
+		}
+		rows[id] = row
+	}
+	return rows
+}
+
+func savedDream(t *testing.T, id string) memoryNotes {
+	t.Helper()
+	paths, err := filepath.Glob("testdata/memory/artifacts/" + id + ".*.txt")
+	mustStudy(t, err)
+	notes := memoryNotes{}
+	for _, path := range paths {
+		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), id+"."), ".txt")
+		if name == "py" {
+			name = "audit.py"
+		}
+		data, err := os.ReadFile(path)
+		mustStudy(t, err)
+		notes[name] = data
+	}
+	return notes
+}
+
+func TestSavedMemorySnapshots(t *testing.T) {
+	records := savedMemoryRows(t, "study")
+	for _, r := range memoryPlan() {
+		if r.task != "dream" {
+			continue
+		}
+		notes := savedDream(t, r.id())
+		record := records[r.id()].Get("snapshot")
+		if len(notes) == 0 || len(notes) != record.Int("files_out") || digest(notes) != record["after"] {
+			t.Fatal("different memory snapshot", r.id())
 		}
 	}
 }

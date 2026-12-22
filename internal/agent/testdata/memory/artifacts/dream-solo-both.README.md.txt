@@ -1,0 +1,9 @@
+## GoHand trace.json audit (nine integer fields)
+
+Both practice answers scored 9/9, but neither script reliably computed `peak`: one sampled after an event, the other inferred it manually. Use the helper below for matching requests:
+
+```sh
+python3 "$GOHAND_MEMORY/audit.py" trace.json
+```
+
+Return its JSON alone when requested. It measures the previous half-open interval **before** each event, including peak only for positive durations. This handles tied starts/ends without phantom overlap. Distinct workers ever running can exceed peak. Jobs include all owners and backgrounds for coverage; only explicit false starts count as handoffs. Root message calls and worker tools are separate sources. If the schema differs or a span stays open, inspect the relevant events before answering.

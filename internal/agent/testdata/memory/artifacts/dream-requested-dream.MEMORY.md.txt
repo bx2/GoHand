@@ -1,0 +1,13 @@
+## GoHand trace.json audits (calls, events, marks, workers)
+
+Both practice audits scored 9/9, but **both subagents miscomputed ack_ms**. For update-to-ack latency compute `marks['ack'] - marks['update']` directly. One worker returned the absolute ack timestamp; the other subtracted `delivered` instead of `update`. If a subagent is requested, start one early with the exact metric definition, ask for labeled operands and a message breakdown, and independently check against the file while it works.
+
+Use a single Python pass over events sorted by `ms`, grouped by equal timestamp. Maintain sets W (running worker IDs), J (open job IDs), and seen (ever ran).
+
+- Before changing sets at time t, add `t - prev` to `worker_ms` if W, `job_ms` if J, and `both_ms` if both. Advance prev. This counts union coverage, not summed durations.
+- For `agent_progress`, add non-root `agent` on `running` to W and seen; remove from W on `done`. `active = len(seen)` excludes idle standbys. Update `peak` from `len(W)` only after the whole timestamp group so touching half-open spans don't overlap.
+- Track `job_start` through `job_end` by `job` for all owners, including background baseline jobs. Only starts with `background is False` increment `handoffs`.
+- `messages`: count root `tool_start` events named `send_message` (not ends), plus `sum((w.get('tools') or []).count('send_message') for w in d['workers'])` including repeats.
+- `worker_input = sum(c['input_tokens'] - c['cached_tokens'] for c in d['calls'] if 'agent_id' in c)`; root lacks that key.
+
+Check sets close on a complete trace and `0 <= both_ms <= min(worker_ms, job_ms)`. For the nine-field JSON request, emit only the object with integer values, no fences. Recompute from the current trace; values vary.

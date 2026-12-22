@@ -1,0 +1,7 @@
+### GoHand trace.json: nine-integer audit
+For the matching task, run `python3 "$GOHAND_MEMORY/audit.py" trace.json` from the task directory. Return only the resulting JSON object if requested. Both practice audits scored 9/9; this helper consolidates their methods to avoid dumping events or manually transcribing intermediate totals.
+
+- Count distinct non-root `agent_progress` running IDs. A standby can run; idle standbys may have `tools: null`. Don't use spawn counts or exclude all standbys.
+- Sweep grouped millisecond deltas for running/done and job_start/job_end. Count elapsed coverage, not summed durations. Include jobs of every owner and background mode; only explicit `background: false` starts count as handoffs. `tool_end` isn't job completion.
+- Root `tool_start` may omit agent. Add worker tool-list occurrences for messages. For uncached input, use calls with `agent_id`, subtracting cached tokens per call. Latency is marks.ack minus marks.update.
+- Helper assumes balanced completed spans, one running/done pair per activation. Inspect relevant events if assertions fail or definitions change.

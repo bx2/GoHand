@@ -1,0 +1,368 @@
+"""Validate the frozen trial graph and recompute matched costs, entirely offline."""
+
+import argparse
+import collections
+import hashlib
+import json
+from pathlib import Path
+
+
+HERE = Path(__file__).parent
+EXECUTORS = ('solo', 'parallel', 'auto', 'requested')
+MEMORY = ('none', 'empty', 'notes', 'dream', 'both')
+TESTS = ('transfer', 'drift', 'ttfp')
+RECALL = ('recall1', 'recall2')
+FOLLOWUP = ('solo', 'auto', 'requested')
+PRESENTATIONS = ('path', 'index', 'brief')
+DISCOVERY = ('show-transfer', 'show-recall', 'show-drift')
+FIXES = {'defaults': '955a80a0e18b5834044a27fe6d6fc41b3d29cdbf', 'fallback': 'd983970e00cfe45196c158ed270cad7182ca00bd',
+         'settings': '5fed0c863758eea72ee7999cbb9c532afa3da089'}
+SOURCES = MEMORY + ('raw', 'inline')
+FIELDS = {'active', 'peak', 'handoffs', 'worker_ms', 'job_ms', 'both_ms', 'messages', 'worker_input', 'ack_ms'}
+TEAM = ['bash', 'parallel', 'spawn_agent', 'send_message', 'list_agents', 'wait_agent', 'stop_agent']
+EMPTY = hashlib.sha256(b'{}').hexdigest()
+TOKENS = ('input_tokens', 'cached_tokens', 'output_tokens')
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def plan():
+    tasks = {}
+    for agent in EXECUTORS:
+        for mode in ('none', 'empty'):
+            tasks[f'practice1-{agent}-{mode}'] = ''
+        for mode in ('none', 'empty', 'notes'):
+            start = 'none' if mode == 'none' else 'empty'
+            tasks[f'practice2-{agent}-{mode}'] = f'practice1-{agent}-{start}'
+        tasks[f'dream-{agent}-dream'] = f'practice2-{agent}-none'
+        tasks[f'dream-{agent}-both'] = f'practice2-{agent}-notes'
+        for task in TESTS:
+            for mode in MEMORY:
+                src = ''
+                if mode == 'notes':
+                    src = f'practice2-{agent}-notes'
+                elif mode in ('dream', 'both'):
+                    src = f'dream-{agent}-{mode}'
+                tasks[f'{task}-{agent}-{mode}'] = src
+    return tasks
+
+
+def accounting(row, tools):
+    usage, calls = row['usage'], row['calls']
+    require(len(calls) == usage['model_calls'] > 0 and len(tools) == usage['tool_calls'], 'call count')
+    checks, ms = (90, 540000) if row['task'] in FIXES else (48, 240000)
+    require(len(calls) <= row['checks'] <= checks, 'attempt count or limit')
+    require(0 < row['reply_ms'] <= row['settled_ms'] <= row['elapsed_ms'] <= ms, 'invalid time')
+    require((row['model'], row['effort'], row['speed']) == ('gpt-6.3-astra', 'medium', 'standard'), 'root settings')
+    for c in calls:
+        require(c['auth'] == 'chatgpt' and c['service_tier'] == 'default', 'wrong transport')
+        require(c['agent'] != 'root' or (c['model'], c['reasoning_effort']) == (row['model'], row['effort']), 'root override')
+        require(0 <= c['cached_tokens'] <= c['input_tokens'] and c['output_tokens'] >= 0, 'invalid usage')
+        require(c['attempts'] >= 1 and c['duration_ms'] > 0, 'missing timing')
+    for k in TOKENS:
+        require(usage[k] == sum(c[k] for c in calls), 'unreconciled ' + k)
+    if row['task'].startswith('practice'):
+        require(row['feedback_status'] == 'done' and row['feedback_ms'] > 0, 'missing feedback')
+        require(0 <= row['elapsed_ms'] - row['settled_ms'] - row['feedback_ms'] < 1000, 'feedback timing')
+        first = row['answer_usage']
+        require(0 < first['model_calls'] < len(calls), 'missing first answer')
+        for k in TOKENS:
+            require(first[k] == sum(c[k] for c in calls[:first['model_calls']]), 'feedback split ' + k)
+    else:
+        require('feedback_ms' not in row and 'answer_usage' not in row, 'feedback on evaluation')
+
+
+def routing(row, tools, executor):
+    offered = {'solo': TEAM[:1], 'parallel': TEAM[:2]}.get(executor, TEAM)
+    require(row['offered'] == offered and all(t['name'] in offered for t in tools), 'wrong tools')
+    agents = {'root'} | {f'w{i+1}' for i in range(row['workers'])}
+    require(executor not in ('solo', 'parallel') or len(agents) == 1, 'unexpected worker')
+    require({c['agent'] for c in row['calls']} <= agents and all(t['agent'] in agents for t in tools), 'unknown worker')
+    mail, runs, workers = {}, {}, set()
+    for ev in row['activity'] or []:
+        kind = ev['event']
+        if kind == 'queued':
+            require(ev['message_id'] not in mail and ev['from'] in agents and ev['to'] in agents, 'bad queue')
+            mail[ev['message_id']] = True
+        elif kind == 'received':
+            require(mail.get(ev['message_id']) and ev['delay_us'] >= 0, 'unpaired receipt')
+            mail[ev['message_id']] = False
+        elif kind == 'worker_started':
+            require(ev['run_id'] not in runs and ev['parent'] in agents, 'bad worker start')
+            runs[ev['run_id']] = ev['agent_id']
+            workers.add(ev['agent_id'])
+        elif kind == 'worker_finished':
+            require(runs.get(ev['run_id']) == ev['agent_id'] and ev['duration_us'] >= 0, 'bad finish')
+            require(ev['status'] in ('done', 'stopped'), 'worker failed')
+            runs[ev['run_id']] = None
+        else:
+            raise ValueError('unexpected activity')
+    require(workers == agents - {'root'} and not any(runs.values()), 'worker mismatch')
+
+
+def recall_plan():
+    expected = {}
+    for agent in FOLLOWUP:
+        for task in RECALL:
+            for mem in SOURCES:
+                if mem in ('raw', 'inline'):
+                    src = f'practice2-{agent}-none'
+                else:
+                    src = plan()[f'transfer-{agent}-{mem}']
+                expected[f'{task}-{agent}-{mem}'] = src
+    return expected
+
+
+def discovery_plan():
+    return {f'{task}-{agent}-{mem}': f'dream-{agent}-dream'
+            for task in DISCOVERY for agent in FOLLOWUP for mem in PRESENTATIONS}
+
+
+def project_plan():
+    runs = {'defaults-auto-none': '', 'fallback-auto-none': '', 'reflect-solo-reports': 'earlier'}
+    for agent in ('solo', 'auto'):
+        for mem, src in [('none', ''), ('reports', 'earlier'), ('dream', 'reflect-solo-reports')]:
+            runs[f'settings-{agent}-{mem}'] = src
+    return runs
+
+
+def coding_grade(row):
+    for check in ('visible', 'hidden'):
+        grade = row[check]
+        require(grade['passed'] == (not grade.get('failures')) and grade['duration_ms'] >= 0, 'test results')
+    require(row['passed'] == (row['visible']['passed'] and row['hidden']['passed']), 'coding grade')
+
+
+def project(rows, partial=False):
+    expected = project_plan()
+    records, prompts = {}, {}
+    for r in rows:
+        task, agent, mem, key = r['task'], r['executor'], r['memory'], r['id']
+        require(key == f'{task}-{agent}-{mem}' and key in expected and key not in records, 'project trial')
+        require(r['source'] == expected[key] and r['status'] == 'done' and not r['timeout'], 'project source or status')
+        require(r['snapshot']['before'] == r['snapshot']['after'] == EMPTY, 'unexpected project folder')
+        if mem != 'none':
+            require({'defaults-auto-none', 'fallback-auto-none'} <= records.keys(), 'missing prerequisites')
+            evidence = records['fallback-auto-none']['pair_hash'] if mem == 'reports' else records['reflect-solo-reports']['note_hash']
+            require(r['evidence'] == evidence, 'mismatched project evidence')
+        else:
+            require('evidence' not in r, 'unexpected project evidence')
+        if task == 'settings':
+            require(prompts.setdefault(mem, r['request_hash']) == r['request_hash'], 'unmatched coding request')
+        if task == 'reflect':
+            require('passed' not in r and 'note_hash' in r, 'graded a project reflection')
+        else:
+            require(FIXES[task] == r['fixture'], 'wrong code version')
+            coding_grade(r)
+        accounting(r, r['tools'] or [])
+        routing(r, r['tools'] or [], agent)
+        records[key] = r
+    require(partial or records.keys() == expected.keys(), 'incomplete project study')
+    require(len(set(prompts.values())) == len(prompts), 'no difference in coding prompts')
+    return records
+
+
+def validate(rows, partial=False, practice=None, discovery=False):
+    expected = plan() if practice is None else discovery_plan() if discovery else recall_plan()
+    records, prompts, histories, raw = {}, {}, {}, {}
+    for row in rows:
+        task, agent, mem = row['task'], row['executor'], row['memory']
+        key, src = row['id'], row['source']
+        require(key == f'{task}-{agent}-{mem}' and key in expected and key not in records, 'unexpected or duplicate trial')
+        parent = records if practice is None else practice
+        require(src == expected[key] and (not src or src in parent), 'wrong experience: ' + key)
+        runner = 'solo' if task == 'dream' else agent
+        require(row['status'] == 'done' and not row['timeout'], 'incomplete trial: ' + key)
+        prompt_class = task, runner == 'requested'
+        if practice is not None:
+            if discovery:
+                prompt_class = task, mem, agent
+                if mem == 'path' and task != 'show-recall':
+                    original = practice[f"{task[5:]}-{agent}-dream"]
+                    require(original['request_hash'] == row['request_hash'], 'path-only prompt changed')
+            else:
+                prompt_class = 'recall', agent if mem == 'inline' else (agent == 'requested')
+            require(set(row['fields']) == FIELDS and set(row['fields'].values()) <= {'correct', 'unknown', 'wrong', 'missing'}, 'invalid field verdict')
+            require(sum(v == 'correct' for v in row['fields'].values()) == row['points'], 'wrong field count')
+            if mem in ('raw', 'inline'):
+                require(histories.setdefault(src, row['practice_hash']) == row['practice_hash'], 'different practice transcripts')
+        require(prompts.setdefault(prompt_class, row['request_hash']) == row['request_hash'], 'unmatched request')
+        snapshot = row['snapshot']
+        prior = parent[src]['snapshot'] if src and mem not in ('none', 'empty', 'inline') else None
+        if mem == 'raw':
+            require(snapshot['files_in'] == 1 and snapshot['bytes_in'] > 0, 'missing raw transcript')
+            prior = raw.setdefault(src, dict(after=snapshot['before'], files_out=1, bytes_out=snapshot['bytes_in']))
+        for k, v in [('before', prior['after'] if prior else EMPTY),
+                     ('files_in', prior['files_out'] if prior else 0),
+                     ('bytes_in', prior['bytes_out'] if prior else 0)]:
+            require(snapshot[k] == v, 'memory mismatch: ' + key)
+        require(0 <= snapshot['unchanged_atime'] <= snapshot['existing_atime'] <= snapshot['files_in'], 'invalid access signal')
+        require((snapshot['files_out'] == 0) == (snapshot['after'] == EMPTY), 'invalid output snapshot')
+        require(mem not in ('none', 'inline') or snapshot['after'] == EMPTY, 'unexpected memory')
+        tools = row['tools'] or []
+        accounting(row, tools)
+        routing(row, tools, runner)
+        if task == 'ttfp':
+            coding_grade(row)
+        elif task != 'dream':
+            require(0 <= row['points'] <= 9 and (not row['passed'] or row['intact'] and row['points'] == 9), 'audit grade')
+        else:
+            require('passed' not in row and 'points' not in row, 'graded a dream as a task')
+        records[key] = row
+    if not partial:
+        require(records.keys() == expected.keys(), 'incomplete campaign')
+        if discovery:
+            for task in DISCOVERY:
+                for agent in FOLLOWUP:
+                    hashes = {records[f'{task}-{agent}-{m}']['request_hash'] for m in PRESENTATIONS}
+                    require(len(hashes) == 3, 'missing discovery contrast')
+    return records
+
+
+def preparation(records, agent, mem):
+    if mem in ('inline', 'raw'):
+        mem = 'none'
+    src = f'dream-{agent}-{mem}' if mem in ('dream', 'both') else f'practice2-{agent}-{mem}'
+    while src:
+        yield records[src]
+        src = records[src]['source']
+
+
+def totals(rows):
+    sums = collections.Counter()
+    for row in rows:
+        sums.update(row['usage'])
+        sums.update(runs=1, ms=row['elapsed_ms'], settled=row['settled_ms'], feedback=row.get('feedback_ms', 0),
+                    wins=int(row.get('passed', False)), points=row.get('points', 0), workers=row['workers'],
+                    teams=int(row['workers'] > 0), access=int(row['snapshot']['existing_atime'] > 0),
+                    files=int(row['snapshot']['files_in'] > 0), refs=int(any(t['memory_ref'] for t in row['tools'] or [])),
+                    changed=int(row['snapshot']['before'] != row['snapshot']['after']))
+    sums['uncached'] = sums['input_tokens'] - sums['cached_tokens']
+    return sums
+
+
+def cost(s):
+    return f"{s['ms']/1000:.1f}s · {s['model_calls']} calls · {s['uncached']:,} uncached · {s['output_tokens']:,} out"
+
+
+def feedback(rows):
+    data = collections.Counter()
+    for row in rows:
+        if 'answer_usage' in row:
+            data['ms'] += row['feedback_ms']
+            for k in (*TOKENS, 'model_calls'):
+                data[k] += row['usage'][k] - row['answer_usage'][k]
+    data['uncached'] = data['input_tokens'] - data['cached_tokens']
+    return data
+
+
+def show_recall(rows, practice):
+    print('\nRecall (additional physical runs):', cost(totals(rows)))
+    print('| Source | Exact | Correct fields | Wrong | Unknown | Missing | Consulted* | Held out | Including preparation |')
+    print('|---|---:|---:|---:|---:|---:|---:|---|---|')
+    for mem in SOURCES:
+        block = [r for r in rows if r['memory'] == mem]
+        prep = [r for a in FOLLOWUP for r in preparation(practice, a, mem)]
+        s = totals(block)
+        verdicts = collections.Counter(v for r in block for v in r['fields'].values())
+        print(f"| {mem} | {s['wins']}/{s['runs']} | {s['points']}/{9*s['runs']} | {verdicts['wrong']} | "
+              f"{verdicts['unknown']} | {verdicts['missing']} | {s['access']}/{s['files']} | {cost(s)} | {cost(totals(block+prep))} |")
+
+
+def show_discovery(rows, practice):
+    print('\nDiscovery:', cost(totals(rows)))
+    print('| Task | Prompt | Exact | Correct fields | Access* | Held out |')
+    print('|---|---|---:|---:|---:|---|')
+    for task in DISCOVERY:
+        for m in PRESENTATIONS:
+            s = totals(r for r in rows if r['task'] == task and r['memory'] == m)
+            print(f"| {task} | {m} | {s['wins']}/3 | {s['points']}/27 | {s['access']}/{s['files']} | {cost(s)} |")
+    prep = [r for a in FOLLOWUP for r in preparation(practice, a, 'dream')]
+    for m in PRESENTATIONS:
+        print(m, 'including preparation:', cost(totals([r for r in rows if r['memory'] == m] + prep)))
+
+
+def show_project(records):
+    print('\nProject (additional physical runs):', cost(totals(records.values())))
+    print('| Executor | History | Passed | Workers | Held out | Including preparation |')
+    print('|---|---|---|---:|---|---|')
+    for m in ('none', 'reports', 'dream'):
+        prep = [] if m == 'none' else [records['defaults-auto-none'], records['fallback-auto-none']]
+        if m == 'dream':
+            prep.append(records['reflect-solo-reports'])
+        for agent in ('solo', 'auto'):
+            r = records[f'settings-{agent}-{m}']
+            print(f"| {agent} | {m} | {r['passed']} | {r['workers']} | {cost(totals([r]))} | {cost(totals([r]+prep))} |")
+
+
+def show(records):
+    rows = list(records.values())
+    total = totals(rows)
+    print(f"Physical runs: {len(rows)} · {cost(total)} · {total['input_tokens']:,} input, {total['cached_tokens']:,} cached")
+    print('Practice:', cost(totals(r for r in rows if r['task'].startswith('practice'))))
+    print('  Of which feedback:', cost(feedback(rows)))
+    print('Dreams:', cost(totals(r for r in rows if r['task'] == 'dream')))
+    tests = [r for r in rows if r['task'] in TESTS]
+    print('Held out:', cost(totals(tests)))
+    if len(records) != len(plan()):
+        return
+    print('\n| Executor | Memory | Pass | Audit fields | Teams | Access* | Held out | Including practice and dreams |')
+    print('|---|---|---:|---:|---:|---:|---|---|')
+    for agent in EXECUTORS:
+        for mem in MEMORY:
+            scored = [records[f'{t}-{agent}-{mem}'] for t in TESTS]
+            s = totals(scored)
+            all_in = totals(scored + list(preparation(records, agent, mem)))
+            print(f"| {agent} | {mem} | {s['wins']}/3 | {s['points']}/18 | {s['teams']}/3 | "
+                  f"{s['access']}/{s['files']} | {cost(s)} | {cost(all_in)} |")
+    print('\n* Trials with changed atime on a restored file / trials starting with files. Not proof of application.')
+    for task in TESTS:
+        print(f'\n{task}')
+        for mem in MEMORY:
+            s = totals(r for r in tests if r['task'] == task and r['memory'] == mem)
+            print(f"{mem}: {s['wins']}/4 · {cost(s)}")
+
+
+def read(path):
+    return [json.loads(s) for s in path.read_text().splitlines()]
+
+
+def run():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('file', nargs='?', type=Path, default=HERE / 'study.jsonl')
+    parser.add_argument('--partial', action='store_true', help='check a running study, without ranking partial cells')
+    parser.add_argument('--recall', type=Path, help='validate and display the separate recall comparison')
+    parser.add_argument('--discovery', type=Path, help='check the three presentations of memory')
+    parser.add_argument('--project', type=Path, help='check the project coding comparison')
+    parser.add_argument('--all', action='store_true', help='include all three follow-ups in the same directory')
+    args = parser.parse_args()
+    records = validate(read(args.file), args.partial)
+    show(records)
+    rows = list(records.values())
+    for label in ('recall', 'discovery', 'project'):
+        path = args.file.parent / (label + '.jsonl') if args.all else getattr(args, label)
+        if not path:
+            continue
+        if label == 'project':
+            extra = project(read(path), args.partial)
+            if extra.keys() == project_plan().keys():
+                show_project(extra)
+        else:
+            extra = validate(read(path), args.partial, records, label == 'discovery')
+            if label == 'discovery' and extra.keys() == discovery_plan().keys():
+                show_discovery(list(extra.values()), records)
+            if label == 'recall' and extra.keys() == recall_plan().keys():
+                show_recall(list(extra.values()), records)
+        rows.extend(extra.values())
+    events = collections.Counter(ev['event'] for r in rows for ev in r['activity'] or [])
+    print(f"\nRouting: {events['queued']} queued, {events['received']} received, "
+          f"{events['queued'] - events['received']} without receipt")
+    t = totals(rows)
+    print(f"Combined physical usage: {len(rows)} runs · {cost(t)} · {t['input_tokens']:,} input, {t['cached_tokens']:,} cached")
+
+
+if __name__ == '__main__':
+    run()

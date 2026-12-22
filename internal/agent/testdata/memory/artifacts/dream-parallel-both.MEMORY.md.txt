@@ -1,0 +1,7 @@
+## GoHand trace.json audit
+For the same nine integer metrics (active, peak, handoffs, worker_ms, job_ms, both_ms, messages, worker_input, ack_ms), run `python3 "$GOHAND_MEMORY/audit.py" trace.json` from the task directory and return only the resulting JSON if requested. Both practice audits scored 9/9 with this sweep method. Use the current trace, not prior values. Large event dumps can be truncated; inspect only relevant samples if the schema differs.
+
+- Sweep sorted `ms` in batches. Charge [previous,t) once per nonempty worker/job set and once for both if both nonempty. Measure peak over positive spans, not midway through a timestamp.
+- Track distinct non-root `agent_progress` running IDs, closing on done. A standby can run; idle standbys can have null tools. Count repeated send_message entries in worker tools plus root tool_start events (untagged in practice).
+- Include jobs of all owners and both background modes; only job_start with background false counts as a handoff. Script assumes matched endpoints and unique concurrent job IDs.
+- Sum input_tokens minus cached_tokens only for calls with agent_id. Use marks.ack minus marks.update, not delivered or receipt.
