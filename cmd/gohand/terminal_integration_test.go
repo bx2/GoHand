@@ -178,7 +178,7 @@ func terminalTopics(t *testing.T, s *sandbox) {
 	// The first reply begins after the six-line welcome and the user prompt.
 	const click = "\x1b[<0;7;10M\x1b[<0;7;10m"
 	term.send(click + click)
-	term.wait("> First idea.")
+	term.wait("↳ First idea.")
 	term.send("branch draft")
 	term.wait("branch draft")
 	term.send("\x1b[<0;2;1M\x1b[<0;2;1m")

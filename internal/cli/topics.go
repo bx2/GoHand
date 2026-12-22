@@ -17,13 +17,16 @@ type paragraph struct {
 }
 
 type topicUI struct {
-	tree   []session.TopicNode
-	active int
-	hover  *paragraph
-	views  map[string]*topicView
-	jumpTo *topicPosition
-	folds  foldFrame
-	peek   string
+	tree             []session.TopicNode
+	inheritedReplies int
+	children         [][]int
+	offsets          map[int]int
+	active           int
+	hover            *paragraph
+	views            map[string]*topicView
+	jumpTo           *topicPosition
+	folds            foldFrame
+	peek             string
 }
 
 // A folded conversation keeps its editor (including undo history and marker
@@ -35,8 +38,6 @@ type topicView struct {
 	savedDraft           string
 	historyAt            int
 	position             *topicPosition
-	dots                 []topicDot
-	offset               int
 }
 
 type topicPosition struct {
@@ -126,9 +127,6 @@ func (u *app) startTopic(p paragraph) {
 		return
 	}
 	u.open(b, false, false)
-	if u.s.ID == b.ID {
-		u.editor.Set("> " + strings.ReplaceAll(p.focus, "\n", "\n> ") + "\n\n")
-	}
 }
 
 func (u *app) focusTopic(i int, jump *topicPosition) {
@@ -153,11 +151,11 @@ func (u *app) focusTopic(i int, jump *topicPosition) {
 
 // Record the top relative to a message, so adding a column and rewrapping
 // earlier messages won't move a reader to a different part of the chat.
-func (u *app) saveView(tree []session.TopicNode) *topicView {
+func (u *app) saveView() *topicView {
 	editor := u.editor
 	v := &topicView{editor: &editor, pastes: u.pastes, images: u.images,
 		nextPaste: u.nextPaste, nextImage: u.nextImage, savedDraft: u.savedDraft,
-		historyAt: u.historyAt, offset: -1, dots: topicDots(u.log, tree, u.s.ID)}
+		historyAt: u.historyAt}
 	if u.scroll > 0 {
 		rows := u.layoutCache.frame.messages
 		top := u.selection.top
@@ -196,9 +194,9 @@ func (u *app) switchTree(tree []session.TopicNode, next session.Session) {
 		views = make(map[string]*topicView)
 	}
 	if tree[0].Session.ID == u.resumeID() {
-		views[u.s.ID] = u.saveView(tree)
+		views[u.s.ID] = u.saveView()
 	}
-	u.topicUI = topicUI{tree: tree, views: views}
+	u.topicUI = topicUI{tree: tree, views: views, children: topicChildren(tree), offsets: make(map[int]int)}
 	for i, node := range tree {
 		if node.Session.ID == next.ID {
 			u.active = i

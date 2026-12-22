@@ -13,6 +13,11 @@ func (u *app) rewind() {
 		return
 	}
 	turns := preview.Turns()
+	start := 0
+	if u.active != 0 {
+		start = preview.ForkTurn()
+		turns = turns[start:]
+	}
 	if len(turns) == 0 {
 		u.show("Nothing to rewind yet.")
 		return
@@ -30,7 +35,7 @@ func (u *app) rewind() {
 			if i != 0 {
 				return
 			}
-			if err := u.a.RewindChecked(preview, index); err != nil {
+			if err := u.a.RewindChecked(preview, start+index); err != nil {
 				u.error(err)
 				return
 			}

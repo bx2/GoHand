@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"gohand/internal/model"
 	"gohand/internal/session"
 	"gohand/internal/termui"
 )
@@ -57,18 +58,18 @@ func TestTopicAccordion(t *testing.T) {
 	rootDraft := u.editor.Text
 	doubleClickTopic(t, u, 0)
 	first := u.s
-	if len(u.tree) != 2 || u.active != 1 || u.editor.Text != "> F1 First topic.\n\n" || len(u.images) != 0 {
+	if len(u.tree) != 2 || u.active != 1 || u.editor.Text != "" || len(u.images) != 0 || len(u.history) != 0 || len(u.log) != 0 {
 		t.Fatal(u.tree, u.editor.Text)
 	}
 	u.editor.Insert("private discussion")
 	u.key(termui.Enter)
 	finishImageTurn(t, u)
 	u.editor.Set("first draft")
-	doubleClickTopic(t, u, 3)
+	doubleClickTopic(t, u, 1)
 	leaf := u.s
 	u.editor.Insert("leaf draft")
 	rows, x, _ := u.frame()
-	if u.active != 2 || x < u.folds.left || !strings.Contains(visibleLines(rows), "●") || !strings.Contains(visibleLines(rows), "○") {
+	if u.active != 2 || x < u.folds.left || strings.Count(visibleLines(rows), "●") != 2 || strings.Contains(visibleLines(rows), "○") || strings.Contains(visibleLines(rows), "private discussion") {
 		t.Fatal(visibleLines(rows))
 	}
 	mouseAt(u, "down", 0, 0)
@@ -77,7 +78,7 @@ func TestTopicAccordion(t *testing.T) {
 	}
 	doubleClickTopic(t, u, 1)
 	rows, _, _ = u.frame()
-	if len(u.tree) != 4 || u.active != 1 || u.tree[2].Session.ID != first.ID || u.tree[3].Session.ID != leaf.ID || u.tree[3].Parent != 2 || !strings.Contains(ansi.Strip(rows[1]), "───") {
+	if len(u.tree) != 4 || u.active != 1 || u.tree[2].Session.ID != first.ID || u.tree[3].Session.ID != leaf.ID || u.tree[3].Parent != 2 || strings.Count(visibleLines(rows), "●") != 3 {
 		t.Fatal(visibleLines(rows))
 	}
 	mouseAt(u, "down", u.screen.Width-1, 4)
@@ -111,32 +112,24 @@ func TestTopicDotJumpAndScroll(t *testing.T) {
 	u.screen.Height = 23
 	u.scroll = 8
 	u.frame()
-	top := u.selection.top
+	top := u.selection.top - u.layoutCache.frame.messages[0]
 	u.startTopic(u.layoutCache.frame.paragraphs[0])
 	u.frame()
 	mouseAt(u, "down", 1, 0)
 	u.frame()
-	if u.s.ID != root.ID || u.selection.top != top {
+	if u.s.ID != root.ID || u.selection.top-u.layoutCache.frame.messages[0] != top {
 		t.Fatal("scroll changed", u.selection.top, top)
 	}
-	for _, want := range []int{1, 2, 4} {
-		u.key("\x1b[1;2C")
-		u.frame()
-		found := false
-		for at, dot := range u.folds.dots {
-			if dot.position.message != want {
-				continue
-			}
-			mouseAt(u, "down", at.col, at.row)
-			rows, _, _ := u.frame()
-			if u.s.ID != root.ID || u.selection.top != u.layoutCache.frame.messages[want-1] {
-				t.Fatalf("dot %d: %s", want, visibleLines(rows))
-			}
-			found = true
-			break
-		}
-		if !found {
-			t.Fatalf("missing dot %d", want)
+	u.key("\x1b[1;2C")
+	rows, _, _ := u.frame()
+	if len(u.folds.dots) != 1 || strings.Count(visibleLines(rows), "●") != 1 || strings.Contains(visibleLines(rows), "○") {
+		t.Fatalf("expected one topic, not a dot per message:\n%s", visibleLines(rows))
+	}
+	for at := range u.folds.dots {
+		mouseAt(u, "down", at.col, at.row)
+		rows, _, _ = u.frame()
+		if u.s.ID != root.ID || u.selection.top != u.layoutCache.frame.paragraphs[0].first {
+			t.Fatal(visibleLines(rows))
 		}
 	}
 }
@@ -261,8 +254,8 @@ func TestTopicWindow(t *testing.T) {
 	for i := range 10 {
 		id := fmt.Sprint(i)
 		u.tree = append(u.tree, session.TopicNode{Session: session.Session{ID: id}, Parent: i - 1, Link: session.Topic{Focus: "長い topic title"}})
-		u.views[id] = &topicView{dots: []topicDot{{position: topicPosition{link: session.Topic{Branch: fmt.Sprint(i + 1)}}}}}
 	}
+	u.children, u.offsets = topicChildren(u.tree), map[int]int{}
 	u.push("assistant", "A very long line with a [link](https://example.com) to wrap.")
 	u.editor.Set("Draft 界")
 	for _, size := range [][2]int{{10, 5}, {19, 10}, {26, 17}, {54, 25}, {127, 36}} {
@@ -314,8 +307,65 @@ func TestTopicFoldTargets(t *testing.T) {
 		t.Fatal("divider went to a sibling instead of the linked column")
 	}
 	u.frame()
-	mouseAt(u, "down", u.folds.left-1, u.folds.top)
+	mouseAt(u, "down", 1, 0)
 	if u.s.ID != root.ID {
-		t.Fatal("return link went to a sibling instead of the root")
+		t.Fatal("root fold went to a sibling")
+	}
+}
+
+func TestTopicLocalHistoryAndModelFocus(t *testing.T) {
+	u := topicApp(t)
+	root := u.s
+	rows, _, _ := u.frame()
+	if strings.ContainsAny(visibleLines(rows), "●○") {
+		t.Fatal(visibleLines(rows))
+	}
+	doubleClickTopic(t, u, 1)
+	branch := u.s
+	rows, _, _ = u.frame()
+	if u.folds.left != 4 || strings.Contains(visibleLines(rows), "What are the findings?") || strings.Contains(visibleLines(rows), "GoHand") || strings.Count(visibleLines(rows), "●") != 1 {
+		t.Fatal(visibleLines(rows))
+	}
+	u.key(termui.Up)
+	if u.editor.Text != "" {
+		t.Fatal("inherited draft", u.editor.Text)
+	}
+	u.editor.Insert("Discuss this option")
+	u.key(termui.Enter)
+	finishImageTurn(t, u)
+	inputs := func() []string {
+		var input []string
+		for _, item := range u.a.Items() {
+			if item.String("role") == "user" {
+				input = append(input, model.Text(item["content"]))
+			}
+		}
+		return input
+	}
+	input := inputs()
+	if len(input) != 2 || !strings.Contains(input[0], "What are the findings?") || !strings.Contains(input[1], "F2 Second topic.") || !strings.HasSuffix(input[1], "Discuss this option") {
+		t.Fatal(input)
+	}
+	u.focusTopic(0, nil)
+	u.focusTopic(1, nil)
+	rows, _, _ = u.frame()
+	if len(u.history) != 1 || u.history[0] != "Discuss this option" || len(u.layoutCache.frame.paragraphs) != 2 || u.layoutCache.frame.paragraphs[0].reply != 2 || strings.Contains(visibleLines(rows), "What are the findings?") {
+		t.Fatal(u.history, visibleLines(rows))
+	}
+	u.submit("One more")
+	finishImageTurn(t, u)
+	input = inputs()
+	if len(input) != 3 || input[2] != "One more" {
+		t.Fatalf("wrong local prompts: %d", len(input))
+	}
+	u.rewind()
+	if len(u.panel.Choices) != 2 || u.panel.Choices[0].Label != "Discuss this option" {
+		t.Fatal(u.panel.Choices)
+	}
+	u.key(termui.Up)
+	u.key(termui.Enter)
+	u.key(termui.Enter)
+	if len(u.history) != 0 || u.editor.Text != "Discuss this option" || len(branch.Prompts()) != 1 || len(root.Prompts()) != 1 {
+		t.Fatal(u.history, u.editor.Text, branch.Prompts())
 	}
 }

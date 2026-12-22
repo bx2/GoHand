@@ -314,11 +314,11 @@ func (u *app) layoutHistory() timeline {
 		}
 		t.outputs = u.outputs.blocks
 	}
-	if u.s.ID != "" {
+	if u.s.ID != "" && len(u.tree) == 0 {
 		t.rows = u.welcome(w)
 	}
 	var started time.Time
-	replyIndex := 0
+	replyIndex := u.inheritedReplies
 	links := linkCommands(u.log)
 	for pos := 0; pos < len(u.log); pos++ {
 		e := u.log[pos]

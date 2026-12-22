@@ -43,3 +43,24 @@ func TestHistoryAcrossReplacements(t *testing.T) {
 		t.Fatal(visible)
 	}
 }
+
+func TestTopicHistoryUsesLastForkAndSurvivesRewind(t *testing.T) {
+	s := newSession(t)
+	for _, e := range []Event{
+		{"type": "user", "text": "parent"}, {"type": "assistant", "text": "first"},
+		{"type": "fork"}, {"type": "user", "text": "child"}, {"type": "assistant", "text": "second"},
+		{"type": "fork"}, {"type": "user", "text": "removed"},
+		{"type": "rewind", "users": 2}, {"type": "user", "text": "local"}, {"type": "assistant", "text": "third"},
+	} {
+		if err := appendEvent(s.File(HistoryFile), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, prompts, base := s.TopicHistory()
+	if len(events) != 2 || events[0].String("text") != "local" || !slices.Equal(prompts, []string{"local"}) || base != 2 {
+		t.Fatal(events, prompts, base)
+	}
+	if got := s.Prompts(); !slices.Equal(got, []string{"parent", "child", "local"}) {
+		t.Fatal(got)
+	}
+}

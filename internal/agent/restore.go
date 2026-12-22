@@ -30,6 +30,8 @@ func (a *Agent) PreviewRewind() (RewindPreview, error) {
 	return p, nil
 }
 
+func (p RewindPreview) ForkTurn() int { return p.timeline.ForkTurn }
+
 func (p RewindPreview) Turns() []session.Turn { return slices.Clone(p.timeline.Turns) }
 
 func (a *Agent) Rewind(index int) error {
