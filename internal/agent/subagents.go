@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"gohand/internal/config"
 	"gohand/internal/files"
@@ -25,6 +26,7 @@ type agentTeam struct {
 	mu               sync.Mutex
 	active, stopping bool
 	lines            bool
+	events           teamActivity
 	jobs             map[string]*backgroundJob
 	children         []*subagent // all depths, in spawn order
 	workers          session.WorkerUsage
@@ -34,6 +36,7 @@ type agentTeam struct {
 
 type subagent struct {
 	id, task, path, mode string
+	target               string
 	parent               *Agent
 	worker               *Agent
 	run                  *agentRun
@@ -47,6 +50,7 @@ type agentRun struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	report Item
+	id     string
 }
 
 func (a *Agent) initTeam() {
@@ -157,6 +161,11 @@ func (a *Agent) launch(ctx context.Context, j *subagent, turn Turn, tool string)
 	}
 	c := j.worker.Config
 	g.children = append(g.children, j)
+	meta := Item{"context": j.mode}
+	if j.target != "" {
+		meta["target_id"] = j.target
+	}
+	turn.incoming = j.worker.route(a.agentID(), tool, meta)
 	j.start(turn)
 	g.mu.Unlock()
 	return obj.Compact(Item{"id": j.id, "status": "started", "context": j.mode, "model": c.Model, "effort": c.Effort, "session": j.path})
@@ -210,7 +219,7 @@ func (j *subagent) discard() {
 // a worker. There is at most one writer for a conversation at a time.
 func (j *subagent) start(turn Turn) {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &agentRun{ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	r := &agentRun{ctx: ctx, cancel: cancel, done: make(chan struct{}), id: files.ID(8)}
 	previous := j.run
 	j.run = r
 	go func() {
@@ -244,6 +253,9 @@ func (j *subagent) observe(kind string, d Item) {
 func (j *subagent) execute(r *agentRun, turn Turn) {
 	a := j.worker
 	g := a.team
+	start := time.Now()
+	run := Item{"agent_id": j.id, "parent": j.parent.agentID(), "run_id": r.id, "context": j.mode}
+	g.activity("worker_started", run)
 	j.progress("running", "Starting")
 	for {
 		out := a.RunTurn(r.ctx, turn)
@@ -265,6 +277,7 @@ func (j *subagent) execute(r *agentRun, turn Turn) {
 		r.cancel()
 		result := obj.Truncate(out.Summary, a.Config.OutputLimit, "\n…[full result in "+j.path+"/session.jsonl]…\n")
 		r.report = j.info(out.Status).With(Item{"result": result, "usage": a.Session.State.UsageFields()})
+		g.activity("worker_finished", run.With(Item{"status": out.Status, "duration_us": time.Since(start).Microseconds()}))
 		j.parent.post(j.id, Item{"status": out.Status, "result": result}, r)
 		g.mu.Unlock()
 		j.progress(out.Status, "")

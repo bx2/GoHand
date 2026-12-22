@@ -221,19 +221,26 @@ func (c actorCase) play(t *testing.T, b replayBox, a *Agent, mode string) Item {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var calls []Item
+	if err := a.ActivityError(); err != nil {
+		t.Fatal(err)
+	}
+	var calls, activity []Item
 	for _, ev := range events {
+		if ev["type"] == "agent_activity" {
+			activity = append(activity, ev.Without("type"))
+		}
 		if ev["type"] == "user" && ev.Bool("context_only") && strings.HasPrefix(ev.String("text"), "[job] ") {
 			row["jobs_delivered"] = row.Int("jobs_delivered") + 1
 		}
 		if ev["type"] == "model_call" {
-			calls = append(calls, ev.Pick("agent_id", "model", "reasoning_effort", "service_tier", "auth", "input_tokens", "cached_tokens", "output_tokens", "duration_ms", "attempts", "cost_usd"))
+			calls = append(calls, ev.Pick("agent_id", "model", "reasoning_effort", "service_tier", "auth", "input_tokens", "cached_tokens", "output_tokens", "duration_ms", "attempts", "cost_usd", "timestamp", "first_text_ms", "first_preview_ms"))
 		}
 	}
 	if len(calls) != a.Session.State.Calls {
 		t.Fatal("missing model log")
 	}
 	row["calls"] = calls
+	row["activity"] = activity
 	var workers []Item
 	for _, w := range a.Workers() {
 		log, err := (session.Session{Path: w.String("session")}).Events()

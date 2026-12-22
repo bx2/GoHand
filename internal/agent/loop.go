@@ -208,6 +208,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		for _, msg := range a.takeInputs(allInputs) {
 			if msg.Shell != nil || msg.mail != nil {
 				a.appendContext(msg.Text, msg.Shell)
+				a.received(msg.incoming, "context")
 			} else {
 				a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
 			}

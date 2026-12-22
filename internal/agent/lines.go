@@ -85,6 +85,7 @@ func (a *Agent) askAgent(ctx context.Context, args Item) string {
 	if err != nil {
 		return "ask_agent: " + err.Error()
 	}
+	j.target = id
 	j.worker.prompt += fmt.Sprintf("\nThis is a private line with %s from a snapshot of %s. The original conversation continues separately. Your final text goes only to %s. Your files and permissions are shared.\n", a.agentID(), id, a.agentID())
 	return a.launch(ctx, j, Turn{Message: Message{Text: text}, HeadlessTask: true}, "ask_agent")
 }

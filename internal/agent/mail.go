@@ -17,7 +17,13 @@ type agentMail struct {
 
 func (a *Agent) post(from string, body Item, completion *agentRun) {
 	text := "[agent] " + obj.Compact(body.With(Item{"from": from}))
-	a.enqueue(QueuedInput{Message: Message{Text: text}, mail: &agentMail{completion: completion}})
+	kind := "send_message"
+	var extra Item
+	if completion != nil {
+		kind = "report"
+		extra = Item{"run_id": completion.id}
+	}
+	a.enqueue(QueuedInput{Message: Message{Text: text}, mail: &agentMail{completion: completion}, incoming: a.route(from, kind, extra)})
 }
 
 func allInputs(QueuedInput) bool { return true }
@@ -38,6 +44,7 @@ func (a *Agent) takeInputs(match func(QueuedInput) bool) []QueuedInput {
 func (a *Agent) deliverMail() {
 	for _, q := range a.takeInputs(func(q QueuedInput) bool { return q.mail != nil }) {
 		a.appendContext(q.Text, nil)
+		a.received(q.incoming, "context")
 	}
 }
 

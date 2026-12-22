@@ -25,7 +25,8 @@ func (r ShellOutput) text() string {
 }
 
 type QueuedInput struct {
-	mail *agentMail
+	mail     *agentMail
+	incoming *transfer
 	Message
 	Shell     *ShellOutput
 	ID        int
@@ -101,6 +102,7 @@ func (a *Agent) steered(id int) {
 	m := a.inbox[i]
 	a.inbox = slices.Delete(a.inbox, i, i+1)
 	a.inboxMu.Unlock()
+	a.received(m.incoming, "steer")
 	if m.Shell != nil || m.mail != nil {
 		a.recordContext(m.Text, m.Shell)
 	} else {

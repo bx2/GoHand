@@ -162,6 +162,8 @@ func (a *Agent) handoff(ctx context.Context, cancel context.CancelFunc, batch *c
 	g.mu.Unlock()
 	info["job_id"] = id
 	event := Item{"job_id": id, "agent_id": a.agentID(), "background": background, "name": info.String("name")}
+	start := time.Now()
+	g.activity("job_started", event)
 	g.notify("job_start", event)
 	// Only the owner writes the transcript. The collector has exclusive
 	// access to the batch from here and never reads the mutable Session.
@@ -172,7 +174,8 @@ func (a *Agent) handoff(ctx context.Context, cancel context.CancelFunc, batch *c
 		}
 		result := batch.output(nil)
 		text := "[job] " + obj.Compact(Item{"id": id, "result": result})
-		a.enqueue(QueuedInput{Message: Message{Text: text}, mail: &agentMail{job: true}})
+		g.activity("job_finished", event.With(Item{"duration_us": time.Since(start).Microseconds()}))
+		a.enqueue(QueuedInput{Message: Message{Text: text}, mail: &agentMail{job: true}, incoming: a.route("job", "result", Item{"job_id": id})})
 		g.notify("job_end", event)
 		g.mu.Lock()
 		delete(g.jobs, id)

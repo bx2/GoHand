@@ -101,7 +101,8 @@ func (a *Agent) send(ctx context.Context, from, id, message string) string {
 		if from != "user" {
 			text = "[agent] " + obj.Compact(Item{"from": from, "message": message})
 		}
-		j.start(Turn{Message: Message{Text: text}, InitialContext: j.worker.initial, HeadlessTask: true})
+		incoming := j.worker.route(from, "send_message", Item{"standby": true})
+		j.start(Turn{Message: Message{Text: text}, incoming: incoming, InitialContext: j.worker.initial, HeadlessTask: true})
 		return "Started " + id
 	}
 	j.worker.post(from, Item{"message": message}, nil)
@@ -132,15 +133,18 @@ func (a *Agent) stop(ctx context.Context, id string) string {
 	}
 	select {
 	case <-r.done:
-		a.consumeReports([]*agentRun{r})
+		a.consumeReports([]*agentRun{r}, "stop")
 		return obj.Compact(r.report)
 	case <-ctx.Done():
 		return "stop_agent: interrupted"
 	}
 }
 
-func (a *Agent) consumeReports(runs []*agentRun) {
-	a.takeInputs(func(q QueuedInput) bool { return q.mail != nil && slices.Contains(runs, q.mail.completion) })
+func (a *Agent) consumeReports(runs []*agentRun, via string) {
+	consumed := a.takeInputs(func(q QueuedInput) bool { return q.mail != nil && slices.Contains(runs, q.mail.completion) })
+	for _, q := range consumed {
+		a.received(q.incoming, via)
+	}
 }
 
 // Snapshot the selected runs, not just worker IDs. A peer can wake an idle
@@ -193,7 +197,7 @@ func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
 			reports = append(reports, selected[i].info("running"))
 		}
 	}
-	a.consumeReports(completed)
+	a.consumeReports(completed, "wait")
 	return reports, nil
 }
 

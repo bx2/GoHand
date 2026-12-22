@@ -112,6 +112,12 @@ func (s Session) record(kind string, fields Event) Event {
 	return fields.With(Event{"type": kind, "timestamp": time.Now().UTC().Format(time.RFC3339Nano), "turn": s.State.Turn})
 }
 
+// AppendActivity records cross-conversation metadata. There is no single
+// owner turn: workers and jobs can be active while the root is idle.
+func (s Session) AppendActivity(fields Event) error {
+	return appendEvent(s.File(HistoryFile), fields.With(Event{"type": "agent_activity", "timestamp": time.Now().UTC().Format(time.RFC3339Nano)}))
+}
+
 func (s Session) Append(kind string, fields Event) error {
 	if kind == "trace_request" {
 		fields = s.storeTrace(fields)

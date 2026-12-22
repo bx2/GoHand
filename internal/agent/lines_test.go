@@ -81,6 +81,11 @@ func TestPrivateLineOverlap(t *testing.T) {
 	if len(workers) != 2 || workers[1]["parent"] != workers[0]["id"] || workers[1]["context"] != "line" || a.Session.State.Calls != 5 || a.WorkerUsage().Calls != 3 {
 		t.Fatal(workers, a.Session.State)
 	}
+	if !slices.ContainsFunc(activityEvents(t, a), func(e Item) bool {
+		return e["kind"] == "ask_agent" && e["from"] == workers[0]["id"] && e["to"] == workers[1]["id"] && e["target_id"] == "root"
+	}) {
+		t.Fatal("missing private line origin and recipient")
+	}
 	if a.activeView("root") != nil || a.activeView(workers[0].String("id")) != nil || !strings.Contains(a.askAgent(ctx, Item{"id": workers[0]["id"], "message": "later"}), "no active input") {
 		t.Fatal("stale view")
 	}

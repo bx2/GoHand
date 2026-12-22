@@ -169,6 +169,15 @@ func TestActorExit(t *testing.T) {
 				}
 			}
 			a.Drain(ctx)
+			events := activityEvents(t, a)
+			if len(events) != 3 || events[0]["event"] != "job_started" || events[1]["event"] != "job_finished" || events[2]["kind"] != "result" {
+				t.Fatal(events)
+			}
+			for _, e := range events {
+				if e["job_id"] != id {
+					t.Fatal(e)
+				}
+			}
 			if ctx.Err() != nil || len(a.team.jobs) != 0 || a.Session.State.Calls != 2 || files.Exists(filepath.Join(a.Config.Dir, "completed")) != (action == "drain") {
 				t.Fatal("incorrect handoff or shutdown")
 			}
