@@ -86,7 +86,7 @@ Enter `/usage` or `/session` to see the last model response below your session t
 
 **TTFT** (time to first token) measures how long GoHand waits to receive the first chunk of nonblank response text. A chunk can contain several tokens. If the provider sends all the text at once, TTFT reflects when that reply arrives. **TTFP** (time to first preview) measures how long GoHand waits for the first tool preview. **Total** ends when the model finishes its response. Times start when GoHand submits the model request, include retries, and exclude tool execution. One task can use several model responses. A summary made by `/compact` counts toward your session totals but doesn't replace the last response.
 
-The bottom bar shows `70%/272k · TTFT 1.42s · ♻ 96.9%` when there's room. If the response contains only tool calls, you'll see TTFP instead of TTFT.
+The bottom bar shows `◉ 70%/272k · ⚡ 1.42s · ♻ 96.9%` when there's room. The icons show context usage (◉), TTFT (⚡), and the percentage of input tokens served from cache (♻). For tool-only responses, you’ll see TTFP (⚒) instead of TTFT.
 
 ## Change the context window
 

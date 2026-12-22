@@ -141,7 +141,7 @@ func TestScrolledFrameWithDraft(t *testing.T) {
 	u.c.Window = 200000
 	u.observe("usage", Item{"context": 90000, "auth": "chatgpt"})
 	rows, x, y := u.frame()
-	want := "  ↓ 141 newer lines · scroll down, PgDn or End\n\n" + strings.Repeat("─", 82) + "\n› ok so the cli doesnt look visually like the original version: left is original,\n  right is new\n" + strings.Repeat("─", 82) + "\n  gpt-6.3-astra · ∞   ? for shortcuts" + strings.Repeat(" ", 35) + "45%/200k"
+	want := "  ↓ 141 newer lines · scroll down, PgDn or End\n\n" + strings.Repeat("─", 82) + "\n› ok so the cli doesnt look visually like the original version: left is original,\n  right is new\n" + strings.Repeat("─", 82) + "\n  gpt-6.3-astra · ∞   ? for shortcuts" + strings.Repeat(" ", 33) + "◉ 45%/200k"
 	if got := visibleLines(rows[28:]); got != want || x != 14 || y != 32 {
 		t.Fatalf("cursor %d,%d, got:\n%s\nwant:\n%s", x, y, got, want)
 	}
