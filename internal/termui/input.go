@@ -23,6 +23,8 @@ const (
 	Right    = "\x1b[C"
 	PgUp     = "\x1b[5~"
 	PgDn     = "\x1b[6~"
+	FocusIn  = "\x1b[I"
+	FocusOut = "\x1b[O"
 	End      = "\x1b[F"
 	Lower    = "\x1b<"
 	Raise    = "\x1b>"
@@ -104,7 +106,7 @@ func (t *Terminal) Start() error {
 	t.Graphics = term.IsTerminal(1) && supportsGraphics()
 	t.Size()
 	t.Reset()
-	fmt.Print("\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?25l\x1b[2J")
+	fmt.Print("\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?1004h\x1b[?25l\x1b[2J")
 	t.SetMouse(t.Mouse)
 	return nil
 }
@@ -126,7 +128,7 @@ func (t *Terminal) Close() {
 	var out strings.Builder
 	t.paintImages(&out, nil)
 	t.Graphics = false
-	fmt.Print(out.String(), t.setCursorStyle(CursorDefault), "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
+	fmt.Print(out.String(), t.setCursorStyle(CursorDefault), "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
 	term.Restore(0, t.old)
 	t.old = nil
 }

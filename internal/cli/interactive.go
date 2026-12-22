@@ -36,6 +36,7 @@ type queuedMessage struct {
 
 type app struct {
 	topicUI
+	blurred                   bool
 	running                   string
 	preview                   Item
 	phase                     time.Time

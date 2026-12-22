@@ -199,3 +199,29 @@ func TestResumeActiveTopic(t *testing.T) {
 		t.Fatal("missing topic blocked root")
 	}
 }
+
+func TestTopicHoverPaneFocus(t *testing.T) {
+	u := screenApp(t)
+	u.screen.Mouse = true
+	u.push("assistant", "A paragraph")
+	u.frame()
+	u.s.ID = "hover-test"
+	const move = "\x1b[<35;6;1M"
+	u.key(move)
+	if u.hover == nil {
+		t.Fatal("missing hover")
+	}
+	u.key("\x1b[O")
+	if u.hover != nil {
+		t.Fatal("hover survived focus loss")
+	}
+	u.key(move)
+	if u.hover != nil {
+		t.Fatal("inactive pane highlighted")
+	}
+	u.key("\x1b[I")
+	u.key(move)
+	if u.hover == nil {
+		t.Fatal("hover did not resume")
+	}
+}
