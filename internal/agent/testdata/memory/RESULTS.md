@@ -1,0 +1,62 @@
+# When did GoHand use experience?
+
+## A bare agent already solved the self-contained tasks
+
+The [pilot](PLAN.md) had 20 practice sessions, eight reflections and 60 fresh evaluations on December 22, 2026. **All 60 evaluations passed.** The 40 audit requests specified all nine definitions. The 20 patches passed focused candidate and held-back tests on the [historical TTFP CLI change](https://github.com/bx2/GoHand/commit/d4a8c95f83774426f5c224259417410ba68197d6). This isn't a claim that every patch passed the whole project test suite.
+
+Each row below covers 15 evaluation sessions: three tasks under the same five memory conditions. These are matched totals excluding preparation, not 15 independent projects. The [offline report](README.md) also gives the individual memory comparisons including setup.
+
+| Offered to the working agent | Delegated | Passed | Seconds | Calls | Input | Cached | Uncached | Output |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Bash only | 0/15 | 15/15 | 404.9 | 79 | 247,847 | 156,928 | 90,919 | 10,147 |
+| Bash and parallel shell | 0/15 | 15/15 | 376.0 | 77 | 246,850 | 153,235 | 93,615 | 9,768 |
+| Optional workers | 0/15 | 15/15 | 370.4 | 77 | 289,023 | 181,006 | 108,017 | 9,336 |
+| Same tools, one worker requested | 15/15 | 15/15 | 556.8 | 186 | 743,466 | 508,288 | 235,178 | 23,523 |
+
+Requesting workers took 37.5% longer overall than Bash only, with 2.59 times the uncached input and 2.32 times the output. The median for the five CLI attempts was 52.0 seconds with a requested worker versus 36.8 seconds for Bash only. No agent used `parallel`. The lower observed times in the two middle rows therefore don't show that concurrency helped. Only one attempt per task and condition was made. These tasks were small enough for a single agent to finish quickly.
+
+None of the 12 practice sessions given a memory directory left any files, even after grading feedback. Consequently the notes-only condition started empty, and both kinds of dreams started from empty folders and different pairs of successful transcripts. They test reflection on experience, **not** whether dreaming improves existing notes.
+
+All eight dreams wrote files. The 24 evaluations that started with those files showed neither a changed access time on a restored file nor a tool argument referencing the memory location. No evaluation changed the stored contents. The same-rule and changed-rule answers therefore show that the model could solve these questions directly, not that it followed or corrected previous advice. The [access probe](../../memory_study_darwin_test.go) distinguishes a read file from an unread one in the same shell; it doesn't measure understanding. There is no demonstrated payback for the 365.2 seconds, 71,394 uncached input and 11,779 output spent dreaming in this first block.
+
+## What the agents produced during reflection
+
+In six dreams the model independently created a Python helper and a note. Running the six scripts directly on both new traces returned **9/9 fields in all 12 executions** under the practiced definitions. Regrading the second trace with six new definitions returned **3/9 for each script**. That is a test of blind reuse, not an observed model failure. The [scores](artifacts/scores.json) are checked against the exact scripts, not a reconstruction of their algorithms.
+
+The [solo dream](artifacts/dream-solo-dream.MEMORY.md.txt) asserted that the practice prompts and accepted answers named ten fields. Both requests and both submitted objects had nine. Its script got nine right on both new traces. The note was kept as written, not silently corrected before evaluation.
+
+The two dreams based on requested-worker histories wrote [coordination notes](artifacts/dream-requested-dream.MEMORY.md.txt) instead of scripts. Each identified real errors that the parent scores had hidden. For example, an assignment asking for `ack_ms` didn't say which event started the interval. One worker returned the absolute timestamp 7,140 instead of 7,140 − 3,558 = 3,582 ms. Another used delivery instead of update. The [other dream](artifacts/dream-requested-both.MEMORY.md.txt) noticed gross input reported in place of uncached input. Both recommended including exact definitions in assignments. No study prompt told them what lesson to write.
+
+Review of the original five requested-worker practice sessions found a worker value inconsistent with the reference in each, despite five perfect parent answers. A worker may have a reasonable interpretation of an ambiguous assignment. This is a distinction between agreement with the task definition and the worker's ability to calculate.
+
+The [88 measurements](study.jsonl) reconcile to 603 model calls: 2,098,851 input tokens, 1,364,087 cached and 77,750 output. All first requests reported zero cache hits and all 603 calls recorded one attempt. All 43 queued transfers had receipts: 20 assignments, 20 reports and three direct messages. A receipt records routing, not that the model acted. The pilot used [this revision](https://github.com/bx2/GoHand/commit/68cdf05c923973f07c69343c07fbcd3cacba3745).
+
+## When a question depends on earlier conventions
+
+The [recall comparison](RECALL.md) asked for the same nine fields on two unseen traces without specifying how this team defines them. It explicitly referred to previous audits and allowed `null`. Some fields can reasonably be interpreted more than one way. This tests access to a missing convention, not general intelligence or a spontaneous decision to recall an unrelated experience.
+
+All 18 sessions with files showed access, unlike the 0/24 in the self-contained pilot. All 23 submitted answers with relevant history, including five given earlier requests and feedback in the prompt, matched all nine fields. None of the 17 submitted answers without that information did. Among those 17, all got the number of active workers, peak, messages and worker coverage right. None matched worker input, handoffs or acknowledgement latency. Sixteen marked handoffs unknown. Missing a private definition isn't necessarily a reasoning error.
+
+The [42 attempts](recall.jsonl) cover two traces for each of three executors per row. All seven sources had the same tasks and tools for a given executor. None of 14 optional-worker sessions delegated. All 14 requested teams did. The [report](README.md) includes cache and output accounting and charges setup separately. Seconds here are sums of observed elapsed time, not predictions.
+
+| Earlier experience | Exact/attempted | Timed out | Correct fields on completed runs | Held-out seconds | Uncached input | Output |
+|---|---:|---:|---:|---:|---:|---:|
+| None | 0/6 | 0 | 26/54 | 291.8 | 61,553 | 13,725 |
+| Blank directory | 0/6 | 0 | 28/54 | 166.5 | 57,910 | 5,935 |
+| Agent-maintained directory (still empty) | 0/6 | 1 | 24/45 | 338.8 | 49,874 | 3,538 |
+| Original practice records in a file | 6/6 | 0 | 54/54 | 146.8 | 52,531 | 4,920 |
+| Requests and feedback in the prompt | 5/6 | 1 | 45/45 | 341.1 | 38,067 | 3,599 |
+| Dream from the same practice records | 6/6 | 0 | 54/54 | 109.1 | 40,888 | 3,957 |
+| Dream from the notes-arm records | 6/6 | 0 | 54/54 | 107.9 | 42,051 | 4,024 |
+
+**A file of prior exchanges was enough for accuracy.** The matched dream saved 37.7 seconds and 11,643 uncached tokens in use. Creating three dreams took 139.2 seconds, 29,439 uncached tokens and 4,436 output tokens. Charging practice and reflection once per executor, the original records cost 294.8 seconds and 95,089 uncached tokens versus 396.2 seconds and 112,885 for the dreams. The separate notes-arm dreams come from different histories.
+
+For Bash only, two correct answers took 47.1 seconds with the raw file versus 23.8 with the dream. The dream alone cost 57.0 seconds. At the observed mean saving, the fifth similar use would recover the time, uncached input and output, compared with raw history. Compared with inline requests and feedback it would take nine uses to recover the time. This extrapolates from **two** tasks, not five or nine actual uses. With requested workers the two dream trials took 61.5 seconds versus 56.5 with raw records and used more output, though less uncached input. That time investment would not pay back at the observed rate.
+
+### Communication and incomplete attempts
+
+Four requested teams used the two coordination notes. All four parents sent a follow-up that matched their note's advice: either label operands and break down messages or give the exact definitions and component totals. Each worker supplied all nine correct figures. Both workers given shared raw history also got the figures they reported right. On the first inline trial the parent had the earlier definitions but only passed three field names. The fresh worker reported three incompatible values. The parent still got 9/9. These are manual checks of the local exchanges, not claims that a correct worker response caused a correct parent answer.
+
+On the second raw trial the parent replied 2.3 seconds before the worker finished. On the second dream trial the worker sent the numbers directly before its final report. Neither final report had a receipt. On the second no-history trial the parent had one 150.7-second generation with 7,432 output tokens. A worker report waited 108.4 seconds to enter context. The same parent still produced a 4/9 answer within the deadline. The [individual routes](recall.jsonl) distinguish these cases.
+
+Cases 22 and 28 (second trace, requested worker, empty notes or inline feedback) stopped at four minutes. Each assignment arrived within 17 ms. Neither worker recorded a completed model call. The parents recorded six and five calls respectively. These are two incomplete attempts, not 18 incorrect fields. Their stopped-worker reports account for two more missing receipts. Their time and all recorded usage are included; any unreported use is unknown. The logs don't establish why the calls didn't complete. Both stops were inspected, then only unattempted cases were resumed from the [same build](https://github.com/bx2/GoHand/commit/6113bba0d244a748ee04bcfbf12ee4a8208aa090). No replacement trials were counted.

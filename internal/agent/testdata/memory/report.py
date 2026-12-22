@@ -55,7 +55,12 @@ def accounting(row, tools):
     require(len(calls) == usage['model_calls'] > 0 and len(tools) == usage['tool_calls'], 'call count')
     checks, ms = (90, 540000) if row['task'] in FIXES else (48, 240000)
     require(len(calls) <= row['checks'] <= checks, 'attempt count or limit')
-    require(0 < row['reply_ms'] <= row['settled_ms'] <= row['elapsed_ms'] <= ms, 'invalid time')
+    elapsed = row['elapsed_ms']
+    require(0 < row['reply_ms'] <= row['settled_ms'] <= elapsed, 'invalid time')
+    if row['timeout']:
+        require(elapsed >= ms, 'premature timeout')
+    else:
+        require(elapsed <= ms, 'over deadline')
     require((row['model'], row['effort'], row['speed']) == ('gpt-6.3-astra', 'medium', 'standard'), 'root settings')
     for c in calls:
         require(c['auth'] == 'chatgpt' and c['service_tier'] == 'default', 'wrong transport')
@@ -175,7 +180,12 @@ def validate(rows, partial=False, practice=None, discovery=False):
         parent = records if practice is None else practice
         require(src == expected[key] and (not src or src in parent), 'wrong experience: ' + key)
         runner = 'solo' if task == 'dream' else agent
-        require(row['status'] == 'done' and not row['timeout'], 'incomplete trial: ' + key)
+        if row['timeout']:
+            require(task in (*RECALL, *DISCOVERY) and row['status'] == 'interrupted'
+                    and not row['passed'] and row['points'] == 0 and set(row['fields'].values()) == {'missing'},
+                    'invalid interrupted audit: ' + key)
+        else:
+            require(row['status'] == 'done', 'incomplete trial: ' + key)
         prompt_class = task, runner == 'requested'
         if practice is not None:
             if discovery:
@@ -237,6 +247,7 @@ def totals(rows):
         sums.update(row['usage'])
         sums.update(runs=1, ms=row['elapsed_ms'], settled=row['settled_ms'], feedback=row.get('feedback_ms', 0),
                     wins=int(row.get('passed', False)), points=row.get('points', 0), workers=row['workers'],
+                    timeouts=int(row['timeout']),
                     teams=int(row['workers'] > 0), access=int(row['snapshot']['existing_atime'] > 0),
                     files=int(row['snapshot']['files_in'] > 0), refs=int(any(t['memory_ref'] for t in row['tools'] or [])),
                     changed=int(row['snapshot']['before'] != row['snapshot']['after']))
@@ -259,27 +270,61 @@ def feedback(rows):
     return data
 
 
+def equal_success(rows, reference, candidate):
+    pairs = collections.defaultdict(dict)
+    for r in rows:
+        if r['passed'] and r['memory'] in (reference, candidate):
+            pairs[r['executor'], r['task']][r['memory']] = r
+    matched = [p for p in pairs.values() if len(p) == 2]
+    return tuple(totals(p[m] for p in matched) for m in (reference, candidate))
+
+
+def payback(setup, reference, candidate, metric):
+    gain = reference[metric] - candidate[metric]
+    if gain <= 0:
+        return '—'
+    return str((setup[metric] * reference['runs'] + gain - 1) // gain)
+
+
+def show_payback(rows, practice):
+    print('\nDream versus the same two earlier sessions, exact pairs only (not a reliability measure).')
+    print('| History | Executor | Pairs | History cost | Dream use | Dream setup | Uses to recover time / uncached / output |')
+    print('|---|---|---:|---|---|---|---|')
+    for mem in ('raw', 'inline'):
+        for a in FOLLOWUP:
+            reference, candidate = equal_success((r for r in rows if r['executor'] == a), mem, 'dream')
+            if not reference['runs']:
+                continue
+            setup = totals([practice[f'dream-{a}-dream']])
+            n = ' / '.join(payback(setup, reference, candidate, k) for k in ('ms', 'uncached', 'output_tokens'))
+            print(f"| {mem} | {a} | {reference['runs']} | {cost(reference)} | {cost(candidate)} | {cost(setup)} | {n} |")
+    print('Each column assumes the observed mean saving repeats unchanged. — means no positive saving.')
+
+
 def show_recall(rows, practice):
     print('\nRecall (additional physical runs):', cost(totals(rows)))
-    print('| Source | Exact | Correct fields | Wrong | Unknown | Missing | Consulted* | Held out | Including preparation |')
-    print('|---|---:|---:|---:|---:|---:|---:|---|---|')
+    print('| Source | Exact/attempts | Timeout | Correct fields on completed runs | Wrong | Unknown | Missing | File access* | Held out | Including preparation |')
+    print('|---|---:|---:|---:|---:|---:|---:|---:|---|---|')
     for mem in SOURCES:
         block = [r for r in rows if r['memory'] == mem]
         prep = [r for a in FOLLOWUP for r in preparation(practice, a, mem)]
         s = totals(block)
-        verdicts = collections.Counter(v for r in block for v in r['fields'].values())
-        print(f"| {mem} | {s['wins']}/{s['runs']} | {s['points']}/{9*s['runs']} | {verdicts['wrong']} | "
+        finished = [r for r in block if not r['timeout']]
+        verdicts = collections.Counter(v for r in finished for v in r['fields'].values())
+        print(f"| {mem} | {s['wins']}/{s['runs']} | {s['timeouts']} | {s['points']}/{9*len(finished)} | {verdicts['wrong']} | "
               f"{verdicts['unknown']} | {verdicts['missing']} | {s['access']}/{s['files']} | {cost(s)} | {cost(totals(block+prep))} |")
+
+    show_payback(rows, practice)
 
 
 def show_discovery(rows, practice):
     print('\nDiscovery:', cost(totals(rows)))
-    print('| Task | Prompt | Exact | Correct fields | Access* | Held out |')
-    print('|---|---|---:|---:|---:|---|')
+    print('| Task | Prompt | Exact/attempts | Timeout | Correct fields on completed runs | Access* | Held out |')
+    print('|---|---|---:|---:|---:|---:|---|')
     for task in DISCOVERY:
         for m in PRESENTATIONS:
             s = totals(r for r in rows if r['task'] == task and r['memory'] == m)
-            print(f"| {task} | {m} | {s['wins']}/3 | {s['points']}/27 | {s['access']}/{s['files']} | {cost(s)} |")
+            print(f"| {task} | {m} | {s['wins']}/3 | {s['timeouts']} | {s['points']}/{9*(3-s['timeouts'])} | {s['access']}/{s['files']} | {cost(s)} |")
     prep = [r for a in FOLLOWUP for r in preparation(practice, a, 'dream')]
     for m in PRESENTATIONS:
         print(m, 'including preparation:', cost(totals([r for r in rows if r['memory'] == m] + prep)))
@@ -361,6 +406,8 @@ def run():
     print(f"\nRouting: {events['queued']} queued, {events['received']} received, "
           f"{events['queued'] - events['received']} without receipt")
     t = totals(rows)
+    if t['timeouts']:
+        print(f"Interrupted: {t['timeouts']}. Includes time to deadline and recorded calls only; missing usage is unknown.")
     print(f"Combined physical usage: {len(rows)} runs · {cost(t)} · {t['input_tokens']:,} input, {t['cached_tokens']:,} cached")
 
 

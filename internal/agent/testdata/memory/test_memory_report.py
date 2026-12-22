@@ -54,6 +54,55 @@ class MemoryReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'feedback split'):
             report.validate(rows)
 
+    def test_recall_outcomes(self):
+        rows = report.read(report.HERE / 'recall.jsonl')
+        for r in rows:
+            export.check_public(r)
+        checked = report.validate(rows, practice=self.records)
+        self.assertEqual(len(checked), 42)
+        t = report.totals(rows)
+        self.assertEqual((t['timeouts'], t['wins'], t['runs'], t['model_calls']), (2, 23, 42, 273))
+        self.assertEqual(t['ms'] - report.totals(r for r in rows if not r['timeout'])['ms'], 480035)
+        timed = checked['recall2-requested-inline']
+        timed['points'] = 1
+        with self.assertRaisesRegex(ValueError, 'interrupted'):
+            report.validate(rows, practice=self.records)
+        timed['points'] = 0
+        timed['timeout'] = False
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            report.validate(rows, practice=self.records)
+
+    def test_recall_inputs(self):
+        rows = report.read(report.HERE / 'recall.jsonl')
+        records = report.validate(rows, practice=self.records)
+        r = records['recall2-solo-inline']
+        before = r['practice_hash']
+        r['practice_hash'] = 'another'
+        with self.assertRaisesRegex(ValueError, 'different practice transcripts'):
+            report.validate(rows, practice=self.records)
+        r['practice_hash'] = before
+        r['fields']['active'] = 'unknown'
+        with self.assertRaisesRegex(ValueError, 'wrong field count'):
+            report.validate(rows, practice=self.records)
+        r['fields']['active'] = 'correct'
+        records['recall2-auto-raw']['snapshot']['before'] = report.EMPTY
+        with self.assertRaisesRegex(ValueError, 'memory mismatch'):
+            report.validate(rows, practice=self.records)
+
+    def test_payback_is_per_correct_matched_task(self):
+        rows = [deepcopy(self.records[f'{t}-solo-{m}']) for t in ('transfer', 'drift') for m in ('dream', 'none')]
+        rows[0]['passed'] = False
+        rows[2]['elapsed_ms'], rows[3]['elapsed_ms'] = 300, 400
+        baseline, dream = report.equal_success(rows, 'none', 'dream')
+        self.assertEqual((baseline['runs'], dream['runs']), (1, 1))
+        self.assertEqual(report.payback({'ms': 201}, baseline, dream, 'ms'), '3')
+        self.assertEqual(report.payback({'ms': 200}, baseline, dream, 'ms'), '2')
+        self.assertEqual(report.payback({'ms': 200}, dream, baseline, 'ms'), '—')
+        rows[0]['passed'] = True
+        rows[0]['elapsed_ms'], rows[1]['elapsed_ms'] = 300, 200
+        baseline, dream = report.equal_success(rows, 'none', 'dream')
+        self.assertEqual(report.payback({'ms': 100}, baseline, dream, 'ms'), '—')
+
     def test_routing(self):
         r, rows = self.changed('practice1-requested-none')
         receipt = next(e for e in r['activity'] if e['event'] == 'received')
