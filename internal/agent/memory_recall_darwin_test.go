@@ -168,6 +168,9 @@ func runFollowup(t *testing.T, mode, file string, plan []memoryTrial, sources ma
 	for i, r := range plan {
 		q := tasks[r.task]
 		prior := sources[r.source]
+		if file == "lesson.jsonl" {
+			prior.Notes = lessonNotes(t, r, prior.Notes)
+		}
 		if r.discovery() {
 			q.request = discoveryHeader(t, r.memory, prior.Notes) + q.request
 		} else {
