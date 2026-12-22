@@ -7,17 +7,6 @@ import (
 	"gohand/internal/files"
 )
 
-// SaveLevel depends only on the saved configuration, not the conversation.
-// Patch just the selected setting under the same lock as other writers.
-func (s Session) SaveLevel(c config.Config, field string) error {
-	lock, err := s.Lock()
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	return s.SaveLevelsLocked(c, field)
-}
-
 // SaveLevelsLocked patches a batch without reacquiring a turn's writer lock.
 func (s Session) SaveLevelsLocked(c config.Config, fields ...string) error {
 	path := s.File("config.json")

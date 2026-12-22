@@ -64,9 +64,8 @@ func (u *app) finishWork(done completion, interrupted bool) {
 	u.activity, u.running, u.output, u.tail = "", "", "", ""
 	u.preview = nil
 	// Settle even late edits before a queued prompt can start another turn.
-	if s := u.pendingSettings; s != nil {
-		err := u.a.FinishSettings()
-		u.settingsApplied(s, u.a.Config, err)
+	if u.pendingSettings != nil {
+		u.settingsApplied(u.a.FinishSettings())
 	}
 	u.s, u.c, u.estimate = u.a.Session, u.a.Config, u.a.Estimate
 	action := restoreDraft
@@ -74,9 +73,11 @@ func (u *app) finishWork(done completion, interrupted bool) {
 		action = done()
 	}
 	u.resetStreams()
-	if interrupted {
+	// Don't automatically send a follow-up on a rejected model or tier.
+	if interrupted || u.settingsFailed {
 		action = restoreDraft
 	}
+	u.settingsFailed = false
 	u.settleQueue(action)
 }
 

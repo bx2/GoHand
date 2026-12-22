@@ -195,14 +195,14 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		a.reload("before the call")
 		a.flush()
-		for _, msg := range a.TakePending() {
+		a.applyPendingSettings()
+		for _, msg := range a.takeForCall() {
 			if msg.Shell != nil {
 				a.appendContext(msg.Text, msg.Shell)
 			} else {
 				a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
 			}
 		}
-		a.applyPendingSettings()
 		m.Turn++
 		if !compacted {
 			a.compact(ctx, "")

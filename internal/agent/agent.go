@@ -76,7 +76,9 @@ type Agent struct {
 	issue              error
 	inboxMu            sync.Mutex
 	inbox              []QueuedInput
-	settings           *Settings
+	holdInput          bool
+	settings           *PendingSettings
+	resumeFrom         string // saved model behind an explicit --model override
 	nextInputID        int
 	wake               chan struct{}
 	reasoning, partial strings.Builder
@@ -327,7 +329,16 @@ func (a *Agent) update(c config.Config) error {
 		return errors.New("this conversation stays on its current provider; start a new one with /new")
 	}
 	if old.Provider == c.Provider && (len(old.Windows()) > 0 || len(c.Windows()) > 0) {
-		if err := a.checkWindow(old.Window, c); err != nil {
+		// A new model can reserve more space even at the same window size.
+		previous := old.Window
+		if old.Model != c.Model {
+			_, _, before, _ := old.Budgets()
+			_, _, after, _ := c.Budgets()
+			if c.Window-after < old.Window-before {
+				previous = 0
+			}
+		}
+		if err := a.checkWindow(previous, c); err != nil {
 			return err
 		}
 	}
@@ -350,6 +361,7 @@ func (a *Agent) update(c config.Config) error {
 		a.Client.Close()
 	}
 	a.Config = c
+	a.resumeFrom = ""
 	return nil
 }
 
@@ -371,10 +383,15 @@ func (a *Agent) ResumeWindow(preset string) error {
 		if err != nil {
 			return err
 		}
-		if err := a.checkWindow(saved.Window, a.Config); err != nil {
-			return err
+		if preset != "" || len(a.Config.Windows()) > 0 {
+			if err := a.checkWindow(saved.Window, a.Config); err != nil {
+				return err
+			}
 		}
 		if preset == "" {
+			if saved.Model != a.Config.Model {
+				a.resumeFrom = saved.Model
+			}
 			return nil
 		}
 		if saved.Model != a.Config.Model {
@@ -402,7 +419,7 @@ func (a *Agent) Wait(ctx context.Context, ms any) string {
 	defer timer.Stop()
 	for {
 		a.inboxMu.Lock()
-		pending := len(a.inbox) > 0
+		pending := !a.holdInput && len(a.inbox) > 0
 		a.inboxMu.Unlock()
 		if pending {
 			return "Sleep interrupted by a user message."

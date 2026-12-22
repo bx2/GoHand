@@ -13,7 +13,7 @@ func (u *app) speedPicker() {
 	if at >= 0 {
 		rows[at].Hint = "current"
 	}
-	u.choose("Speed", "Faster speeds cost more.", rows, at, func(i int, _ string) {
+	u.chooseLevel("Speed", "Faster speeds cost more.", rows, at, func(i int, _ string) {
 		if i >= 0 {
 			u.setSpeed(levels[i])
 		}

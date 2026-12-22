@@ -23,7 +23,7 @@ When your message appears in the conversation, its previews appear just below it
 Other terminals, multiplexers such as tmux and screen, and small windows show the markers without previews. You can still send the images. To use markers only in every terminal, set `terminal.image_previews` to `false` in `~/.gohand/config.json` and restart GoHand.
 
 - **Steering** means GoHand is sending the follow-up to the running response. You can't take it back while it's on its way.
-- **At the next step** means the message is queued locally. This happens while a tool runs or if the service doesn't support steering. Press **Up** with an empty input to edit the last queued message, including its images.
+- **At the next step** means the message is queued locally. This happens while a tool runs, while a settings change is pending, or if the service doesn't support steering. Press **Up** with an empty input to edit the last queued message, including its images.
 
 If the reply finishes first, GoHand sends the queued messages as a follow-up. If you interrupt instead, GoHand returns undelivered messages to the editor.
 
@@ -66,9 +66,9 @@ The commands share your working folder. Run them in sequence if they edit the sa
 - Use `/model` and `/effort` in the terminal. **Alt+<** and **Alt+>** step through the model's available effort levels.
 - For a persistent GPT task, start a new OpenAI session with `gohand --persistent`. This selects `gpt-6.3-astra`. Each task has up to 24 hours and can finish earlier. API keys use the hosted clock. ChatGPT uses GoHand's local clock and deadline. Keep the process running. Persistent mode isn't an OpenRouter option.
 
-You can change `/model`, `/effort`, `/speed`, and `/window` while GoHand is working. The bottom bar shows your selection and **pending** (or **…** in a narrow terminal). The current request keeps its original settings. GoHand uses your latest choices for the next request, even if it's in the same turn after a tool call. If the turn ends first, GoHand saves your choices before sending any queued follow-up.
+You can change `/model`, `/effort`, `/speed`, and `/window` while GoHand is working. The bottom bar shows your selection and **pending** (or **…** in a narrow terminal). The current request, including any retries, keeps its original settings. GoHand uses your latest choices for the next request, even if it's in the same turn after a tool call. If the turn ends first, GoHand saves your choices before sending any queued follow-up. If GoHand rejects a change, it returns the follow-up to the editor so you can check the settings before sending it.
 
-Changing effort or speed in the terminal saves your choice for this session only. Starting a new session, including with `/new`, uses the [defaults in your personal settings](configuration.md).
+Changing effort or speed in the terminal saves your choice for this session only. If you resume with a different `--model`, changing effort, speed, or window also saves that model for the session. Starting a new session, including with `/new`, uses the [defaults in your personal settings](configuration.md).
 
 If you use ChatGPT sign-in, GoHand keeps the tool definitions and message labels stable after a successful persistent response. This helps OpenAI reuse cached input when you switch out of persistent mode and back. The clock stays unavailable at other effort levels. The first switch into persistent mode can still miss the cache.
 

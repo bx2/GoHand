@@ -7,6 +7,19 @@ import (
 	"gohand/internal/config"
 )
 
+// A pending model switch can fail while a picker is open. Consume Enter
+// without applying the choice to another model (or sending the draft).
+func (u *app) chooseLevel(title, sub string, choices []choice, index int, done func(int, string)) {
+	c := u.c
+	u.choose(title, sub, choices, index, func(i int, value string) {
+		if i >= 0 && (c.Model != u.c.Model || c.Provider != u.c.Provider || c.Base != u.c.Base) {
+			u.show("Model changed · reopen the picker")
+			return
+		}
+		done(i, value)
+	})
+}
+
 func (u *app) setEffort(e string) {
 	c := u.c
 	if err := c.SetOfferedEffort(e, u.efforts); err != nil {
@@ -20,8 +33,8 @@ func (u *app) setEffort(e string) {
 // so catalog updates and unrelated settings survive while a request runs.
 func (u *app) queueSettings(next config.Config, change agent.Settings) {
 	change.Model = next.Model
-	u.pendingSettings = u.a.QueueSettings(change)
-	if change.Switch != nil {
+	u.pendingSettings = u.a.QueueSettings(u.c, change)
+	if change.Switch {
 		u.useModel(next)
 	} else {
 		u.c = next
@@ -29,7 +42,8 @@ func (u *app) queueSettings(next config.Config, change agent.Settings) {
 	u.flash = ""
 }
 
-func (u *app) settingsApplied(change *agent.Settings, c config.Config, err error) {
+func (u *app) settingsApplied(r agent.SettingsResult) {
+	change, c := r.Change, r.Config
 	// An older acknowledgement must not erase a newer preview.
 	if u.pendingSettings == change {
 		u.pendingSettings = nil
@@ -39,16 +53,16 @@ func (u *app) settingsApplied(change *agent.Settings, c config.Config, err error
 			u.useModel(c)
 		}
 	}
-	if err != nil {
+	for _, window := range r.Windows {
+		u.error(window.SaveWindow(u.opts.settings))
+	}
+	if r.Err != nil {
 		u.flash = ""
-		u.error(err)
-		return
+		u.settingsFailed = u.settingsFailed || len(u.queued) > 0
+		u.error(r.Err)
 	}
-	if change.Switch != nil {
+	if change.Switch && c.Model == change.Model && r.Err == nil {
 		u.saveDefaultModel(c)
-	}
-	if change.Window != "" {
-		u.error(c.SaveWindow(u.opts.settings))
 	}
 }
 
@@ -63,10 +77,10 @@ func (u *app) changeLevel(next config.Config, field string) {
 	}
 	// The idle UI owns both configs. Paint immediately while the session saves
 	// the selection, and settle the write before another key can start a turn.
-	previous, s := u.c, u.s
+	previous, a := u.c, u.a
 	u.c, u.a.Config = next, next
 	done := make(chan error, 1)
-	go func() { done <- s.SaveLevel(next, field) }()
+	go func() { done <- a.SaveLevel(next, field) }()
 	u.levelSave = func() error {
 		if err := <-done; err != nil {
 			u.c, u.a.Config = previous, previous

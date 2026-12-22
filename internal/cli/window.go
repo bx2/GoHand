@@ -27,7 +27,7 @@ func (u *app) windowPicker() {
 	if u.c.WindowName() == "custom" && u.c.Window > 0 {
 		subtitle = "Current: " + count(u.c.Window) + ". " + subtitle
 	}
-	u.choose("Context window", subtitle, rows, at, func(i int, _ string) {
+	u.chooseLevel("Context window", subtitle, rows, at, func(i int, _ string) {
 		if i >= 0 {
 			u.setWindow(levels[i].Name)
 		}

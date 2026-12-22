@@ -196,3 +196,176 @@ func TestMidTurnModelSwitchKeepsSelectedSpeed(t *testing.T) {
 		t.Fatal(u.footer())
 	}
 }
+
+func TestPendingEffortPreviewOnNarrowTerminal(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.key(termui.Lower)
+	for width, marker := range map[int]string{40: "…", 50: "pending"} {
+		line := ansi.Strip(u.footerWidth(width))
+		if !strings.Contains(line, marker) || !strings.Contains(line, "◑") || ansi.StringWidth(line) > width {
+			t.Errorf("missing pending medium effort at %d: %q", width, line)
+		}
+	}
+}
+
+func TestRejectedSwitchInvalidatesOpenPicker(t *testing.T) {
+	for _, cmd := range []string{"/speed", "/window", "/effort"} {
+		t.Run(cmd[1:], func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			u.submit("/model " + config.PersistentModel + " high")
+			u.submit("/window maximum")
+			u.submit("first")
+			request()
+			u.submit("/model gpt-6.2-sol low")
+			u.submit("/window default")
+			u.editor.Set("draft")
+			u.submit(cmd)
+			if u.panel == nil {
+				t.Fatal("missing picker")
+			}
+			if cmd == "/speed" {
+				u.key(termui.Faster)
+			}
+			reply(model.Assistant(config.Responses, "finished"), 490000)
+			finishImageTurn(t, u)
+			u.key(termui.Enter)
+			u.finishLevelSave()
+			if u.c.Model != config.PersistentModel || u.c.Speed() != "standard" || u.c.Effort != "high" || u.c.Window != 872000 || u.editor.Text != "draft" || !strings.Contains(u.flash, "Model changed") {
+				t.Fatal("confirmed stale picker", u.footer(), u.editor.Text)
+			}
+		})
+	}
+}
+
+func TestMidTurnResumedModelOverride(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.opts.flags = Item{"model": config.PersistentModel, "speed": "fast", "reasoning_effort": "low"}
+	u.open(u.s, false, true)
+	u.submit("first")
+	if first := request(); first["model"] != config.PersistentModel || first["service_tier"] != "fast" {
+		t.Fatal("missing startup overrides")
+	}
+	if saved, err := u.s.Config(); err != nil || saved.Model != config.DefaultModel {
+		t.Fatal("saved a temporary startup model", saved.Model, err)
+	}
+	u.submit("/speed standard")
+	u.submit("/window maximum")
+	reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 100)
+	next := request()
+	if next["service_tier"] != "default" || next.Get("reasoning")["effort"] != "low" {
+		t.Fatal("lost speed edit or startup effort", next["service_tier"], next["reasoning"])
+	}
+	if saved, err := u.s.Config(); err != nil || saved.Model != config.PersistentModel || saved.Window != 872000 || saved.Tier != "default" || saved.Effort != "high" {
+		t.Fatal("didn't save only the explicitly edited levels", saved.Model, saved.Window, saved.Tier, saved.Effort, err)
+	}
+	u.submit("/effort medium")
+	reply(model.Assistant(config.Responses, "finished"), 180)
+	finishImageTurn(t, u)
+	if saved, err := u.s.Config(); err != nil || saved.Effort != "medium" {
+		t.Fatal(saved.Effort, err)
+	}
+}
+
+func TestRejectedSwitchPreservesDowngrade(t *testing.T) {
+	for _, modelID := range []string{config.PersistentModel, "gpt-6.2-sol"} {
+		t.Run(modelID, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			u.submit("/model " + config.PersistentModel + " high")
+			u.submit("/window maximum")
+			u.submit("/speed fast")
+			u.submit("first")
+			if request()["service_tier"] != "fast" {
+				t.Fatal("expected Fast")
+			}
+			if modelID == config.PersistentModel {
+				u.submit("/model " + modelID + " low")
+				u.submit("/speed standard")
+				u.submit("/window extended")
+			} else {
+				u.submit("/speed standard")
+				u.submit("/model " + modelID + " low")
+				u.submit("/window default")
+			}
+			u.submit("hold if rejected")
+			reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 490000)
+			next := request()
+			if next["service_tier"] != "default" || next["model"] != config.PersistentModel {
+				t.Fatal("wrong continuation after rejection", next["model"], next["service_tier"])
+			}
+			reply(model.Assistant(config.Responses, "finished"), 490100)
+			finishImageTurn(t, u)
+			if strings.Contains(obj.Compact(next["input"]), "hold if rejected") || u.editor.Text != "hold if rejected" {
+				t.Fatal("released input behind rejected settings", u.editor.Text)
+			}
+			saved, err := u.s.Config()
+			if err != nil || saved.Model != config.PersistentModel || saved.Window != 872000 || saved.Speed() != "standard" || !strings.Contains(visibleLines(u.conversation()), "/compact") {
+				t.Fatal("incorrect rollback", saved.Model, saved.Window, saved.Speed(), err)
+			}
+		})
+	}
+}
+
+func TestFailedSwitchRestoresQueuedFollowUp(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/window maximum")
+	u.submit("first")
+	request()
+	u.submit("/model gpt-6.2-sol")
+	u.submit("/window default")
+	u.submit("for Sol only")
+	reply(model.Assistant(config.Responses, "finished"), 490000)
+	finishImageTurn(t, u)
+	if u.editor.Text != "for Sol only" || u.s.State.Calls != 1 {
+		t.Fatal("sent the follow-up with the wrong model", u.editor.Text, u.s.State.Calls)
+	}
+}
+
+func TestPendingWindowSurvivesModelSelection(t *testing.T) {
+	for _, modelID := range []string{config.PersistentModel, "gpt-6.2-sol"} {
+		t.Run(modelID, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			u.submit("/model " + config.PersistentModel)
+			u.submit("/window default")
+			u.submit("first")
+			request()
+			u.submit("/window maximum")
+			u.submit("/model " + modelID + " low")
+			reply(model.Assistant(config.Responses, "finished"), 100)
+			finishImageTurn(t, u)
+			if u.c.Model != modelID || u.c.Effort != "low" {
+				t.Fatal("lost model selection", u.footer())
+			}
+			u.submit("/new")
+			if modelID != config.PersistentModel {
+				u.submit("/model " + config.PersistentModel)
+			}
+			if u.c.Window != 872000 {
+				t.Fatal("lost the personal window preference", u.c.Window)
+			}
+		})
+	}
+}
+
+func TestSupersededModelDoesNotChangePreviewedTier(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.submit("/speed fast")
+	u.finishLevelSave()
+	u.cancel = func() {}
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/speed standard")
+	u.submit("/model " + config.DefaultModel)
+	if u.c.Speed() != "fast" {
+		t.Fatal("intermediate model's tier changed the active model preview")
+	}
+	u.submit("/model " + config.PersistentModel)
+	if u.c.Speed() != "standard" {
+		t.Fatal("lost the target's explicit speed")
+	}
+	u.cancel = nil
+	u.finishWork(nil, false)
+	if u.c.Model != config.PersistentModel || u.c.Speed() != "standard" {
+		t.Fatal("applied different settings than previewed")
+	}
+}

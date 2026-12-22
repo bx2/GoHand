@@ -205,7 +205,7 @@ func (u *app) slash(cmd, arg string) bool {
 				rows[i].Hint = "current"
 			}
 		}
-		u.choose("Reasoning effort", "", rows, slices.Index(levels, u.c.Effort), func(i int, _ string) {
+		u.chooseLevel("Reasoning effort", "", rows, slices.Index(levels, u.c.Effort), func(i int, _ string) {
 			if i >= 0 {
 				u.setEffort(levels[i])
 			}
@@ -298,18 +298,26 @@ func (u *app) setModel(value string) {
 	if len(parts) == 0 {
 		return
 	}
-	if err := c.SetModel(parts[0]); err != nil {
+	var err error
+	if u.pendingSettings != nil {
+		c, err = u.pendingSettings.PreviewModel(parts[0])
+	} else if !u.busy() || c.Model != parts[0] {
+		err = c.SetModel(parts[0])
+	}
+	if err != nil {
 		u.error(err)
 		return
 	}
+	change := agent.Settings{Switch: true}
 	if len(parts) > 1 {
+		change.Effort = parts[1]
 		if err := c.SetEffort(parts[1]); err != nil {
 			u.error(err)
 			return
 		}
 	}
 	if u.busy() {
-		u.queueSettings(c, agent.Settings{Switch: &c})
+		u.queueSettings(c, change)
 		return
 	}
 	if err := u.a.Update(c); err != nil {
@@ -365,7 +373,8 @@ func (u *app) modelPicker() {
 		rows, err := model.Models(ctx, c)
 		stopped := ctx.Err() != nil
 		return func() queueAction {
-			if stopped {
+			// A newer picker or selection takes precedence over slow discovery.
+			if stopped || u.panel != nil || c.Model != u.c.Model {
 				return restoreDraft
 			}
 			if err != nil {

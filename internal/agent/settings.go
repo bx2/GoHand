@@ -4,35 +4,83 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 
 	"gohand/internal/config"
 )
 
-// Settings contains only the choices made in the terminal. Model identifies
-// the target even when we're not switching: never apply a paid tier intended
-// for a different model if an earlier switch failed.
+// Settings is one explicit edit, scoped to the model shown in the picker.
 type Settings struct {
 	Model                 string
-	Switch                *config.Config
+	Switch                bool
 	Effort, Speed, Window string
 }
 
-// QueueSettings replaces earlier choices for the same control. The returned
-// snapshot identifies this edit even if the worker has already taken a batch.
-func (a *Agent) QueueSettings(next Settings) *Settings {
-	a.inboxMu.Lock()
-	defer a.inboxMu.Unlock()
-	if prev := a.settings; prev != nil && next.Switch == nil && next.Model == prev.Model {
-		next.Switch = prev.Switch
-		next.Effort = cmp.Or(next.Effort, prev.Effort)
-		next.Speed = cmp.Or(next.Speed, prev.Speed)
-		next.Window = cmp.Or(next.Window, prev.Window)
-	}
-	a.settings = &next
-	return &next
+// Keep the active model's edits independent of a proposed switch. A rejected
+// switch must neither undo those edits nor send its paid tier to another model.
+type PendingSettings struct {
+	Settings
+	base    config.Config
+	byModel map[string]Settings
 }
 
-func (a *Agent) takeSettings() *Settings {
+// QueueSettings publishes a new immutable snapshot. The UI can match a
+// completion to its preview even after the worker has taken the batch.
+func (a *Agent) QueueSettings(base config.Config, next Settings) *PendingSettings {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	changes := make(map[string]Settings)
+	if prev := a.settings; prev != nil {
+		base = prev.base
+		changes = maps.Clone(prev.byModel)
+		prior := changes[next.Model]
+		next.Switch = next.Switch || prior.Switch
+		next.Effort = cmp.Or(next.Effort, prior.Effort)
+		next.Speed = cmp.Or(next.Speed, prior.Speed)
+		next.Window = cmp.Or(next.Window, prior.Window)
+	}
+	changes[next.Model] = next
+	a.settings = &PendingSettings{Settings: next, base: base, byModel: changes}
+	return a.settings
+}
+
+// PreviewModel starts from the active model, not an intermediate preview.
+// Switching back must show the same choices the worker will apply.
+func (p *PendingSettings) PreviewModel(model string) (config.Config, error) {
+	c := p.base
+	if s, ok := p.byModel[c.Model]; ok {
+		if err := s.configure(&c); err != nil {
+			return c, err
+		}
+	}
+	if model == c.Model {
+		return c, nil
+	}
+	if err := c.SetModel(model); err != nil {
+		return c, err
+	}
+	err := p.byModel[model].configure(&c)
+	return c, err
+}
+
+func (s Settings) configure(c *config.Config) error {
+	if s.Effort != "" {
+		if err := c.SetEffort(s.Effort); err != nil {
+			return err
+		}
+	}
+	if s.Speed != "" {
+		if err := c.SetSpeed(s.Speed); err != nil {
+			return err
+		}
+	}
+	if s.Window != "" {
+		return c.SetWindow(s.Window)
+	}
+	return nil
+}
+
+func (a *Agent) takeSettings() *PendingSettings {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	s := a.settings
@@ -40,53 +88,126 @@ func (a *Agent) takeSettings() *Settings {
 	return s
 }
 
+// SaveLevel is the idle fast path. Like the running worker, patch only
+// explicit choices without loading the transcript or session history.
+func (a *Agent) SaveLevel(c config.Config, field string) error {
+	lock, err := a.Session.Lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	return a.saveLevelsLocked(c, field)
+}
+
+func (a *Agent) saveLevelsLocked(c config.Config, fields ...string) error {
+	if a.resumeFrom == "" {
+		return a.Session.SaveLevelsLocked(c, fields...)
+	}
+	// A level is specific to the resumed model. On the first explicit edit,
+	// save that model with the edit, not unrelated temporary startup flags.
+	saved, err := a.Session.Config()
+	if err != nil {
+		return err
+	}
+	if saved.Model != a.resumeFrom || saved.Provider != c.Provider || saved.Base != c.Base {
+		return errors.New("the saved model or provider differs; reopen the session before changing levels")
+	}
+	if err := saved.SetModel(c.Model); err != nil {
+		return err
+	}
+	for _, field := range fields {
+		switch field {
+		case "service_tier":
+			err = saved.SetSpeed(c.Speed())
+		case "context_window":
+			err = saved.SetWindow(c.WindowName())
+		case "reasoning_effort":
+			saved.Effort = c.Effort
+		default:
+			return errors.New("unknown session setting")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := a.Session.SaveConfig(saved); err != nil {
+		return err
+	}
+	a.resumeFrom = ""
+	return nil
+}
+
+// SettingsResult reports which preferences actually committed. The UI saves
+// personal window preferences only for accepted presets, on their own models.
+type SettingsResult struct {
+	Change  *PendingSettings
+	Config  config.Config
+	Windows []config.Config
+	Err     error
+}
+
 // The worker owns the session lock. Don't reload the transcript here: it
 // may already contain new input and tool results not yet written to disk.
-func (a *Agent) applySettings(s *Settings) error {
+func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
+	r := SettingsResult{Change: p}
+	apply := func(s Settings) {
+		err := a.applyEdit(s)
+		r.Err = errors.Join(r.Err, err)
+		if err == nil && s.Window != "" {
+			r.Windows = append(r.Windows, a.Config)
+		}
+	}
+	if p.Model != a.Config.Model {
+		if current, ok := p.byModel[a.Config.Model]; ok {
+			apply(current)
+		}
+	}
+	apply(p.Settings)
+	r.Config = a.Config
+	return r
+}
+
+func (a *Agent) applyEdit(s Settings) error {
 	c := a.Config
-	if s.Switch != nil {
-		// Use the resolved model selection, including any pending preferences
-		// it inherited. Re-resolving against the old defaults can silently
-		// restore a paid tier that the person just turned off.
-		c = *s.Switch
-		c.RefreshWindow()
-	} else if c.Model != s.Model {
-		return fmt.Errorf("cannot apply settings for %s to %s", s.Model, c.Model)
-	}
-	var fields []string
-	if s.Effort != "" {
-		if err := c.SetEffort(s.Effort); err != nil {
+	if c.Model != s.Model {
+		if !s.Switch {
+			return fmt.Errorf("cannot apply settings for %s to %s", s.Model, c.Model)
+		}
+		if err := c.SetModel(s.Model); err != nil {
 			return err
 		}
-		fields = append(fields, "reasoning_effort")
-	}
-	if s.Speed != "" {
-		if err := c.SetSpeed(s.Speed); err != nil {
+		if err := s.configure(&c); err != nil {
 			return err
 		}
-		fields = append(fields, "service_tier")
+		return a.update(c)
 	}
+	// Validate a shrink separately. Never let it roll back an independent
+	// speed downgrade, even if the user reselected the current model.
 	var windowErr error
+	var fields []string
 	if s.Window != "" {
 		next := c
 		if err := next.SetWindow(s.Window); err != nil {
 			return err
 		}
-		// Check the final budget on a switch. For an existing model, a
-		// rejected shrink shouldn't discard an independent effort or speed.
-		if s.Switch == nil {
-			windowErr = a.checkWindow(c.Window, next)
-		}
+		windowErr = a.checkWindow(c.Window, next)
 		if windowErr == nil {
 			c = next
 			fields = append(fields, "context_window")
 		}
+		s.Window = ""
 	}
-	if s.Switch != nil {
-		return a.update(c)
+	if err := s.configure(&c); err != nil {
+		return err
+	}
+	if s.Effort != "" {
+		fields = append(fields, "reasoning_effort")
+	}
+	if s.Speed != "" {
+		fields = append(fields, "service_tier")
 	}
 	if len(fields) > 0 {
-		if err := a.Session.SaveLevelsLocked(c, fields...); err != nil {
+		if err := a.saveLevelsLocked(c, fields...); err != nil {
 			return errors.Join(windowErr, fmt.Errorf("could not save session setting: %w", err))
 		}
 		a.Config = c
@@ -96,17 +217,28 @@ func (a *Agent) applySettings(s *Settings) error {
 
 func (a *Agent) applyPendingSettings() {
 	if s := a.takeSettings(); s != nil {
-		err := a.applySettings(s)
-		a.notify("settings", Item{"change": s, "config": a.Config, "error": err})
+		r := a.applySettings(s)
+		if r.Err != nil {
+			a.inboxMu.Lock()
+			a.holdInput = len(a.inbox) > 0
+			a.inboxMu.Unlock()
+		}
+		a.notify("settings", Item{"result": r})
 	}
 }
 
 // FinishSettings handles edits after the last request, including edits made
 // while a completion was already on its way to the terminal.
-func (a *Agent) FinishSettings() error {
+func (a *Agent) FinishSettings() SettingsResult {
 	s := a.takeSettings()
-	if s == nil {
-		return nil
+	var r SettingsResult
+	if s != nil {
+		if err := a.withWriter(func() error {
+			r = a.applySettings(s)
+			return nil
+		}); err != nil {
+			r = SettingsResult{Change: s, Config: a.Config, Err: err}
+		}
 	}
-	return a.withWriter(func() error { return a.applySettings(s) })
+	return r
 }

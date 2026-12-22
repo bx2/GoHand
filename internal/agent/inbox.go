@@ -42,8 +42,9 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	defer a.inboxMu.Unlock()
 	a.nextInputID++
 	m.ID = a.nextInputID
-	// Never let a later message jump ahead of one waiting for the next call.
-	if !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
+	// A steer inherits the in-flight model and tier. Keep input behind a
+	// pending settings change or any earlier message waiting for the next call.
+	if a.settings == nil && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
 		m.Forwarded = a.Client.Steering.Send(model.Steer{ID: m.ID, Text: m.Text, Images: m.Images})
 	}
 	a.inbox = append(a.inbox, m)
@@ -54,9 +55,25 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	return m
 }
 
+// Don't consume input for a rejected selection, or overtake a setting
+// queued just after the worker checked for changes. The UI drains leftovers.
+func (a *Agent) takeForCall() []QueuedInput {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	if a.holdInput || a.settings != nil {
+		return nil
+	}
+	return a.drainInput()
+}
+
 func (a *Agent) TakePending() []QueuedInput {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
+	return a.drainInput()
+}
+
+func (a *Agent) drainInput() []QueuedInput {
+	a.holdInput = false
 	in := a.inbox
 	a.inbox = nil
 	return in
@@ -134,6 +151,9 @@ func (a *Agent) Unqueue(id int) bool {
 	for i, m := range a.inbox {
 		if m.ID == id && m.Shell == nil && !m.Forwarded {
 			a.inbox = slices.Delete(a.inbox, i, i+1)
+			if len(a.inbox) == 0 {
+				a.holdInput = false
+			}
 			return true
 		}
 	}

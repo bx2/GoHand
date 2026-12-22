@@ -71,7 +71,8 @@ type app struct {
 	c               config.Config
 	efforts         []string
 	levelSave       func() error
-	pendingSettings *agent.Settings
+	pendingSettings *agent.PendingSettings
+	settingsFailed  bool
 	s               session.Session
 	events          chan event
 	foreground
@@ -470,12 +471,11 @@ func (u *app) observe(kind string, d Item) {
 	case "login_url":
 		u.say("Open this link to continue with ChatGPT:\n" + d.String("url"))
 	case "context_window":
-		if s := u.pendingSettings; s == nil || s.Switch == nil && s.Window == "" {
+		if s := u.pendingSettings; s == nil || !s.Switch && s.Window == "" {
 			u.c.Window = d.Int("window")
 		}
 	case "settings":
-		err, _ := d["error"].(error)
-		u.settingsApplied(d["change"].(*agent.Settings), d["config"].(config.Config), err)
+		u.settingsApplied(d["result"].(agent.SettingsResult))
 	case "usage":
 		if total, ok := d["usage"].(session.Usage); ok {
 			u.s.State.Usage = total

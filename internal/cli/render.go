@@ -234,7 +234,7 @@ func (u *app) footerWidth(w int) string {
 	}
 	if hint != "" && ansi.StringWidth(left+hint+right)+3 <= w-4 {
 		left += reset + "   " + hint
-	} else if u.flash != "" || u.searching {
+	} else if u.flash != "" && u.pendingSettings == nil || u.searching {
 		return ansi.Truncate("  "+hint, w, "…")
 	} else if size != "" && ansi.StringWidth(left+right) > w-4 {
 		room := w - 4 - ansi.StringWidth(badge+right)
