@@ -310,7 +310,9 @@ func (u *app) mouse(k string) {
 	y--
 	s := &u.selection
 	if code == 35 {
-		u.hover = u.paragraphAt(x, y)
+		if !u.blurred {
+			u.hover = u.paragraphAt(x, y)
+		}
 		return
 	}
 	u.hover = nil

@@ -52,6 +52,11 @@ func (u *app) handleKeys(keys []string) {
 }
 
 func (u *app) key(k string) {
+	if k == termui.FocusIn || k == termui.FocusOut {
+		u.blurred = k == termui.FocusOut
+		u.hover = nil
+		return
+	}
 	defer u.pruneDrafts()
 	u.finishLevelSave()
 	if strings.HasPrefix(k, "\x1b]") {
