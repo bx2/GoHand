@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"time"
@@ -89,11 +90,18 @@ func (u *app) commandResult(err error) queueAction {
 
 func (u *app) settleQueue(action queueAction) {
 	pending := u.a.TakePending()
+	queued := u.queued
 	u.queued = nil
 	if len(pending) == 0 || u.quitting {
 		return
 	}
-	var lines []string
+	// Keep typed drafts separate from expanded prompts. An expansion can
+	// begin with ! or / and would become a command on the next Enter.
+	original := make(map[int]string, len(queued))
+	for _, q := range queued {
+		original[q.ID] = q.Draft
+	}
+	var lines, drafts []string
 	var messages []agent.Message
 	images := false
 	for _, m := range pending {
@@ -102,6 +110,7 @@ func (u *app) settleQueue(action queueAction) {
 				action = restoreDraft
 			}
 			lines = append(lines, m.Text)
+			drafts = append(drafts, cmp.Or(original[m.ID], m.Text))
 			messages = append(messages, m.Message)
 			images = images || len(m.Images) > 0
 			continue
@@ -117,24 +126,24 @@ func (u *app) settleQueue(action queueAction) {
 	if len(lines) == 0 {
 		return
 	}
-	text := strings.Join(lines, "\n\n")
 	if action != sendQueued {
 		if u.editor.Text != "" {
-			text += "\n\n" + u.editor.Text
+			drafts = append(drafts, u.editor.Text)
 		}
-		u.editor.Set(text)
+		u.editor.Set(strings.Join(drafts, "\n\n"))
 		return
 	}
 	if images {
 		// Keep each caption and its captured bytes together. Queue the rest
 		// before starting the worker so the first call includes every message.
-		for _, m := range messages[1:] {
-			u.queue(m.Text, m)
+		for i, m := range messages[1:] {
+			u.queue(drafts[i+1], m)
 		}
 		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
 		u.startTurn(messages[0])
 		return
 	}
+	text := strings.Join(lines, "\n\n")
 	u.push("user", text)
 	u.startTurn(agent.Message{Text: text})
 }

@@ -319,7 +319,7 @@ func (a *Agent) request() model.Request {
 	return r
 }
 
-func (a *Agent) update(c config.Config) error {
+func (a *Agent) checkUpdate(c config.Config) error {
 	if err := c.Check(); err != nil {
 		return err
 	}
@@ -342,6 +342,14 @@ func (a *Agent) update(c config.Config) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func (a *Agent) update(c config.Config) error {
+	if err := a.checkUpdate(c); err != nil {
+		return err
+	}
+	old := a.Config
 	if old.Provider != c.Provider {
 		a.reload("between turns")
 		a.items = model.Convert(model.Capture(old, a.Session.Path, a.items), c.Provider)

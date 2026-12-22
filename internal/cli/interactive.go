@@ -72,6 +72,7 @@ type app struct {
 	efforts         []string
 	levelSave       func() error
 	pendingSettings *agent.PendingSettings
+	modelChoice     uint64
 	s               session.Session
 	events          chan event
 	foreground

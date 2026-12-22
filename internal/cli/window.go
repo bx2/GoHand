@@ -69,7 +69,7 @@ func (u *app) setWindow(name string) {
 		return
 	}
 	if u.busy() {
-		u.queueSettings(c, agent.Settings{Window: name})
+		u.queueSettings(agent.Settings{Window: name})
 		return
 	}
 	if err := u.a.Update(c); err != nil {

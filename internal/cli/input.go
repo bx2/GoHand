@@ -451,6 +451,7 @@ func (u *app) submit(raw string) {
 		u.login()
 		return
 	}
+	draft := raw
 	modelText = u.expandPastes(modelText)
 	raw = u.expandPastes(raw)
 	msg := u.compose(modelText)
@@ -463,7 +464,7 @@ func (u *app) submit(raw string) {
 	u.history = append(u.history, raw)
 	u.historyAt = len(u.history)
 	if u.busy() {
-		u.queue(raw, msg)
+		u.queue(draft, msg)
 		return
 	}
 	u.addUser(Item{"text": strings.TrimSpace(raw), "attachments": msg.Images})

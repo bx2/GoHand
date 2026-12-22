@@ -29,15 +29,20 @@ func (u *app) setEffort(e string) {
 	u.changeLevel(c, "reasoning_effort")
 }
 
-// Preview only on the UI. The worker applies deltas to its own configuration
-// so catalog updates and unrelated settings survive while a request runs.
-func (u *app) queueSettings(next config.Config, change agent.Settings) {
-	change.Model = next.Model
-	u.pendingSettings = u.a.QueueSettings(u.c, change)
+func (u *app) queueSettings(change agent.Settings) {
+	if !change.Switch {
+		change.Model = u.c.Model
+	}
+	pending, err := u.a.QueueSettings(u.c, change)
+	if err != nil {
+		u.error(err)
+		return
+	}
+	u.pendingSettings = pending
 	if change.Switch {
-		u.useModel(next)
+		u.useModel(pending.Preview)
 	} else {
-		u.c = next
+		u.c = pending.Preview
 	}
 	u.flash = ""
 }
@@ -69,9 +74,9 @@ func (u *app) settingsApplied(r agent.SettingsResult) {
 func (u *app) changeLevel(next config.Config, field string) {
 	if u.busy() {
 		if field == "reasoning_effort" {
-			u.queueSettings(next, agent.Settings{Effort: next.Effort})
+			u.queueSettings(agent.Settings{Effort: next.Effort})
 		} else {
-			u.queueSettings(next, agent.Settings{Speed: next.Speed()})
+			u.queueSettings(agent.Settings{Speed: next.Speed()})
 		}
 		return
 	}

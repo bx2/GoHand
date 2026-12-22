@@ -20,13 +20,15 @@ type Settings struct {
 // switch must neither undo those edits nor send its paid tier to another model.
 type PendingSettings struct {
 	Settings
+	Preview config.Config
 	base    config.Config
 	byModel map[string]Settings
 }
 
-// QueueSettings publishes a new immutable snapshot. The UI can match a
-// completion to its preview even after the worker has taken the batch.
-func (a *Agent) QueueSettings(base config.Config, next Settings) *PendingSettings {
+// Merge and preview the same immutable batch. Once the worker takes it,
+// later edits start from the displayed configuration, not the pre-switch
+// defaults, even if its acknowledgement hasn't reached the terminal yet.
+func (a *Agent) QueueSettings(base config.Config, next Settings) (*PendingSettings, error) {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	changes := make(map[string]Settings)
@@ -40,27 +42,20 @@ func (a *Agent) QueueSettings(base config.Config, next Settings) *PendingSetting
 		next.Window = cmp.Or(next.Window, prior.Window)
 	}
 	changes[next.Model] = next
-	a.settings = &PendingSettings{Settings: next, base: base, byModel: changes}
-	return a.settings
-}
-
-// PreviewModel starts from the active model, not an intermediate preview.
-// Switching back must show the same choices the worker will apply.
-func (p *PendingSettings) PreviewModel(model string) (config.Config, error) {
-	c := p.base
-	if s, ok := p.byModel[c.Model]; ok {
-		if err := s.configure(&c); err != nil {
-			return c, err
+	preview := base
+	if err := changes[base.Model].configure(&preview); err != nil {
+		return nil, err
+	}
+	if next.Model != base.Model {
+		if err := preview.SetModel(next.Model); err != nil {
+			return nil, err
+		}
+		if err := next.configure(&preview); err != nil {
+			return nil, err
 		}
 	}
-	if model == c.Model {
-		return c, nil
-	}
-	if err := c.SetModel(model); err != nil {
-		return c, err
-	}
-	err := p.byModel[model].configure(&c)
-	return c, err
+	a.settings = &PendingSettings{Settings: next, Preview: preview, base: base, byModel: changes}
+	return a.settings, nil
 }
 
 func (s Settings) configure(c *config.Config) error {
@@ -96,24 +91,26 @@ func (a *Agent) SaveLevel(c config.Config, field string) error {
 		return err
 	}
 	defer lock.Close()
-	return a.saveLevelsLocked(c, field)
+	return a.saveLevelsLocked(c, false, field)
 }
 
-func (a *Agent) saveLevelsLocked(c config.Config, fields ...string) error {
-	if a.resumeFrom == "" {
+func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...string) error {
+	if !selectModel && a.resumeFrom == "" {
 		return a.Session.SaveLevelsLocked(c, fields...)
 	}
-	// A level is specific to the resumed model. On the first explicit edit,
-	// save that model with the edit, not unrelated temporary startup flags.
+	// Rebuild the selection on disk defaults. Runtime defaults may include
+	// a temporary --speed or --effort that must not survive a restart.
 	saved, err := a.Session.Config()
 	if err != nil {
 		return err
 	}
-	if saved.Model != a.resumeFrom || saved.Provider != c.Provider || saved.Base != c.Base {
+	if saved.Provider != c.Provider || saved.Base != c.Base || !selectModel && saved.Model != a.resumeFrom {
 		return errors.New("the saved model or provider differs; reopen the session before changing levels")
 	}
-	if err := saved.SetModel(c.Model); err != nil {
-		return err
+	if saved.Model != c.Model {
+		if err := saved.SetModel(c.Model); err != nil {
+			return err
+		}
 	}
 	for _, field := range fields {
 		switch field {
@@ -165,7 +162,7 @@ func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 				s.Window = ""
 			}
 		}
-		err := a.applyEdit(s)
+		err := a.applyEdit(s, p.Preview)
 		r.Err = errors.Join(r.Err, err)
 		if err == nil && s.Window != "" {
 			r.Windows = append(r.Windows, a.Config)
@@ -183,7 +180,7 @@ func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 	return r
 }
 
-func (a *Agent) applyEdit(s Settings) error {
+func (a *Agent) applyEdit(s Settings, preview config.Config) error {
 	c := a.Config
 	if c.Model != s.Model {
 		if !s.Switch {
@@ -192,13 +189,19 @@ func (a *Agent) applyEdit(s Settings) error {
 		if err := c.SetModel(s.Model); err != nil {
 			return err
 		}
-		if err := s.configure(&c); err != nil {
-			return err
-		}
-		return a.update(c)
 	}
 	if err := s.configure(&c); err != nil {
 		return err
+	}
+	if s.Switch {
+		// A preceding batch may have failed while its preview was visible.
+		// Never silently inherit a different paid tier from the fallback.
+		if c.Model == preview.Model && c.Speed() != preview.Speed() {
+			return fmt.Errorf("speed changed while selecting %s; select the model again", c.Model)
+		}
+		if err := a.checkUpdate(c); err != nil {
+			return err
+		}
 	}
 	var fields []string
 	if s.Window != "" {
@@ -210,11 +213,12 @@ func (a *Agent) applyEdit(s Settings) error {
 	if s.Speed != "" {
 		fields = append(fields, "service_tier")
 	}
-	// Explicitly reselecting a temporary --model makes it permanent even
-	// without another edit. Don't persist unrelated startup flags.
-	if len(fields) > 0 || s.Switch && a.resumeFrom != "" {
-		if err := a.saveLevelsLocked(c, fields...); err != nil {
+	if len(fields) > 0 || s.Switch {
+		if err := a.saveLevelsLocked(c, s.Switch, fields...); err != nil {
 			return fmt.Errorf("could not save session setting: %w", err)
+		}
+		if c.Model != a.Config.Model {
+			a.Client.Close()
 		}
 		a.Config = c
 	}

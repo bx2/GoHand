@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -496,5 +497,120 @@ func TestReselectTemporaryModelWhileBusy(t *testing.T) {
 	u.open(u.s, false, false)
 	if u.c.Model != config.PersistentModel || u.c.Speed() != "standard" || u.c.Effort != "high" {
 		t.Fatal("did not persist just the model", u.c.Model, u.c.Speed(), u.c.Effort)
+	}
+}
+
+func TestSwitchBackBeforeAcknowledgement(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("first")
+	first := request()
+	u.submit("/model gpt-6.2-sol")
+	u.submit("/speed fast")
+	tool := func(id string) Item {
+		return Item{"type": "function_call", "name": "bash", "call_id": id, "arguments": `{"command":"printf done"}`}
+	}
+	reply(tool("a"), 100)
+	if req := request(); req["model"] != "gpt-6.2-sol" || req["service_tier"] != "fast" {
+		t.Fatal("first batch not applied")
+	}
+	// No UI events processed: the first batch is committed but still shown
+	// as pending. The next selection must use its updated session defaults.
+	u.submit("/model " + first.String("model"))
+	preview := u.c
+	if preview.Speed() != "fast" || !strings.Contains(ansi.Strip(u.footer()), "⚡") {
+		t.Fatal("preview hid a committed paid tier", u.footer())
+	}
+	reply(tool("b"), 200)
+	next := request()
+	if next["model"] != preview.Model || next["service_tier"] != preview.Tier {
+		t.Fatal("request disagrees with preview", next["model"], next["service_tier"])
+	}
+	reply(model.Assistant(config.Responses, "finished"), 300)
+	finishImageTurn(t, u)
+	if saved, err := u.s.Config(); err != nil || saved.Model != preview.Model || saved.Tier != preview.Tier {
+		t.Fatal("saved config disagrees with preview", saved.Model, saved.Tier, err)
+	}
+}
+
+func TestSwitchDoesNotSaveTemporaryTier(t *testing.T) {
+	for _, modelID := range []string{config.DefaultModel, config.PersistentModel} {
+		t.Run(modelID, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			u.opts.flags = Item{"model": "gpt-6.2-sol", "speed": "fast", "reasoning_effort": "low"}
+			u.open(u.s, false, true)
+			u.submit("first")
+			if req := request(); req["service_tier"] != "fast" {
+				t.Fatal("missing temporary speed")
+			}
+			u.submit("/model " + modelID)
+			reply(model.Assistant(config.Responses, "finished"), 100)
+			finishImageTurn(t, u)
+			if u.c.Model != modelID || u.c.Speed() != "fast" {
+				t.Fatal("lost runtime selection", u.c.Model, u.c.Speed())
+			}
+			u.open(u.s, false, false)
+			if u.c.Model != modelID || u.c.Speed() != "standard" || u.c.Effort != "high" {
+				t.Fatal("resumed with a temporary override", u.c.Model, u.c.Speed(), u.c.Effort)
+			}
+		})
+	}
+}
+
+func TestReselectAfterAnotherWriter(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	other := u.c
+	if err := other.SetModel("gpt-6.2-sol"); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.s.SaveConfig(other); err != nil {
+		t.Fatal(err)
+	}
+	u.submit("first")
+	request()
+	u.submit("/model " + config.DefaultModel)
+	reply(model.Assistant(config.Responses, "finished"), 100)
+	finishImageTurn(t, u)
+	if saved, err := u.s.Config(); err != nil || saved.Model != config.DefaultModel {
+		t.Fatal("did not persist explicit reselection", saved.Model, err)
+	}
+}
+
+func TestRestoreUnexpandedPromptOnRejection(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	if err := os.MkdirAll(config.Path("commands"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.Path("commands", "literal.md"), []byte("!pwd"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/window maximum")
+	u.submit("first")
+	request()
+	u.submit("/window default")
+	u.submit("/literal")
+	if len(u.queued) != 1 || u.queued[0].Text != "!pwd" {
+		t.Fatal("fixture did not expand the custom prompt")
+	}
+	reply(model.Assistant(config.Responses, "finished"), 490000)
+	finishImageTurn(t, u)
+	if u.editor.Text != "/literal" {
+		t.Fatal("restored prompt as executable input", u.editor.Text)
+	}
+}
+
+func TestModelDiscoveryCannotReopenPicker(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(Item{"data": []Item{{"id": config.DefaultModel}}})
+	}))
+	defer srv.Close()
+	u := sessionApp(t, srv.URL)
+	u.modelPicker()
+	done := nextShellEvent(t, u)
+	u.modelPicker()
+	u.key(termui.Enter)
+	done.done()
+	if u.panel != nil || u.c.Model != config.DefaultModel {
+		t.Fatal("discovery reopened a newer picker after confirmation")
 	}
 }

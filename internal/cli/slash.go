@@ -298,27 +298,24 @@ func (u *app) setModel(value string) {
 	if len(parts) == 0 {
 		return
 	}
-	var err error
-	if u.pendingSettings != nil {
-		c, err = u.pendingSettings.PreviewModel(parts[0])
-	} else if !u.busy() || c.Model != parts[0] {
-		err = c.SetModel(parts[0])
+	u.modelChoice++
+	change := agent.Settings{Switch: true, Model: parts[0]}
+	if len(parts) > 1 {
+		change.Effort = parts[1]
 	}
-	if err != nil {
+	if u.busy() {
+		u.queueSettings(change)
+		return
+	}
+	if err := c.SetModel(change.Model); err != nil {
 		u.error(err)
 		return
 	}
-	change := agent.Settings{Switch: true}
-	if len(parts) > 1 {
-		change.Effort = parts[1]
-		if err := c.SetEffort(parts[1]); err != nil {
+	if change.Effort != "" {
+		if err := c.SetEffort(change.Effort); err != nil {
 			u.error(err)
 			return
 		}
-	}
-	if u.busy() {
-		u.queueSettings(c, change)
-		return
 	}
 	if err := u.a.Update(c); err != nil {
 		u.error(err)
@@ -345,6 +342,8 @@ func (u *app) saveDefaultModel(c config.Config) {
 }
 
 func (u *app) modelPicker() {
+	u.modelChoice++
+	choiceID := u.modelChoice
 	c := u.c
 	show := func(values []string) {
 		u.choose("Model", "Type to filter, or enter a model id", choices(values), slices.Index(values, c.Model), func(i int, s string) {
@@ -374,7 +373,7 @@ func (u *app) modelPicker() {
 		stopped := ctx.Err() != nil
 		return func() queueAction {
 			// A newer picker or selection takes precedence over slow discovery.
-			if stopped || u.panel != nil || c.Model != u.c.Model {
+			if stopped || u.panel != nil || choiceID != u.modelChoice {
 				return restoreDraft
 			}
 			if err != nil {
