@@ -145,6 +145,28 @@ class MemoryReportTests(unittest.TestCase):
         activity.append({'event': 'received', 'message_id': 'm3'})
         self.assertEqual(report.clarifications(row), (1, 1))
 
+    def test_coordination_contrast(self):
+        rows = report.read(report.HERE / 'lesson.jsonl')
+        for row in rows:
+            export.check_public(row)
+        checked = report.validate(rows, practice=self.records, study='lesson')
+        with (report.HERE / 'lesson-handoffs.csv').open() as f:
+            claims = handoffs.score(rows, csv.DictReader(f))
+        self.assertEqual(len(claims), 12)
+        self.assertTrue(all(set(c.values()) == {'right'} for c in claims.values()))
+        original = report.read(report.HERE / 'recall.jsonl')
+        reference = next(r for r in original if r['id'] == 'recall1-requested-dream')
+        self.assertEqual({r['request_hash'] for r in rows}, {reference['request_hash']})
+        for version in report.LESSONS:
+            block = [r for r in rows if r['memory'].endswith('-' + version)]
+            target = 3 if version == 'full' else 0
+            self.assertEqual([sum(counts) for counts in zip(*(report.clarifications(r) for r in block))],
+                             [target, target])
+            self.assertEqual(report.totals(block)['wins'], 4)
+        checked['recall1-requested-timing-incident']['snapshot'] = checked['recall1-requested-timing-full']['snapshot']
+        with self.assertRaisesRegex(ValueError, 'memory mismatch'):
+            report.validate(rows, practice=self.records, study='lesson')
+
     def test_scored_handoffs(self):
         rows = [r for source in ('study', 'recall', 'discovery') for r in report.read(report.HERE / (source + '.jsonl'))]
         with (report.HERE / 'handoffs.csv').open() as f:

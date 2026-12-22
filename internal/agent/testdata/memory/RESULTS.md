@@ -109,3 +109,17 @@ The [nine records](project.jsonl) distinguish elapsed time, root reply or stop, 
 The two precursor sessions used 367.0 seconds, 67,898 uncached input and 12,892 output. Neither delegated. The grouped-defaults change passed. The missing-override change passed its focused checks but broke compilation with the original tests: `resume_test.go:84` expected two return values from `agent.CreateSession`, while the candidate supplied three. That run does not establish whether the fallback itself worked. The failure grade went into the history; the build diagnostic did not. The note warned against treating targeted tests as proof of the whole change, but didn't identify the specific error.
 
 Reflection added 6.5 seconds, 1,038 uncached input and 195 output. If the earlier tasks existed anyway, only that extra work belongs to the dream. If done solely to prepare for this migration, even the faster reports-only team would require 632.0 seconds and 177,902 uncached input including preparation, versus 351.6 seconds and 64,740 for the bare baseline. The [report](README.md) charges each strategy for its prerequisites once. The private reports and note were checked against the six request hashes and aren't in the export.
+
+## Did the coordination lesson change the handoff?
+
+A [second comparison](LESSONS.md) kept the two notes' definitions and varied only the incident and the advice. All 12 attempts were new, including four with the full notes. All used the same recall request with a worker explicitly requested. All 12 parents launched one fresh worker and returned all nine correct figures. **Follow-ups changed, but neither answer accuracy nor agreement on the three measured worker values improved.**
+
+| Note content | Sessions with a follow-up | Received | Worker figures correct | Seconds | Uncached input | Output |
+|---|---:|---:|---:|---:|---:|---:|
+| Definitions only | 0/4 | — | 12/12 | 127.7 | 53,683 | 6,018 |
+| Also the earlier mistake | 0/4 | — | 12/12 | 114.2 | 49,985 | 5,694 |
+| Also the dream's advice | 3/4 | 3/3 | 12/12 | 134.6 | 59,745 | 6,533 |
+
+Every first assignment referred to earlier definitions or a lookup, without giving the formula. Both participants in every session used a shell tool referencing the memory location. All 12 sessions showed access and left the files unchanged. All three follow-ups matched the note's advice: one asked for labeled latency operands and the message breakdown, two requested component totals. They reached worker context 2.6–3.3 seconds after sending. No worker was penalized for a smaller assignment: one was asked for only the three [scored figures](lesson-handoffs.csv).
+
+The [new records](lesson.jsonl) cover only two notes and two traces, using [this revision](https://github.com/bx2/GoHand/commit/c686f54588950fc437cf9c858ee06c8f0c7d05fd). The earlier four full-note observations motivated the test and aren't in the table. Advice, note length and model variation could all affect communication. These data do not establish that the additional messages were needed, that more communication is generally bad, or that a team could infer these conventions without the shared definitions.

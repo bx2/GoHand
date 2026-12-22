@@ -54,10 +54,16 @@ def run():
         rows.extend(report.read(report.HERE / (source + '.jsonl')))
     with (report.HERE / 'handoffs.csv').open() as f:
         verdicts = score(rows, csv.DictReader(f))
+    groups = {g: [r for r in rows if r['id'] in verdicts and r['id'].startswith(g)]
+              for g in ('practice', 'recall', 'show')}
+    lesson = report.read(report.HERE / 'lesson.jsonl')
+    with (report.HERE / 'lesson-handoffs.csv').open() as f:
+        verdicts.update(score(lesson, csv.DictReader(f)))
+    for version in report.LESSONS:
+        groups['lesson-' + version] = [r for r in lesson if r['memory'].endswith('-' + version)]
     print('| Block | Tasks | Parent exact | With worker conflict | Right | Conflicting | Unresolved | Unscored |')
     print('|---|---:|---:|---:|---:|---:|---:|---:|')
-    for group in ('practice', 'recall', 'show'):
-        block = [r for r in rows if r['id'] in verdicts and r['id'].startswith(group)]
+    for group, block in groups.items():
         values = [verdicts[r['id']].values() for r in block]
         fields = collections.Counter(v for entry in values for v in entry)
         print(f"| {group} | {len(block)} | {sum(r['passed'] for r in block)} | "
