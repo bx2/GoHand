@@ -188,6 +188,9 @@ func runFollowup(t *testing.T, mode, file string, plan []memoryTrial, sources ma
 		t.Logf("%02d: %s", i+1, r.id())
 		if !t.Run(fmt.Sprintf("run%02d", i+1), func(t *testing.T) {
 			row, next := runMemoryTrial(t, r, q, replayTask{}, "", replayToken(t), prior)
+			if file == "repeat.jsonl" {
+				row["trace_hash"] = digest(q.trace)
+			}
 			if r.memory == "raw" || r.memory == "inline" {
 				row["practice_hash"] = digest(prior.Sessions)
 			}
