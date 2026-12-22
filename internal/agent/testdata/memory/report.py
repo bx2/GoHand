@@ -1,6 +1,7 @@
 """Validate the frozen trial graph and recompute matched costs, entirely offline."""
 
 import argparse
+import base64
 import collections
 import hashlib
 import json
@@ -15,6 +16,10 @@ RECALL = ('recall1', 'recall2')
 FOLLOWUP = ('solo', 'auto', 'requested')
 PRESENTATIONS = ('path', 'index', 'brief')
 DISCOVERY = ('show-transfer', 'show-recall', 'show-drift')
+LESSONS = ('definitions', 'incident', 'full')
+SEEDS = ('solo', 'auto')
+REPAIR = ('recall-nulljob', 'recall-nullidle')
+VERSIONS = ('original', 'working', 'reflected')
 FIXES = {'defaults': '955a80a0e18b5834044a27fe6d6fc41b3d29cdbf', 'fallback': 'd983970e00cfe45196c158ed270cad7182ca00bd',
          'settings': '5fed0c863758eea72ee7999cbb9c532afa3da089'}
 SOURCES = MEMORY + ('raw', 'inline')
@@ -126,6 +131,46 @@ def discovery_plan():
             for task in DISCOVERY for agent in FOLLOWUP for mem in PRESENTATIONS}
 
 
+def lesson_plan():
+    return {f'{task}-requested-{topic}-{version}': f'dream-requested-{source}'
+            for task in RECALL for topic, source in [('timing', 'dream'), ('input', 'both')] for version in LESSONS}
+
+
+def repair_plan():
+    runs = {}
+    for seed in SEEDS:
+        start = f'dream-{seed}-dream'
+        work = f'practice2-solo-{seed}-learn'
+        dream = f'dream-solo-{seed}-learn'
+        runs[f'practice1-solo-{seed}-learn'] = start
+        runs[work] = f'practice1-solo-{seed}-learn'
+        runs[dream] = work
+        for task in REPAIR:
+            for version, src in zip(VERSIONS, (start, work, dream)):
+                runs[f'{task}-solo-{seed}-{version}'] = src
+    return runs
+
+
+def snapshot_hash(files):
+    encoded = {k: base64.b64encode(v).decode() for k, v in files.items()}
+    return hashlib.sha256(json.dumps(encoded, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def lesson_snapshot(src, mem, parent):
+    name = 'MEMORY.md'
+    data = (HERE / 'artifacts' / f'{src}.{name}.txt').read_bytes()
+    require(snapshot_hash({name: data}) == parent['after'], 'lesson origin')
+    topic, version = mem.split('-')
+    title, lesson, technical = data.decode().split('\n\n', 2)
+    if version != 'full':
+        boundary = ' If a subagent is requested,' if topic == 'timing' else ' When delegating,'
+        lesson, _ = lesson.split(boundary, 1)
+        if version == 'definitions':
+            lesson = lesson.split('. ')[1] + '.' if topic == 'timing' else ''
+        data = '\n\n'.join(filter(None, (title, lesson, technical))).encode()
+    return dict(after=snapshot_hash({name: data}), files_out=1, bytes_out=len(data))
+
+
 def project_plan():
     runs = {'defaults-auto-none': '', 'fallback-auto-none': '', 'reflect-solo-reports': 'earlier'}
     for agent in ('solo', 'auto'):
@@ -170,30 +215,37 @@ def project(rows, partial=False):
     return records
 
 
-def validate(rows, partial=False, practice=None, discovery=False):
-    expected = plan() if practice is None else discovery_plan() if discovery else recall_plan()
+def validate(rows, partial=False, practice=None, study='recall'):
+    plans = {'recall': recall_plan, 'discovery': discovery_plan, 'lesson': lesson_plan, 'repair': repair_plan}
+    expected = plan() if practice is None else plans[study]()
+    discovery = study == 'discovery'
+    repair = study == 'repair'
     records, prompts, histories, raw = {}, {}, {}, {}
     for row in rows:
         task, agent, mem = row['task'], row['executor'], row['memory']
         key, src = row['id'], row['source']
         require(key == f'{task}-{agent}-{mem}' and key in expected and key not in records, 'unexpected or duplicate trial')
-        parent = records if practice is None else practice
+        parent = records if practice is None or (repair and src in records) else practice
         require(src == expected[key] and (not src or src in parent), 'wrong experience: ' + key)
         runner = 'solo' if task == 'dream' else agent
         if row['timeout']:
-            require(task in (*RECALL, *DISCOVERY) and row['status'] == 'interrupted'
+            require(task in (*RECALL, *DISCOVERY, *REPAIR) and row['status'] == 'interrupted'
                     and not row['passed'] and row['points'] == 0 and set(row['fields'].values()) == {'missing'},
                     'invalid interrupted audit: ' + key)
         else:
             require(row['status'] == 'done', 'incomplete trial: ' + key)
         prompt_class = task, runner == 'requested'
-        if practice is not None:
+        if repair:
+            require(type(row['roster_error']) is bool and type(row['helper_changed']) is bool, 'missing repair observations')
+            require(not row['helper_changed'] or row['snapshot']['after'] != row['snapshot']['before'], 'unchanged helper')
+            prompt_class = task if task == 'dream' else 'recall'
+        if practice is not None and task in (*RECALL, *DISCOVERY, *REPAIR):
             if discovery:
                 prompt_class = task, mem, agent
                 if mem == 'path' and task != 'show-recall':
                     original = practice[f"{task[5:]}-{agent}-dream"]
                     require(original['request_hash'] == row['request_hash'], 'path-only prompt changed')
-            else:
+            elif not repair:
                 prompt_class = 'recall', agent if mem == 'inline' else (agent == 'requested')
             require(set(row['fields']) == FIELDS and set(row['fields'].values()) <= {'correct', 'unknown', 'wrong', 'missing'}, 'invalid field verdict')
             require(sum(v == 'correct' for v in row['fields'].values()) == row['points'], 'wrong field count')
@@ -202,6 +254,8 @@ def validate(rows, partial=False, practice=None, discovery=False):
         require(prompts.setdefault(prompt_class, row['request_hash']) == row['request_hash'], 'unmatched request')
         snapshot = row['snapshot']
         prior = parent[src]['snapshot'] if src and mem not in ('none', 'empty', 'inline') else None
+        if study == 'lesson':
+            prior = lesson_snapshot(src, mem, prior)
         if mem == 'raw':
             require(snapshot['files_in'] == 1 and snapshot['bytes_in'] > 0, 'missing raw transcript')
             prior = raw.setdefault(src, dict(after=snapshot['before'], files_out=1, bytes_out=snapshot['bytes_in']))
@@ -343,6 +397,50 @@ def show_project(records):
             print(f"| {agent} | {m} | {r['passed']} | {r['workers']} | {cost(totals([r]))} | {cost(totals([r]+prep))} |")
 
 
+def clarifications(row):
+    assigned, sent, received = set(), set(), set()
+    for e in row['activity'] or []:
+        if e['event'] == 'queued' and e['from'] == 'root':
+            if e['kind'] == 'spawn_agent':
+                assigned.add(e['to'])
+            if e['kind'] == 'send_message' and e['to'] in assigned:
+                sent.add(e['message_id'])
+        if e['event'] == 'received' and e['message_id'] in sent:
+            received.add(e['message_id'])
+    return len(sent), len(received)
+
+
+def show_lesson(rows, practice):
+    print('\nCoordination notes (new attempts):', cost(totals(rows)))
+    prep = [r for m in ('dream', 'both') for r in preparation(practice, 'requested', m)]
+    print('Shared original preparation for both notes:', cost(totals(prep)))
+    print('| Version | Exact | Timeouts | Workers used | Access* | Sessions with follow-up | Sent | Received | Held out |')
+    print('|---|---:|---:|---:|---:|---:|---:|---:|---|')
+    for version in LESSONS:
+        block = [r for r in rows if r['memory'].endswith('-' + version)]
+        s = totals(block)
+        pairs = [clarifications(r) for r in block]
+        print(f"| {version} | {s['wins']}/4 | {s['timeouts']} | {s['teams']}/4 | {s['access']}/4 | "
+              f"{sum(x > 0 for x, _ in pairs)}/4 | {sum(x for x, _ in pairs)} | {sum(y for _, y in pairs)} | {cost(s)} |")
+
+
+def show_repair(rows, practice):
+    print('\nRepair (new attempts):', cost(totals(rows)))
+    common = [r for seed in SEEDS for r in preparation(practice, seed, 'dream')]
+    work = [r for r in rows if r['task'].startswith('practice')]
+    dreams = [r for r in rows if r['task'] == 'dream']
+    print('Already created in pilot:', cost(totals(common)))
+    print('New practice:', cost(totals(work)), 'of which feedback:', cost(feedback(work)))
+    print('Second dreams:', cost(totals(dreams)))
+    print('| Version | Exact | Timeouts | Access* | Error text | Helper changed | Held out | With added preparation | Including original preparation |')
+    print('|---|---:|---:|---:|---:|---:|---|---|---|')
+    for version, prep in zip(VERSIONS, ([], work, work + dreams)):
+        block = [r for r in rows if r['memory'].endswith('-' + version)]
+        s = totals(block)
+        print(f"| {version} | {s['wins']}/4 | {s['timeouts']} | {s['access']}/4 | {sum(r['roster_error'] for r in block)} | "
+              f"{sum(r['helper_changed'] for r in block)} | {cost(s)} | {cost(totals(block + prep))} | {cost(totals(block + prep + common))} |")
+
+
 def show(records):
     rows = list(records.values())
     total = totals(rows)
@@ -382,12 +480,16 @@ def run():
     parser.add_argument('--recall', type=Path, help='validate and display the separate recall comparison')
     parser.add_argument('--discovery', type=Path, help='check the three presentations of memory')
     parser.add_argument('--project', type=Path, help='check the project coding comparison')
-    parser.add_argument('--all', action='store_true', help='include all three follow-ups in the same directory')
+    parser.add_argument('--lesson', type=Path, help='check the two coordination notes')
+    parser.add_argument('--repair', type=Path, help='check working memory and a second dream')
+    parser.add_argument('--all', action='store_true', help='include all five follow-ups in the same directory')
     args = parser.parse_args()
     records = validate(read(args.file), args.partial)
     show(records)
     rows = list(records.values())
-    for label in ('recall', 'discovery', 'project'):
+    comparisons = {'recall': (recall_plan, show_recall), 'discovery': (discovery_plan, show_discovery),
+                   'lesson': (lesson_plan, show_lesson), 'repair': (repair_plan, show_repair)}
+    for label in ('recall', 'discovery', 'project', 'lesson', 'repair'):
         path = args.file.parent / (label + '.jsonl') if args.all else getattr(args, label)
         if not path:
             continue
@@ -396,11 +498,10 @@ def run():
             if extra.keys() == project_plan().keys():
                 show_project(extra)
         else:
-            extra = validate(read(path), args.partial, records, label == 'discovery')
-            if label == 'discovery' and extra.keys() == discovery_plan().keys():
-                show_discovery(list(extra.values()), records)
-            if label == 'recall' and extra.keys() == recall_plan().keys():
-                show_recall(list(extra.values()), records)
+            extra = validate(read(path), args.partial, records, label)
+            expected, display = comparisons[label]
+            if extra.keys() == expected().keys():
+                display(list(extra.values()), records)
         rows.extend(extra.values())
     events = collections.Counter(ev['event'] for r in rows for ev in r['activity'] or [])
     print(f"\nRouting: {events['queued']} queued, {events['received']} received, "

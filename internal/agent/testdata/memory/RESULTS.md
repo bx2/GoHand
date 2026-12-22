@@ -60,3 +60,17 @@ Four requested teams used the two coordination notes. All four parents sent a fo
 On the second raw trial the parent replied 2.3 seconds before the worker finished. On the second dream trial the worker sent the numbers directly before its final report. Neither final report had a receipt. On the second no-history trial the parent had one 150.7-second generation with 7,432 output tokens. A worker report waited 108.4 seconds to enter context. The same parent still produced a 4/9 answer within the deadline. The [individual routes](recall.jsonl) distinguish these cases.
 
 Cases 22 and 28 (second trace, requested worker, empty notes or inline feedback) stopped at four minutes. Each assignment arrived within 17 ms. Neither worker recorded a completed model call. The parents recorded six and five calls respectively. These are two incomplete attempts, not 18 incorrect fields. Their stopped-worker reports account for two more missing receipts. Their time and all recorded usage are included; any unreported use is unknown. The logs don't establish why the calls didn't complete. Both stops were inspected, then only unattempted cases were resumed from the [same build](https://github.com/bx2/GoHand/commit/6113bba0d244a748ee04bcfbf12ee4a8208aa090). No replacement trials were counted.
+
+## Showing filenames changed what agents opened
+
+The [discovery comparison](DISCOVERY.md) held the files fixed within each executor. Each presentation had nine attempts: three questions × Bash only, optional workers and a requested team. Every one of the [27 answers](discovery.jsonl) scored 9/9. No optional-worker run delegated. All nine requested teams did. No session changed its snapshot. The [offline check](../../memory_discovery_darwin_test.go) rebuilds the exact user requests from the archived artifacts and compares their hashes with the [recorded run](https://github.com/bx2/GoHand/commit/3acc74095e44e8be4f2bcf447ccee905cf157d13).
+
+| What the parent saw | File access | Same rules | Recall | Changed rules | Total | Calls | Uncached input | Output |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Directory path | 3/9 | 55.6 s | 49.0 s | 55.5 s | 160.1 s | 56 | 65,179 | 5,408 |
+| Path and filenames | 9/9 | 41.2 s | 50.4 s | 48.8 s | 140.4 s | 51 | 50,055 | 4,715 |
+| Also the Markdown note | 6/9 | 35.7 s | 37.2 s | 67.5 s | 140.4 s | 46 | 41,424 | 5,484 |
+
+Seconds are totals over three attempts per question, excluding shared preparation. The path alone led to recorded file access only in the three questions about prior conventions. **Listing filenames was enough to elicit access even on the six self-contained questions.** The list used 23% less uncached input than the path alone overall, with no change in accuracy. This doesn't establish that automatically scanning directories saves tokens on unrelated tasks. Each folder had just one or two relevant files. No trial here measured a large, mixed or untrusted store.
+
+When the Markdown note was already visible, only the six trials with a separate helper showed file access. The three requested-team histories had no separate helper. On the changed definitions, showing the note took longer in aggregate than the other presentations, even though no parent returned a stale answer. File access is an observation about the session, not evidence that a specific participant read a note, executed code or believed it.

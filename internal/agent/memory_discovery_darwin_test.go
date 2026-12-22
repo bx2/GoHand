@@ -55,6 +55,16 @@ func discoveryHeader(t *testing.T, mode string, notes memoryNotes) string {
 	return header + "\nCurrent request:\n"
 }
 
+func discoveryTasks(t *testing.T) map[string]memoryTask {
+	t.Helper()
+	transfer := auditTask(t, "show-transfer", "pair", "lines", false)
+	recall := transfer
+	recall.name = "show-recall"
+	recall.request = recallRequest
+	drift := auditTask(t, "show-drift", "pair", "standing", true)
+	return map[string]memoryTask{transfer.name: transfer, recall.name: recall, drift.name: drift}
+}
+
 func TestMemoryDiscovery(t *testing.T) {
 	mode := os.Getenv("GOHAND_MEMORY_DISCOVERY")
 	if mode != "check" && mode != "chatgpt" {
@@ -65,12 +75,7 @@ func TestMemoryDiscovery(t *testing.T) {
 	}
 	plan := discoveryPlan()
 	sources := recallInputs(t, os.Getenv("GOHAND_MEMORY_SOURCE"), plan)
-	transfer := auditTask(t, "show-transfer", "pair", "lines", false)
-	recall := transfer
-	recall.name = "show-recall"
-	recall.request = recallRequest
-	drift := auditTask(t, "show-drift", "pair", "standing", true)
-	runFollowup(t, mode, "discovery.jsonl", plan, sources, map[string]memoryTask{transfer.name: transfer, recall.name: recall, drift.name: drift})
+	runFollowup(t, mode, "discovery.jsonl", plan, sources, discoveryTasks(t))
 }
 
 func TestDiscoveryCue(t *testing.T) {
@@ -86,5 +91,20 @@ func TestDiscoveryCue(t *testing.T) {
 	}
 	if len(seen) != 27 {
 		t.Fatal(len(seen))
+	}
+}
+
+func TestSavedMemoryDiscovery(t *testing.T) {
+	tasks, records := discoveryTasks(t), savedMemoryRows(t, "discovery")
+	for _, r := range discoveryPlan() {
+		notes := savedDream(t, r.source)
+		request := discoveryHeader(t, r.memory, notes) + tasks[r.task].request
+		if r.runner() == "requested" {
+			request += requestWorker
+		}
+		row := records[r.id()]
+		if digest(notes) != row.Get("snapshot")["before"] || digest(request) != row["request_hash"] {
+			t.Fatal("mismatched memory or prompt", r.id())
+		}
 	}
 }

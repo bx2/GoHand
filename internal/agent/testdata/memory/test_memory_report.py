@@ -17,6 +17,8 @@ class MemoryReportTests(unittest.TestCase):
         self.assertEqual(len(report.recall_plan()), 42)
         self.assertEqual(len(report.discovery_plan()), 27)
         self.assertEqual(len(report.project_plan()), 9)
+        self.assertEqual(len(report.lesson_plan()), 12)
+        self.assertEqual(len(report.repair_plan()), 18)
         with self.assertRaisesRegex(ValueError, 'incomplete'):
             report.validate(self.rows[:-1])
         with self.assertRaisesRegex(ValueError, 'duplicate'):
@@ -88,6 +90,34 @@ class MemoryReportTests(unittest.TestCase):
         records['recall2-auto-raw']['snapshot']['before'] = report.EMPTY
         with self.assertRaisesRegex(ValueError, 'memory mismatch'):
             report.validate(rows, practice=self.records)
+
+    def test_discovery_contrast(self):
+        rows = report.read(report.HERE / 'discovery.jsonl')
+        for r in rows:
+            export.check_public(r)
+        checked = report.validate(rows, practice=self.records, study='discovery')
+        self.assertEqual(report.totals(rows)['wins'], 27)
+        path = checked['show-drift-solo-path']
+        indexed = checked['show-drift-solo-index']
+        indexed['request_hash'] = path['request_hash']
+        with self.assertRaisesRegex(ValueError, 'missing discovery contrast'):
+            report.validate(rows, practice=self.records, study='discovery')
+        path['request_hash'] = 'another'
+        with self.assertRaisesRegex(ValueError, 'path-only'):
+            report.validate(rows, practice=self.records, study='discovery')
+
+    def test_follow_up_is_directional(self):
+        activity = [
+            {'event': 'queued', 'kind': 'spawn_agent', 'message_id': 'm1', 'to': 'w1', 'from': 'root'},
+            {'event': 'queued', 'kind': 'send_message', 'message_id': 'm2', 'to': 'root', 'from': 'w1'},
+            {'event': 'received', 'message_id': 'm2'},
+        ]
+        row = {'activity': activity}
+        self.assertEqual(report.clarifications(row), (0, 0))
+        activity.append({'event': 'queued', 'kind': 'send_message', 'message_id': 'm3', 'to': 'w1', 'from': 'root'})
+        self.assertEqual(report.clarifications(row), (1, 0))
+        activity.append({'event': 'received', 'message_id': 'm3'})
+        self.assertEqual(report.clarifications(row), (1, 1))
 
     def test_payback_is_per_correct_matched_task(self):
         rows = [deepcopy(self.records[f'{t}-solo-{m}']) for t in ('transfer', 'drift') for m in ('dream', 'none')]
