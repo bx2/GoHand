@@ -81,12 +81,17 @@ func (a *Agent) AcknowledgeSettings(failed bool) {
 	}
 }
 
-// Don't consume input for a rejected selection, or overtake a setting
-// queued just after the worker checked for changes. The UI drains leftovers.
+// Settle settings and take eligible input at the same boundary. A second
+// edit can arrive during a save; don't let it overtake an earlier follow-up.
 func (a *Agent) takeForCall(ctx context.Context) []QueuedInput {
 	a.inboxMu.Lock()
+	for a.settings != nil && ctx.Err() == nil {
+		a.inboxMu.Unlock() // Never hold the inbox lock during I/O or notification.
+		a.applyPendingSettings()
+		a.inboxMu.Lock()
+	}
 	defer a.inboxMu.Unlock()
-	if ctx.Err() != nil || a.inputHeld() || a.settings != nil {
+	if ctx.Err() != nil || a.inputHeld() {
 		return nil
 	}
 	return a.drainInput()

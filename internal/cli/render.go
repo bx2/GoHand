@@ -430,7 +430,14 @@ func (u *app) bottom() (rows []string, x, y int) {
 	rows = append(rows, line)
 	switch {
 	case !u.searching && len(u.menu) > 0:
-		rows = append(rows, u.menuRows(h-len(rows))...)
+		room := h - len(rows)
+		if u.pendingSettings != nil {
+			room--
+		}
+		rows = append(rows, u.menuRows(room)...)
+		if u.pendingSettings != nil {
+			rows = append(rows, u.footer())
+		}
 	case u.shortcuts:
 		rows = append(rows, u.shortcutRows()...)
 	default:

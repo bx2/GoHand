@@ -30,9 +30,18 @@ import (
 // followed by Enter in the same batch goes straight to the normal request.
 func (u *app) handleKeys(keys []string) {
 	before := u.editor.Text
+	// The screen is painted between reads, never between keys in a read.
+	// A second Enter must not confirm a newly revealed draft or command.
+	visible := u.reviewingDraft && u.panel == nil && !u.searching
+	remaining := len(u.recovered)
 	for _, k := range keys {
 		if u.quitting {
 			return
+		}
+		if u.reviewingDraft && u.panel == nil && !u.searching && (!visible || len(u.recovered) != remaining) {
+			if k == termui.Enter || !u.busy() && (k == termui.Esc || k == "\x03") {
+				continue
+			}
 		}
 		u.key(k)
 	}

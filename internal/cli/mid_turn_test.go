@@ -1117,3 +1117,53 @@ func TestDelayedRejectionStillHonorsActiveDowngrade(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeBudgetIncludesReplyAfterMeasuredPrefix(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model gpt-6.1-sol")
+	u.submit("first")
+	request()
+	reply(model.Assistant(config.Responses, strings.Repeat("a", 1000)), 255600)
+	finishImageTurn(t, u)
+	// The input alone fits Mini's 255616-token budget. Its reply does not.
+	u.submit("/model gpt-5.4-mini")
+	if u.c.Model != "gpt-6.1-sol" || !strings.Contains(visibleLines(u.conversation()), "/compact") {
+		t.Fatal("expected the direct switch to fail")
+	}
+	o := u.opts
+	o.flags = Item{"model": "gpt-5.4-mini"}
+	c, err := o.resolved(u.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.start(u.s, c); err == nil || !strings.Contains(err.Error(), "/compact") {
+		t.Fatal("resume lost the unmeasured reply", err)
+	}
+}
+
+func TestOneRecoveredDraftPerTerminalRead(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.reviewingDraft = true
+	u.editor.Set("visible")
+	u.recovered = []string{"unseen", "!pwd"}
+	u.handleKeys([]string{termui.Enter, termui.Enter})
+	if len(u.queued) != 1 || u.editor.Text != "unseen" {
+		t.Fatal("submitted an unseen draft", len(u.queued), u.editor.Text)
+	}
+	u.handleKeys([]string{termui.Enter, termui.Enter})
+	if len(u.queued) != 2 || u.editor.Text != "!pwd" {
+		t.Fatal("submitted an unseen command", len(u.queued), u.editor.Text)
+	}
+}
+
+func TestPendingSpeedAlongsideSuggestions(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.screen.Width, u.screen.Height = 90, 24
+	u.cancel = func() {}
+	u.handleKeys([]string{"/", termui.Faster})
+	rows, _, _ := u.bottom()
+	if text := visibleLines(rows); len(u.menu) == 0 || !strings.Contains(text, u.menu[0].Label) || !strings.Contains(text, "pending") || !strings.Contains(text, "⚡") {
+		t.Fatal("missing autocomplete or pending speed", text)
+	}
+}

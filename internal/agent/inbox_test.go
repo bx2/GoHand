@@ -183,3 +183,28 @@ func TestReselectionDuringSwitchValidation(t *testing.T) {
 		t.Fatal("inherited rejected model effort", a.Config.Effort, saved.Effort, err)
 	}
 }
+
+func TestSettingsArrivingDuringSaveDoNotSkipInput(t *testing.T) {
+	a, requests := conversation(t, nil, []Item{call("c1", "printf done")}, []Item{say("done")})
+	const followUp = "stop before further changes"
+	a.Notify = func(kind string, d Item) {
+		switch kind {
+		case "tool_start":
+			if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Speed: "fast"}); err != nil {
+				t.Fatal(err)
+			}
+			a.Queue(Message{Text: followUp})
+		case "settings":
+			if d["result"].(SettingsResult).Change.Speed != "" {
+				if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Effort: "low"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	submit(t, a, "first")
+	next := (*requests)[1]
+	if next["service_tier"] != "fast" || next.Get("reasoning")["effort"] != "low" || strings.Count(obj.Compact(next["input"]), followUp) != 1 || len(a.TakePending()) != 0 {
+		t.Fatal("settings overtook queued input", next["service_tier"], next["reasoning"], next["input"])
+	}
+}

@@ -198,7 +198,6 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		// Empty replies and provider recovery retry the same logical request.
 		// Defer all fresh input until the next budget and settings check.
 		if !retrying {
-			a.applyPendingSettings()
 			for _, msg := range a.takeForCall(ctx) {
 				if msg.Shell != nil {
 					a.appendContext(msg.Text, msg.Shell)

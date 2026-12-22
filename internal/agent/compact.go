@@ -67,15 +67,25 @@ func (a *Agent) tokens() int {
 	if len(a.items) == a.saved && m.Context > 0 && m.Prefix != "" && m.Count == a.encoded.count && m.Prefix == a.encoded.prefix && m.Request == a.signature() {
 		return m.Context + estimate(a.items[m.Count:])
 	}
-	return a.contextTokens(a.items)
+	return a.contextTokens(a.items, false)
 }
 
-func (a *Agent) contextTokens(items []Item) int {
+func (a *Agent) contextTokens(items []Item, measuredFloor bool) int {
 	m := a.Session.State
-	if m.Context > 0 && m.Count >= 0 && m.Count <= len(items) && m.Prefix == fingerprint(items[:m.Count]) && m.Request == a.signature() {
-		return m.Context + estimate(items[m.Count:])
+	measured := m.Context
+	if measured > 0 && m.Count >= 0 && m.Count <= len(items) && m.Prefix == fingerprint(items[:m.Count]) {
+		// Usage measures only the prefix sent to the provider. Keep the
+		// subsequent reply and tool results in the floor across model changes.
+		measured += estimate(items[m.Count:])
+		if m.Request == a.signature() {
+			return measured
+		}
 	}
-	return estimate(a.prompt) + estimate(a.tools) + estimate(items)
+	used := estimate(a.prompt) + estimate(a.tools) + estimate(items)
+	if measuredFloor {
+		return max(used, measured)
+	}
+	return used
 }
 
 // Check the active transcript under the writer lock. Do not silently run a
@@ -100,12 +110,8 @@ func (a *Agent) checkWindow(previous, next config.Config) error {
 			return fmt.Errorf("transcript.json: %w", err)
 		}
 	}
-	used := a.contextTokens(items)
-	// The last measured input is a useful floor across a model change,
-	// but becomes stale after an edit, rewind or manual compaction.
-	if !edited && !a.Session.State.Pending {
-		used = max(used, a.Session.State.Context)
-	}
+	// Don't impose a stale floor after an edit, rewind or manual compaction.
+	used := a.contextTokens(items, !edited && !a.Session.State.Pending)
 	if used > next.Window-reserve {
 		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))
 	}
