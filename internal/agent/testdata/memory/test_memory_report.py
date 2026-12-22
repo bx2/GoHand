@@ -1,8 +1,10 @@
+import csv
 import json
 from copy import deepcopy
 import unittest
 
 import export
+import handoffs
 import report
 
 
@@ -118,6 +120,24 @@ class MemoryReportTests(unittest.TestCase):
         self.assertEqual(report.clarifications(row), (1, 0))
         activity.append({'event': 'received', 'message_id': 'm3'})
         self.assertEqual(report.clarifications(row), (1, 1))
+
+    def test_scored_handoffs(self):
+        rows = [r for source in ('study', 'recall', 'discovery') for r in report.read(report.HERE / (source + '.jsonl'))]
+        with (report.HERE / 'handoffs.csv').open() as f:
+            entries = list(csv.DictReader(f))
+        scores = handoffs.score(rows, entries)
+        conflicts = [r for r in rows if 'conflict' in scores.get(r['id'], {}).values()]
+        self.assertEqual((len(entries), len(conflicts), sum(r['passed'] for r in conflicts)), (28, 9, 8))
+        self.assertEqual(scores['show-transfer-requested-path']['ack_ms'], 'unresolved')
+        self.assertEqual(scores['show-drift-requested-index'],
+                         dict(ack_ms='conflict', messages='conflict', worker_input='right'))
+        for broken in (entries[:-1], entries + entries[-1:]):
+            with self.assertRaisesRegex(ValueError, 'handoff'):
+                handoffs.score(rows, broken)
+        timed = next(v for v in entries if v['id'] == 'recall2-requested-inline')
+        timed['ack_ms'] = '4940'
+        with self.assertRaisesRegex(ValueError, 'unexpected worker value'):
+            handoffs.score(rows, entries)
 
     def test_payback_is_per_correct_matched_task(self):
         rows = [deepcopy(self.records[f'{t}-solo-{m}']) for t in ('transfer', 'drift') for m in ('dream', 'none')]
