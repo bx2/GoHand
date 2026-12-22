@@ -222,7 +222,7 @@ func (u *app) footerWidth(w int) string {
 		}
 		size = windowLabel(window)
 		ratio := float64(max(0, min(used, window))) / float64(window)
-		right = fmt.Sprintf("%.0f%%/%s", ratio*100, size)
+		right = fmt.Sprintf("◉ %.0f%%/%s", ratio*100, size)
 	}
 	if shortHint != "" && ansi.StringWidth(left+hint+right)+3 > w-4 {
 		hint = shortHint
@@ -260,9 +260,9 @@ func (u *app) footerWidth(w int) string {
 	}
 	r := m.LastResponse
 	if r.FirstTextMS > 0 {
-		add("TTFT " + latency(r.FirstTextMS))
+		add("⚡ " + latency(r.FirstTextMS))
 	} else if r.FirstPreviewMS > 0 {
-		add("TTFP " + latency(r.FirstPreviewMS))
+		add("⚒ " + latency(r.FirstPreviewMS))
 	}
 	if percent := cachePercent(r); percent != "" {
 		add("♻ " + percent)
