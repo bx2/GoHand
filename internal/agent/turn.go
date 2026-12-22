@@ -125,6 +125,9 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 			turn.InitialContext = sync.OnceValues(turn.InitialContext)
 		}
 		a.initial = turn.InitialContext
+		if err := a.prepareStandbys(ctx); err != nil {
+			return failed(err)
+		}
 		a.team.setActive(true)
 		defer a.team.setActive(false)
 	}

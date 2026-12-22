@@ -10,7 +10,10 @@ import (
 // never becomes a draft, a user prompt or a reason to run the idle root.
 // A direct message may steer a live call. Completion notices are consumed
 // at model boundaries, or by an explicit wait for that exact run.
-type agentMail struct{ completion *agentRun }
+type agentMail struct {
+	completion *agentRun
+	job        bool
+}
 
 func (a *Agent) post(from string, body Item, completion *agentRun) {
 	text := "[agent] " + obj.Compact(body.With(Item{"from": from}))
@@ -41,7 +44,7 @@ func (a *Agent) deliverMail() {
 func (a *Agent) hasDirectMessage() bool {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	return slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return q.mail != nil && q.mail.completion == nil })
+	return slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return q.mail != nil && !q.mail.job && q.mail.completion == nil })
 }
 
 func (a *Agent) interruptWait(want []*agentRun) bool {

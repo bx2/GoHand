@@ -75,17 +75,27 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int) error {
 	m := &a.Session.State
 	m.Tools++
 	data := Item{"name": name, "args": args, "id": call.ID}
-	var job bashJob
 	var jobs []bashJob
-	if result == "" {
-		switch name {
-		case "bash":
-			job, result = a.prepareBash(args, k, "")
-			if result == "" {
-				data["output"] = job.path
+	background := false
+	if result == "" && (name == "bash" || name == "parallel") {
+		params := args
+		if raw, ok := args["background"]; ok {
+			if background, ok = raw.(bool); a.team.jobs == nil || !ok {
+				result = name + ": invalid background option; nothing was run"
 			}
-		case "parallel":
-			jobs, result = a.prepareParallel(args, k)
+			params = args.Without("background")
+		}
+		if result == "" {
+			if name == "bash" {
+				var job bashJob
+				job, result = a.prepareBash(params, k, "")
+				if result == "" {
+					data["output"] = job.path
+					jobs = []bashJob{job}
+				}
+			} else {
+				jobs, result = a.prepareParallel(params, k)
+			}
 		}
 	}
 	a.record("tool_call", data)
@@ -96,15 +106,8 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int) error {
 	info := Item{"name": name, "id": call.ID}
 	if result == "" {
 		switch {
-		case name == "bash":
-			out := job.run(ctx, a.Config, a.Session)
-			if out["exit_code"] != nil {
-				m.Bash++
-			}
-			info = info.With(out)
-			result = out.String("result")
-		case name == "parallel":
-			result = a.parallel(ctx, jobs, info)
+		case len(jobs) > 0:
+			result = a.commands(ctx, jobs, info, background)
 		case a.Config.Persistent() && m.Auth == "chatgpt" && name == "clock.curr_time":
 			result = "It is " + model.UTC(time.Now()) + "."
 		case a.Config.Persistent() && m.Auth == "chatgpt" && name == "clock.sleep":

@@ -1,0 +1,177 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gohand/internal/files"
+	"gohand/internal/model"
+	"gohand/internal/obj"
+)
+
+func waitFile(ctx context.Context, path string) bool {
+	for !files.Exists(path) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	return true
+}
+
+func TestActorHandsKeepWorking(t *testing.T) {
+	for _, variant := range []string{"user", "worker", "parallel", "background"} {
+		t.Run(variant, func(t *testing.T) {
+			a, _ := conversation(t, nil)
+			defer a.Close()
+			if err := a.EnableActors(0); err != nil {
+				t.Fatal(err)
+			}
+			dir := a.Config.Dir
+			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+			defer cancel()
+			done := make(chan bool, 1)
+			if variant != "background" {
+				go func() {
+					if !waitFile(ctx, filepath.Join(dir, "running")) {
+						done <- false
+						return
+					}
+					if variant == "worker" {
+						a.post("sibling", Item{"message": "change now"}, nil)
+					} else {
+						a.Queue(Message{Text: "change now"})
+					}
+					done <- true
+				}()
+			}
+			cmd := Item{"command": "touch running; until test -e released; do sleep .01; done; echo processed > completed; printf 'OUT%s' COME"}
+			teamProvider(t, a, func(_ context.Context, req Item, _ string, result map[string]string) []Item {
+				input := obj.Compact(req["input"])
+				if result["slow"] == "" {
+					if variant == "parallel" {
+						return []Item{parallelCall("slow", cmd, Item{"command": "printf 'SECOND%s' HALF"})}
+					}
+					return []Item{agentCall("bash", "slow", cmd.With(Item{"background": variant == "background"}))}
+				}
+				if result["release"] == "" {
+					if !strings.Contains(result["slow"], "Running job") || files.Exists(filepath.Join(dir, "completed")) || variant != "background" && !strings.Contains(input, "change now") {
+						t.Error("mind was blocked or missed the new message")
+					}
+					return []Item{call("release", "touch released"), agentCall("wait_event", "listen", Item{"timeout_s": 2})}
+				}
+				if strings.Count(input, "OUTCOME") != 1 || variant == "parallel" && !strings.Contains(input, "SECONDHALF") || len(model.Open(req.Objects("input"))) != 0 {
+					t.Error("missing, repeated or unpaired command output")
+				}
+				return []Item{say("ok")}
+			})
+			out := a.Submit(ctx, Message{Text: "start"}, false)
+			a.Drain(ctx)
+			if !out.OK() || variant != "background" && !<-done || !files.Exists(filepath.Join(dir, "completed")) {
+				t.Fatal(out)
+			}
+			if a.Session.State.Calls != 3 || a.hasPending() || len(a.team.jobs) != 0 {
+				t.Fatal(a.Session.State.Calls, a.hasPending())
+			}
+		})
+	}
+}
+
+func TestActorStandbys(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	if err := a.EnableActors(2); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	teamProvider(t, a, func(_ context.Context, req Item, task string, result map[string]string) []Item {
+		if !strings.HasPrefix(task, "environment ") || !strings.Contains(obj.Compact(req["tools"]), "wait_event") {
+			t.Error("missing environment or tools")
+		}
+		if task != "environment root" {
+			if strings.Contains(obj.Compact(req["input"]), "second question") {
+				return []Item{say("again")}
+			}
+			if !strings.Contains(task, "first question") {
+				t.Errorf("unexpected activation: %q", task)
+			}
+			return []Item{say("answered")}
+		}
+		if id == "" {
+			workers := a.Workers()
+			if len(workers) != 2 || workers[0]["status"] != "idle" || workers[1]["status"] != "idle" {
+				t.Error(workers)
+				return []Item{say("missing")}
+			}
+			id = workers[0].String("id")
+			if !strings.Contains(obj.Compact(req["tools"]), id) {
+				t.Error("missing standby advertisement")
+			}
+			return []Item{say("no work yet")}
+		}
+		if result["first"] == "" {
+			return []Item{agentCall("send_message", "first", Item{"id": id, "message": "first question"}), agentCall("wait_agent", "wait", Item{})}
+		}
+		if !strings.Contains(result["wait"], "answered") || strings.Contains(result["wait"], "idle") {
+			t.Error(result)
+		}
+		return []Item{say("done")}
+	})
+	out := a.RunTurn(t.Context(), Turn{Message: Message{Text: "root"}, InitialContext: func() (string, error) { return "environment ", nil }})
+	if !out.OK() || a.Session.State.Calls != 1 || id == "" {
+		t.Fatal(out, id, a.Session.State.Calls)
+	}
+	submit(t, a, "ask it")
+	if !strings.HasPrefix(a.MessageWorker(t.Context(), id, "second question"), "Resumed") {
+		t.Fatal("failed to resume")
+	}
+	a.Drain(t.Context())
+	if w := a.Workers(); w[0].Get("usage").Int("model_calls") != 2 || w[1]["status"] != "idle" || a.Session.State.Calls != 5 {
+		t.Fatal(w, a.Session.State.Calls)
+	}
+}
+
+func TestActorExit(t *testing.T) {
+	for _, action := range []string{"cancel", "close", "drain"} {
+		t.Run(action, func(t *testing.T) {
+			a, _ := conversation(t, nil, []Item{agentCall("bash", "bg", Item{"command": "touch started; until test -e release; do sleep .01; done; touch completed", "background": true})}, []Item{say("started")})
+			defer a.Close()
+			if err := a.EnableActors(0); err != nil {
+				t.Fatal(err)
+			}
+			var id string
+			a.Notify = func(kind string, d Item) {
+				if kind == "job_start" {
+					id = d.String("job_id")
+				}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			submit(t, a, "start")
+			if id == "" || !waitFile(ctx, filepath.Join(a.Config.Dir, "started")) {
+				t.Fatal("failed to start")
+			}
+			switch action {
+			case "cancel":
+				if a.cancelJob(id) != "cancellation requested" {
+					t.Fatal("cancel failed")
+				}
+			case "close":
+				a.Close()
+			case "drain":
+				if err := os.WriteFile(filepath.Join(a.Config.Dir, "release"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.Drain(ctx)
+			if ctx.Err() != nil || len(a.team.jobs) != 0 || a.Session.State.Calls != 2 || files.Exists(filepath.Join(a.Config.Dir, "completed")) != (action == "drain") {
+				t.Fatal("incorrect handoff or shutdown")
+			}
+		})
+	}
+}

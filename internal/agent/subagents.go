@@ -24,6 +24,7 @@ type agentTeam struct {
 	notify           model.Listener
 	mu               sync.Mutex
 	active, stopping bool
+	jobs             map[string]*backgroundJob
 	children         []*subagent // all depths, in spawn order
 	workers          session.WorkerUsage
 	cost             float64
@@ -128,45 +129,64 @@ func (a *Agent) spawn(ctx context.Context, args Item) string {
 			return "spawn_agent: " + err.Error()
 		}
 	}
-	s, err := a.Session.CreateChild(c)
+	j, err := a.prepareWorker(c, task, mode)
 	if err != nil {
 		return "spawn_agent: " + err.Error()
 	}
 	turn := Turn{Message: Message{Text: task}, InitialContext: a.initial, HeadlessTask: true}
 	if mode == "fork" {
-		if err := a.forkChild(s, c); err != nil {
-			os.RemoveAll(s.Path)
-			return "spawn_agent: " + err.Error()
-		}
-		s.State.PersistentPrefix = a.Session.State.PersistentPrefix && c.Model == a.Config.Model
 		turn.InitialContext = func() (string, error) {
 			return "[harness] The preceding conversation is a snapshot of the parent before delegation. Your independent task:\n\n", nil
 		}
 	}
-	worker, err := New(s, c)
-	if err != nil {
-		os.RemoveAll(s.Path)
-		return "spawn_agent: " + err.Error()
-	}
-	worker.Terminal, worker.team, worker.initial = a.Terminal, a.team, a.initial
-	worker.Client.Credentials = a.Client.Credentials
-	worker.Client.HTTP = a.Client.HTTP
-	if a.Client.Trace != nil {
-		worker.EnableTracing()
-	}
 	g := a.team
-	j := &subagent{id: s.ID, task: task, path: s.Path, mode: mode, parent: a, worker: worker}
-	worker.self = j
-	worker.Notify = j.observe
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if ctx.Err() != nil || g.stopping || g.find(s.ID) != nil {
-		os.RemoveAll(s.Path)
+	if ctx.Err() != nil || g.stopping || g.find(j.id) != nil {
+		g.mu.Unlock()
+		j.discard()
 		return "spawn_agent: session interrupted or duplicate id"
 	}
 	g.children = append(g.children, j)
 	j.start(turn)
-	return obj.Compact(Item{"id": s.ID, "status": "started", "context": mode, "model": c.Model, "effort": c.Effort, "session": s.Path})
+	g.mu.Unlock()
+	return obj.Compact(Item{"id": j.id, "status": "started", "context": mode, "model": c.Model, "effort": c.Effort, "session": j.path})
+}
+
+func (a *Agent) prepareWorker(c config.Config, task, mode string) (*subagent, error) {
+	s, err := a.Session.CreateChild(c)
+	if err != nil {
+		return nil, err
+	}
+	if mode == "fork" {
+		if err := a.forkChild(s, c); err != nil {
+			os.RemoveAll(s.Path)
+			return nil, err
+		}
+		s.State.PersistentPrefix = a.Session.State.PersistentPrefix && c.Model == a.Config.Model
+	}
+	worker, err := New(s, c)
+	if err != nil {
+		os.RemoveAll(s.Path)
+		return nil, err
+	}
+	worker.Terminal, worker.team, worker.initial = a.Terminal, a.team, a.initial
+	worker.Client.Credentials = a.Client.Credentials
+	worker.Client.HTTP = a.Client.HTTP
+	if a.team.jobs != nil {
+		worker.tools = a.tools
+	}
+	if a.Client.Trace != nil {
+		worker.EnableTracing()
+	}
+	j := &subagent{id: s.ID, task: task, path: s.Path, mode: mode, parent: a, worker: worker}
+	worker.self = j
+	worker.Notify = j.observe
+	return j, nil
+}
+
+func (j *subagent) discard() {
+	j.worker.Client.Close()
+	os.RemoveAll(j.path)
 }
 
 // Called under the team lock. A foreground turn's context is cancelled even
@@ -267,6 +287,7 @@ func (a *Agent) InterruptWorkers() {
 	g := a.team
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.cancelJobs(nil)
 	for _, j := range g.children {
 		j.run.cancel()
 	}
@@ -275,11 +296,15 @@ func (a *Agent) InterruptWorkers() {
 func (g *agentTeam) stopAll(closeSession bool) {
 	g.mu.Lock()
 	g.stopping = true
+	jobs := g.cancelJobs(nil)
 	children := g.children
 	for _, j := range children {
 		j.run.cancel()
 	}
 	g.mu.Unlock()
+	for _, done := range jobs {
+		<-done
+	}
 	for _, j := range children {
 		<-j.run.done
 		if closeSession {
@@ -313,6 +338,10 @@ func (a *Agent) Drain(ctx context.Context) {
 	for {
 		g.mu.Lock()
 		var done <-chan struct{}
+		for _, job := range g.jobs {
+			done = job.done
+			break
+		}
 		for _, j := range g.children {
 			if j.running() {
 				done = j.run.done

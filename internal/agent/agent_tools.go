@@ -38,9 +38,16 @@ func (a *Agent) agentTool(ctx context.Context, name string, args Item) string {
 			return "stop_agent: expected only id"
 		}
 		return a.stop(ctx, args.String("id"))
-	default:
-		return "unknown tool " + name
+	case "wait_event":
+		if a.team.jobs != nil {
+			return a.waitEvent(ctx, args)
+		}
+	case "cancel_job":
+		if a.team.jobs != nil && len(args) == 1 {
+			return a.cancelJob(args.String("id"))
+		}
 	}
+	return "unknown tool " + name
 }
 
 func (a *Agent) directory() []Item {
@@ -84,6 +91,11 @@ func (a *Agent) send(ctx context.Context, from, id, message string) string {
 	if g.stopping || ctx.Err() != nil || j.run.report == nil && j.run.ctx.Err() != nil {
 		return "send_message: agent stopping"
 	}
+	if j.task == "" {
+		j.task = message
+		j.start(Turn{Message: Message{Text: "[agent] " + obj.Compact(Item{"from": from, "message": message})}, InitialContext: j.worker.initial, HeadlessTask: true})
+		return "Started " + id
+	}
 	j.worker.post(from, Item{"message": message}, nil)
 	if j.run.report != nil {
 		j.start(Turn{mailOnly: true, HeadlessTask: true})
@@ -102,7 +114,11 @@ func (a *Agent) stop(ctx context.Context, id string) string {
 	}
 	r := j.run
 	r.cancel()
+	jobs := g.cancelJobs(j.worker)
 	g.mu.Unlock()
+	for _, done := range jobs {
+		<-done
+	}
 	if a == j.worker {
 		return "Stopping"
 	}
@@ -127,7 +143,7 @@ func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
 	var selected []*subagent
 	if len(ids) == 0 {
 		for _, j := range g.children {
-			if j.parent == a {
+			if j.parent == a && j.task != "" {
 				selected = append(selected, j)
 			}
 		}
@@ -195,5 +211,6 @@ func (a *Agent) StopWorker(id string) {
 	defer g.mu.Unlock()
 	if j := g.find(id); j != nil {
 		j.run.cancel()
+		g.cancelJobs(j.worker)
 	}
 }

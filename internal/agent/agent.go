@@ -61,12 +61,14 @@ func (o Outcome) OK() bool     { return o.Status == "replied" || o.Status == "do
 func failed(err error) Outcome { return Outcome{"error", err.Error()} }
 
 type Agent struct {
-	team     *agentTeam
-	self     *subagent
-	initial  func() (string, error)
-	notifyMu sync.Mutex
-	trace    session.Recorder
-	timer    responseTimer
+	team        *agentTeam
+	standbys    int
+	standingIDs []string
+	self        *subagent
+	initial     func() (string, error)
+	notifyMu    sync.Mutex
+	trace       session.Recorder
+	timer       responseTimer
 	transcript
 	Session            session.Session
 	Config             config.Config
