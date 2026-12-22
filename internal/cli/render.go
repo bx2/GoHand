@@ -210,8 +210,6 @@ func (u *app) footerWidth(w int) string {
 	case strings.HasPrefix(u.editor.Text, "!"):
 		hint = shellColor + bold + "! shell" + reset + dim + " · the model sees the output · !! keeps it private"
 		shortHint = shellColor + "!" + dim + " model sees output · !! private"
-	case u.busy():
-		hint = dim + "enter queues a message"
 	}
 	m := u.s.State
 	size, right := "", ""
