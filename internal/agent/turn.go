@@ -135,6 +135,9 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 		return failed(err)
 	}
 	result := a.loop(ctx, turn.HeadlessTask)
+	if a.team.lines {
+		a.clearView()
+	}
 	if a.self == nil && ctx.Err() != nil {
 		a.team.stopAll(false)
 	}

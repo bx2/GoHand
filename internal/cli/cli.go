@@ -39,6 +39,7 @@ Usage: gohand [options] ["first message"]
       --window PRESET    default, extended, maximum (supported OpenAI models)
       --speed MODE       standard, fast, ultrafast (supported OpenAI models)
       --actors N         experiment: asynchronous shell and N idle workers (0 for on-demand only)
+      --private-lines    with --actors: allow paid private branches of active agents
       --persistent       use GPT-6.3 Astra for up to 24 hours per task
       --provider NAME    openai-responses (default), openrouter or openai-chat
       --api-base URL     override the provider's API base
@@ -66,6 +67,7 @@ Commands run with your permissions, without a sandbox or approval prompts.`
 type options struct {
 	dir, task, first, id, command    string
 	actors                           *int
+	privateLines                     bool
 	args                             []string
 	print, json, fork, version, help bool
 	flags, settings                  Item
@@ -132,6 +134,7 @@ scan:
 	f.BoolVarP(&o.help, "help", "h", false, "")
 	f.BoolVar(&o.version, "version", false, "")
 	actors := f.Int("actors", 0, "")
+	f.BoolVar(&o.privateLines, "private-lines", false, "")
 	persistent := f.Bool("persistent", false, "")
 	names := map[string]string{"provider": "provider", "api-base": "api_base", "api-key-env": "api_key_env", "model": "model", "effort": "reasoning_effort", "speed": "speed", "window": "window"}
 	for name := range names {
@@ -145,6 +148,9 @@ scan:
 			return o, fmt.Errorf("--actors expects 0 to 64 idle workers")
 		}
 		o.actors = actors
+	}
+	if o.privateLines && o.actors == nil {
+		return o, fmt.Errorf("--private-lines requires --actors N")
 	}
 	o.print = f.Changed("print")
 	o.first = f.Arg(0)
@@ -320,7 +326,11 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 	}
 	a.Terminal = !o.print
 	if o.actors != nil {
-		if err := a.EnableActors(*o.actors); err != nil {
+		err = a.EnableActors(*o.actors)
+		if err == nil && o.privateLines {
+			err = a.EnablePrivateLines()
+		}
+		if err != nil {
 			a.Close()
 			return nil, err
 		}

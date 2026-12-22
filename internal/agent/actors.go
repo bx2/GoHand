@@ -37,7 +37,7 @@ func (a *Agent) prepareStandbys(ctx context.Context) error {
 	var ids []string
 	var ready []*subagent
 	for range a.standbys {
-		j, err := a.prepareWorker(a.Config, "", "fresh")
+		j, err := a.prepareWorker(a.Config, "", "fresh", nil)
 		if err != nil || ctx.Err() != nil || (j != nil && slices.Contains(ids, j.id)) {
 			if j != nil {
 				ready = append(ready, j)

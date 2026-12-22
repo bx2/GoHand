@@ -235,6 +235,9 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if a.issue != nil {
 			return failed(a.issue)
 		}
+		if a.team.lines {
+			a.publishView()
+		}
 		a.notify("model_call", Item{"turn": m.Turn})
 		count, prefix, request := len(a.items), a.inputFingerprint(), a.signature()
 		a.partial.Reset()

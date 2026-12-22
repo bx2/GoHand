@@ -38,6 +38,10 @@ func (a *Agent) agentTool(ctx context.Context, name string, args Item) string {
 			return "stop_agent: expected only id"
 		}
 		return a.stop(ctx, args.String("id"))
+	case "ask_agent":
+		if a.team.lines {
+			return a.askAgent(ctx, args)
+		}
 	case "wait_event":
 		if a.team.jobs != nil {
 			return a.waitEvent(ctx, args)

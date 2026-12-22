@@ -118,6 +118,13 @@ func TestSubagentViewDuringIdleParent(t *testing.T) {
 }
 
 func TestActorModeAndJobReceipts(t *testing.T) {
+	if _, err := parse([]string{"--private-lines"}); err == nil {
+		t.Fatal("lines without actors")
+	}
+	if o, err := parse([]string{"--actors", "0", "--private-lines"}); err != nil || !o.privateLines || o.actors == nil {
+		t.Fatal("private line opt in")
+	}
+
 	if o, err := parse(nil); err != nil || o.actors != nil {
 		t.Fatal(o.actors, err)
 	}

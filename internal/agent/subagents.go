@@ -24,6 +24,7 @@ type agentTeam struct {
 	notify           model.Listener
 	mu               sync.Mutex
 	active, stopping bool
+	lines            bool
 	jobs             map[string]*backgroundJob
 	children         []*subagent // all depths, in spawn order
 	workers          session.WorkerUsage
@@ -83,7 +84,11 @@ func (a *Agent) forkChild(s session.Session, c config.Config) error {
 	if c.Model != a.Config.Model {
 		items, _ = model.StripReasoning(items)
 	}
-	if err := model.CopySnapshots(a.Session.Path, s.Path, items); err != nil {
+	return writeFork(a.Session, s, items)
+}
+
+func writeFork(src, s session.Session, items []Item) error {
+	if err := model.CopySnapshots(src.Path, s.Path, items); err != nil {
 		return fmt.Errorf("copying fork attachments: %w", err)
 	}
 	return files.WriteJSON(s.File(session.TranscriptFile), Item{"items": items})
@@ -129,7 +134,7 @@ func (a *Agent) spawn(ctx context.Context, args Item) string {
 			return "spawn_agent: " + err.Error()
 		}
 	}
-	j, err := a.prepareWorker(c, task, mode)
+	j, err := a.prepareWorker(c, task, mode, nil)
 	if err != nil {
 		return "spawn_agent: " + err.Error()
 	}
@@ -139,25 +144,36 @@ func (a *Agent) spawn(ctx context.Context, args Item) string {
 			return "[harness] The preceding conversation is a snapshot of the parent before delegation. Your independent task:\n\n", nil
 		}
 	}
+	return a.launch(ctx, j, turn, "spawn_agent")
+}
+
+func (a *Agent) launch(ctx context.Context, j *subagent, turn Turn, tool string) string {
 	g := a.team
 	g.mu.Lock()
 	if ctx.Err() != nil || g.stopping || g.find(j.id) != nil {
 		g.mu.Unlock()
 		j.discard()
-		return "spawn_agent: session interrupted or duplicate id"
+		return tool + ": session interrupted or duplicate id"
 	}
+	c := j.worker.Config
 	g.children = append(g.children, j)
 	j.start(turn)
 	g.mu.Unlock()
-	return obj.Compact(Item{"id": j.id, "status": "started", "context": mode, "model": c.Model, "effort": c.Effort, "session": j.path})
+	return obj.Compact(Item{"id": j.id, "status": "started", "context": j.mode, "model": c.Model, "effort": c.Effort, "session": j.path})
 }
 
-func (a *Agent) prepareWorker(c config.Config, task, mode string) (*subagent, error) {
+func (a *Agent) prepareWorker(c config.Config, task, mode string, view *callView) (*subagent, error) {
 	s, err := a.Session.CreateChild(c)
 	if err != nil {
 		return nil, err
 	}
-	if mode == "fork" {
+	if view != nil {
+		if err := writeFork(view.session, s, view.items); err != nil {
+			os.RemoveAll(s.Path)
+			return nil, err
+		}
+		s.State.PersistentPrefix = view.session.State.PersistentPrefix
+	} else if mode == "fork" {
 		if err := a.forkChild(s, c); err != nil {
 			os.RemoveAll(s.Path)
 			return nil, err

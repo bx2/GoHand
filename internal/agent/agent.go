@@ -64,6 +64,7 @@ type Agent struct {
 	team        *agentTeam
 	standbys    int
 	standingIDs []string
+	view        *callView
 	self        *subagent
 	initial     func() (string, error)
 	notifyMu    sync.Mutex
