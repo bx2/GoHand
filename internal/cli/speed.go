@@ -22,10 +22,6 @@ func (u *app) speedPicker() {
 }
 
 func (u *app) speed(step int) {
-	if u.busy() {
-		u.show("Change speed once the model is done")
-		return
-	}
 	levels := u.c.Speeds()
 	at := slices.Index(levels, u.c.Speed())
 	switch {

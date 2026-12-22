@@ -68,11 +68,12 @@ type app struct {
 	a                         *agent.Agent
 	// The worker has exclusive access to mutable Agent state until it posts
 	// its completion. Rendering and non-blocking commands use this snapshot.
-	c         config.Config
-	efforts   []string
-	levelSave func() error
-	s         session.Session
-	events    chan event
+	c               config.Config
+	efforts         []string
+	levelSave       func() error
+	pendingSettings *agent.Settings
+	s               session.Session
+	events          chan event
 	foreground
 	quitting                                bool
 	log                                     []Item
@@ -469,7 +470,12 @@ func (u *app) observe(kind string, d Item) {
 	case "login_url":
 		u.say("Open this link to continue with ChatGPT:\n" + d.String("url"))
 	case "context_window":
-		u.c.Window = d.Int("window")
+		if s := u.pendingSettings; s == nil || s.Switch == nil && s.Window == "" {
+			u.c.Window = d.Int("window")
+		}
+	case "settings":
+		err, _ := d["error"].(error)
+		u.settingsApplied(d["change"].(*agent.Settings), d["config"].(config.Config), err)
 	case "usage":
 		if total, ok := d["usage"].(session.Usage); ok {
 			u.s.State.Usage = total
@@ -609,10 +615,6 @@ func (u *app) useModel(c config.Config) {
 }
 
 func (u *app) effort(step int) {
-	if u.busy() {
-		u.show("Change reasoning effort once the model is done")
-		return
-	}
 	offered := u.efforts
 	at := slices.Index(offered, u.c.Effort)
 	switch {

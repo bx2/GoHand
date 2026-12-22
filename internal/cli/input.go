@@ -205,11 +205,7 @@ func (u *app) key(k string) {
 		u.effort(step)
 		return
 	case "\x1bp":
-		if !u.busy() {
-			u.modelPicker()
-		} else {
-			u.show("Change model once the model is done")
-		}
+		u.modelPicker()
 		return
 	case "\x07":
 		u.editDraft()

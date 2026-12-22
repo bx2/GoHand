@@ -26,6 +26,7 @@ func (a *Agent) RunTurn(ctx context.Context, turn Turn) Outcome {
 	var result Outcome
 	err := a.withWriter(func() error {
 		result = a.submit(ctx, turn)
+		a.applyPendingSettings()
 		return nil
 	})
 	if err != nil {

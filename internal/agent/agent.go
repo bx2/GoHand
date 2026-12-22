@@ -1,5 +1,5 @@
 // Package agent runs one conversation. Only the goroutine executing Submit
-// mutates the session; a terminal may queue messages and cancel concurrently.
+// mutates the session; a terminal may queue input and settings concurrently.
 package agent
 
 import (
@@ -76,6 +76,7 @@ type Agent struct {
 	issue              error
 	inboxMu            sync.Mutex
 	inbox              []QueuedInput
+	settings           *Settings
 	nextInputID        int
 	wake               chan struct{}
 	reasoning, partial strings.Builder
@@ -349,11 +350,16 @@ func (a *Agent) update(c config.Config) error {
 		a.Client.Close()
 	}
 	a.Config = c
-	return a.load(a.Session)
+	return nil
 }
 
 func (a *Agent) Update(c config.Config) error {
-	return a.withWriter(func() error { return a.update(c) })
+	return a.withWriter(func() error {
+		if err := a.update(c); err != nil {
+			return err
+		}
+		return a.load(a.Session)
+	})
 }
 
 // ResumeWindow checks a startup model/window change against fresh session

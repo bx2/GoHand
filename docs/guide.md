@@ -66,6 +66,8 @@ The commands share your working folder. Run them in sequence if they edit the sa
 - Use `/model` and `/effort` in the terminal. **Alt+<** and **Alt+>** step through the model's available effort levels.
 - For a persistent GPT task, start a new OpenAI session with `gohand --persistent`. This selects `gpt-6.3-astra`. Each task has up to 24 hours and can finish earlier. API keys use the hosted clock. ChatGPT uses GoHand's local clock and deadline. Keep the process running. Persistent mode isn't an OpenRouter option.
 
+You can change `/model`, `/effort`, `/speed`, and `/window` while GoHand is working. The bottom bar shows your selection and **pending** (or **…** in a narrow terminal). The current request keeps its original settings. GoHand uses your latest choices for the next request, even if it's in the same turn after a tool call. If the turn ends first, GoHand saves your choices before sending any queued follow-up.
+
 Changing effort or speed in the terminal saves your choice for this session only. Starting a new session, including with `/new`, uses the [defaults in your personal settings](configuration.md).
 
 If you use ChatGPT sign-in, GoHand keeps the tool definitions and message labels stable after a successful persistent response. This helps OpenAI reuse cached input when you switch out of persistent mode and back. The clock stays unavailable at other effort levels. The first switch into persistent mode can still miss the cache.
@@ -74,7 +76,7 @@ The bottom bar shows reasoning effort next to the model name: **⊘** off, **◔
 
 ## Change speed
 
-For supported OpenAI models, enter `/speed` and choose **standard**, **fast**, or **ultrafast**. You can also enter `/speed fast` directly. `Alt+;` (semicolon) slows down one step and `Alt+'` (apostrophe) speeds up one step. The keys don't wrap around. Change speed between turns. Your reasoning effort stays the same.
+For supported OpenAI models, enter `/speed` and choose **standard**, **fast**, or **ultrafast**. You can also enter `/speed fast` directly. `Alt+;` (semicolon) slows down one step and `Alt+'` (apostrophe) speeds up one step. The keys don't wrap around. Your reasoning effort stays the same.
 
 The bottom bar shows **⚡** for Fast, **🚀** for Ultrafast, and no icon for Standard. Enter `/speed standard` to return to standard processing. Changing speed affects only this session. GoHand restores its speed when you resume it. To override the speed at startup, use `gohand --speed fast` or `gohand --resume ID --speed standard`.
 
@@ -90,7 +92,7 @@ The bottom bar shows `◉ 70%/272k · ⚡ 1.42s · ♻ 96.9%` when there's room.
 
 ## Change the context window
 
-Enter `/window` between turns to choose how much conversation GoHand can keep before it summarizes older messages. You can also enter `/window extended` directly. Press `Alt+-` (minus) to go down one step or `Alt+=` (equals) to go up. At either end, GoHand shows a notice instead of wrapping around.
+Enter `/window` to choose how much conversation GoHand can keep before it summarizes older messages. You can also enter `/window extended` directly. Press `Alt+-` (minus) to go down one step or `Alt+=` (equals) to go up. At either end, GoHand shows a notice instead of wrapping around.
 
 | OpenAI Responses model | `default` | `extended` | `maximum` |
 | --- | ---: | ---: | ---: |

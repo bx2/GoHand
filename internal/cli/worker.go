@@ -63,6 +63,11 @@ func (u *app) work(label string, run func(context.Context) completion) {
 func (u *app) finishWork(done completion, interrupted bool) {
 	u.activity, u.running, u.output, u.tail = "", "", "", ""
 	u.preview = nil
+	// Settle even late edits before a queued prompt can start another turn.
+	if s := u.pendingSettings; s != nil {
+		err := u.a.FinishSettings()
+		u.settingsApplied(s, u.a.Config, err)
+	}
 	u.s, u.c, u.estimate = u.a.Session, u.a.Config, u.a.Estimate
 	action := restoreDraft
 	if done != nil {

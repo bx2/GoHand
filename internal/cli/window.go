@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"gohand/internal/agent"
 	"gohand/internal/config"
 )
 
@@ -35,10 +36,6 @@ func (u *app) windowPicker() {
 }
 
 func (u *app) window(step int) {
-	if u.busy() {
-		u.show("Change the context window once the model is done")
-		return
-	}
 	levels := u.c.Windows()
 	if len(levels) == 0 {
 		u.show("Context window presets are unavailable for " + u.c.Model)
@@ -69,6 +66,10 @@ func (u *app) setWindow(name string) {
 	c := u.c
 	if err := c.SetWindow(name); err != nil {
 		u.error(err)
+		return
+	}
+	if u.busy() {
+		u.queueSettings(c, agent.Settings{Window: name})
 		return
 	}
 	if err := u.a.Update(c); err != nil {

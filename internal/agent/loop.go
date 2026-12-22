@@ -172,7 +172,7 @@ func (a *Agent) emptyReply(r model.Result) bool {
 
 func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 	m := &a.Session.State
-	c := a.Config
+	c := &a.Config
 	first := m.Turn
 	empty, silent, sent := 0, 0, 0
 	since := time.Now()
@@ -202,6 +202,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 				a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
 			}
 		}
+		a.applyPendingSettings()
 		m.Turn++
 		if !compacted {
 			a.compact(ctx, "")
@@ -224,6 +225,8 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if a.issue != nil {
 			return failed(a.issue)
 		}
+		// Summarizing and saving can take time. Pick up edits made since then.
+		a.applyPendingSettings()
 		a.notify("model_call", Item{"turn": m.Turn})
 		count, prefix, request := len(a.items), a.inputFingerprint(), a.signature()
 		a.partial.Reset()

@@ -66,8 +66,13 @@ func TestWindowControls(t *testing.T) {
 	check(872000, "Already at maximum context window for this model")
 	u.cancel = func() {}
 	u.key(termui.Smaller)
-	check(872000, "once the model is done")
+	if u.c.Window != 500000 || u.a.Config.Window != 872000 || !strings.Contains(ansi.Strip(u.footer()), "pending") {
+		t.Fatal("expected only a preview", u.footer())
+	}
+	u.key(termui.Larger)
 	u.cancel = nil
+	u.finishWork(nil, false)
+	u.s.State.Context = 136000
 	u.submit("/window invalid")
 	check(872000, "16%")
 	u.submit("/status")

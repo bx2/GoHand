@@ -209,6 +209,7 @@ func (a *Agent) summarize(ctx context.Context, items []Item, previous string, sp
 	if stop := a.costStop(); stop != "" {
 		return "", fmt.Errorf("session cost limit: %s", stop)
 	}
+	a.applyPendingSettings()
 	c := a.Config
 	text := "<conversation>\n" + serialize(items, c.Provider) + "\n</conversation>\n\n"
 	if previous != "" {

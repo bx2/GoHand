@@ -182,6 +182,13 @@ func (u *app) footerWidth(w int) string {
 		}
 		badge = " · " + badge + reset
 	}
+	if u.pendingSettings != nil {
+		if w >= 48 {
+			badge += dim + " · pending"
+		} else {
+			badge += dim + " …"
+		}
+	}
 	// Keep the icons together when shortening a long model name. On the
 	// smallest screens, keep the paid speed ahead of the effort icon.
 	modelLabel := func(room int) string {

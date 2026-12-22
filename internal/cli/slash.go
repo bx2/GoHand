@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"gohand/internal/agent"
 	"gohand/internal/auth"
 	"gohand/internal/config"
 	"gohand/internal/mcp"
@@ -63,7 +64,7 @@ func (u *app) slash(cmd, arg string) bool {
 	if !slices.ContainsFunc(builtins, func(v choice) bool { return v.Label == cmd }) {
 		return false
 	}
-	if u.busy() && !slices.Contains([]string{"/quit", "/help", "/thinking", "/theme", "/mouse", "/vim", "/copy", "/usage", "/session", "/skills"}, cmd) {
+	if u.busy() && !slices.Contains([]string{"/quit", "/help", "/thinking", "/theme", "/mouse", "/vim", "/copy", "/usage", "/session", "/skills", "/effort", "/speed", "/window", "/model"}, cmd) {
 		u.editor.Set(strings.TrimSpace(cmd + " " + arg))
 		u.show(cmd + " runs once the model is done; it is back in the input (esc stops the model)")
 		return true
@@ -307,11 +308,19 @@ func (u *app) setModel(value string) {
 			return
 		}
 	}
+	if u.busy() {
+		u.queueSettings(c, agent.Settings{Switch: &c})
+		return
+	}
 	if err := u.a.Update(c); err != nil {
 		u.error(err)
 		return
 	}
 	u.useModel(c)
+	u.saveDefaultModel(c)
+}
+
+func (u *app) saveDefaultModel(c config.Config) {
 	saved, err := c.SaveDefaultModel()
 	if err != nil {
 		u.error(err)
@@ -337,6 +346,11 @@ func (u *app) modelPicker() {
 		})
 		u.panel.Filter = true
 		u.panel.AllowNew = true
+	}
+	// Don't start a second foreground worker for discovery during a turn.
+	if u.busy() {
+		show(config.ModelNames(c))
+		return
 	}
 	store, err := auth.Read()
 	if err != nil {
