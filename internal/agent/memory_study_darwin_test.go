@@ -366,6 +366,11 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	row["checks"] = checks.Load()
 	row["timeout"] = ctx.Err() != nil
 	events, dialog := studyEvents(t, a)
+	if strings.HasSuffix(r.memory, "-learn") || strings.HasPrefix(r.task, "recall-null") {
+		row["roster_error"] = slices.ContainsFunc(dialog, func(e Item) bool {
+			return e["type"] == "tool_result" && strings.Contains(e.String("result"), "TypeError: 'NoneType' object is not iterable")
+		})
+	}
 	row = row.With(events)
 	notes, meta := harvestNotes(t, b, input)
 	row["snapshot"] = meta

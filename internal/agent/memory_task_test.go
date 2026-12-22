@@ -44,6 +44,11 @@ type memoryTask struct {
 
 func auditTask(t *testing.T, name, file, mode string, revised bool) memoryTask {
 	t.Helper()
+	return traceTask(t, name, file, "settings", mode, revised)
+}
+
+func traceTask(t *testing.T, name, file, task, mode string, revised bool) memoryTask {
+	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata/replay", file+".jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +59,7 @@ func auditTask(t *testing.T, name, file, mode string, revised bool) memoryTask {
 		if err := json.Unmarshal([]byte(line), &x); err != nil {
 			t.Fatal(err)
 		}
-		if x["task"] == "settings" && x["mode"] == mode {
+		if x["task"] == task && x["mode"] == mode {
 			found = append(found, x.Pick("calls", "marks", "events", "workers"))
 		}
 	}
