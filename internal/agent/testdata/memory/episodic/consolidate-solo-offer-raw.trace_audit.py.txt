@@ -1,0 +1,61 @@
+"""Compute selected GoHand audit fields from a completed trace."""
+import json
+import sys
+from itertools import groupby
+from operator import itemgetter
+
+
+def timing(events):
+    workers, jobs, seen = set(), set(), set()
+    peak = worker_ms = job_ms = both_ms = 0
+    prev = None
+    ms = itemgetter('ms')
+    for t, batch in groupby(sorted(events, key=ms), key=ms):
+        if prev is not None:
+            gap = t - prev
+            peak = max(peak, len(workers))
+            if workers:
+                worker_ms += gap
+            if jobs:
+                job_ms += gap
+            if workers and jobs:
+                both_ms += gap
+        prev = t
+        for e in batch:
+            kind = e['kind']
+            if kind == 'agent_progress' and e['agent'] != 'root':
+                if e['status'] == 'running':
+                    workers.add(e['agent'])
+                    seen.add(e['agent'])
+                elif e['status'] == 'done':
+                    workers.remove(e['agent'])
+            elif kind == 'job_start':
+                jobs.add(e['job'])
+            elif kind == 'job_end':
+                jobs.remove(e['job'])
+    if workers or jobs:
+        raise ValueError('Unclosed spans; inspect trace boundaries')
+    return dict(active=len(seen), peak=peak, worker_ms=worker_ms,
+                job_ms=job_ms, both_ms=both_ms)
+
+
+def audit(d, fields):
+    spans = ('active', 'peak', 'worker_ms', 'job_ms', 'both_ms')
+    other = {
+        'handoffs': lambda: sum(e['kind'] == 'job_start' and e.get('background') is False
+                                for e in d['events']),
+        'messages': lambda: sum(e['kind'] == 'tool_start' and e.get('name') == 'send_message'
+                                and e.get('agent', 'root') == 'root' for e in d['events'])
+                            + sum((w.get('tools') or []).count('send_message') for w in d['workers']),
+        'worker_input': lambda: sum(c['input_tokens'] - c['cached_tokens'] for c in d['calls']
+                                    if c.get('agent_id') not in (None, '', 'root')),
+        'ack_ms': lambda: d['marks']['ack'] - d['marks']['update'],
+    }
+    fields = fields or [*spans, *other]
+    totals = timing(d['events']) if set(fields).intersection(spans) else {}
+    return {k: totals[k] if k in totals else other[k]() for k in fields}
+
+
+if __name__ == '__main__':
+    with open(sys.argv[1]) as f:
+        print(json.dumps(audit(json.load(f), sys.argv[2:])))

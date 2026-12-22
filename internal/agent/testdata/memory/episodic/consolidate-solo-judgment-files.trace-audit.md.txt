@@ -1,0 +1,21 @@
+# GoHand trace audit: four counting conventions
+
+For `trace.json` with the schema below, compute aggregates directly rather than printing raw events. Count foreground starts across **all** agents. Messages come from **both** event and worker records; count repeated worker entries. For worker input, test key presence, not the truthiness of `agent_id`. Measure acknowledgement from `update`, not `delivered`.
+
+```python
+import json
+
+with open('trace.json') as f:
+    d = json.load(f)
+foreground_jobs = sum(e['kind'] == 'job_start' and e.get('background') is False
+                      for e in d['events'])
+messages = sum(e['kind'] == 'tool_start' and e.get('name') == 'send_message'
+               for e in d['events']) + sum(w['tools'].count('send_message')
+                                          for w in d['workers'])
+worker_uncached_input = sum(c['input_tokens'] - c['cached_tokens']
+                            for c in d['calls'] if 'agent_id' in c)
+ack_ms = d['marks']['ack'] - d['marks']['update']
+print(f'{foreground_jobs=} {messages=} {worker_uncached_input=} {ack_ms=}')
+```
+
+Source: `experience/practiceB/trace-audit.md` reports 4/4 verified for these conventions.
