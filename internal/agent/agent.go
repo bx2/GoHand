@@ -377,6 +377,9 @@ func (a *Agent) Update(c config.Config) error {
 // Don't save unrelated startup overrides such as --speed or --effort.
 func (a *Agent) ResumeWindow(preset string) error {
 	return a.withWriter(func() error {
+		if preset != "" {
+			return a.saveLevelsLocked(a.Config, true, "context_window")
+		}
 		saved, err := a.Session.Config()
 		if err != nil {
 			return err
@@ -384,21 +387,10 @@ func (a *Agent) ResumeWindow(preset string) error {
 		if err := a.checkWindow(saved, a.Config); err != nil {
 			return err
 		}
-		if preset == "" {
-			if saved.Model != a.Config.Model {
-				a.resumeFrom = saved.Model
-			}
-			return nil
-		}
 		if saved.Model != a.Config.Model {
-			if err := saved.SetModel(a.Config.Model); err != nil {
-				return err
-			}
+			a.resumeFrom = saved.Model
 		}
-		if err := saved.SetWindow(preset); err != nil {
-			return err
-		}
-		return a.Session.SaveConfig(saved)
+		return nil
 	})
 }
 

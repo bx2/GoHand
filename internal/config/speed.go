@@ -89,6 +89,46 @@ func (c Config) Accelerated() bool {
 	return c.Provider == Responses && (c.Speed() == "fast" || c.Speed() == "ultrafast")
 }
 
+func (c Config) supportedTier() string {
+	if c.Accelerated() && !slices.Contains(c.Speeds(), c.Speed()) {
+		return ""
+	}
+	return c.Tier
+}
+
+// A resume flag changes either one model's tier or the shared default.
+// Track the original value only in memory until that scope is edited.
+type speedOverride struct{ model, original string }
+
+func (c Config) speedScope() string {
+	if c.ModelOptions.Get(c.Model)["service_tier"] != nil {
+		return c.Model
+	}
+	return ""
+}
+
+func (c *Config) OverrideSpeed(speed string) error {
+	prior := speedOverride{c.speedScope(), c.Tier}
+	// The current model may not offer the saved default (e.g. Ultrafast).
+	if prior.model == "" && c.Defaults["service_tier"] != nil {
+		prior.original = c.Defaults.String("service_tier")
+	}
+	if err := c.SetSpeed(speed); err != nil {
+		return err
+	}
+	c.temporarySpeed = &prior
+	return nil
+}
+
+// SessionTier is the tier expected on disk after an explicit model switch.
+func (c Config) SessionTier() string {
+	if prior := c.temporarySpeed; prior != nil && prior.model == c.speedScope() {
+		c.Tier = prior.original
+		return c.supportedTier()
+	}
+	return c.Tier
+}
+
 func (c *Config) SetSpeed(speed string) error {
 	offered := c.Speeds()
 	if len(offered) == 0 {
@@ -96,6 +136,9 @@ func (c *Config) SetSpeed(speed string) error {
 	}
 	if !slices.Contains(offered, speed) {
 		return fmt.Errorf("invalid speed %q for %s: choose %s", speed, c.Model, strings.Join(offered, " or "))
+	}
+	if prior := c.temporarySpeed; prior != nil && prior.model == c.speedScope() {
+		c.temporarySpeed = nil
 	}
 	c.Tier = speed
 	if speed == "standard" {

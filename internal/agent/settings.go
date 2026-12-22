@@ -179,6 +179,11 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 			return err
 		}
 	}
+	// Another terminal can change the session's default tier without
+	// changing its model. Never transfer an unseen price to a new model.
+	if saved.Tier != c.SessionTier() {
+		return errors.New("the saved speed differs; reopen the session or explicitly select a speed before switching models")
+	}
 	if err := a.checkWindow(previous, saved); err != nil {
 		return err
 	}

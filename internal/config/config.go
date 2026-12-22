@@ -99,6 +99,7 @@ type ShellPolicy struct {
 }
 
 type Config struct {
+	temporarySpeed *speedOverride
 	Model          string       `json:"model"`
 	Provider       string       `json:"provider"`
 	Base           string       `json:"api_base"`
@@ -291,9 +292,7 @@ func (c *Config) SetModel(name string) error {
 	}
 	// Never substitute another paid tier on a model change. Keep the
 	// preference in Defaults so switching back restores it.
-	if c.Accelerated() && !slices.Contains(c.Speeds(), c.Speed()) {
-		c.Tier = ""
-	}
+	c.Tier = c.supportedTier()
 	c.Effort = Fit(c.Effort, c.Efforts())
 	return nil
 }

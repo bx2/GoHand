@@ -3,7 +3,6 @@ package cli
 import (
 	"cmp"
 	"context"
-	"slices"
 	"strings"
 	"time"
 
@@ -103,7 +102,8 @@ func (u *app) settleQueue(action queueAction) {
 		original[q.ID] = q
 	}
 	var lines, drafts []string
-	var messages []agent.Message
+	var messages []queuedMessage
+	recalled := false
 	images, separate := false, u.reviewingDraft
 	for _, m := range pending {
 		if m.Shell == nil {
@@ -111,10 +111,14 @@ func (u *app) settleQueue(action queueAction) {
 				action = restoreDraft
 			}
 			q := original[m.ID]
+			q.QueuedInput = m
+			if q.History == u.historyAt+1 && u.editor.Text == q.Draft {
+				recalled = true
+			}
 			separate = separate || m.Restore || q.Recovered || strings.HasPrefix(q.Draft, "/")
 			lines = append(lines, m.Text)
 			drafts = append(drafts, cmp.Or(q.Draft, m.Text))
-			messages = append(messages, m.Message)
+			messages = append(messages, q)
 			images = images || len(m.Images) > 0
 			continue
 		}
@@ -133,7 +137,6 @@ func (u *app) settleQueue(action queueAction) {
 		// History navigation parks the unfinished draft outside the editor.
 		// Don't duplicate a recalled prompt or lose the parked text on reset.
 		browsing := u.historyAt < len(u.history)
-		recalled := browsing && u.editor.Text == u.history[u.historyAt] && slices.Contains(drafts, u.editor.Text)
 		if u.editor.Text != "" && !recalled {
 			drafts = append(drafts, u.editor.Text)
 		}
@@ -157,12 +160,13 @@ func (u *app) settleQueue(action queueAction) {
 	if images {
 		// Keep each caption and its captured bytes together. Queue the rest
 		// before starting the worker so the first call includes every message.
-		for i, m := range messages[1:] {
-			u.queue(drafts[i+1], m)
-			u.queued[len(u.queued)-1].Recovered = separate
+		for _, q := range messages[1:] {
+			q.QueuedInput = u.a.Queue(q.Message)
+			q.Recovered = separate
+			u.queued = append(u.queued, q)
 		}
 		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
-		u.startTurn(messages[0])
+		u.startTurn(messages[0].Message)
 		return
 	}
 	text := strings.Join(lines, "\n\n")

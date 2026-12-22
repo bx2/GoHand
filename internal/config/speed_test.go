@@ -98,3 +98,27 @@ func TestSessionSpeedLeavesModelDefaultsAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestTemporarySpeedFollowsItsScope(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	const local = "gpt-6.2-sol"
+	c, err := New(t.TempDir(), true, obj.Object{"model": PersistentModel, "service_tier": "ultrafast", "model_options": obj.Object{local: obj.Object{"service_tier": "default"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.OverrideSpeed("fast"); err != nil || c.SessionTier() != "" {
+		t.Fatal("original model does not offer ultrafast", c.SessionTier(), err)
+	}
+	if err := c.SetModel(local); err != nil || c.SessionTier() != "default" {
+		t.Fatal("overrode an independent model's speed", c.SessionTier(), err)
+	}
+	if err := c.SetSpeed("fast"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetModel("gpt-6.1-sol"); err != nil || c.Tier != "fast" || c.SessionTier() != "ultrafast" {
+		t.Fatal("lost the saved default under a temporary tier", c.Tier, c.SessionTier(), err)
+	}
+	if err := c.SetSpeed("standard"); err != nil || c.SessionTier() != "default" {
+		t.Fatal("did not supersede the temporary speed", c.SessionTier(), err)
+	}
+}

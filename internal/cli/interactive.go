@@ -30,6 +30,7 @@ type event struct {
 	done func()
 }
 type queuedMessage struct {
+	History   int // one-based position of this submission, zero if not in history
 	Draft     string
 	Recovered bool
 	agent.QueuedInput

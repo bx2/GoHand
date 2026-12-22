@@ -242,7 +242,7 @@ func (u *app) key(k string) {
 	case "\x12":
 		var values []choice
 		for i := len(u.history) - 1; i >= 0; i-- {
-			values = append(values, choice{Label: strings.ReplaceAll(u.history[i], "\n", " ")})
+			values = append(values, choice{Label: strings.ReplaceAll(u.expandPastes(u.history[i]), "\n", " ")})
 		}
 		draft := u.draftView()
 		u.choose("Message history", "", values, 0, func(i int, _ string) {
@@ -343,21 +343,17 @@ func (u *app) key(k string) {
 	} else if !ed.Key(k) {
 		switch k {
 		case termui.Up, "\x10":
-			if u.historyAt == len(u.history) && len(u.history) > 0 {
-				u.savedDraft = ed.Text
-			}
 			if u.historyAt > 0 {
-				u.historyAt--
-				u.recall(u.historyAt)
+				u.recall(u.historyAt - 1)
 			}
 		case termui.Down, "\x0e":
 			if u.historyAt < len(u.history) {
-				u.historyAt++
-				if u.historyAt == len(u.history) {
+				if u.historyAt+1 == len(u.history) {
+					u.historyAt++
 					ed.Set(u.savedDraft)
 					u.savedDraft = ""
 				} else {
-					u.recall(u.historyAt)
+					u.recall(u.historyAt + 1)
 				}
 			}
 		}
@@ -513,7 +509,9 @@ func (u *app) submit(raw string) {
 		}
 		u.historyImages[len(u.history)] = msg.Images
 	}
-	u.history = append(u.history, raw)
+	// Keep the typed form for recall. Expanding a pasted ! or / here would
+	// turn literal model input into an executable command on the next Enter.
+	u.history = append(u.history, draft)
 	u.historyAt = len(u.history)
 	if u.busy() {
 		u.queue(draft, msg)
@@ -524,7 +522,7 @@ func (u *app) submit(raw string) {
 }
 
 func (u *app) queue(draft string, msg agent.Message) {
-	u.queued = append(u.queued, queuedMessage{Draft: draft, Recovered: u.reviewingDraft, QueuedInput: u.a.Queue(msg)})
+	u.queued = append(u.queued, queuedMessage{Draft: draft, History: len(u.history), Recovered: u.reviewingDraft, QueuedInput: u.a.Queue(msg)})
 }
 
 func (u *app) userShell(s string) {
@@ -640,7 +638,7 @@ func (u *app) pruneDrafts() {
 		mark(m.Draft)
 	}
 	for i, h := range u.history {
-		if _, unresolved := u.historyImages[i]; !unresolved && strings.Contains(h, "[Image #") {
+		if _, unresolved := u.historyImages[i]; strings.Contains(h, "[Pasted text #") || !unresolved && strings.Contains(h, "[Image #") {
 			mark(h)
 		}
 	}
@@ -697,6 +695,10 @@ func (u *app) bindImage(url string) string {
 }
 
 func (u *app) recall(index int) {
+	if u.historyAt == len(u.history) {
+		u.savedDraft = u.editor.Text
+	}
+	u.historyAt = index
 	if attachments, ok := u.historyImages[index]; ok {
 		// Draft bindings live until the session switches. Resolve only on
 		// first recall, without modifying the visible conversation.

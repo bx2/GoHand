@@ -1258,3 +1258,63 @@ func TestRejectionWhileBrowsingHistoryPreservesParkedDraft(t *testing.T) {
 		t.Fatal("lost the parked draft or duplicated a history entry", u.editor.Text, u.recovered)
 	}
 }
+
+func TestRecoveredRecallUsesQueuedHistoryEntry(t *testing.T) {
+	for _, key := range []string{termui.Up, "\x10", "\x12"} {
+		t.Run(key, func(t *testing.T) {
+			u := sessionApp(t, config.OpenAI)
+			u.cancel = func() {}
+			u.submit("first")
+			paste := "!echo example" + strings.Repeat("\n# comment", 20)
+			u.key(termui.Paste + paste)
+			marker := u.editor.Text
+			u.key(termui.Enter)
+			u.editor.Set("unfinished")
+			u.key(key)
+			if key == "\x12" {
+				u.key(termui.Enter)
+			}
+			u.a.AcknowledgeSettings(true)
+			u.settleQueue(restoreDraft)
+			if u.editor.Text != "first" || len(u.recovered) != 2 || u.recovered[0] != marker || u.recovered[1] != "unfinished" {
+				t.Fatal("recalled paste became another draft", u.editor.Text, u.recovered)
+			}
+			u.key(termui.Enter)
+			u.key(termui.Enter)
+			if len(u.queued) != 2 || u.queued[1].Text != paste+" " || u.editor.Text != "unfinished" {
+				t.Fatal("paste was not sent once as literal text", len(u.queued), u.editor.Text)
+			}
+		})
+	}
+}
+
+func TestSwitchRejectsOtherWritersUnseenPaidTier(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model gpt-6.1-sol")
+	u.submit("/speed standard")
+	u.finishLevelSave()
+	other := u.c
+	if err := other.SetSpeed("fast"); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.s.SaveLevel(other, "service_tier"); err != nil {
+		t.Fatal(err)
+	}
+	u.submit("first")
+	request()
+	u.submit("/model gpt-6.2-sol")
+	u.submit("review first")
+	reply(model.Assistant(config.Responses, "finished"), 100)
+	finishImageTurn(t, u)
+	if u.c.Model != "gpt-6.1-sol" || u.c.Tier != "default" || u.editor.Text != "review first" || !strings.Contains(visibleLines(u.conversation()), "saved speed") {
+		t.Fatal("silently switched to a model with a different saved tier", u.c.Model, u.c.Tier, u.editor.Text)
+	}
+	if saved, err := u.s.Config(); err != nil || saved.Model != "gpt-6.1-sol" || saved.Tier != "fast" {
+		t.Fatal("overwrote the other writer", saved.Model, saved.Tier, err)
+	}
+	u.submit("/speed standard")
+	u.submit("/model gpt-6.2-sol")
+	if saved, err := u.s.Config(); err != nil || saved.Model != "gpt-6.2-sol" || saved.Tier != "default" {
+		t.Fatal("could not resolve conflict explicitly", saved.Model, saved.Tier, err)
+	}
+}
