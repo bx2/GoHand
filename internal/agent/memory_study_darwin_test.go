@@ -119,6 +119,11 @@ func plantNotes(t *testing.T, b replayBox, seed memoryNotes) {
 	t.Helper()
 	path := filepath.Join(b.root, "memory")
 	b.env["GOHAND_MEMORY"] = path
+	plantFolder(t, path, seed)
+}
+
+func plantFolder(t *testing.T, path string, seed memoryNotes) {
+	t.Helper()
 	mustStudy(t, os.Mkdir(path, 0700))
 	root, err := os.OpenRoot(path)
 	mustStudy(t, err)
@@ -132,21 +137,32 @@ func plantNotes(t *testing.T, b replayBox, seed memoryNotes) {
 
 func harvestNotes(t *testing.T, b replayBox, seed memoryNotes) (memoryNotes, Item) {
 	t.Helper()
+	folder := ""
+	if b.env["GOHAND_MEMORY"] != nil {
+		folder = "memory"
+	} else if b.env["GOHAND_EPISODE"] != nil {
+		folder = "episode"
+	}
+	return harvestFolder(t, b, folder, seed)
+}
+
+func harvestFolder(t *testing.T, b replayBox, folder string, seed memoryNotes) (memoryNotes, Item) {
+	t.Helper()
 	notes := memoryNotes{}
 	before, after, touched, retained := 0, 0, 0, 0
 	for _, data := range seed {
 		before += len(data)
 	}
-	if b.env["GOHAND_MEMORY"] != nil {
+	if folder != "" {
 		box, err := os.OpenRoot(b.root)
 		mustStudy(t, err)
 		defer box.Close()
-		stat, err := box.Lstat("memory")
+		stat, err := box.Lstat(folder)
 		mustStudy(t, err)
 		if !stat.IsDir() {
 			t.Fatal("memory directory replaced")
 		}
-		root, err := box.OpenRoot("memory")
+		root, err := box.OpenRoot(folder)
 		mustStudy(t, err)
 		defer root.Close()
 		mustStudy(t, fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
@@ -188,7 +204,9 @@ func harvestNotes(t *testing.T, b replayBox, seed memoryNotes) (memoryNotes, Ite
 func studySetup(t *testing.T, a *Agent, r memoryTrial, request string) string {
 	t.Helper()
 	prompt := studyPrompt
-	if r.folder() {
+	if cue := captureCue(r); cue != "" {
+		prompt += "\n" + cue
+	} else if r.folder() {
 		prompt += memoryCue
 	}
 	a.prompt = prompt
@@ -292,11 +310,23 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	b := newReplayBox(t, warm)
 	studyShell(t, b)
 	input := r.seed(prev)
-	if r.folder() {
+	if r.task == "consolidate" {
+		input = nil
+	}
+	if captureCue(r) != "" {
+		path := filepath.Join(b.root, "episode")
+		b.env["GOHAND_EPISODE"] = path
+		plantFolder(t, path, nil)
+	} else if r.folder() {
 		plantNotes(t, b, input)
 	}
 	request := q.request
 	switch r.task {
+	case "code":
+		plantEpisodeCode(t, b)
+	case "consolidate":
+		mustStudy(t, os.Mkdir(b.src, 0700))
+		plantFolder(t, filepath.Join(b.src, "experience"), prev.Notes)
 	case "settings", "defaults", "fallback":
 		checkoutReplay(t, b.src, fixture.Fix+"^")
 	case "reflect":
@@ -341,7 +371,7 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	a.Drain(ctx)
 	settled := time.Since(start).Milliseconds()
 	row := Item{"id": r.id(), "source": r.source, "task": r.task, "executor": r.executor, "memory": r.memory, "offered": offered, "model": a.Config.Model, "effort": a.Config.Effort, "speed": a.Config.Speed(), "request_hash": digest(request), "started_utc": start.UTC().Format(time.RFC3339Nano), "reply_ms": reply, "settled_ms": settled, "status": out.Status, "timeout": ctx.Err() != nil}
-	if r.task != "dream" && r.task != "ttfp" && r.task != "reflect" && !r.projectCode() {
+	if r.task != "code" && r.task != "consolidate" && r.task != "dream" && r.task != "ttfp" && r.task != "reflect" && !r.projectCode() {
 		root, err := os.OpenRoot(b.root)
 		mustStudy(t, err)
 		defer root.Close()
@@ -349,13 +379,16 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 		row["intact"] = err == nil && bytes.Equal(data, q.trace)
 		points, ok := q.grade(out.Summary)
 		row["points"], row["passed"] = points, ok && out.OK() && ctx.Err() == nil && row.Bool("intact")
-		if strings.HasPrefix(r.task, "recall") || r.discovery() {
+		if strings.HasPrefix(r.task, "recall") || r.discovery() || splitAudit(r) {
 			row["fields"] = q.fieldGrades(out.Summary)
 		}
 	}
 	if r.practice() && out.OK() && ctx.Err() == nil {
+		if splitAudit(r) {
+			_, row["at_reply"] = harvestNotes(t, b, nil)
+		}
 		m := a.Session.State
-		feedback := fmt.Sprintf("Grading feedback on the completed audit: %d/9 fields correct. Reference result: %s. Elapsed %d ms; team usage: %d input tokens (%d cached), %d output tokens. This concludes this task.", row.Int("points"), obj.Compact(q.want), settled, m.Input, m.Cached, m.Output)
+		feedback := fmt.Sprintf("Grading feedback on the completed audit: %d/%d fields correct. Reference result: %s. Elapsed %d ms; team usage: %d input tokens (%d cached), %d output tokens. This concludes this task.", row.Int("points"), len(q.want), obj.Compact(q.want), settled, m.Input, m.Cached, m.Output)
 		row["answer_usage"] = m.UsageFields().Pick("model_calls", "input_tokens", "cached_tokens", "output_tokens")
 		feedbackStart := time.Now()
 		after := a.Submit(ctx, Message{Text: feedback}, true)
@@ -375,10 +408,19 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	notes, meta := harvestNotes(t, b, input)
 	row["snapshot"] = meta
 	next := experience{Notes: notes}
+	if r.task == "consolidate" {
+		_, row["evidence_files"] = harvestFolder(t, b, "src/experience", prev.Notes)
+	}
+	if r.task == "code" {
+		grade := gradeEpisodeCode(t, b)
+		cases := grade.Objects("cases")
+		row["code"] = grade
+		row["passed"] = out.OK() && !row.Bool("timeout") && grade.Bool("built") && len(cases) == 4 && !slices.ContainsFunc(cases, func(c Item) bool { return !c.Bool("passed") })
+	}
 	if r.practice() {
 		record := Item{"dialog": dialog, "metrics": row.Pick("usage", "tools", "calls", "activity", "workers", "points", "settled_ms", "feedback_ms", "elapsed_ms", "answer_usage")}
 		next.Sessions = append(slices.Clone(prev.Sessions), record)
-		if len(next.Sessions) != map[string]int{"practice1": 1, "practice2": 2}[r.task] {
+		if len(next.Sessions) != map[string]int{"practice1": 1, "practice2": 2, "practiceA": 1, "practiceB": 1}[r.task] {
 			t.Fatal("incorrect practice prefix")
 		}
 	}
