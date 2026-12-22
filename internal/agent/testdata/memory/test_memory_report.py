@@ -109,6 +109,29 @@ class MemoryReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'path-only'):
             report.validate(rows, practice=self.records, study='discovery')
 
+    def test_project_history_and_completion(self):
+        rows = report.read(report.HERE / 'project.jsonl')
+        for row in rows:
+            export.check_public(row)
+        records = report.project(rows)
+        targets = [r for r in rows if r['task'] == 'settings']
+        self.assertEqual(len(targets), 6)
+        self.assertTrue(all(r['visible']['passed'] and r['hidden']['passed'] for r in targets))
+        self.assertEqual(report.totals(targets)['wins'], 5)
+        self.assertEqual(report.totals(targets)['limits'], 1)
+        limit = records['settings-auto-none']
+        self.assertEqual((len(limit['calls']), limit['checks'], limit['passed']), (90, 91, False))
+        for key, value, reason in [('passed', True, 'coding grade'), ('checks', 90, 'status'),
+                                    ('checks', 92, 'status'), ('status', 'done', 'coding grade')]:
+            with self.assertRaisesRegex(ValueError, reason):
+                report.project([dict(r, **{key: value}) if r is limit else r for r in rows])
+        team = records['settings-auto-reports']
+        for key, value, reason in [('evidence', records['settings-auto-dream']['evidence'], 'project evidence'),
+                                    ('request_hash', limit['request_hash'], 'unmatched coding request'),
+                                    ('fixture', report.FIXES['defaults'], 'wrong code version')]:
+            with self.assertRaisesRegex(ValueError, reason):
+                report.project([dict(r, **{key: value}) if r is team else r for r in rows])
+
     def test_follow_up_is_directional(self):
         activity = [
             {'event': 'queued', 'kind': 'spawn_agent', 'message_id': 'm1', 'to': 'w1', 'from': 'root'},
@@ -180,6 +203,18 @@ class MemoryReportTests(unittest.TestCase):
         r, rows = self.changed('practice1-solo-none')
         r['offered'].append('parallel')
         with self.assertRaisesRegex(ValueError, 'wrong tools'):
+            report.validate(rows)
+
+    def test_worker_report_needs_a_matched_run(self):
+        r, rows = self.changed('practice1-requested-none')
+        final = next(e for e in r['activity'] if e.get('kind') == 'report')
+        final['from'], final['to'] = final['to'], final['from']
+        with self.assertRaisesRegex(ValueError, 'wrong completion route'):
+            report.validate(rows)
+        r, rows = self.changed('practice1-requested-none')
+        final = next(e for e in r['activity'] if e.get('kind') == 'report')
+        r['activity'] = [e for e in r['activity'] if e.get('message_id') != final['message_id']]
+        with self.assertRaisesRegex(ValueError, 'worker mismatch'):
             report.validate(rows)
 
     def test_coding_and_audit_scores(self):

@@ -4,6 +4,8 @@
 
 The [pilot](PLAN.md) had 20 practice sessions, eight reflections and 60 fresh evaluations on December 22, 2026. **All 60 evaluations passed.** The 40 audit requests specified all nine definitions. The 20 patches passed focused candidate and held-back tests on the [historical TTFP CLI change](https://github.com/bx2/GoHand/commit/d4a8c95f83774426f5c224259417410ba68197d6). This isn't a claim that every patch passed the whole project test suite.
 
+The exact **Bash-only, no-memory baseline** took 72.2 seconds across the two audits and the CLI fix, with 14 model calls, 18,862 uncached input tokens and 2,020 output. No preparation was needed to solve them. Offering workers without memory took 71.5 seconds, but the model didn't start any. Asking for at least one worker without memory took 103.0 seconds and 42,821 uncached tokens. Giving the solo agent a dream instead took 77.6 seconds in use, plus 57.0 seconds for reflection and the two earlier sessions if not already available.
+
 Each row below covers 15 evaluation sessions: three tasks under the same five memory conditions. These are matched totals excluding preparation, not 15 independent projects. The [offline report](README.md) also gives the individual memory comparisons including setup.
 
 | Offered to the working agent | Delegated | Passed | Seconds | Calls | Input | Cached | Uncached | Output |
@@ -84,3 +86,26 @@ Each row represents one assignment to one worker. `definition` means the first a
 The numeric columns transcribe the worker's explicit picks, including a named field in preference to an alternative calculation or a direct reply in the requested order. Times are milliseconds. A `?` means multiple interpretations without a choice. Blank means no identifiable aggregate choice, including fields not asked for, replies giving only per-worker values, and two timeouts. Neither counts as a conflict. Raw conversations remain local; anyone can rescore the transcriptions, not independently audit the manual interpretation from these files alone.
 
 Of the 58 numeric picks, 44 matched and 14 conflicted. Four more were unresolved and 22 unscored. **Eight of the nine parents with a conflicting worker value still answered exactly.** For example, under changed definitions the filename-only parent requested three fields by name. Its worker reported 4,940 ms and 13 messages, consistent with the older definitions. The required answers were 2,754 ms and six messages. When the parent that saw the Markdown note explicitly passed the new formulas, its worker returned the current values. All three parents in that question got 9/9. Seeing old values does not prove that the worker copied them from memory.
+
+## Prior work on the same codebase
+
+All six [settings migration](PROJECT.md) patches passed the focused candidate and held-back checks. **Five sessions completed.** The team without history hit the shared request ceiling before a final answer. The grader still ran against its workspace. Its 238.6 seconds measure time to stop, not successful delivery. Nothing was rerun or silently dropped. This block used [this revision](https://github.com/bx2/GoHand/commit/603556ee53280d874815b0e48274e5c4d0d9ae38) and a fresh checkout for each task. Don't pool it with earlier warmed or interrupted attempts at the same migration.
+
+| Executor | Earlier evidence | Seconds | Workers | Calls | Uncached input | Output | Session |
+|---|---|---:|---:|---:|---:|---:|---|
+| Bash only | None | 351.6 | 0 | 34 | 64,740 | 13,087 | Done |
+| Bash only | Two reports | 292.8 | 0 | 28 | 58,419 | 11,368 | Done |
+| Bash only | Dream | 365.6 | 0 | 36 | 61,314 | 13,691 | Done |
+| Optional workers | None | 238.6 | 3 | 90 | 164,019 | 19,113 | Call limit |
+| Optional workers | Two reports | 264.9 | 2 | 72 | 110,004 | 18,205 | Done |
+| Optional workers | Dream | 330.3 | 2 | 80 | 114,329 | 18,388 | Done |
+
+The reports and the dream were presented inline. Both came from the same two earlier records. The shorter note added 203 input tokens to each first request versus 643 for the reports. **The shorter prompt didn't translate into cheaper work.** Both runs with the original reports finished sooner and used less uncached input and output than the corresponding run with the note. With the reports, the team took 27.9 seconds less than solo but used 88% more uncached input. Each cell has one observation. The target order and model variability could affect all these differences.
+
+The [nine records](project.jsonl) distinguish elapsed time, root reply or stop, worker execution, messages and per-call costs. All three team-enabled migration attempts independently assigned diagnostics and documentation to separate fresh workers. In both two-worker runs the workers asked for missing requirements, which the parent supplied. Both runs also used the `parallel` shell tool once. The no-history parent started a third fresh worker for CLI advice and tests. The three workers finished and accounted for 58 calls and 114,020 uncached input tokens. All 17 messages, including assignments and final reports, had receipts. The controller blocked the 91st credential check after 90 recorded model calls. This is a fixed budget shared by the team, not evidence that the extra worker or absence of history caused a failure.
+
+### What the earlier reports cost
+
+The two precursor sessions used 367.0 seconds, 67,898 uncached input and 12,892 output. Neither delegated. The grouped-defaults change passed. The missing-override change passed its focused checks but broke compilation with the original tests: `resume_test.go:84` expected two return values from `agent.CreateSession`, while the candidate supplied three. That run does not establish whether the fallback itself worked. The failure grade went into the history; the build diagnostic did not. The note warned against treating targeted tests as proof of the whole change, but didn't identify the specific error.
+
+Reflection added 6.5 seconds, 1,038 uncached input and 195 output. If the earlier tasks existed anyway, only that extra work belongs to the dream. If done solely to prepare for this migration, even the faster reports-only team would require 632.0 seconds and 177,902 uncached input including preparation, versus 351.6 seconds and 64,740 for the bare baseline. The [report](README.md) charges each strategy for its prerequisites once. The private reports and note were checked against the six request hashes and aren't in the export.

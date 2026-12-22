@@ -57,11 +57,16 @@ def plan():
     return tasks
 
 
+def at_call_limit(row):
+    return (row['task'] in FIXES and row['status'] == 'error' and not row['timeout']
+            and row['checks'] == 91 and len(row['calls']) == 90)
+
+
 def accounting(row, tools):
     usage, calls = row['usage'], row['calls']
     require(len(calls) == usage['model_calls'] > 0 and len(tools) == usage['tool_calls'], 'call count')
     checks, ms = (90, 540000) if row['task'] in FIXES else (48, 240000)
-    require(len(calls) <= row['checks'] <= checks, 'attempt count or limit')
+    require(at_call_limit(row) or len(calls) <= row['checks'] <= checks, 'attempt count or limit')
     elapsed = row['elapsed_ms']
     require(0 < row['reply_ms'] <= row['settled_ms'] <= elapsed, 'invalid time')
     if row['timeout']:
@@ -93,26 +98,36 @@ def routing(row, tools, executor):
     agents = {'root'} | {f'w{i+1}' for i in range(row['workers'])}
     require(executor not in ('solo', 'parallel') or len(agents) == 1, 'unexpected worker')
     require({c['agent'] for c in row['calls']} <= agents and all(t['agent'] in agents for t in tools), 'unknown worker')
-    mail, runs, workers = {}, {}, set()
+    mail, runs, workers, completed = {}, {}, set(), {}
+    spawned = set()
     for ev in row['activity'] or []:
         kind = ev['event']
         if kind == 'queued':
             require(ev['message_id'] not in mail and ev['from'] in agents and ev['to'] in agents, 'bad queue')
+            if ev['kind'] == 'spawn_agent':
+                require(ev['to'] not in spawned and ev['to'] != 'root', 'duplicate assignment')
+                spawned.add(ev['to'])
+            elif ev['kind'] == 'report':
+                require(completed.pop(ev['run_id'], None) == (ev['from'], ev['to']), 'worker mismatch: wrong completion route')
+            else:
+                require(ev['kind'] == 'send_message', 'unknown transfer')
             mail[ev['message_id']] = True
         elif kind == 'received':
             require(mail.get(ev['message_id']) and ev['delay_us'] >= 0, 'unpaired receipt')
             mail[ev['message_id']] = False
         elif kind == 'worker_started':
             require(ev['run_id'] not in runs and ev['parent'] in agents, 'bad worker start')
-            runs[ev['run_id']] = ev['agent_id']
+            runs[ev['run_id']] = ev['agent_id'], ev['parent']
             workers.add(ev['agent_id'])
         elif kind == 'worker_finished':
-            require(runs.get(ev['run_id']) == ev['agent_id'] and ev['duration_us'] >= 0, 'bad finish')
+            route = ev['agent_id'], ev['parent']
+            require(runs.get(ev['run_id']) == route and ev['duration_us'] >= 0, 'bad finish')
+            completed[ev['run_id']] = route
             require(ev['status'] in ('done', 'stopped'), 'worker failed')
             runs[ev['run_id']] = None
         else:
             raise ValueError('unexpected activity')
-    require(workers == agents - {'root'} and not any(runs.values()), 'worker mismatch')
+    require(workers == spawned == agents - {'root'} and not any(runs.values()) and not completed, 'worker mismatch')
 
 
 def recall_plan():
@@ -208,7 +223,7 @@ def coding_grade(row):
     for check in ('visible', 'hidden'):
         grade = row[check]
         require(grade['passed'] == (not grade.get('failures')) and grade['duration_ms'] >= 0, 'test results')
-    require(row['passed'] == (row['visible']['passed'] and row['hidden']['passed']), 'coding grade')
+    require(row['passed'] == (row['status'] == 'done' and row['visible']['passed'] and row['hidden']['passed']), 'coding grade')
 
 
 def project(rows, partial=False):
@@ -217,7 +232,7 @@ def project(rows, partial=False):
     for r in rows:
         task, agent, mem, key = r['task'], r['executor'], r['memory'], r['id']
         require(key == f'{task}-{agent}-{mem}' and key in expected and key not in records, 'project trial')
-        require(r['source'] == expected[key] and r['status'] == 'done' and not r['timeout'], 'project source or status')
+        require(r['source'] == expected[key] and (r['status'] == 'done' or at_call_limit(r)) and not r['timeout'], 'project source or status')
         require(r['snapshot']['before'] == r['snapshot']['after'] == EMPTY, 'unexpected project folder')
         if mem != 'none':
             require({'defaults-auto-none', 'fallback-auto-none'} <= records.keys(), 'missing prerequisites')
@@ -326,7 +341,7 @@ def totals(rows):
         sums.update(row['usage'])
         sums.update(runs=1, ms=row['elapsed_ms'], settled=row['settled_ms'], feedback=row.get('feedback_ms', 0),
                     wins=int(row.get('passed', False)), points=row.get('points', 0), workers=row['workers'],
-                    timeouts=int(row['timeout']),
+                    limits=int(at_call_limit(row)), timeouts=int(row['timeout']),
                     teams=int(row['workers'] > 0), access=int(row['snapshot']['existing_atime'] > 0),
                     files=int(row['snapshot']['files_in'] > 0), refs=int(any(t['memory_ref'] for t in row['tools'] or [])),
                     changed=int(row['snapshot']['before'] != row['snapshot']['after']))
@@ -411,15 +426,23 @@ def show_discovery(rows, practice):
 
 def show_project(records):
     print('\nProject (additional physical runs):', cost(totals(records.values())))
-    print('| Executor | History | Passed | Workers | Held out | Including preparation |')
-    print('|---|---|---|---:|---|---|')
+    print('| Executor | History | Patch tests | Session | Reply or stop / settled (s) | Workers | Direct messages | Worker calls / uncached / out | Held out | Including preparation |')
+    print('|---|---|---|---|---:|---:|---:|---:|---|---|')
     for m in ('none', 'reports', 'dream'):
         prep = [] if m == 'none' else [records['defaults-auto-none'], records['fallback-auto-none']]
         if m == 'dream':
             prep.append(records['reflect-solo-reports'])
         for agent in ('solo', 'auto'):
             r = records[f'settings-{agent}-{m}']
-            print(f"| {agent} | {m} | {r['passed']} | {r['workers']} | {cost(totals([r]))} | {cost(totals([r]+prep))} |")
+            workers = [c for c in r['calls'] if c['agent'] != 'root']
+            uncached = sum(c['input_tokens'] - c['cached_tokens'] for c in workers)
+            output = sum(c['output_tokens'] for c in workers)
+            sent = sum(e['event'] == 'queued' and e['kind'] == 'send_message' for e in r['activity'] or [])
+            patch = r['visible']['passed'] and r['hidden']['passed']
+            status = 'call limit' if at_call_limit(r) else r['status']
+            print(f"| {agent} | {m} | {patch} | {status} | {r['reply_ms']/1000:.1f} / {r['settled_ms']/1000:.1f} | "
+                  f"{r['workers']} | {sent} | {len(workers)} / {uncached:,} / {output:,} | "
+                  f"{cost(totals([r]))} | {cost(totals([r]+prep))} |")
 
 
 def clarifications(row):
@@ -578,6 +601,8 @@ def run():
     print(f"\nRouting: {events['queued']} queued, {events['received']} received, "
           f"{events['queued'] - events['received']} without receipt")
     t = totals(rows)
+    if t['limits']:
+        print(f"Stopped at the call limit: {t['limits']}. Counts as incomplete even if the patch passed.")
     if t['timeouts']:
         print(f"Interrupted: {t['timeouts']}. Includes time to deadline and recorded calls only; missing usage is unknown.")
     print(f"Combined physical usage: {len(rows)} runs · {cost(t)} · {t['input_tokens']:,} input, {t['cached_tokens']:,} cached")
