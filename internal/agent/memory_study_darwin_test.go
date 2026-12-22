@@ -28,6 +28,7 @@ const memoryLimit = 48
 type memoryNotes map[string][]byte
 
 type experience struct {
+	shared   memoryNotes
 	Notes    memoryNotes `json:"notes"`
 	Sessions []Item      `json:"sessions"`
 }
@@ -138,10 +139,10 @@ func plantFolder(t *testing.T, path string, seed memoryNotes) {
 func harvestNotes(t *testing.T, b replayBox, seed memoryNotes) (memoryNotes, Item) {
 	t.Helper()
 	folder := ""
-	if b.env["GOHAND_MEMORY"] != nil {
-		folder = "memory"
-	} else if b.env["GOHAND_EPISODE"] != nil {
+	if b.env["GOHAND_EPISODE"] != nil {
 		folder = "episode"
+	} else if b.env["GOHAND_MEMORY"] != nil {
+		folder = "memory"
 	}
 	return harvestFolder(t, b, folder, seed)
 }
@@ -206,6 +207,9 @@ func studySetup(t *testing.T, a *Agent, r memoryTrial, request string) string {
 	prompt := studyPrompt
 	if cue := captureCue(r); cue != "" {
 		prompt += "\n" + cue
+		if r.task == "practiceC" {
+			prompt += "\n$GOHAND_MEMORY contains the previous shared memory."
+		}
 	} else if r.folder() {
 		prompt += memoryCue
 	}
@@ -311,12 +315,15 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	studyShell(t, b)
 	input := r.seed(prev)
 	if r.task == "consolidate" {
-		input = nil
+		input = prev.shared
 	}
 	if captureCue(r) != "" {
 		path := filepath.Join(b.root, "episode")
 		b.env["GOHAND_EPISODE"] = path
 		plantFolder(t, path, nil)
+		if r.task == "practiceC" {
+			plantNotes(t, b, prev.shared)
+		}
 	} else if r.folder() {
 		plantNotes(t, b, input)
 	}
@@ -410,6 +417,8 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	next := experience{Notes: notes}
 	if r.task == "consolidate" {
 		_, row["evidence_files"] = harvestFolder(t, b, "src/experience", prev.Notes)
+	} else if r.task == "practiceC" {
+		_, row["evidence_files"] = harvestFolder(t, b, "memory", prev.shared)
 	}
 	if r.task == "code" {
 		grade := gradeEpisodeCode(t, b)
@@ -420,7 +429,7 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	if r.practice() {
 		record := Item{"dialog": dialog, "metrics": row.Pick("usage", "tools", "calls", "activity", "workers", "points", "settled_ms", "feedback_ms", "elapsed_ms", "answer_usage")}
 		next.Sessions = append(slices.Clone(prev.Sessions), record)
-		if len(next.Sessions) != map[string]int{"practice1": 1, "practice2": 2, "practiceA": 1, "practiceB": 1}[r.task] {
+		if len(next.Sessions) != map[string]int{"practice1": 1, "practice2": 2, "practiceA": 1, "practiceB": 1, "practiceC": 1}[r.task] {
 			t.Fatal("incorrect practice prefix")
 		}
 	}
