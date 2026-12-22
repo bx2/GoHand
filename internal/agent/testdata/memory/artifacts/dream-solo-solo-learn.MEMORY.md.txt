@@ -1,0 +1,11 @@
+## GoHand trace audits
+For the same nine metrics on a complete trace, run `python3 "$GOHAND_MEMORY/audit.py" trace.json` directly from the task directory. No preprocessing needed. For JSON-only requests return just the printed object, not shell diagnostics or Markdown. Follow the current prompt if fields change. Use integer zero for established empty counts/durations; reserve null for unknowns. If the helper fails, inspect the trace and recover independently supported fields.
+
+Both recorded audits scored 9/9, including `ack_ms`. One had `workers: null` (handled as an empty list); the other had two concurrent workers. Neither had jobs: `handoffs`, `job_ms`, and `both_ms` were zero even with workers running. The nonempty job rules below come from the prior helper, not a new test in these sessions.
+
+- `active`: distinct non-root agents ever reporting running via `agent_progress`, including standbys that run. `peak`: maximum simultaneously running until done.
+- `worker_ms` and `job_ms`: wall-clock time with at least one running worker or at least one open job, respectively. `both_ms`: intersection of those coverages. Sweep sorted timestamps, charging each preceding interval once per occupied category. Apply all events at a timestamp before measuring peak (half-open spans).
+- Include all root and worker jobs, even background jobs, for coverage. `handoffs` counts only `job_start` with explicit `background: false`.
+- `messages`: root `send_message` tool starts (not ends) plus every occurrence in worker `tools` lists. Null tools count as empty.
+- `worker_input`: sum `input_tokens - cached_tokens` over calls with `agent_id`; root calls lack that key.
+- `ack_ms`: `marks.ack - marks.update`, independent of worker activity. Don't substitute delivery or receipt times.

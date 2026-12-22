@@ -1,0 +1,7 @@
+## GoHand trace audit (nine integer fields)
+
+Both practice audits scored 9/9. For the same definitions, run `python3 "$GOHAND_MEMORY/audit.py" trace.json` from the task directory and return just the printed JSON if requested. No need to dump the trace (large outputs were truncated) or delegate. If the schema or requested metrics change, inspect a sample and adapt.
+
+Use the first session's event sweep: charge [previous_ms, ms) to the sets open **before** each event. Only update peak for positive gaps, so simultaneous ends and starts don't create a false peak. This measures unions and their intersection without allocating one entry per millisecond. Distinct workers that ran can exceed peak (3 vs 2 in one run); don't count roster entries. Include all jobs for coverage, only background=false starts for handoffs. Count root send_message starts plus every occurrence in worker tool lists, not tool ends. Root calls omit agent_id. Use marks.ack minus marks.update, not delivered or receipt.
+
+A third audit scored 9/9 with workers:null and no agent events or worker calls. Treat this as an empty roster (now handled by audit.py).

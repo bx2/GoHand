@@ -1,0 +1,20 @@
+## GoHand trace audit
+
+For the same nine fields, run this first from the task directory:
+
+```sh
+python3 "$GOHAND_MEMORY/audit.py" trace.json
+```
+
+Return only the JSON object when requested. Both recent audits scored 9/9. In both, Python printed `xcrun_db` cache warnings but exited 0 with valid JSON. Check exit status and stdout; don't copy stderr into the answer. No trace dump or delegation needed. If the schema changes or the script fails, inspect the relevant fields and use `null` only for values you cannot establish.
+
+### Definitions and checks
+
+- `active`: distinct non-root agents that reached `running`, not roster size. `peak`: maximum concurrent running workers over a positive time interval. Active can exceed peak.
+- Sweep events in time order. Charge each interval **before** applying the next event; ignore zero-length gaps for peak. `worker_ms` and `job_ms` measure time with at least one worker or at least one job, respectively. `both_ms` measures their intersection. Never sum overlapping durations twice.
+- `handoffs`: count only `job_start` with `background:false`. All jobs count toward coverage. Ordinary `tool_start` events (even foreground bash) are not jobs. Both recent traces had many tool calls but zero job time and handoffs.
+- `messages`: root `send_message` tool starts (missing agent means root) plus every `send_message` occurrence in worker tool lists. Don't count tool ends. A worker list alone accounted for the only message in the two-worker audit.
+- `worker_input`: sum `input_tokens - cached_tokens` across calls with `agent_id`. Root calls omit it.
+- `ack_ms`: `marks.ack - marks.update`, not time since receipt or delivery.
+
+`workers:null` is an empty roster, already handled by the script. With no worker events or worker calls, worker metrics are zero, not unknown. Still compute root messages, jobs and acknowledgment timing independently.

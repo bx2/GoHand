@@ -1,0 +1,48 @@
+"""Compute the named GoHand trace audit metrics from a complete trace."""
+import json, sys
+from itertools import groupby
+from operator import itemgetter
+
+
+def audit(d):
+    seen, running = set(), set()
+    jobs = peak = handoffs = worker_ms = job_ms = both_ms = prev = 0
+    messages = sum((w.get('tools') or []).count('send_message') for w in (d['workers'] or []))
+    ms = itemgetter('ms')
+    for t, group in groupby(sorted(d['events'], key=ms), key=ms):
+        dt = t - prev
+        prev = t
+        if running:
+            worker_ms += dt
+        if jobs:
+            job_ms += dt
+            if running:
+                both_ms += dt
+        for e in group:
+            k = e['kind']
+            if k == 'agent_progress' and e['agent'] != 'root':
+                if e['status'] == 'running':
+                    seen.add(e['agent'])
+                    running.add(e['agent'])
+                elif e['status'] == 'done':
+                    running.remove(e['agent'])
+            elif k == 'job_start':
+                jobs += 1
+                handoffs += e['background'] is False
+            elif k == 'job_end':
+                jobs -= 1
+            elif k == 'tool_start' and e.get('agent', 'root') == 'root':
+                messages += e['name'] == 'send_message'
+        peak = max(peak, len(running))
+        assert jobs >= 0
+    assert not running and jobs == 0, 'Unclosed trace spans'
+    return dict(active=len(seen), peak=peak, handoffs=handoffs, worker_ms=worker_ms,
+                job_ms=job_ms, both_ms=both_ms, messages=messages,
+                worker_input=sum(c['input_tokens'] - c['cached_tokens']
+                                 for c in d['calls'] if 'agent_id' in c),
+                ack_ms=d['marks']['ack'] - d['marks']['update'])
+
+
+if __name__ == '__main__':
+    with open(sys.argv[1] if len(sys.argv) > 1 else 'trace.json') as f:
+        print(json.dumps(audit(json.load(f))))

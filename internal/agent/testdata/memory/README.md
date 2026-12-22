@@ -13,7 +13,7 @@ python3 -B "$d/handoffs.py"
 python3 -B -m unittest discover -s "$d"
 ```
 
-Without `--all`, the report reads only the original pilot. `--partial` validates completed rows in an unfinished run, not the missing attempts. It doesn't print a comparison table for an incomplete block. The validator checks the planned conditions, earlier-session references, restored snapshot hashes, prompt consistency, tool inventories, worker runs, paired receipts, grade summaries and per-call token totals. The separate handoff scorer compares the transcribed worker figures to the original traces. Neither script can reconstruct unrecorded text or candidate source patches from the metrics.
+Without `--all`, the report reads only the original pilot. `--partial` validates completed rows in an unfinished run, not the missing attempts. It doesn't print a comparison table for an incomplete block. A stopped trial remains an attempt. The published project block contains one call-limit stop with passing patch tests and no completed reply. The validator checks the planned conditions, earlier-session references, restored snapshot hashes, prompt consistency, tool inventories, worker runs, paired receipts, grade summaries and per-call token totals. The separate handoff scorer compares the transcribed worker figures to the original traces. Neither script can reconstruct unrecorded text or candidate source patches from the metrics.
 
 The report charges shared setup once to each strategy that uses it. Don't sum strategy totals. The combined physical usage counts each recorded session exactly once and already includes worker calls. A session can contain several model calls. All times exclude repository setup and external grading. Provider usage is not a subscription price.
 
@@ -28,7 +28,7 @@ GOHAND_MEMORY_STUDY=check GOHAND_MEMORY_PROJECT=check \
   go test -count=1 -v -timeout=5m -run '^Test(Memory|SavedMemory|RecallPlan|ProjectPlan|DiscoveryCue|RepeatAnswerKeys)' ./internal/agent
 ```
 
-Expect the original CLI, defaults, fallback and migration checkouts to fail named tests that pass on the shipped revisions. The six [archived scripts](artifacts/) are model output stored as text. The opt-in `TestMemoryScripts` checks file hashes, then runs the scripts in disposable offline directories on the two published [follow-up traces](../replay/pair.jsonl) and six other [actor traces](../replay/actors.jsonl), including four with no worker list. Read the files before running them. The default tests don't execute these scripts.
+Expect the original CLI, defaults, fallback and migration checkouts to fail named tests that pass on the shipped revisions. The six original and two revised [scripts](artifacts/) are model output stored as text. The opt-in `TestMemoryScripts` and `TestMemoryRepairedScripts` check file hashes, then run them in disposable offline directories. Both use the two published [follow-up traces](../replay/pair.jsonl) and six other [actor traces](../replay/actors.jsonl), including four with no worker list. The repair check also includes the two original practice traces. Read the files before running them. The default tests don't execute these scripts.
 
 ## Run new trials
 

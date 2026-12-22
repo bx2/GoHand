@@ -132,6 +132,25 @@ class MemoryReportTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, reason):
                 report.project([dict(r, **{key: value}) if r is team else r for r in rows])
 
+    def test_repair_versions(self):
+        rows = report.read(report.HERE / 'repair.jsonl')
+        for row in rows:
+            export.check_public(row)
+        checked = report.validate(rows, practice=self.records, study='repair')
+        self.assertEqual(len(checked), 18)
+        self.assertFalse(any(r['roster_error'] for r in rows))
+        self.assertEqual([r['task'] for r in rows if r['helper_changed']], ['practice1', 'practice1'])
+        held = [r for r in rows if r['task'] in report.REPAIR]
+        self.assertEqual((len(held), report.totals(held)['wins'], report.totals(held)['changed']), (12, 12, 0))
+        wrong = checked['recall-nulljob-solo-auto-original']
+        wrong['helper_changed'] = True
+        with self.assertRaisesRegex(ValueError, 'unchanged helper'):
+            report.validate(rows, practice=self.records, study='repair')
+        wrong['helper_changed'] = False
+        wrong['snapshot'] = checked['recall-nulljob-solo-auto-working']['snapshot']
+        with self.assertRaisesRegex(ValueError, 'memory mismatch'):
+            report.validate(rows, practice=self.records, study='repair')
+
     def test_follow_up_is_directional(self):
         activity = [
             {'event': 'queued', 'kind': 'spawn_agent', 'message_id': 'm1', 'to': 'w1', 'from': 'root'},

@@ -126,3 +126,29 @@ func TestSavedMemoryRepairPlan(t *testing.T) {
 		t.Fatal(len(seen))
 	}
 }
+
+func TestSavedMemoryRepairSnapshots(t *testing.T) {
+	records := savedMemoryRows(t, "repair")
+	for _, seed := range []string{"solo", "auto"} {
+		original := savedDream(t, "dream-"+seed+"-dream")
+		first := "practice1-solo-" + seed + "-learn"
+		second := "practice2-solo-" + seed + "-learn"
+		reflection := "dream-solo-" + seed + "-learn"
+		working := savedDream(t, second)
+		reflected := savedDream(t, reflection)
+		repaired := bytes.Replace(original["audit.py"], []byte("for w in d['workers']"), []byte("for w in (d['workers'] or [])"), 1)
+		if bytes.Equal(repaired, original["audit.py"]) || !bytes.Equal(working["audit.py"], repaired) {
+			t.Fatal("unexpected repair", seed)
+		}
+		reflected["audit.py"] = repaired
+		firstNotes := working
+		if seed == "solo" {
+			firstNotes = memoryNotes{"MEMORY.md": original["MEMORY.md"], "audit.py": repaired}
+		}
+		for id, notes := range map[string]memoryNotes{first: firstNotes, second: working, reflection: reflected} {
+			if records[id].Get("snapshot")["after"] != digest(notes) || records[id].Bool("helper_changed") != (id == first) {
+				t.Fatal("unmatched repair", id)
+			}
+		}
+	}
+}

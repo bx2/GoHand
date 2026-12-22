@@ -161,3 +161,34 @@ func TestSavedMemorySnapshots(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryRepairedScripts(t *testing.T) {
+	if os.Getenv("GOHAND_MEMORY_STUDY") != "check" {
+		t.Skip("opt-in offline macOS sandbox")
+	}
+	tasks := append(robustnessTasks(t), memoryAudits(t)...)
+	for _, script := range []struct{ seed, sha256 string }{
+		{"solo", "d0de38a928b0a9b2ccd82eb33109e67c6c1c7095b45e6382764e8e859399bc80"},
+		{"auto", "3f08ff19952df44fb7bfe8d67d211f5534b035356f3365fb9a6dcbd20ef12f5c"},
+	} {
+		code := savedDream(t, "practice2-solo-"+script.seed+"-learn")["audit.py"]
+		if fmt.Sprintf("%x", sha256.Sum256(code)) != script.sha256 {
+			t.Fatal("unrecognized repaired helper", script.seed)
+		}
+		for _, q := range tasks {
+			t.Run(script.seed+"-"+q.name, func(t *testing.T) {
+				stdout, err := runSavedScript(t, code, q.trace)
+				mustStudy(t, err)
+				if q.name == "drift" {
+					if n, ok := q.grade(string(stdout)); ok || n != 3 {
+						t.Fatal("changed definitions", n)
+					}
+					q = auditTask(t, "standing", "pair", "standing", false)
+				}
+				if n, ok := q.grade(string(stdout)); !ok || n != 9 {
+					t.Fatal("standard definitions", n)
+				}
+			})
+		}
+	}
+}
