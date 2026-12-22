@@ -26,15 +26,30 @@ import (
 	"gohand/internal/termui"
 )
 
+// A recovered draft's Enter action depends on the selected completion as
+// well as the text. History can restore identical text with a different menu.
+type draftView struct {
+	text, completion string
+	reviewing        bool
+	remaining        int
+}
+
+func (u *app) draftView() draftView {
+	d := draftView{text: u.editor.Text, reviewing: u.reviewingDraft, remaining: len(u.recovered)}
+	if len(u.menu) != 0 {
+		d.completion = u.menu[u.menuAt].Label
+	}
+	return d
+}
+
 // Inspect only the resulting editor state, once per terminal read. A paste
 // followed by Enter in the same batch goes straight to the normal request.
 func (u *app) handleKeys(keys []string) {
-	before := u.editor.Text
+	before := u.draftView()
 	// The screen is painted between reads, never between keys in a read.
 	// A second Enter must not confirm a newly revealed panel or draft.
 	panel := u.panel
-	visible := u.reviewingDraft && panel == nil && !u.searching
-	remaining := len(u.recovered)
+	visible := panel == nil && !u.searching
 	for _, k := range keys {
 		if u.quitting {
 			return
@@ -43,7 +58,7 @@ func (u *app) handleKeys(keys []string) {
 			continue
 		}
 		// History recall can replace a recovered prompt without advancing it.
-		if u.reviewingDraft && u.panel == nil && !u.searching && (!visible || len(u.recovered) != remaining || u.editor.Text != before) {
+		if u.reviewingDraft && u.panel == nil && !u.searching && (!visible || u.draftView() != before) {
 			if k == termui.Enter || !u.busy() && (k == termui.Esc || k == "\x03") {
 				continue
 			}
@@ -54,7 +69,7 @@ func (u *app) handleKeys(keys []string) {
 	if u.busy() || u.quitting || u.a == nil || u.opts.settings["preconnect"] == false {
 		return
 	}
-	if before == u.editor.Text {
+	if before.text == u.editor.Text {
 		return
 	}
 	text := strings.TrimSpace(u.editor.Text)
@@ -229,7 +244,12 @@ func (u *app) key(k string) {
 		for i := len(u.history) - 1; i >= 0; i-- {
 			values = append(values, choice{Label: strings.ReplaceAll(u.history[i], "\n", " ")})
 		}
+		draft := u.draftView()
 		u.choose("Message history", "", values, 0, func(i int, _ string) {
+			if i >= 0 && u.reviewingDraft && u.draftView() != draft {
+				u.show("Draft restored · reopen history to replace it")
+				return
+			}
 			if i >= 0 {
 				u.recall(len(u.history) - 1 - i)
 				u.refreshMenu()
@@ -352,6 +372,7 @@ func (u *app) nextRecovered() {
 	}
 	u.reviewingDraft = len(u.recovered) != 0
 	if u.reviewingDraft {
+		u.historyAt, u.savedDraft = len(u.history), ""
 		u.editor.Set(u.recovered[0])
 		u.recovered = u.recovered[1:]
 		u.menu = nil

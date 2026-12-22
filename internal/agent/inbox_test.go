@@ -273,9 +273,60 @@ func TestSwitchDuringCompactionChecksNewThreshold(t *testing.T) {
 			}
 			submit(t, a, "first")
 			last := (*requests)[len(*requests)-1]
+			if when == "compaction_start" && len(*requests) != 2 {
+				t.Fatal("expected only the new retention plan and continuation", len(*requests))
+			}
 			if last["model"] != target || len(last.Objects("tools")) == 0 || estimate(last.Objects("input")) > 10000 {
 				t.Fatal("skipped the new model's threshold", last["model"], len(*requests), estimate(last.Objects("input")))
 			}
 		})
+	}
+}
+
+func TestLargerBudgetAtSummaryBoundaryKeepsHistory(t *testing.T) {
+	const target = "gpt-6.2-sol"
+	budgets := Item{"enabled": true, "threshold_tokens": 10000, "keep_recent_tokens": 1,
+		"model_overrides": Item{config.Responses + "/" + target: Item{"threshold_tokens": 30000}}}
+	a, requests := conversation(t, Item{"model": "gpt-6.1-sol", "compaction": budgets}, []Item{say("answer")}, []Item{say("unexpected")})
+	if err := a.AddContext(strings.Repeat("older ", 10000)); err != nil {
+		t.Fatal(err)
+	}
+	a.Notify = func(kind string, d Item) {
+		if kind == "compaction_start" {
+			if _, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: target}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	submit(t, a, "first")
+	first := (*requests)[0]
+	if len(*requests) != 1 || first["model"] != target || len(first.Objects("tools")) == 0 || !strings.Contains(obj.Compact(first["input"]), "older ") {
+		t.Fatal("summarized under the obsolete budget", len(*requests), first["model"])
+	}
+}
+
+func TestWindowIncreaseBetweenSummaryParts(t *testing.T) {
+	a, requests := conversation(t, Item{"model": config.PersistentModel, "compaction": Item{"enabled": false, "keep_recent_tokens": 1}}, []Item{say("old history")}, []Item{say("unnecessary summary")})
+	lock, err := a.Session.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := a.Config.SetWindow("default"); err != nil {
+		t.Fatal(err)
+	}
+	a.items = []Item{
+		model.User(a.Config.Provider, []Item{model.Input(strings.Repeat("older ", 200))}), say("ok"),
+		model.User(a.Config.Provider, []Item{model.Input("current")}), say(strings.Repeat("long ", 210000)),
+	}
+	a.Notify = func(kind string, d Item) {
+		if kind == "usage" {
+			if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "maximum"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if a.compact(t.Context(), "") || len(*requests) != 1 || a.Config.Window != 872000 || len(a.items) != 4 {
+		t.Fatal("expected to keep original history after the window increased", len(*requests), a.Config.Window, len(a.items))
 	}
 }

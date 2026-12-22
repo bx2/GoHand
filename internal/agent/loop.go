@@ -201,10 +201,10 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		m.Turn++
 		for {
-			modelID, window := c.Model, c.Window
 			if !compacted && !retrying {
 				a.compact(ctx, "")
 			}
+			modelID, window := c.Model, c.Window
 			if stop := a.costStop(); stop != "" {
 				return Outcome{"stopped_max_cost", stop}
 			}

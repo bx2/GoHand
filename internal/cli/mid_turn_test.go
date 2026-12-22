@@ -1208,3 +1208,53 @@ func TestRecoveredDraftHistoryNeedsConfirmation(t *testing.T) {
 		t.Fatal("expected separate confirmations after recall")
 	}
 }
+
+func TestRecoveredDraftNeedsVisibleCompletion(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.history = []string{"first"}
+	u.historyAt = len(u.history)
+	u.reviewingDraft = true
+	u.editor.Set("first")
+	u.recovered = []string{"/qui"}
+	u.handleKeys([]string{"\x03"})
+	u.handleKeys([]string{termui.Up, termui.Down, termui.Enter})
+	if u.quitting || u.editor.Text != "/qui" || len(u.menu) == 0 {
+		t.Fatal("accepted an unseen completion", u.quitting, u.editor.Text)
+	}
+	u.handleKeys([]string{termui.Enter})
+	if !u.quitting {
+		t.Fatal("did not accept the displayed completion")
+	}
+}
+
+func TestHistoryPickerCannotOverwriteNewlyRecoveredDraft(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.submit("first")
+	u.submit("second")
+	u.handleKeys([]string{"\x12"})
+	u.a.AcknowledgeSettings(true)
+	u.settleQueue(restoreDraft)
+	u.handleKeys([]string{termui.Enter, termui.Enter})
+	if u.panel != nil || u.editor.Text != "first" || len(u.recovered) != 1 || u.recovered[0] != "second" {
+		t.Fatal("history overwrote an unseen draft", u.editor.Text, u.recovered)
+	}
+	u.handleKeys([]string{termui.Enter})
+	if len(u.queued) != 1 || u.queued[0].Text != "first" || u.editor.Text != "second" {
+		t.Fatal("did not preserve individual review after history recall")
+	}
+}
+
+func TestRejectionWhileBrowsingHistoryPreservesParkedDraft(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.submit("first")
+	u.submit("second")
+	u.editor.Set("unfinished")
+	u.handleKeys([]string{termui.Up})
+	u.a.AcknowledgeSettings(true)
+	u.settleQueue(restoreDraft)
+	if u.editor.Text != "first" || len(u.recovered) != 2 || u.recovered[0] != "second" || u.recovered[1] != "unfinished" {
+		t.Fatal("lost the parked draft or duplicated a history entry", u.editor.Text, u.recovered)
+	}
+}

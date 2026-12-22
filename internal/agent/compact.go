@@ -128,6 +128,9 @@ func assistant(it Item) bool {
 }
 
 type plan struct {
+	before                int
+	reason                string
+	fallback              bool
 	previous              string
 	history, prefix, kept []Item
 }
@@ -266,7 +269,7 @@ func (a *Agent) Compact(ctx context.Context) error {
 	})
 }
 
-func (a *Agent) compact(ctx context.Context, reason string) bool {
+func (a *Agent) compactionPlan(reason string) *plan {
 	enabled, limit, reserve, keep := a.Config.Budgets()
 	if !enabled {
 		limit = 0
@@ -278,48 +281,75 @@ func (a *Agent) compact(ctx context.Context, reason string) bool {
 		}
 	}
 	if reason == "" && limit == 0 {
-		return false
+		return nil
 	}
 	before := a.tokens()
 	if reason == "" {
 		if before <= limit {
-			return false
+			return nil
 		}
 		reason = "threshold"
 		if !enabled {
 			reason = "fallback"
 		}
 	}
-	fail := func(msg string) bool { a.event("compaction_failed", Item{"error": msg}); return false }
 	p := prepare(a.items, keep)
 	if p == nil {
 		if reason == "manual" {
-			return fail("no older messages to summarize safely while keeping the most recent " + Number(keep) + " tokens")
+			a.event("compaction_failed", Item{"error": "no older messages to summarize safely while keeping the most recent " + Number(keep) + " tokens"})
 		}
+		return nil
+	}
+	p.before, p.reason, p.fallback = before, reason, reason != "manual" && !enabled
+	return p
+}
+
+func (a *Agent) compact(ctx context.Context, reason string) bool {
+	p := a.compactionPlan(reason)
+	if p == nil {
 		return false
 	}
-	a.notify("compaction_start", Item{"tokens_before": before, "reason": reason})
+	fail := func(msg string) bool { a.event("compaction_failed", Item{"error": msg}); return false }
+	a.notify("compaction_start", Item{"tokens_before": p.before, "reason": p.reason})
 	a.compacting = true
 	defer func() { a.compacting = false }()
 	hash := a.hash
 	var parts []string
-	for i, items := range [][]Item{p.history, p.prefix} {
-		previous := ""
-		if i == 0 {
-			previous = p.previous
-		}
-		if len(items) == 0 && previous == "" {
-			continue
-		}
-		// An overflow recovery must retry the original request settings.
+	for split := false; !split || len(p.prefix) != 0; {
+		// Decide whether to pay for each summary under the settings that
+		// will actually generate it. Overflow retries keep their original plan.
 		if reason != "overflow" {
+			modelID, window := a.Config.Model, a.Config.Window
 			a.applyPendingSettings()
+			if a.Config.Model != modelID || a.Config.Window != window {
+				previous := p
+				p = a.compactionPlan(reason)
+				if p == nil {
+					return false
+				}
+				// The transcript is unchanged. Reuse an already summarized
+				// history only if the new cut covers exactly the same items.
+				if len(p.history) != len(previous.history) {
+					split, parts = false, nil
+				}
+				continue // Replanning a long transcript can overlap another edit.
+			}
 		}
-		part, err := a.summarize(ctx, items, previous, i == 1)
-		if err != nil {
-			return fail(err.Error())
+		items, previous := p.history, p.previous
+		if split {
+			items, previous = p.prefix, ""
 		}
-		parts = append(parts, part)
+		if len(items) != 0 || previous != "" {
+			part, err := a.summarize(ctx, items, previous, split)
+			if err != nil {
+				return fail(err.Error())
+			}
+			parts = append(parts, part)
+		}
+		if split {
+			break
+		}
+		split = true
 	}
 	summary := strings.Join(parts, "\n\n")
 	replacement := []Item{model.User(a.Config.Provider, []Item{model.Input(summaryPrefix + summary + summarySuffix)})}
@@ -361,6 +391,6 @@ func (a *Agent) compact(ctx context.Context, reason string) bool {
 		a.issue = err
 		return false
 	}
-	a.event("compaction", Item{"tokens_before": before, "estimated_tokens_after": a.Estimate, "old_items": n, "new_items": len(replacement), "archive": archive, "reason": reason, "fallback": reason != "manual" && !enabled})
+	a.event("compaction", Item{"tokens_before": p.before, "estimated_tokens_after": a.Estimate, "old_items": n, "new_items": len(replacement), "archive": archive, "reason": p.reason, "fallback": p.fallback})
 	return true
 }

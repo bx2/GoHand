@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,12 +130,21 @@ func (u *app) settleQueue(action queueAction) {
 		return
 	}
 	if action != sendQueued {
-		if u.editor.Text != "" {
+		// History navigation parks the unfinished draft outside the editor.
+		// Don't duplicate a recalled prompt or lose the parked text on reset.
+		browsing := u.historyAt < len(u.history)
+		recalled := browsing && u.editor.Text == u.history[u.historyAt] && slices.Contains(drafts, u.editor.Text)
+		if u.editor.Text != "" && !recalled {
 			drafts = append(drafts, u.editor.Text)
+		}
+		if browsing && u.savedDraft != "" {
+			drafts = append(drafts, u.savedDraft)
+			separate = true
 		}
 		// One Enter confirms one rejected prompt. In particular, never turn
 		// the next prompt or unfinished input into arguments to a slash command.
 		u.menu = nil
+		u.historyAt, u.savedDraft = len(u.history), ""
 		if separate || strings.HasPrefix(u.editor.Text, "/") {
 			u.reviewingDraft = true
 			u.recovered = append(drafts[1:], u.recovered...)
