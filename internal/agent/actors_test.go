@@ -289,3 +289,36 @@ func TestActorPreservesBatchDependencies(t *testing.T) {
 		t.Error("dependent output missing")
 	}
 }
+
+func TestActorToolInventory(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	original := a.request().Prompt
+	if !strings.Contains(original, builtInTools) {
+		t.Fatal("wrong default inventory")
+	}
+	enableLines(t, a, 1)
+	if err := a.prepareStandbys(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, agent := range []*Agent{a, a.team.children[0].worker} {
+		req := agent.request()
+		for _, tool := range req.Tools {
+			if !strings.Contains(req.Prompt, tool.String("name")) {
+				t.Fatal(tool["name"])
+			}
+		}
+		if strings.Contains(req.Prompt, builtInTools) {
+			t.Fatal("stale inventory")
+		}
+	}
+	a.Config.SystemPromptPath = "custom"
+	if a.request().Prompt != original {
+		t.Fatal("custom prompt changed")
+	}
+	a.Config.SystemPromptPath = ""
+	a.prompt = autonomousPrompt
+	if a.request().Prompt != autonomousPrompt {
+		t.Fatal("replay prompt changed")
+	}
+}
