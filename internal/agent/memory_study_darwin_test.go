@@ -188,7 +188,7 @@ func harvestNotes(t *testing.T, b replayBox, seed memoryNotes) (memoryNotes, Ite
 func studySetup(t *testing.T, a *Agent, r memoryTrial, request string) string {
 	t.Helper()
 	prompt := studyPrompt
-	if r.memory != "none" && r.memory != "inline" {
+	if r.folder() {
 		prompt += memoryCue
 	}
 	a.prompt = prompt
@@ -292,11 +292,15 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	b := newReplayBox(t, warm)
 	studyShell(t, b)
 	input := r.seed(prev)
-	if r.memory != "none" && r.memory != "inline" {
+	if r.folder() {
 		plantNotes(t, b, input)
 	}
 	request := q.request
 	switch r.task {
+	case "settings", "defaults", "fallback":
+		checkoutReplay(t, b.src, fixture.Fix+"^")
+	case "reflect":
+		mustStudy(t, os.Mkdir(b.src, 0700))
 	case "ttfp":
 		checkoutReplay(t, b.src, fixture.Fix+"^")
 		request = fixture.Request + " The compact stats must fit a 65-column screen."
@@ -311,7 +315,11 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 		mustStudy(t, os.Mkdir(b.src, 0700))
 		mustStudy(t, os.WriteFile(filepath.Join(b.src, "trace.json"), q.trace, 0600))
 	}
-	a := b.liveAgent(t, token, "autonomous")
+	profile, deadline, limit := "autonomous", 4*time.Minute, memoryLimit
+	if r.projectCode() {
+		profile, deadline, limit = "steering", 9*time.Minute, 90
+	}
+	a := b.liveAgent(t, token, profile)
 	request = studySetup(t, a, r, request)
 	var offered []string
 	for _, tool := range a.tools {
@@ -320,12 +328,12 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	var checks atomic.Int64
 	credentials := a.Client.Credentials
 	a.Client.Credentials = func(ctx context.Context, c config.Config, rejected string) (string, string, error) {
-		if checks.Add(1) > memoryLimit {
+		if checks.Add(1) > int64(limit) {
 			return "", "", fmt.Errorf("trial request limit reached")
 		}
 		return credentials(ctx, c, rejected)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), deadline)
 	defer cancel()
 	start := time.Now()
 	out := a.Submit(ctx, Message{Text: request}, true)
@@ -333,7 +341,7 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 	a.Drain(ctx)
 	settled := time.Since(start).Milliseconds()
 	row := Item{"id": r.id(), "source": r.source, "task": r.task, "executor": r.executor, "memory": r.memory, "offered": offered, "model": a.Config.Model, "effort": a.Config.Effort, "speed": a.Config.Speed(), "request_hash": digest(request), "started_utc": start.UTC().Format(time.RFC3339Nano), "reply_ms": reply, "settled_ms": settled, "status": out.Status, "timeout": ctx.Err() != nil}
-	if r.task != "dream" && r.task != "ttfp" {
+	if r.task != "dream" && r.task != "ttfp" && r.task != "reflect" && !r.projectCode() {
 		root, err := os.OpenRoot(b.root)
 		mustStudy(t, err)
 		defer root.Close()
@@ -369,7 +377,10 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 			t.Fatal("incorrect practice prefix")
 		}
 	}
-	if (strings.HasPrefix(r.task, "recall") || r.discovery()) && row.Int("workers") > 0 {
+	if r.task == "defaults" || r.task == "fallback" || r.task == "reflect" {
+		next.Sessions = []Item{{"report": out.Summary}}
+	}
+	if (strings.HasPrefix(r.task, "recall") || r.discovery() || r.task == "settings") && row.Int("workers") > 0 {
 		var exchange []Item
 		for _, e := range dialog {
 			switch e.String("type") {
@@ -385,7 +396,7 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 		}
 		next.Sessions = []Item{{"handoff": exchange}}
 	}
-	if r.task == "ttfp" {
+	if r.task == "ttfp" || r.projectCode() {
 		visible := b.grade(t, fixture, b.src, false)
 		hidden := b.grade(t, fixture, b.src, true)
 		row["visible"], row["hidden"] = visible, hidden
@@ -435,7 +446,11 @@ func writeMemoryResult(t *testing.T, out *os.File, r memoryTrial, row Item) {
 	t.Helper()
 	mustStudy(t, json.NewEncoder(out).Encode(row))
 	t.Logf("%s: %v pass=%v fields=%v ms=%v calls=%v workers=%v files=%v->%v touched=%v", r.id(), row["status"], row["passed"], row["points"], row["elapsed_ms"], row.Get("usage")["model_calls"], row["workers"], row.Get("snapshot")["files_in"], row.Get("snapshot")["files_out"], row.Get("snapshot")["existing_atime"])
-	if row["status"] != "done" || row.Bool("timeout") || row.Int("checks") > memoryLimit || r.practice() && row["feedback_status"] != "done" {
+	limit := memoryLimit
+	if r.projectCode() {
+		limit = 90
+	}
+	if row["status"] != "done" || row.Bool("timeout") || row.Int("checks") > limit || r.practice() && row["feedback_status"] != "done" {
 		t.Fatal("incomplete run; stop further quota use")
 	}
 	for _, ev := range row.Objects("activity") {
