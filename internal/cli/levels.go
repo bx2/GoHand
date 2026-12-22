@@ -54,21 +54,28 @@ func (u *app) queueSettings(change agent.Settings) {
 
 func (u *app) settingsApplied(r agent.SettingsResult) {
 	change, c := r.Change, r.Config
-	// An older acknowledgement must not erase a newer preview.
+	// An older success must not erase a newer preview. A rejection must
+	// remove its effects from that preview before we release queued input.
 	if u.pendingSettings == change {
 		u.pendingSettings = nil
+	} else if r.Err != nil && u.pendingSettings != nil {
+		u.pendingSettings = u.a.RebasePending(c, u.pendingSettings)
+	}
+	if u.pendingSettings == nil {
 		if u.c.Model == c.Model {
 			u.c = c
 		} else {
 			u.useModel(c)
 		}
+		u.a.AcknowledgeSettings(r.Err != nil)
+	} else if r.Err != nil {
+		u.useModel(u.pendingSettings.Preview)
 	}
 	for _, window := range r.Windows {
 		u.error(window.SaveWindow(u.opts.settings))
 	}
 	if r.Err != nil {
 		u.flash = ""
-		u.a.AcknowledgeRejection(change)
 		u.error(r.Err)
 	}
 	if r.ModelSelected {
@@ -77,7 +84,7 @@ func (u *app) settingsApplied(r agent.SettingsResult) {
 }
 
 func (u *app) changeLevel(next config.Config, field string) {
-	if u.busy() {
+	if u.busy() || u.a.TemporaryModel() {
 		if field == "reasoning_effort" {
 			u.queueSettings(agent.Settings{Effort: next.Effort})
 		} else {

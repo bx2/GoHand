@@ -42,20 +42,46 @@ func (a *Agent) QueueSettings(base config.Config, next Settings) (*PendingSettin
 		next.Window = cmp.Or(next.Window, prior.Window)
 	}
 	changes[next.Model] = next
-	preview := base
-	if err := changes[base.Model].configure(&preview); err != nil {
+	batch := &PendingSettings{Settings: next, byModel: changes}
+	pending, err := batch.previewFrom(base)
+	if err != nil {
 		return nil, err
 	}
-	if next.Model != base.Model {
-		if err := preview.SetModel(next.Model); err != nil {
+	a.settings = pending
+	return pending, nil
+}
+
+func (p PendingSettings) previewFrom(base config.Config) (*PendingSettings, error) {
+	preview := base
+	if err := p.byModel[base.Model].configure(&preview); err != nil {
+		return nil, err
+	}
+	if p.Model != base.Model {
+		if !p.Switch {
+			return nil, fmt.Errorf("cannot apply settings for %s to %s", p.Model, base.Model)
+		}
+		if err := preview.SetModel(p.Model); err != nil {
 			return nil, err
 		}
-		if err := next.configure(&preview); err != nil {
+		if err := p.configure(&preview); err != nil {
 			return nil, err
 		}
 	}
-	a.settings = &PendingSettings{Settings: next, Preview: preview, base: base, byModel: changes}
-	return a.settings, nil
+	p.base, p.Preview = base, preview
+	return &p, nil
+}
+
+// A rejected edit may already be the basis of a later preview. If the worker
+// hasn't taken that batch, rebuild it from the actual settings. Otherwise
+// wait for its own acknowledgement, keeping input held in the meantime.
+func (a *Agent) RebasePending(c config.Config, pending *PendingSettings) *PendingSettings {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	if a.settings != pending {
+		return pending
+	}
+	a.settings, _ = pending.previewFrom(c) // discard edits for a rejected model
+	return a.settings
 }
 
 func (s Settings) configure(c *config.Config) error {
@@ -83,15 +109,17 @@ func (a *Agent) takeSettings() *PendingSettings {
 	return s
 }
 
-// SaveLevel is the idle fast path. Like the running worker, patch only
-// explicit choices without loading the transcript or session history.
+// Level-only saves skip history. Promoting a temporary model, however,
+// must use the same fresh transcript and writer lock as an explicit switch.
+func (a *Agent) TemporaryModel() bool { return a.resumeFrom != "" }
+
 func (a *Agent) SaveLevel(c config.Config, field string) error {
 	lock, err := a.Session.Lock()
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	return a.saveLevelsLocked(c, false, field)
+	return a.Session.SaveLevelsLocked(c, field)
 }
 
 func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...string) error {
@@ -107,6 +135,7 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 	if saved.Provider != c.Provider || saved.Base != c.Base || !selectModel && saved.Model != a.resumeFrom {
 		return errors.New("the saved model or provider differs; reopen the session before changing levels")
 	}
+	previous := saved
 	if saved.Model != c.Model {
 		if err := saved.SetModel(c.Model); err != nil {
 			return err
@@ -126,6 +155,9 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 		if err != nil {
 			return err
 		}
+	}
+	if err := a.checkWindow(previous, saved); err != nil {
+		return err
 	}
 	if err := a.Session.SaveConfig(saved); err != nil {
 		return err
@@ -193,12 +225,12 @@ func (a *Agent) applyEdit(s Settings, preview config.Config) error {
 	if err := s.configure(&c); err != nil {
 		return err
 	}
+	// Never silently inherit a different paid tier from a failed batch,
+	// even when the new batch only changes effort or context.
+	if c.Model == preview.Model && c.Speed() != preview.Speed() {
+		return fmt.Errorf("speed changed for %s; check the current tier and try again", c.Model)
+	}
 	if s.Switch {
-		// A preceding batch may have failed while its preview was visible.
-		// Never silently inherit a different paid tier from the fallback.
-		if c.Model == preview.Model && c.Speed() != preview.Speed() {
-			return fmt.Errorf("speed changed while selecting %s; select the model again", c.Model)
-		}
 		if err := a.checkUpdate(c); err != nil {
 			return err
 		}
@@ -230,7 +262,7 @@ func (a *Agent) applyPendingSettings() {
 		r := a.applySettings(s)
 		if r.Err != nil {
 			a.inboxMu.Lock()
-			a.rejected = s
+			a.rejected = true
 			a.inboxMu.Unlock()
 		}
 		a.notify("settings", Item{"result": r})

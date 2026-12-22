@@ -76,7 +76,7 @@ type Agent struct {
 	issue              error
 	inboxMu            sync.Mutex
 	inbox              []QueuedInput
-	rejected           *PendingSettings // latest rejection not yet seen by the terminal
+	rejected           bool // terminal must reconcile pending previews before delivery
 	settings           *PendingSettings
 	resumeFrom         string // saved model behind an explicit --model override
 	nextInputID        int

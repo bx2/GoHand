@@ -284,12 +284,13 @@ func (u *app) connected(s service, msg string, err error) queueAction {
 		u.error(err)
 		return restoreDraft
 	}
-	if !u.s.Empty() && (u.c.Provider != c.Provider || u.c.Base != c.Base) {
+	changed := u.c.Provider != c.Provider || u.c.Base != c.Base
+	if !u.s.Empty() && changed {
 		u.say("New sessions use " + s.label + ". This session stays on " + u.c.Model + ". Start a new one with /new.")
 		return restoreDraft
 	}
 	c.Project = u.c.Project
-	if u.c.Base == c.Base && u.c.Provider == c.Provider {
+	if !changed {
 		// Keep an explicitly selected model and effort when only the auth changes.
 		current := u.c
 		current.Auth, current.KeyEnv = c.Auth, c.KeyEnv
@@ -303,6 +304,15 @@ func (u *app) connected(s service, msg string, err error) queueAction {
 	u.signIn = signInLabel(c)
 	u.a.RefreshModels(u.ctx)
 	u.opts.flags = Item{}
+	if changed {
+		// These prompts were confirmed for the previous endpoint, not this one.
+		u.a.AcknowledgeSettings(true)
+		u.flash = ""
+		if len(u.queued) != 0 {
+			u.say("Provider changed. Check the model before resending your drafts.")
+		}
+		return restoreDraft
+	}
 	return sendQueued
 }
 

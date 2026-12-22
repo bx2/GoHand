@@ -134,7 +134,8 @@ func (u *app) settleQueue(action queueAction) {
 		// One Enter confirms one rejected prompt. In particular, never turn
 		// the next prompt or unfinished input into arguments to a slash command.
 		u.menu = nil
-		if rejected || len(u.recovered) > 0 || slices.ContainsFunc(drafts, func(d string) bool { return strings.HasPrefix(d, "/") }) {
+		if rejected || u.reviewingDraft || slices.ContainsFunc(drafts, func(d string) bool { return strings.HasPrefix(d, "/") }) {
+			u.reviewingDraft = true
 			u.recovered = append(drafts[1:], u.recovered...)
 			u.editor.Set(drafts[0])
 		} else {

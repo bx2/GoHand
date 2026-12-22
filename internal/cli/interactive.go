@@ -95,6 +95,7 @@ type app struct {
 	menu                                    []choice
 	menuAt, replace                         int
 	queued                                  []queuedMessage
+	reviewingDraft                          bool
 	recovered                               []string // additional drafts awaiting individual confirmation
 	files                                   []string
 	rows                                    []string
@@ -215,6 +216,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.resetStreams()
 	u.output, u.tail, u.flash = "", "", ""
 	u.queued, u.recovered = nil, nil
+	u.reviewingDraft = false
 	u.panel = nil
 	u.searching = false
 	u.find.Set("")

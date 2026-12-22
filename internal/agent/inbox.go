@@ -60,17 +60,19 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 // it, even if the inbox was empty when the worker rejected the change.
 // Called with inboxMu held.
 func (a *Agent) inputHeld() bool {
-	return a.rejected != nil || slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return q.Restore })
+	return a.rejected || slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return q.Restore })
 }
 
-// AcknowledgeRejection pins only the affected drafts. Retracting them frees
-// later input, and an older notification cannot release a newer rejection.
-func (a *Agent) AcknowledgeRejection(change *PendingSettings) {
+// AcknowledgeSettings is called only after the terminal settles its latest
+// preview. Hold all input submitted under a rejected or superseded preview
+// until then. Retracting those drafts frees subsequent messages.
+func (a *Agent) AcknowledgeSettings(failed bool) {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	if a.rejected == change {
-		a.rejected = nil
+	if !failed && !a.rejected {
+		return
 	}
+	a.rejected = false
 	for i, m := range a.inbox {
 		if m.Shell == nil {
 			a.inbox[i].Restore = true

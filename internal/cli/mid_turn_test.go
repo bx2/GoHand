@@ -11,6 +11,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"gohand/internal/agent"
 	"gohand/internal/config"
 	"gohand/internal/model"
 	"gohand/internal/obj"
@@ -802,5 +803,110 @@ func TestModelPickerCannotCrossProviders(t *testing.T) {
 	saved, err := u.s.Config()
 	if err != nil || saved.Model != config.RouterModel || u.c.Model != config.RouterModel || !strings.Contains(u.flash, "reopen") {
 		t.Fatal("accepted a stale model across endpoints", err, u.c.Model, saved.Model, u.flash)
+	}
+}
+
+func TestOverridePromotionRechecksAfterAnotherWriter(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	other, err := agent.New(u.s, u.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.opts.flags = Item{"model": "gpt-5.4-mini"}
+	u.open(u.s, false, true)
+	if u.c.Model != "gpt-5.4-mini" {
+		t.Fatal("could not resume on smaller model")
+	}
+	out := make(chan agent.Outcome, 1)
+	go func() { out <- other.Submit(t.Context(), agent.Message{Text: "another writer"}, false) }()
+	request()
+	reply(model.Assistant(config.Responses, "finished"), 260000)
+	if result := <-out; !result.OK() {
+		t.Fatal(result)
+	}
+	u.submit("/effort low")
+	u.finishLevelSave()
+	saved, err := u.s.Config()
+	if err != nil || saved.Model != config.DefaultModel || u.c.Effort == "low" || !strings.Contains(visibleLines(u.conversation()), "/compact") {
+		t.Fatal("promoted undersized temporary model", saved.Model, u.c.Effort, err)
+	}
+}
+
+func TestProviderChangeRestoresQueuedPrompt(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.submit("/model " + config.PersistentModel)
+	u.submit("for original provider only")
+	u.submit("second draft")
+	if err := services[2].defaults(); err != nil {
+		t.Fatal(err)
+	}
+	u.foreground = foreground{}
+	u.finishWork(func() queueAction { return u.connected(services[2], "connected", nil) }, false)
+	if u.c.Provider != config.Chat || u.busy() || u.editor.Text != "for original provider only" || len(u.recovered) != 1 || u.recovered[0] != "second draft" {
+		t.Fatal("login did not preserve both drafts", u.c.Provider, u.busy(), u.editor.Text, u.recovered)
+	}
+}
+
+func TestFailedDowngradeRebasesEffortPreview(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/speed fast")
+	u.submit("first")
+	request()
+	u.submit("/speed standard")
+	path := u.s.File("config.json")
+	if err := os.Rename(path, path+".unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 100)
+	if next := request(); next["service_tier"] != "fast" {
+		t.Fatal("expected the downgrade to fail")
+	}
+	if err := os.Rename(path+".unavailable", path); err != nil {
+		t.Fatal(err)
+	}
+	// The worker has taken the downgrade but the UI has not seen its error.
+	u.submit("/effort low")
+	for {
+		ev := nextShellEvent(t, u)
+		u.observe(ev.kind, ev.data)
+		if ev.kind == "settings" {
+			break
+		}
+	}
+	if u.c.Speed() != "fast" || u.c.Effort != "low" || u.pendingSettings == nil {
+		t.Fatal("stale preview retained a failed downgrade", u.c.Speed(), u.c.Effort)
+	}
+	u.submit("confirm before sending")
+	reply(model.Assistant(config.Responses, "finished"), 200)
+	finishImageTurn(t, u)
+	if u.c.Speed() != "fast" || u.c.Effort != "low" || u.pendingSettings != nil || u.editor.Text != "confirm before sending" {
+		t.Fatal("expected the independent effort edit and an unsent prompt", u.c.Speed(), u.c.Effort, u.editor.Text)
+	}
+}
+
+func TestInterruptPreservesRecoveredDraftBoundaries(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/window maximum")
+	u.submit("first")
+	request()
+	u.submit("/window default")
+	for _, prompt := range []string{"one", "two", "three"} {
+		u.submit(prompt)
+	}
+	reply(model.Assistant(config.Responses, "finished"), 490000)
+	finishImageTurn(t, u)
+	u.key(termui.Enter)
+	request()
+	u.key(termui.Enter)
+	if u.editor.Text != "three" {
+		t.Fatal("expected final draft", u.editor.Text)
+	}
+	u.key(termui.Esc)
+	reply(model.Assistant(config.Responses, "stopped"), 490100)
+	finishImageTurn(t, u)
+	if u.editor.Text != "two" || len(u.recovered) != 1 || u.recovered[0] != "three" {
+		t.Fatal("interruption merged recovered drafts", u.editor.Text, u.recovered)
 	}
 }

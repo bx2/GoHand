@@ -332,7 +332,11 @@ func (u *app) key(k string) {
 
 // Advance only after a deliberate submit or discard, never on a worker event.
 func (u *app) nextRecovered() {
-	if u.editor.Text == "" && len(u.recovered) != 0 {
+	if u.editor.Text != "" {
+		return
+	}
+	u.reviewingDraft = len(u.recovered) != 0
+	if u.reviewingDraft {
 		u.editor.Set(u.recovered[0])
 		u.recovered = u.recovered[1:]
 		u.menu = nil
