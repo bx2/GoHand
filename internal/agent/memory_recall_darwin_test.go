@@ -148,6 +148,11 @@ func TestMemoryRecall(t *testing.T) {
 	plan := recallPlan()
 	sources := recallInputs(t, os.Getenv("GOHAND_MEMORY_SOURCE"), plan)
 	tasks := map[string]memoryTask{"recall1": auditTask(t, "recall1", "pair", "lines", false), "recall2": auditTask(t, "recall2", "pair", "standing", false)}
+	runFollowup(t, mode, "recall.jsonl", plan, sources, tasks)
+}
+
+func runFollowup(t *testing.T, mode, file string, plan []memoryTrial, sources map[string]experience, tasks map[string]memoryTask) {
+	t.Helper()
 	var out *os.File
 	if mode == "chatgpt" {
 		dest := os.Getenv("GOHAND_MEMORY_OUT")
@@ -155,15 +160,19 @@ func TestMemoryRecall(t *testing.T) {
 			t.Fatal("set GOHAND_MEMORY_OUT to a new absolute directory")
 		}
 		mustStudy(t, os.Mkdir(dest, 0700))
-		f, err := os.OpenFile(filepath.Join(dest, "recall.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+		f, err := os.OpenFile(filepath.Join(dest, file), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 		mustStudy(t, err)
 		defer f.Close()
 		out = f
 	}
 	for i, r := range plan {
 		q := tasks[r.task]
-		q.request = recallRequest
 		prior := sources[r.source]
+		if r.discovery() {
+			q.request = discoveryHeader(t, r.memory, prior.Notes) + q.request
+		} else {
+			q.request = recallRequest
+		}
 		switch r.memory {
 		case "raw":
 			prior.Notes = memoryNotes{"practice.json": []byte(obj.Compact(prior.Sessions))}

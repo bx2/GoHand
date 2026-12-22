@@ -341,7 +341,7 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 		row["intact"] = err == nil && bytes.Equal(data, q.trace)
 		points, ok := q.grade(out.Summary)
 		row["points"], row["passed"] = points, ok && out.OK() && ctx.Err() == nil && row.Bool("intact")
-		if strings.HasPrefix(r.task, "recall") {
+		if strings.HasPrefix(r.task, "recall") || r.discovery() {
 			row["fields"] = q.fieldGrades(out.Summary)
 		}
 	}
@@ -369,7 +369,7 @@ func runMemoryTrial(t *testing.T, r memoryTrial, q memoryTask, fixture replayTas
 			t.Fatal("incorrect practice prefix")
 		}
 	}
-	if strings.HasPrefix(r.task, "recall") && row.Int("workers") > 0 {
+	if (strings.HasPrefix(r.task, "recall") || r.discovery()) && row.Int("workers") > 0 {
 		var exchange []Item
 		for _, e := range dialog {
 			switch e.String("type") {
