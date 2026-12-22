@@ -245,3 +245,38 @@ func TestStandbyFirstSender(t *testing.T) {
 		t.Fatal(a.WorkerUsage())
 	}
 }
+
+func TestActorPreservesBatchDependencies(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	if err := a.EnableActors(0); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	dir := a.Config.Dir
+	// Both calls came from one model response. No new generation can
+	// receive the message until every call has a paired result.
+	a.Notify = func(k string, d Item) {
+		if k == "tool_start" && d["id"] == "write" {
+			a.Queue(Message{Text: "correction"})
+		}
+		if k == "tool_start" && d["id"] == "read" && !files.Exists(filepath.Join(dir, "first")) {
+			t.Error("dependent read started before write finished")
+		}
+	}
+	teamProvider(t, a, func(_ context.Context, req Item, _ string, res map[string]string) []Item {
+		if res["write"] == "" {
+			return []Item{call("write", "sleep .1; touch first"), call("read", "test -e first && touch second")}
+		}
+		if !strings.Contains(obj.Compact(req["input"]), "correction") || strings.Contains(res["write"], "Running job") || len(model.Open(req.Objects("input"))) != 0 {
+			t.Error("lost correction or unpaired write")
+		}
+		return []Item{say("ok")}
+	})
+	out := a.Submit(ctx, Message{Text: "do it"}, false)
+	a.Drain(ctx)
+	if !out.OK() || !files.Exists(filepath.Join(dir, "second")) {
+		t.Error("dependent output missing")
+	}
+}

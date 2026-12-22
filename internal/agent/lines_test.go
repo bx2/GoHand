@@ -3,9 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
-
 	"os"
-
 	"slices"
 	"strings"
 	"testing"

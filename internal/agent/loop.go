@@ -339,7 +339,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			if ctx.Err() != nil {
 				return failed(ctx.Err())
 			}
-			if err = a.tool(ctx, call, i+1); err != nil {
+			if err = a.tool(ctx, call, i+1, i+1 == len(r.Calls)); err != nil {
 				return failed(err)
 			}
 		}

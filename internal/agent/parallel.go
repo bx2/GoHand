@@ -82,7 +82,7 @@ func (b *commandBatch) output(info Item) string {
 	return text.String()
 }
 
-func (a *Agent) commands(ctx context.Context, jobs []bashJob, info Item, background bool) string {
+func (a *Agent) commands(ctx context.Context, jobs []bashJob, info Item, background, last bool) string {
 	c, s := a.Config, a.Session
 	if len(jobs) > 1 {
 		if c.OutputLimit == 0 {
@@ -96,7 +96,9 @@ func (a *Agent) commands(ctx context.Context, jobs []bashJob, info Item, backgro
 	run := ctx
 	var cancel context.CancelFunc
 	var wake <-chan struct{}
-	if a.team.jobs != nil {
+	// Auto-yield only at a model boundary. Earlier synchronous calls in
+	// this batch may produce files needed by the next one.
+	if a.team.jobs != nil && (last || background) {
 		run, cancel = context.WithCancel(context.WithoutCancel(ctx))
 		wake = a.wake
 	}

@@ -62,7 +62,7 @@ func (a *Agent) beginTools(acceptedEdit bool) error {
 	return a.Session.Append("tool_batch", Item{"status": "running", "state": a.Session.State, "items": a.items[a.saved:]})
 }
 
-func (a *Agent) tool(ctx context.Context, call model.Call, k int) error {
+func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) error {
 	args, err := call.Arguments()
 	result := ""
 	name := call.Name
@@ -107,7 +107,7 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int) error {
 	if result == "" {
 		switch {
 		case len(jobs) > 0:
-			result = a.commands(ctx, jobs, info, background)
+			result = a.commands(ctx, jobs, info, background, last)
 		case a.Config.Persistent() && m.Auth == "chatgpt" && name == "clock.curr_time":
 			result = "It is " + model.UTC(time.Now()) + "."
 		case a.Config.Persistent() && m.Auth == "chatgpt" && name == "clock.sleep":
