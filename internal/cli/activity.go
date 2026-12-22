@@ -55,6 +55,14 @@ func (u *app) progress(now time.Time) []string {
 	if !u.busy() && len(u.agents) > 0 {
 		rows[0] = dim + "  Background agents · can edit files · /subagents"
 	}
+	if len(u.jobs) > 0 && !u.closing {
+		notice := ansi.Truncate(dim+fmt.Sprintf("  Background jobs · %d running · can edit files", len(u.jobs)), w, "…")
+		if u.busy() || len(u.agents) > 0 {
+			rows = append(rows, notice)
+		} else {
+			rows[0] = notice
+		}
+	}
 	if u.preview != nil && !u.closing {
 		// Show the latest descriptions, not the command text. Keep room
 		// for the prompt and queued messages on short terminals.
@@ -332,6 +340,22 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 			if end == pos+1 {
 				used++
 			}
+		}
+		if id := result.String("job_id"); id != "" {
+			if n > 0 {
+				break
+			}
+			t.content(rule+branch+dim, rule+rest+dim, "Sent to background · job "+text(id))
+			if expanded {
+				commands := []Item{call.Get("args")}
+				if call["name"] == "parallel" {
+					commands = call.Get("args").Objects("commands")
+				}
+				for _, c := range commands {
+					t.expandedCommand(c, "", dim+"background", true)
+				}
+			}
+			return used
 		}
 		active, pending := links.pending[call.String("id")]
 		args := call.Get("args")

@@ -40,6 +40,7 @@ type app struct {
 	view                      *workerView
 	retire                    context.CancelFunc
 	agents                    []Item
+	jobs                      []string
 	running                   string
 	preview                   Item
 	phase                     time.Time
@@ -215,7 +216,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.resetStreams()
 	u.output, u.tail, u.flash = "", "", ""
 	u.queued = nil
-	u.agents, u.view = nil, nil
+	u.agents, u.view, u.jobs = nil, nil, nil
 	u.panel = nil
 	u.searching = false
 	u.find.Set("")
@@ -534,6 +535,12 @@ func (u *app) observe(kind string, d Item) {
 		u.replyBuffer.Reset()
 		u.live = ""
 		u.push("assistant", d.String("text"))
+	case "job_start":
+		u.jobs = append(u.jobs, d.String("job_id"))
+	case "job_end":
+		if i := slices.Index(u.jobs, d.String("job_id")); i != -1 {
+			u.jobs = slices.Delete(u.jobs, i, i+1)
+		}
 	case "agent_progress":
 		if w, ok := d["workers"].(session.WorkerUsage); ok {
 			u.s.State.IncludeWorkers(w)
@@ -563,6 +570,8 @@ func (u *app) observe(kind string, d Item) {
 			u.activity = "Running in parallel"
 		} else if d["name"] == "wait_agent" {
 			u.activity = "Waiting for agents"
+		} else if d["name"] == "wait_event" {
+			u.activity = "Waiting for input"
 		}
 	case "parallel_progress":
 		if i, ok := linkCommands(u.log).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {

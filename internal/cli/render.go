@@ -401,7 +401,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 		}
 		return
 	}
-	if u.busy() || len(u.agents) > 0 {
+	if u.busy() || len(u.agents) > 0 || len(u.jobs) > 0 {
 		rows = append(rows, rule+" ┆")
 		rows = append(rows, u.progress(time.Now())...)
 	}

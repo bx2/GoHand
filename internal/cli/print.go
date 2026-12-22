@@ -123,8 +123,8 @@ func jsonListener(kind string, d Item) {
 	case "tool_start":
 		d = d.Pick("name", "args")
 	case "tool_end":
-		d = d.Pick("name", "result", "results")
-	case "agent_progress", "model_call", "context_edit", "retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed":
+		d = d.Pick("name", "result", "results", "job_id")
+	case "job_start", "job_end", "agent_progress", "model_call", "context_edit", "retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed":
 	default:
 		return
 	}
@@ -164,6 +164,10 @@ func plainActivity() func(string, Item) {
 	return func(kind string, d Item) {
 		var line string
 		switch kind {
+		case "job_start":
+			line = fmt.Sprintf(" ├─ Job %s started · %s", d.String("job_id"), d.String("agent_id"))
+		case "job_end":
+			line = fmt.Sprintf(" ├─ Job %s finished · %s", d.String("job_id"), d.String("agent_id"))
 		case "agent_progress":
 			if d["status"] != "running" || d["activity"] == "Starting" {
 				line = " ├─ " + agentLine(d)
@@ -187,6 +191,9 @@ func plainActivity() func(string, Item) {
 				line = fmt.Sprintf(" ├─ %s(%s)", d.String("name"), obj.Spaced(d.Get("args")))
 			}
 		case "tool_end":
+			if d["job_id"] != nil {
+				break
+			}
 			if results := d.Objects("results"); len(results) > 0 {
 				var lines []string
 				for i, out := range results {
