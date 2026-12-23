@@ -112,7 +112,7 @@ For example, keep a smaller context budget for a Codex subscription without limi
 }
 ```
 
-Use `codex:gpt-6.3-astra` for a ChatGPT subscription, `openai:gpt-6.3-astra` for direct API access, or `openrouter:openai/gpt-6.3-astra` for OpenRouter. A bare model ID still works. If both entries match, the scoped entry wins for each field it sets. To restrict an existing override to one access method, rename its key rather than copying it.
+Use `codex:gpt-6.3-astra` for a ChatGPT subscription, `openai:gpt-6.3-astra` for direct API access, or `openrouter:openai/gpt-6.3-astra` for OpenRouter. A bare model ID still works. For a custom model whose ID starts with `openai:`, `codex:`, or `openrouter:`, add a leading colon to its override key. For example, use `:openai:latest` for the local model `openai:latest`. If both entries match, the scoped entry wins for each field it sets. To restrict an existing override to one access method, rename its key rather than copying it.
 
 Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `context_presets`, `max_output_tokens`, `max_image_bytes`, `resend_reasoning`, `mid_turn_steering`, `prompt_cache_key`, and `extra_params`. Set `context_window` to choose the starting budget. `context_presets` only supplies choices for `/window`. Use positive token counts in increasing order. The first is `default`, the last is `maximum`, and the first intermediate size is `extended`. You can always enter an exact token count.
 
@@ -136,7 +136,7 @@ End a key with `*` to match any suffix, including `/`. For example, set an outpu
 
 GoHand applies shorter prefixes first and exact IDs last. For the same pattern, a scoped key beats a bare key. Nested `extra_params` fields merge with `api.extra_params` and each other. Arrays replace earlier arrays. Use a specific model ID, not a wildcard, with `/model` and `--model`.
 
-When `--api-base` points to a different endpoint, GoHand skips bare wildcard overrides and API request parameters from the configured endpoint. Exact model limits and window presets still apply. Use a scoped key such as `openai:*` to target the official endpoint.
+When `--api-base` points to a different endpoint, GoHand skips bare wildcard overrides and API request parameters from the configured endpoint. GoHand also drops paid speed preferences from that endpoint. Exact model limits, window presets, and explicit Standard settings (`service_tier: "default"`) still apply. Use a scoped key such as `openai:*` to target the official endpoint.
 
 GoHand no longer adds cache markers to Claude messages automatically. The example sends a single request-level `cache_control` instead. Matching uses the model ID you select, so `openrouter:anthropic/*` doesn't match `openrouter/auto-code` even if it routes to Claude.
 

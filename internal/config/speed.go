@@ -65,7 +65,9 @@ func (c Config) Accelerated() bool {
 	return c.Provider == Responses && (c.Speed() == "fast" || c.Speed() == "ultrafast")
 }
 
-func (c *Config) SetSpeed(speed string) error {
+// OverrideSpeed applies a temporary startup flag without rewriting the
+// model preferences restored after a provider or model switch.
+func (c *Config) OverrideSpeed(speed string) error {
 	offered := c.Speeds()
 	if len(offered) == 0 {
 		return fmt.Errorf("speed controls require a supported OpenAI Responses model (current: %s)", c.Model)
@@ -78,13 +80,20 @@ func (c *Config) SetSpeed(speed string) error {
 		// An omitted tier inherits the OpenAI project default, which may be Fast.
 		c.Tier = "default"
 	}
+	return nil
+}
+
+func (c *Config) SetSpeed(speed string) error {
+	if err := c.OverrideSpeed(speed); err != nil {
+		return err
+	}
 	// Keep an explicit per-model preference local to that model. Copy the
 	// maps so a rejected session update can't change the active settings.
 	key := c.OptionKey()
 	opts := c.ModelOptions.Get(key)
 	if c.Options()["service_tier"] != nil {
 		c.ModelOptions = c.ModelOptions.With(obj.Object{key: opts.With(obj.Object{"service_tier": c.Tier})})
-		if key != c.Model {
+		if IsScopedOption(key) {
 			// Endpoint switches reload personal settings. Remember only the
 			// scoped choices made in this session, not a copy of the defaults.
 			c.SessionTiers = c.SessionTiers.With(obj.Object{key: c.Tier})

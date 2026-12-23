@@ -287,7 +287,7 @@ func (o options) resolved(s session.Session) (config.Config, error) {
 		}
 	}
 	if speed := o.flags.String("speed"); speed != "" {
-		if err = c.SetSpeed(speed); err != nil {
+		if err = c.OverrideSpeed(speed); err != nil {
 			return c, err
 		}
 	}

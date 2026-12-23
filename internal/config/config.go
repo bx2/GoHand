@@ -239,6 +239,9 @@ func (c Config) OptionKey() string {
 	if scope := c.optionScope(); scope != "" {
 		return scope + ":" + c.Model
 	}
+	if reservedPrefix(c.Model) {
+		return ":" + c.Model
+	}
 	return c.Model
 }
 
@@ -322,6 +325,9 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 	if base := flags.String("api_base"); base != "" && strings.TrimRight(base, "/") != strings.TrimRight(c.Base, "/") {
 		c.KeyEnv = ""
 		c.Extra, c.SendReasoning, c.Steering, c.Cache = nil, nil, nil, defaults().Cache
+		if c.Tier != "default" {
+			c.Tier = ""
+		}
 		c.ModelOptions = optionsForNewBase(c.ModelOptions)
 	}
 	if err := c.Apply(flags.Without("provider")); err != nil {

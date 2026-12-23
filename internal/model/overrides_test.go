@@ -107,3 +107,23 @@ func TestInheritedChatOptions(t *testing.T) {
 		t.Fatal(b)
 	}
 }
+
+func TestEndpointChangeDoesNotRequestPaidTier(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	s := Item{"api_base": "https://proxy.test/v1", "service_tier": "fast", "model_options": Item{
+		config.DefaultModel: Item{"service_tier": "default"},
+	}}
+	for _, tc := range []struct{ model, speed, want string }{
+		{config.DefaultModel, "", "default"},
+		{config.PersistentModel, "", ""},
+		{config.DefaultModel, "fast", "priority"},
+	} {
+		c, err := config.New(t.TempDir(), true, s, Item{"api_base": config.OpenAI, "auth": "api_key", "model": tc.model, "speed": tc.speed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := (Request{Config: c}).Body(false, false).String("service_tier"); got != tc.want {
+			t.Errorf("%s --speed %q: sent %q, want %q", tc.model, tc.speed, got, tc.want)
+		}
+	}
+}

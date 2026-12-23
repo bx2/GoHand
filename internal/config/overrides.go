@@ -8,34 +8,47 @@ import (
 	"gohand/internal/obj"
 )
 
-// Only the reserved access methods are scopes. A colon in a model name
-// (for example a variant or a local tag) is otherwise literal.
+// Escape a literal reserved prefix with one leading colon. Repeat the
+// escape for IDs such as ":openai:latest"; leave other local tags alone.
+func reservedPrefix(key string) bool {
+	prefix, _, ok := strings.Cut(strings.TrimLeft(key, ":"), ":")
+	return ok && (prefix == "codex" || prefix == "openai" || prefix == "openrouter")
+}
+
 func splitOptionKey(key string) (scope, id string) {
-	prefix, id, ok := strings.Cut(key, ":")
-	if ok && (prefix == "codex" || prefix == "openai" || prefix == "openrouter") {
-		return prefix, id
+	if !reservedPrefix(key) {
+		return "", key
 	}
-	return "", key
+	scope, id, _ = strings.Cut(key, ":")
+	return scope, id
+}
+
+func IsScopedOption(key string) bool {
+	scope, _ := splitOptionKey(key)
+	return scope != ""
 }
 
 // ScopedOptions excludes bare model IDs that belong to a different endpoint.
 func ScopedOptions(options obj.Object) obj.Object {
 	out := obj.Object{}
 	for key, v := range options {
-		if scope, _ := splitOptionKey(key); scope != "" {
+		if IsScopedOption(key) {
 			out[key] = v
 		}
 	}
 	return out
 }
 
-// --api-base historically carries exact-model limits and window presets
-// to compatible endpoints. Never transfer wildcard or routing policies.
+// --api-base carries exact-model limits and explicit Standard caps to
+// compatible endpoints, but not wildcard policies or paid tiers.
 func optionsForNewBase(options obj.Object) obj.Object {
 	out := ScopedOptions(options)
 	for key, v := range options {
-		if scope, _ := splitOptionKey(key); scope == "" && !strings.HasSuffix(key, "*") {
+		if !IsScopedOption(key) && !strings.HasSuffix(key, "*") {
 			limits := obj.As(v).Pick("context_window", "context_presets", "max_output_tokens", "image_max_bytes")
+			if obj.As(v).String("service_tier") == "default" {
+				limits["service_tier"] = "default"
+			}
 			if len(limits) > 0 {
 				out[key] = limits
 			}

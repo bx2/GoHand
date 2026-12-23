@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -175,5 +176,45 @@ func TestReadLegacyOverrideDefaults(t *testing.T) {
 	}
 	if err = c.SetModel("a"); err != nil || c.SendReasoning != nil || c.Steering != nil || !c.Cache {
 		t.Fatal(c.SendReasoning, c.Steering, c.Cache, err)
+	}
+}
+
+func TestCustomWindowDoesNotOverwriteScopedModel(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	const id = "openrouter:latest"
+	s := obj.Object{"provider": Chat, "api_base": "https://local.test/v1", "model": id, "model_options": obj.Object{
+		id: obj.Object{"context_window": 54321}, "*": obj.Object{"context_window": 23456},
+	}}
+	if err := Save(s); err != nil {
+		t.Fatal(err)
+	}
+	for i, model := range []string{id, "openai:latest", "codex:latest", "llama:latest", ":" + id} {
+		c, err := New(t.TempDir(), true, s, obj.Object{"model": model})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Window != 23456 {
+			t.Errorf("%s inherited another model's window %d", model, c.Window)
+		}
+		if err = c.SetWindow(fmt.Sprint(65432 + i)); err != nil {
+			t.Fatal(err)
+		}
+		if err = c.SaveWindow(s); err != nil {
+			t.Fatal(err)
+		}
+		if err = c.SetModel(model); err != nil || c.Window != 65432+i {
+			t.Errorf("%s reselected window=%d err=%v", model, c.Window, err)
+		}
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Get("model_options").Get(id).Int("context_window"); got != 54321 {
+		t.Errorf("official model changed to %d", got)
+	}
+	c, err := New(t.TempDir(), true, loaded, nil)
+	if err != nil || c.Window != 65432 {
+		t.Errorf("custom model after restart: window=%d err=%v", c.Window, err)
 	}
 }
