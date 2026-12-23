@@ -29,9 +29,9 @@ If the reply finishes first, GoHand sends the queued messages as a follow-up. If
 
 ## View a Mermaid diagram
 
-Ask GoHand to draw a flowchart, sequence diagram, or entity-relationship diagram in a `mermaid` code block. The interactive terminal shows the source as it arrives, then draws the diagram with text characters when the block closes. No browser or extra command is needed.
+Ask GoHand to draw a flowchart, sequence diagram, entity-relationship diagram, class diagram, or state diagram in a `mermaid` code block. The interactive terminal shows the source as it arrives, then draws the diagram with text characters when the block closes. No browser or extra command is needed.
 
-Use one statement per line. In flowcharts, put edge labels between pipes, as in `A -->|yes| B`, and give each labeled or two-way edge its own line. If the diagram doesn't fit, widen the terminal. Unsupported syntax or very large diagrams stay as source. The saved reply keeps the original Markdown.
+You can chain flowchart steps, as in `A -->|yes| B --> C`. For sequence diagrams, use `->>` for messages and `-->>` for replies. If the diagram doesn't fit, widen the terminal. If the renderer can’t draw the diagram, GoHand shows the source. Some details, such as parallel arrows or activation bars, can disappear from the drawing. The saved reply keeps the original Markdown.
 
 ## Open a link
 
