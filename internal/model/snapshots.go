@@ -190,6 +190,27 @@ func mapImageItems(items []Item, convert func(string) string) []Item {
 	return out
 }
 
+// CopySnapshots gives a fork its own verified copy of only the image blobs
+// referenced by its input. Content-addressed links need no rewriting.
+func CopySnapshots(from, to string, items []Item) error {
+	copied := make(map[string]bool)
+	var err error
+	mapImageItems(items, func(url string) string {
+		hash, ok := snapshotHash(url)
+		if !ok || copied[hash] || err != nil {
+			return url
+		}
+		var b []byte
+		b, _, err = snapshot(from, hash)
+		if err == nil {
+			_, err = storeSnapshot(to, b)
+		}
+		copied[hash] = true
+		return url
+	})
+	return err
+}
+
 func SnapshotImages(home string, items []Item) []Item {
 	return mapImageItems(items, func(url string) string { return storeInline(home, url) })
 }

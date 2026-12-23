@@ -67,6 +67,10 @@ func (u *app) key(k string) {
 		u.screen.Reset()
 		return
 	}
+	if u.view != nil {
+		u.workerKey(k)
+		return
+	}
 	if strings.HasPrefix(k, "\x1b[<") {
 		u.mouse(k)
 		return

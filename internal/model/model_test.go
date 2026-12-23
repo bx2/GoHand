@@ -32,8 +32,17 @@ func TestParallelToolSchema(t *testing.T) {
 	for _, provider := range []string{config.Responses, config.Chat} {
 		r := request(t, provider, "https://example.test")
 		tools := r.Body(false, false).Objects("tools")
-		if len(tools) != 2 {
+		names := []string{"bash", "parallel", "spawn_agent", "send_message", "list_agents", "wait_agent", "stop_agent"}
+		if len(tools) != len(names) {
 			t.Fatal(tools)
+		}
+		for i, tool := range tools {
+			if provider == config.Chat {
+				tool = tool.Get("function")
+			}
+			if tool["name"] != names[i] || tool.Get("parameters")["type"] != "object" {
+				t.Fatalf("bad tool %v", tool)
+			}
 		}
 		bash, parallel := tools[0], tools[1]
 		if provider == config.Chat {
@@ -66,14 +75,14 @@ func TestPersistent(t *testing.T) {
 	before := obj.Compact(r.Items)
 	hosted := r.Body(false, false)
 	local := r.Body(true, false)
-	if hosted.Get("reasoning").Get("experimental").Get("persistent").String("deadline") != "24h" || hosted.Bool("stream") || len(hosted.Objects("tools")) != 3 || hosted.Objects("tools")[2]["type"] != "clock" || hosted.Int("max_output_tokens") != 2048 {
+	if hosted.Get("reasoning").Get("experimental").Get("persistent").String("deadline") != "24h" || hosted.Bool("stream") || len(hosted.Objects("tools")) != len(r.Tools)+1 || hosted.Objects("tools")[len(r.Tools)]["type"] != "clock" || hosted.Int("max_output_tokens") != 2048 {
 		t.Fatal(hosted)
 	}
 	in := hosted.Objects("input")
 	if len(in) != 4 || in[1]["id"] != "time" || in[2]["id"] != nil || in[3]["channel"] != nil || in[3]["phase"] != "commentary" {
 		t.Fatal(in)
 	}
-	if !local.Bool("stream") || local.Get("reasoning")["effort"] != "disabled" || local["max_output_tokens"] != nil || len(local.Objects("tools")) != 3 || local.Objects("tools")[2]["type"] != "namespace" {
+	if !local.Bool("stream") || local.Get("reasoning")["effort"] != "disabled" || local["max_output_tokens"] != nil || len(local.Objects("tools")) != len(r.Tools)+1 || local.Objects("tools")[len(r.Tools)]["type"] != "namespace" {
 		t.Fatal(local)
 	}
 	in = local.Objects("input")
@@ -83,7 +92,7 @@ func TestPersistent(t *testing.T) {
 	r.Config.Effort = "high"
 	fixed := r.Body(false, false)
 	in = fixed.Objects("input")
-	if len(in) != 3 || in[2]["channel"] != nil || in[2]["phase"] != nil || len(fixed.Objects("tools")) != 2 || obj.Compact(r.Items) != before {
+	if len(in) != 3 || in[2]["channel"] != nil || in[2]["phase"] != nil || len(fixed.Objects("tools")) != len(r.Tools) || obj.Compact(r.Items) != before {
 		t.Fatal(in)
 	}
 }

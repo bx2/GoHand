@@ -349,7 +349,7 @@ func TestPersistentPrefixOnEffortSwitch(t *testing.T) {
 	if ordinary["previous_response_id"] != nil || ordinary["instructions"] != r.Prompt || ordinary.Get("reasoning")["effort"] != "medium" || len(input) != 3 || input[1]["phase"] != "commentary" || input[1]["id"] != nil {
 		t.Fatal(ordinary)
 	}
-	if obj.Compact(first["tools"]) != obj.Compact(ordinary["tools"]) || len(ordinary.Objects("tools")) != 3 || ordinary.Objects("tools")[2]["name"] != "clock" {
+	if obj.Compact(first["tools"]) != obj.Compact(ordinary["tools"]) || len(ordinary.Objects("tools")) != len(r.Tools)+1 || ordinary.Objects("tools")[len(r.Tools)]["name"] != "clock" {
 		t.Fatal("tool prefix changed")
 	}
 	choice := ordinary.Get("tool_choice")

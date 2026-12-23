@@ -25,9 +25,10 @@ import (
 
 type choice = termui.Choice
 type event struct {
-	kind string
-	data Item
-	done func()
+	origin *agent.Agent
+	kind   string
+	data   Item
+	done   func()
 }
 type queuedMessage struct {
 	Draft string
@@ -37,6 +38,10 @@ type queuedMessage struct {
 type app struct {
 	topicUI
 	blurred                   bool
+	view                      *workerView
+	retire                    context.CancelFunc
+	agents                    []Item
+	jobs                      []string
 	running                   string
 	preview                   Item
 	phase                     time.Time
@@ -117,7 +122,7 @@ func terminal(ctx context.Context, o options) int {
 	u.run()
 	u.screen.Close()
 	if u.a != nil {
-		u.a.Client.Close()
+		u.closeAgent()
 		lines := u.conversation()
 		for _, line := range lines[max(0, len(lines)-5000):] {
 			fmt.Println(line + reset)
@@ -194,7 +199,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 		return
 	}
 	if u.a != nil {
-		u.a.Client.Close()
+		u.closeAgent()
 		if u.s.Empty() && u.s.ID != a.Session.ID {
 			_ = u.s.DiscardEmpty()
 		}
@@ -212,6 +217,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.resetStreams()
 	u.output, u.tail, u.flash = "", "", ""
 	u.queued = nil
+	u.agents, u.view, u.jobs = nil, nil, nil
 	u.panel = nil
 	u.searching = false
 	u.find.Set("")
@@ -223,7 +229,14 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.files = nil
 	u.resetMenu()
 	u.scroll = 0
-	a.Notify = func(k string, d Item) { u.events <- event{kind: k, data: d} }
+	sessionCtx, retire := context.WithCancel(u.ctx)
+	u.retire = retire
+	a.Notify = func(k string, d Item) {
+		select {
+		case u.events <- event{origin: a, kind: k, data: d}:
+		case <-sessionCtx.Done():
+		}
+	}
 	a.Start(u.ctx)
 	u.loadTopics()
 	if u.topic.Root != "" {
@@ -275,6 +288,9 @@ func (u *app) run() {
 		}
 		for n := len(u.events); n > 0; n-- {
 			v := <-u.events
+			if v.origin != nil && v.origin != u.a {
+				continue
+			}
 			if v.done != nil {
 				v.done()
 			} else {
@@ -473,6 +489,9 @@ func (u *app) observe(kind string, d Item) {
 	case "usage":
 		if total, ok := d["usage"].(session.Usage); ok {
 			u.s.State.Usage = total
+			if w, ok := d["workers"].(session.WorkerUsage); ok {
+				u.s.State.Workers = w
+			}
 		}
 		if last, ok := d["last_response"].(session.ResponseStats); ok {
 			u.s.State.LastResponse = last
@@ -517,6 +536,31 @@ func (u *app) observe(kind string, d Item) {
 		u.replyBuffer.Reset()
 		u.live = ""
 		u.push("assistant", d.String("text"))
+	case "job_start":
+		u.jobs = append(u.jobs, d.String("job_id"))
+	case "job_end":
+		if i := slices.Index(u.jobs, d.String("job_id")); i != -1 {
+			u.jobs = slices.Delete(u.jobs, i, i+1)
+		}
+	case "agent_progress":
+		if w, ok := d["workers"].(session.WorkerUsage); ok {
+			u.s.State.IncludeWorkers(w)
+		}
+		if u.view != nil && d["id"] == u.view.id {
+			u.view.refresh(d.String("status"))
+		}
+		i := slices.IndexFunc(u.agents, func(v Item) bool { return v["id"] == d["id"] })
+		switch {
+		case d["status"] != "running":
+			u.say(agentLine(d))
+			if i >= 0 {
+				u.agents = slices.Delete(u.agents, i, i+1)
+			}
+		case i >= 0:
+			u.agents[i] = d
+		default:
+			u.agents = append(u.agents, d)
+		}
 	case "tool_start":
 		u.log = append(u.log, d.With(Item{"type": "tool_call"}))
 		u.activity = "Running"
@@ -525,6 +569,10 @@ func (u *app) observe(kind string, d Item) {
 		u.output = d.String("output")
 		if d["name"] == "parallel" {
 			u.activity = "Running in parallel"
+		} else if d["name"] == "wait_agent" {
+			u.activity = "Waiting for agents"
+		} else if d["name"] == "wait_event" {
+			u.activity = "Waiting for input"
 		}
 	case "parallel_progress":
 		if i, ok := linkCommands(u.log).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {

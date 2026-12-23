@@ -59,6 +59,40 @@ GoHand can run 2 to 8 Bash commands at once with the `parallel` tool. For exampl
 
 The commands share your working folder. Run them in sequence if they edit the same files or need each other's output. Each command has its own timeout. A failure doesn't stop the others. Press **Ctrl+O** to see individual commands and their output in request order, or **Esc** to stop the whole turn.
 
+## Delegate tasks to background agents
+
+Ask GoHand to split work that needs several steps. For example:
+
+> Start two subagents. Have one implement the API handler and its tests, and the other update the CLI and its tests. Use parallel commands where useful. While they work, update the examples. Wait for both reports and run the full test suite.
+
+Each agent can edit files, run Bash and `parallel`, use skills and MCP servers, and start other agents. **All agents work in the same folder with your permissions.** Give them different files to change, or ask them to use separate Git worktrees.
+
+By default, agents start with the project instructions and their assigned task (`context: "fresh"`). When earlier decisions matter, ask GoHand to “fork this conversation into a subagent” (`context: "fork"`). The child starts with the parent's current conversation, including earlier tool results and attachments, up to the request that started the agent. It doesn't see other commands from that same batch or later messages. Forking uses more of the child's context window and can increase input token usage. Both modes keep subsequent conversations separate.
+
+Agents use the parent's model and reasoning effort by default. You can ask for a different model on the same provider or a different effort for a particular task.
+
+**Agents can keep editing files after GoHand replies.** The terminal shows their IDs, activity and token counts even while you type your next request. You can ask GoHand to wait for results, but it doesn't have to. The parent receives completion reports at its next model step or, if idle, on your next turn. Reports alone don’t start a new root turn.
+
+To talk to a worker directly:
+
+1. Enter `/subagents` and select a conversation. Use **Page Up** and **Page Down** to scroll.
+2. Type a message and press **Enter**. A running worker receives it during generation when supported or at the next step. A finished or stopped worker resumes with its previous conversation. Agents can also message each other directly.
+3. Press **Ctrl+C** in the worker view to stop just that worker. Its edits and conversation remain, and other workers continue. Press **Esc** to return to the parent.
+
+In the parent view, **Esc** during a turn interrupts the parent and all running workers. Closing or switching sessions stops background work. Worker IDs and pending messages last only while that session is open. Each worker’s saved transcript and logs remain under `agents/ID/` in its parent's session folder.
+
+Session totals include worker usage. The context meter shows only the main conversation. For scripts, `-p` lets workers finish before the process exits, without starting another parent review. With `--json`, look for `agent_progress` events.
+
+## Try a follow-up during a slow command
+
+Start `gohand --actors 0` to try background commands with on-demand workers. Ask GoHand to run a slow test. While it runs, send a correction. The model can respond while the test continues. A command in the middle of a batch still finishes before the next one unless the model explicitly runs it in the background. The terminal shows how many jobs are running.
+
+With `gohand --actors 3`, three fresh worker conversations are available when you send the first request. Use `/subagents` to see them. They make no model calls until assigned work. Listing their IDs uses some input tokens. You can choose 0–64 idle workers. That number doesn’t limit how many additional workers can start.
+
+To allow private calls as well, use `gohand --actors 3 --private-lines`. An agent can use `ask_agent` to ask a question in a **new, separately metered conversation** based on an active agent’s latest model input. The caller gets the answer. The original conversation keeps running and doesn’t receive a copy. Use `send_message` instead to update that conversation. Private describes routing, not confidentiality: the branch has the same tools, permissions and files, and its transcript is saved locally.
+
+**Jobs can keep editing files after a reply.** The model can cancel its own jobs or wait for an event. A result alone doesn’t start another model turn. Closing the session stops work, and `-p` waits for it to finish before a successful exit. With `-p`, check stderr for job output, or use `--json` and read the `result` field of each `job_end` event. Omit both flags to use the normal execution mode.
+
 ## Choose a model and effort
 
 - Run `gohand status` to see which credentials are available. `gohand models` asks the selected service for its model list. `gohand models --sync` updates the local pricing and limits catalog from models.dev instead.

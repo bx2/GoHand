@@ -64,6 +64,7 @@ func (u *app) finishWork(done completion, interrupted bool) {
 	u.activity, u.running, u.output, u.tail = "", "", "", ""
 	u.preview = nil
 	u.s, u.c, u.estimate = u.a.Session, u.a.Config, u.a.Estimate
+	u.s.State.IncludeWorkers(u.a.WorkerUsage())
 	action := restoreDraft
 	if done != nil {
 		action = done()
