@@ -204,6 +204,9 @@ func (u *app) settleQueue(action queueAction) {
 		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
 	} else {
 		turn.Text = strings.Join(lines, "\n\n")
+		if len(lines) > 1 && imageMarker.MatchString(turn.Text) {
+			turn.ImageMarkers = []Item{} // All markers in these text-only messages are literal.
+		}
 		u.push("user", turn.Text)
 	}
 	u.startPreparedTurn(turn)

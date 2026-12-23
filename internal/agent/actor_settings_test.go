@@ -139,3 +139,41 @@ func TestLoginRetiresWorkersWithoutSavingTemporarySpeed(t *testing.T) {
 		t.Fatal("login retained a stale worker or persisted a temporary tier", err, saved.Auth, saved.Speed(), a.Config.Speed(), len(a.Workers()))
 	}
 }
+
+func TestWindowCheckIncludesUpcomingStandbyTools(t *testing.T) {
+	first, requests := conversation(t, Item{"context_window": 500000}, []Item{say("ok")})
+	defer first.Close()
+	if err := first.EnableActors(0); err != nil {
+		t.Fatal(err)
+	}
+	submit(t, first, strings.Repeat("a", 100000))
+	// The previous provider measurement fits; estimating the history with
+	// a different tool list plus the queued prompt exceeds the new limit.
+	for _, standbys := range []int{3, 0} {
+		a, err := New(first.Session, first.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Close()
+		if err := a.EnableActors(standbys); err != nil {
+			t.Fatal(err)
+		}
+		a.Queue(Message{Text: strings.Repeat("b", 100000)})
+		if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "60000"}); err != nil {
+			t.Fatal(err)
+		}
+		r := a.FinishSettings()
+		a.AcknowledgeSettings(r.Err != nil)
+		pending := a.TakePending()
+		if len(pending) != 1 || len(*requests) != 1 || len(a.Workers()) != 0 {
+			t.Fatal("validation must not run a model or prepare workers")
+		}
+		if standbys > 0 {
+			if r.Err == nil || !strings.Contains(r.Err.Error(), "/compact") || a.Config.Window != 500000 || !pending[0].Restore {
+				t.Fatal("accepted reduction with a stale tool list", r.Err, a.Config.Window, pending[0].Restore)
+			}
+		} else if r.Err != nil || a.Config.Window != 60000 || pending[0].Restore {
+			t.Fatal("unchanged tool list should retain measured usage", r.Err)
+		}
+	}
+}

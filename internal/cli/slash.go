@@ -360,6 +360,7 @@ func (u *app) selectModel(value string, allowProviderChange bool) {
 	// Endpoint changes convert the transcript and authorize sharing it with
 	// a different provider. Never do that while a worker owns the session.
 	if !allowProviderChange {
+		u.levelError(errors.New("Switch providers between turns. The current provider is unchanged."))
 		u.show("Providers: between turns")
 		return
 	}

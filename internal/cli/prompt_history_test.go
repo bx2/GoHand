@@ -217,3 +217,20 @@ func TestRepeatedRecallKeepsSavedLiteralMarker(t *testing.T) {
 		u.key(termui.Down)
 	}
 }
+
+func TestRecallCombinedFollowUpsWithLiteralMarker(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.userShell("!!printf done")
+	done := nextShellEvent(t, u)
+	u.submit("one")
+	u.submit("example [Image #1]")
+	done.done()
+	request()
+	reply(model.Assistant(config.Responses, "ok"), 100)
+	finishImageTurn(t, u)
+	u.open(u.s, false, false)
+	u.key(termui.Up)
+	if u.editor.Text != "one\n\nexample [Image #1]" {
+		t.Fatal("combined prompt lost its literal marker", u.editor.Text)
+	}
+}

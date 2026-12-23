@@ -48,14 +48,23 @@ func (a *Agent) QueueSettings(base config.Config, next Settings) (*PendingSettin
 		next.Speed = cmp.Or(next.Speed, prior.Speed)
 		next.Window = cmp.Or(next.Window, prior.Window)
 	}
+	changes[next.Model] = next
+	batch := PendingSettings{Settings: next, origin: origin, byModel: changes}
+	visible := base
 	if useCommitted && a.committed != nil {
 		base = *a.committed
 	}
-	changes[next.Model] = next
-	batch := PendingSettings{Settings: next, origin: origin, byModel: changes}
 	pending, err := batch.previewFrom(base)
 	if err != nil {
 		return nil, err
+	}
+	// The worker may already have rejected a downgrade while the terminal
+	// still shows it. Don't let a switch confirm the unseen replacement tier.
+	if useCommitted && a.committed != nil && a.rejected && next.Switch && next.Speed == "" {
+		shown, err := batch.previewFrom(visible)
+		if err != nil || shown.Preview.Tier != pending.Preview.Tier {
+			return nil, fmt.Errorf("speed changed for %s; check the current tier and try again", next.Model)
+		}
 	}
 	a.settings = pending
 	return pending, nil

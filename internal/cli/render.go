@@ -208,7 +208,7 @@ func (u *app) footer() string {
 			}
 		}
 		hint = accent + got + dim + " · enter/n older · N newer · esc close"
-	case u.levelRollback && u.pendingSettings == nil:
+	case u.levelRollback && u.pendingSettings == nil && u.flash == "":
 		hint = warn + "Setting rejected"
 	case u.flash != "":
 		hint = warn + text(u.flash)

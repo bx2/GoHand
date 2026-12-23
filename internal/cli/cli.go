@@ -329,12 +329,6 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 	if err != nil {
 		return nil, err
 	}
-	if resuming && (o.flags["window"] != nil || o.flags["model"] != nil) {
-		if err := a.ResumeWindow(o.flags.String("window")); err != nil {
-			a.Client.Close()
-			return nil, err
-		}
-	}
 	if o.settings.Bool("trace_requests") {
 		a.EnableTracing()
 	}
@@ -343,6 +337,10 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 	err = a.EnableActors(actors)
 	if err == nil && private {
 		err = a.EnablePrivateLines()
+	}
+	// Validate startup changes against the tools the next request will use.
+	if err == nil && resuming && (o.flags["window"] != nil || o.flags["model"] != nil) {
+		err = a.ResumeWindow(o.flags.String("window"))
 	}
 	if err != nil {
 		a.Close()

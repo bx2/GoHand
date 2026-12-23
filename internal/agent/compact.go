@@ -57,7 +57,7 @@ func chars(v any) int {
 
 func estimate(v any) int { return (chars(v) + 3) / 4 }
 func (a *Agent) signature(c config.Config) string {
-	return fingerprint([]any{c.Model, c.Provider, a.prompt, a.tools})
+	return fingerprint([]any{c.Model, c.Provider, a.prompt, a.upcomingTools()})
 }
 
 func (a *Agent) tokens() int {
@@ -81,7 +81,7 @@ func (a *Agent) contextTokens(items []Item, target config.Config, measuredFloor 
 			return measured
 		}
 	}
-	used := estimate(a.prompt) + estimate(a.tools) + estimate(items)
+	used := estimate(a.prompt) + estimate(a.upcomingTools()) + estimate(items)
 	if measuredFloor {
 		return max(used, measured)
 	}

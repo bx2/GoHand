@@ -6,6 +6,7 @@ import (
 
 	"gohand/internal/config"
 	"gohand/internal/model"
+	"gohand/internal/obj"
 	"gohand/internal/termui"
 )
 
@@ -119,4 +120,65 @@ func TestRollbackBehindShortcutsAndCompletions(t *testing.T) {
 			finishImageTurn(t, u)
 		})
 	}
+}
+
+func TestModelPickerCannotInheritRejectedTier(t *testing.T) {
+	for _, when := range []string{"before notification", "after notification"} {
+		t.Run(when, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			u.opts.flags = Item{"model": "gpt-5.4-mini", "speed": "fast"}
+			u.open(u.s, false, true)
+			u.submit("first")
+			request()
+			u.submit("/speed standard")
+			u.modelPicker()
+			u.key(termui.Paste + "gpt-6.2-sol")
+			tool := func(id string) Item {
+				return Item{"type": "function_call", "name": "bash", "call_id": id, "arguments": `{"command":"printf done"}`}
+			}
+			reply(tool("a"), 260000)
+			if req := request(); req["service_tier"] != "fast" {
+				t.Fatal("expected the temporary model promotion to fail")
+			}
+			if when == "after notification" {
+				for u.pendingSettings != nil {
+					ev := nextShellEvent(t, u)
+					u.observe(ev.kind, ev.data)
+				}
+				u.afterLevelPaint() // picker hides the restored tier
+			}
+			u.handleKeys([]string{termui.Enter})
+			reply(tool("b"), 260100)
+			next := request()
+			reply(model.Assistant(config.Responses, "finished"), 260200)
+			finishImageTurn(t, u)
+			if next["model"] != "gpt-5.4-mini" || u.c.Model != "gpt-5.4-mini" || u.panel != nil || !u.levelRollback {
+				t.Fatal("stale picker switched at an unseen price", next["model"], next["service_tier"], u.footer())
+			}
+		})
+	}
+}
+
+func TestRefusedProviderChangeWaitsForPaint(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("first")
+	request()
+	const followUp = "only for the new provider"
+	u.editor.Set("/model openrouter:anthropic/claude-opus-5.5")
+	u.handleKeys([]string{termui.Enter, termui.Paste + followUp, termui.Enter})
+	reply(Item{"type": "function_call", "name": "bash", "call_id": "a", "arguments": `{"command":"printf done"}`}, 100)
+	next := request()
+	reply(model.Assistant(config.Responses, "finished"), 200)
+	finishImageTurn(t, u)
+	if u.editor.Text != followUp || strings.Contains(obj.Compact(next["input"]), followUp) || !u.levelRollback || !strings.Contains(visibleLines(u.conversation()), "between turns") {
+		t.Fatal("follow-up sent before the refusal was visible", u.editor.Text)
+	}
+	u.afterLevelPaint()
+	u.handleKeys([]string{termui.Enter})
+	if !u.busy() {
+		t.Fatal("fresh Enter should confirm the current provider")
+	}
+	request()
+	reply(model.Assistant(config.Responses, "ok"), 300)
+	finishImageTurn(t, u)
 }

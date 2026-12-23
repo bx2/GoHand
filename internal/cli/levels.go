@@ -7,13 +7,17 @@ import (
 	"gohand/internal/config"
 )
 
-// A pending model switch can fail while a picker is open. Consume Enter
-// without applying the choice to another model (or sending the draft).
+// A picker hides the footer. Don't let Enter accept a selection after a
+// rollback, even when only the inherited price changed, or send the draft.
 func (u *app) chooseLevel(title, sub string, choices []choice, index int, done func(int, string)) {
 	c := u.c
 	u.choose(title, sub, choices, index, func(i int, value string) {
 		if i >= 0 && (c.Model != u.c.Model || c.Provider != u.c.Provider || c.Base != u.c.Base || c.OptionScope != u.c.OptionScope) {
 			u.show("Model changed · reopen the picker")
+			return
+		}
+		if i >= 0 && (u.levelRollback || c.Tier != u.c.Tier) {
+			u.show("Settings changed · reopen the picker")
 			return
 		}
 		done(i, value)

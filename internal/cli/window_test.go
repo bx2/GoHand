@@ -13,6 +13,7 @@ import (
 	"gohand/internal/agent"
 	"gohand/internal/config"
 	"gohand/internal/files"
+	"gohand/internal/model"
 	"gohand/internal/session"
 	"gohand/internal/termui"
 )
@@ -266,5 +267,29 @@ func TestWindowRestartAndDowngrade(t *testing.T) {
 	}
 	if resumed.Config.Window != 872000 || resumed.Session.State.Context != 490000 || requests.Load() != 1 || files.Text(u.s.File(session.TranscriptFile)) != before {
 		t.Fatal("resume lost the original window or changed the conversation", resumed.Config.Window, requests.Load())
+	}
+}
+
+func TestResumeWindowUsesSelectedTools(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit(strings.Repeat("a", 100000))
+	request()
+	reply(model.Assistant(config.Responses, "ok"), 12000)
+	finishImageTurn(t, u)
+	// Only unchanged tools can reuse the smaller provider measurement.
+	for _, n := range []int{3, 0} {
+		o := u.opts
+		o.actors, o.flags = &n, Item{"window": "35000"}
+		c, err := o.resolved(u.s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := o.start(u.s, c)
+		if a != nil {
+			a.Close()
+		}
+		if n == 0 && err != nil || n > 0 && (err == nil || !strings.Contains(err.Error(), "/compact")) {
+			t.Fatal("unexpected result for standby count", n, err)
+		}
 	}
 }
