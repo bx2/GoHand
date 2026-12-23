@@ -36,7 +36,8 @@ type replyRenderer struct {
 
 func newReplyRenderer(width int, styles *md.StyleConfig) *replyRenderer {
 	markdown := goldmark.New(goldmark.WithExtensions(extension.GFM, extension.DefinitionList),
-		goldmark.WithParserOptions(parser.WithAutoHeadingID()))
+		goldmark.WithParserOptions(parser.WithAutoHeadingID(), parser.WithBlockParsers(
+			util.Prioritized(replyFenceParser{parser.NewFencedCodeBlockParser()}, 699))))
 	// Keep logical lines intact until the last layout step, so the clipboard
 	// can distinguish terminal wraps from newlines in code and lists.
 	opts := md.Options{Styles: *styles, InlineTableLinks: true}
@@ -69,7 +70,7 @@ func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, 
 			case *gfm.Table:
 				blocks = append(blocks, node)
 			case *ast.FencedCodeBlock:
-				if closedMermaid(node, src) {
+				if _, closed := node.AttributeString("mermaid"); closed {
 					blocks = append(blocks, node)
 				}
 			case *ast.Link:
@@ -97,6 +98,9 @@ func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, 
 			}
 			if layout != nil {
 				grids = append(grids, layout)
+				// Reserve selection metadata for actual table rows, not lookalike
+				// borders in diagrams or code. text() strips NUL from the input.
+				grid = "\x00" + strings.ReplaceAll(grid, "\n", "\n\x00")
 			}
 		case *ast.FencedCodeBlock:
 			grid = r.mermaid.render(b, src, r.blockWidth(b))

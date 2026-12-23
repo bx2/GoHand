@@ -13,6 +13,8 @@ func TestMermaidReply(t *testing.T) {
 	u := screenApp(t)
 	for _, tc := range []struct{ source, label string }{
 		{readyFlow, "Ready"},
+		{"```mermaid\ngraph TD\nA{Tests pass?} -->|yes| B[Review]\nB --> A\n```", "yes"},
+		{"```mermaid\ngraph LR\nA --> B --> C\n```", "C"},
 		{"~~~Mermaid\ngraph TD\nA --> B\n~~~", "A"},
 		{"```mermaid\nsequenceDiagram\nAgent->>Dev: Ready?\n```", "Ready?"},
 		{"```mermaid\nerDiagram\nTICKET ||--o{ CHANGE : has\n```", "TICKET"},
@@ -65,6 +67,7 @@ func TestMermaidSourceFallback(t *testing.T) {
 	screenApp(t)
 	var m markdownCache
 	for _, body := range []string{
+		"> ```mermaid\n> graph LR\n> A --> B\n```go\nnext\n```",
 		"```mermaid\ngantt\ntitle Example\n```",
 		"```mermaid\ngraph BAD\nA --> B\n```",
 		"```mermaid\ngraph TD\n```",
@@ -94,5 +97,34 @@ func TestMermaidMixedMarkdown(t *testing.T) {
 	sel := selection{runs: reply.runs, tip: cell{len(reply.rows), 0}}
 	if s := sel.selected(); !strings.Contains(s, "Key\tValue\none\t1") || !strings.Contains(s, "Ready ├") {
 		t.Fatal(s)
+	}
+}
+
+func TestMermaidTableClipboard(t *testing.T) {
+	screenApp(t)
+	const body = "```mermaid\ngraph TD\nA --> B\n```\n\n| A |\n|---|\n| B |"
+	var m markdownCache
+	reply := checkPreview(t, &m, body, body, 50)
+	sel := selection{runs: reply.runs, tip: cell{len(reply.rows), 0}}
+	if got := sel.selected(); !strings.HasPrefix(got, "┌───┐") || !strings.HasSuffix(got, "\nA\nB") {
+		t.Fatalf("selection: %q", got)
+	}
+}
+
+func TestMermaidGraphFallback(t *testing.T) {
+	for _, graph := range []string{
+		"graph LR\nA --> B; A --> C",
+		"graph TD;\nA-->B;\nB-->C;",
+		"graph TD\n" + strings.Repeat("A --o ", 65) + "B",
+		"graph LR\nA -->|pass| B --> C",
+		"graph TD\nA -- retry --> B",
+		"flowchart RL\nA --> B",
+		"graph TD\nA -->",
+		"graph TD\n" + strings.Repeat("A --- ", 65) + "B",
+		"graph TD\nA & B & C & D & E --> F & G & H & I & J",
+	} {
+		if grid := renderMermaid(graph, 100); grid != "" {
+			t.Errorf("%q should stay source, got %.80q", graph, grid)
+		}
 	}
 }

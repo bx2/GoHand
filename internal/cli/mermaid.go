@@ -2,23 +2,27 @@ package cli
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 
 	"github.com/AlexanderGrooff/mermaid-ascii/pkg/diagram"
 	"github.com/AlexanderGrooff/mermaid-ascii/pkg/render"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
+	gmtext "github.com/yuin/goldmark/text"
 )
 
-// Goldmark also emits a fenced block when the input ends mid-diagram.
-// A closing fence, unlike the body lines, isn't included in Lines().
-func closedMermaid(block *ast.FencedCodeBlock, src []byte) bool {
-	lines := block.Lines()
-	if lines.Len() == 0 || !bytes.EqualFold(block.Language(src), []byte("mermaid")) {
-		return false
+// Only Continue sees an explicit closing fence. Close also runs at EOF
+// or when a containing quote/list ends, including in a partial reply.
+type replyFenceParser struct{ parser.BlockParser }
+
+func (p replyFenceParser) Continue(node ast.Node, reader gmtext.Reader, ctx parser.Context) parser.State {
+	state := p.BlockParser.Continue(node, reader, ctx)
+	if state == parser.Close && bytes.EqualFold(node.(*ast.FencedCodeBlock).Language(reader.Source()), []byte("mermaid")) {
+		node.SetAttributeString("mermaid", true)
 	}
-	tail := bytes.TrimLeft(src[lines.At(lines.Len()-1).Stop:], " >\t")
-	return bytes.HasPrefix(tail, []byte("```")) || bytes.HasPrefix(tail, []byte("~~~"))
+	return state
 }
 
 // The reply cache owns settled rows. Keep just the last layout while a
@@ -33,7 +37,7 @@ func (c *mermaidCache) render(block *ast.FencedCodeBlock, src []byte, width int)
 	lines := block.Lines()
 	// Bound work on the terminal's redraw path, including long chains on a
 	// single line. Above this budget leave the original code block intact.
-	if lines.Len() > 64 || lines.At(lines.Len()-1).Stop-lines.At(0).Start > 4096 {
+	if lines.Len() == 0 || lines.Len() > 64 || lines.At(lines.Len()-1).Stop-lines.At(0).Start > 4096 {
 		return ""
 	}
 	body := string(lines.Value(src))
@@ -50,7 +54,7 @@ func renderMermaid(body string, width int) (grid string) {
 			grid = ""
 		}
 	}()
-	if strings.Count(body, ";")+strings.Count(body, ">")+strings.Count(body, "&") > 64 {
+	if !supportedMermaid(body) {
 		return ""
 	}
 	cfg := diagram.DefaultConfig()
@@ -68,4 +72,65 @@ func renderMermaid(body string, width int) (grid string) {
 		}
 	}
 	return grid
+}
+
+// The graph parser silently turns unsupported statements into nodes. Only
+// admit its simple, unambiguous forms: one statement per line, plain chains
+// or a single edge with a pipe-delimited label. In particular, never pass
+// fan-out (&) expressions: they can expand to a Cartesian product of edges.
+var (
+	flowHeader = regexp.MustCompile(`^(graph|flowchart)(\s+(LR|TD|TB))?;?$`)
+	flowEdge   = regexp.MustCompile(`<-->|-->|-\.->|==>|---|--o|--x`)
+	flowNode   = regexp.MustCompile(`^[\pL\pN_]+(-[\pL\pN_]+)*(\[[^\[\]]+\]|\([^()]+\)|\{[^{}]+\})?$`)
+)
+
+func supportedMermaid(body string) bool {
+	input, _ := diagram.StripFrontmatter(body)
+	if strings.Contains(input, `\n`) {
+		return false
+	}
+	header := false
+	edges, nodes := 0, 0
+	for line := range strings.SplitSeq(input, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "%%") {
+			continue
+		}
+		if !header {
+			// The sequence and ER parsers reject bad statements themselves.
+			if strings.EqualFold(line, "sequenceDiagram") || strings.EqualFold(line, "erDiagram") {
+				return true
+			}
+			if !flowHeader.MatchString(line) {
+				return false
+			}
+			header = true
+			continue
+		}
+		if strings.ContainsAny(line, `;\`) || strings.Contains(line, "%%") || strings.Contains(strings.ToLower(line), "<br") {
+			return false
+		}
+		parts := flowEdge.Split(line, -1)
+		edges += len(parts) - 1
+		nodes += len(parts)
+		// The library retains five full canvases per edge. Bound both the
+		// number of edges and canvas dimensions *before* attempting layout.
+		if edges > 16 || nodes > 32 || len(line) > 160 || len(input) > 768 {
+			return false
+		}
+		for i, part := range parts {
+			part = strings.TrimSpace(part)
+			if i == 1 && len(parts) == 2 && strings.HasPrefix(part, "|") {
+				label, rest, ok := strings.Cut(part[1:], "|")
+				if !ok || label == "" {
+					return false
+				}
+				part = strings.TrimSpace(rest)
+			}
+			if part == "end" || !flowNode.MatchString(part) {
+				return false
+			}
+		}
+	}
+	return nodes > 0
 }
