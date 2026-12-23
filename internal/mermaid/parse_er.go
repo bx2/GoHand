@@ -13,20 +13,12 @@ import "strings"
 // compartment renderer (mermaid.rs:83). It declines (matched=false) whenever
 // parseER fails, so the source falls through to the source fallback
 // (mermaid.rs:70-92), and maps layout errors to fallback reasons.
-func renderERDiagram(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool) {
+func renderERDiagram(statements sourceStatements, options Options) (Art, FallbackReason, bool) {
 	g, infos, ok := parseER(statements)
 	if !ok {
 		return Art{}, FallbackNone, false
 	}
-	art, ov := renderClass(g, infos, maxWidth)
-	switch ov {
-	case oversizeWidth:
-		return Art{}, FallbackTooWide, true
-	case oversizeCells:
-		return Art{}, FallbackOversize, true
-	}
-	art.DiagramType = "erDiagram"
-	return art, FallbackNone, true
+	return renderGraph(g, "erDiagram", options, func(g *graph, width int) (Art, oversize) { return renderClass(g, infos, width) })
 }
 
 // parseER parses an erDiagram source (mermaid.rs:1200). The header's first

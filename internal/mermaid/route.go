@@ -38,7 +38,16 @@ func routeForward(c *canvas, from, to *placed, e *edge, bus int) {
 	}
 
 	if e.label != "" {
-		placeLabel(c, e.fittedLabel(), headRow, tx+1)
+		// Converging arrows share a tip. Use its free left side when
+		// the first label already occupies the right side.
+		label := e.fittedLabel()
+		x := tx + 1
+		if c.inBounds(x, headRow) && c.cls[c.idx(x, headRow)] == clsEdgeLabel {
+			if w := stringWidth(label); w <= tx {
+				x = tx - w
+			}
+		}
+		placeLabel(c, label, headRow, x)
 	}
 }
 

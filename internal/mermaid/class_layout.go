@@ -23,7 +23,7 @@ func renderClass(g *graph, infos []classInfo, maxWidth int) (Art, oversize) {
 		extras[i].compartments = [][]string{title, infos[i].attrs, infos[i].methods}
 	}
 	c, ov := layoutCanvas(g, extras, maxWidth)
-	if ov != oversizeNone {
+	if ov.reason != FallbackNone {
 		return Art{}, ov
 	}
 	switch g.dir {
@@ -32,7 +32,7 @@ func renderClass(g *graph, infos []classInfo, maxWidth int) (Art, oversize) {
 	case dirLeft:
 		c.flipHorizontal()
 	}
-	return canvasArt(c), oversizeNone
+	return canvasArt(c), oversize{}
 }
 
 // drawClassBox draws a rectangular node box whose non-empty sections stack

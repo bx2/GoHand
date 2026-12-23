@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"html"
 	"strings"
 
@@ -103,7 +104,15 @@ func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, 
 				grid = "\x00" + strings.ReplaceAll(grid, "\n", "\n\x00")
 			}
 		case *ast.FencedCodeBlock:
-			grid = r.mermaid.render(b, src, r.blockWidth(b))
+			width := r.blockWidth(b)
+			var required int
+			grid, required = r.mermaid.render(b, src, width)
+			if required > 0 {
+				notice := fmt.Sprintf("Diagram too wide (%d columns required, %d available)", required, width)
+				start := len(src)
+				src = append(src, r.border.Render(notice)+"\n"...)
+				b.Parent().InsertAfter(b.Parent(), b, ast.NewTextSegment(gmtext.NewSegment(start, len(src))))
+			}
 			if grid == "" {
 				continue
 			}

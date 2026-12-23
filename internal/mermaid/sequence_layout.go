@@ -147,7 +147,7 @@ func layoutSequence(seq *sequence, maxWidth int) (Art, FallbackReason) {
 	canvasH := bottomTop + boxH
 
 	if maxWidth > 0 && canvasW > maxWidth {
-		return Art{}, FallbackTooWide
+		return Art{RequiredWidth: canvasW}, FallbackTooWide
 	}
 	// Overflow-free equivalent of canvasW*canvasH > maxCanvasCells.
 	if canvasW > maxCanvasCells/canvasH {

@@ -29,13 +29,32 @@ func absDiff(a, b int) int {
 }
 
 // oversize says a layout exceeded a safety limit (mermaid.rs:54).
-type oversize uint8
+type oversize struct {
+	reason FallbackReason
+	width  int
+}
 
-const (
-	oversizeNone oversize = iota
-	oversizeWidth
-	oversizeCells
-)
+// Opposite directions on the same axis only mirror the canvas, so one
+// more layout covers all possible widths. Never discard a fitting original.
+func renderGraph(g *graph, kind string, options Options, layout func(*graph, int) (Art, oversize)) (Art, FallbackReason, bool) {
+	art, ov := layout(g, options.MaxWidth)
+	if options.TryAlternate && ov.reason == FallbackTooWide {
+		if g.dir == dirDown || g.dir == dirUp {
+			g.dir = dirRight
+		} else {
+			g.dir = dirDown
+		}
+		alt, other := layout(g, options.MaxWidth)
+		if other.reason == FallbackNone || (other.reason == FallbackTooWide && other.width < ov.width) {
+			art, ov = alt, other
+		}
+	}
+	if ov.reason != FallbackNone {
+		return Art{RequiredWidth: ov.width}, ov.reason, true
+	}
+	art.DiagramType = kind
+	return art, FallbackNone, true
+}
 
 // placed is a node's final box geometry: top-left corner, size, center, and
 // rank (mermaid.rs:1719).
@@ -83,7 +102,7 @@ type routePlan struct {
 func layoutFlowchart(g *graph, maxWidth int) (Art, oversize) {
 	extras := make([]nodeExtra, len(g.nodes))
 	c, ov := layoutCanvas(g, extras, maxWidth)
-	if ov != oversizeNone {
+	if ov.reason != FallbackNone {
 		return Art{}, ov
 	}
 	switch g.dir {
@@ -92,7 +111,7 @@ func layoutFlowchart(g *graph, maxWidth int) (Art, oversize) {
 	case dirLeft:
 		c.flipHorizontal()
 	}
-	return canvasArt(c), oversizeNone
+	return canvasArt(c), oversize{}
 }
 
 // canvasArt converts a finalized canvas into Art rows. A fully blank row
@@ -110,7 +129,7 @@ func canvasArt(c *canvas) Art {
 func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize) {
 	n := len(g.nodes)
 	if n == 0 {
-		return nil, oversizeCells
+		return nil, oversize{reason: FallbackOversize}
 	}
 
 	ranks := computeRanks(g)
@@ -208,11 +227,11 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 	canvasW, canvasH := plan.canvasW, plan.canvasH
 
 	if maxWidth > 0 && canvasW > maxWidth {
-		return nil, oversizeWidth
+		return nil, oversize{reason: FallbackTooWide, width: canvasW}
 	}
 	// Overflow-free equivalent of saturating_mul(w, h) > maxCanvasCells.
 	if canvasH > 0 && canvasW > maxCanvasCells/canvasH {
-		return nil, oversizeCells
+		return nil, oversize{reason: FallbackOversize}
 	}
 
 	c := newCanvas(canvasW, canvasH)
@@ -257,7 +276,7 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 	}
 
 	c.finalizeMask()
-	return c, oversizeNone
+	return c, oversize{}
 }
 
 // busSpansTD collects forward-adjacent edges out of rank r that jog
