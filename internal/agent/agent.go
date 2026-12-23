@@ -373,7 +373,7 @@ func (a *Agent) checkUpdate(c config.Config, explicitModel bool) error {
 	old := a.Config
 	// Login may have started before another writer sent the first message.
 	switching := old.Provider != c.Provider || old.Base != c.Base
-	if !explicitModel && !a.Session.Empty() && switching {
+	if switching && !explicitModel && a.HasProviderContext() {
 		return errors.New("this conversation stays on its current provider; switch with /model or start a new one with /new")
 	}
 	return a.checkWindow(old, c)
@@ -392,6 +392,9 @@ func (a *Agent) update(c config.Config, explicitModel bool) error {
 	if switching {
 		next.Config, next.transcript = old, a.transcript
 		edit = next.reloadEdit("between turns")
+		if !explicitModel && len(next.items) != 0 {
+			return errors.New("the edited conversation stays on its current provider; switch with /model or start a new one with /new")
+		}
 		if err := next.switchProvider(c, edit); err != nil {
 			return err
 		}

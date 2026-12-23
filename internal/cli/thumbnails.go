@@ -27,7 +27,7 @@ func (u *app) previewsEnabled() bool {
 // Only consider explicit attachment markers in the current draft. Never read
 // a path from half-typed text, the conversation, or a model response.
 func (u *app) draftImages(bottom, maxRows int) ([]termui.Placement, int) {
-	if !u.previewsEnabled() || len(u.images) == 0 || maxRows < 2 || u.searching || u.shortcuts || len(u.menu) > 0 || strings.HasPrefix(u.editor.Text, "!") {
+	if !u.previewsEnabled() || len(u.editor.Images) == 0 || maxRows < 2 || u.searching || u.shortcuts || len(u.menu) > 0 || strings.HasPrefix(u.editor.Text, "!") {
 		return nil, 0
 	}
 	var images []*previewImage
@@ -36,7 +36,7 @@ func (u *app) draftImages(bottom, maxRows int) ([]termui.Placement, int) {
 		if len(images) == maxAttachments {
 			break
 		}
-		url := u.images[key]
+		url := u.editor.Images[key]
 		if url == "" || seen[key] {
 			continue
 		}

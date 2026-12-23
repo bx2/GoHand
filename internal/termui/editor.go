@@ -1,6 +1,7 @@
 package termui
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,15 +22,51 @@ type Editor struct {
 	undo        []draft
 	redo        []draft
 	dropped     bool
+	// A marker is live only in the draft where it was inserted. Share the
+	// maps with undo snapshots until a binding changes, not on every key.
+	Images, Pastes map[string]string
+	Revision       uint64 // identifies edits that can change the meaning of identical text
 }
 type draft struct {
-	text string
-	at   int
+	text           string
+	at             int
+	images, pastes map[string]string
+}
+
+func (e *Editor) snapshot() draft { return draft{e.Text, e.At, e.Images, e.Pastes} }
+
+// A binding may be allocated just before inserting a marker. Filter on
+// restore as well as deletion so undoing that insert restores plain text.
+func visibleBindings(s string, bindings map[string]string) map[string]string {
+	for key := range bindings {
+		if !strings.Contains(s, key) {
+			bindings = maps.Clone(bindings)
+			maps.DeleteFunc(bindings, func(k, _ string) bool { return !strings.Contains(s, k) })
+			break
+		}
+	}
+	return bindings
+}
+
+func (e *Editor) PruneBindings() {
+	e.Images = visibleBindings(e.Text, e.Images)
+	e.Pastes = visibleBindings(e.Text, e.Pastes)
+}
+
+func (e *Editor) BindImage(key, url string)  { e.Images = withBinding(e.Images, key, url) }
+func (e *Editor) BindPaste(key, body string) { e.Pastes = withBinding(e.Pastes, key, body) }
+
+func withBinding(bindings map[string]string, key, value string) map[string]string {
+	next := make(map[string]string, len(bindings)+1)
+	maps.Copy(next, bindings)
+	next[key] = value
+	return next
 }
 
 func (e *Editor) Before() string { return e.Text[:e.At] }
 func (e *Editor) After() string  { return e.Text[e.At:] }
 func (e *Editor) Set(s string) {
+	e.Revision++
 	e.dropped = true
 	e.Text = s
 	e.At = len(s)
@@ -40,7 +77,8 @@ func (e *Editor) Set(s string) {
 }
 
 func (e *Editor) edit(start, end int, s string) {
-	e.undo = append(e.undo, draft{e.Text, e.At})
+	e.Revision++
+	e.undo = append(e.undo, e.snapshot())
 	if len(e.undo) > 200 {
 		e.dropped = e.dropped || strings.Contains(e.undo[0].text, "[")
 		e.undo[0] = draft{}
@@ -50,6 +88,9 @@ func (e *Editor) edit(start, end int, s string) {
 	e.redo = nil
 	e.Text = e.Text[:start] + s + e.Text[end:]
 	e.At = start + len(s)
+	if end > start {
+		e.PruneBindings()
+	}
 }
 
 func (e *Editor) Insert(s string)         { e.edit(e.At, e.At, s) }
@@ -161,10 +202,13 @@ func (e *Editor) history(from, to *[]draft) {
 	if len(*from) == 0 {
 		return
 	}
-	*to = append(*to, draft{e.Text, e.At})
+	e.Revision++
+	*to = append(*to, e.snapshot())
 	d := (*from)[len(*from)-1]
 	*from = slices.Delete(*from, len(*from)-1, len(*from))
 	e.Text, e.At = d.text, d.at
+	e.Images, e.Pastes = d.images, d.pastes
+	e.PruneBindings()
 }
 
 // Clipboard lets the prompt editor keep attachment data with cut text.

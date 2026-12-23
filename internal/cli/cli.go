@@ -279,7 +279,7 @@ func (o options) resolved(s session.Session) (config.Config, error) {
 		}
 	}
 	if effort := o.flags.String("reasoning_effort"); effort != "" {
-		if err = c.SetEffort(effort); err != nil {
+		if err = c.OverrideEffort(effort); err != nil {
 			return c, err
 		}
 	}

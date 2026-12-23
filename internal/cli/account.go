@@ -284,7 +284,7 @@ func (u *app) connected(s service, msg string, err error) queueAction {
 		return restoreDraft
 	}
 	changed := u.c.Provider != c.Provider || u.c.Base != c.Base
-	if changed && (!u.s.Empty() || u.a.HasPendingShell()) {
+	if changed && (!u.s.Empty() || u.a.HasProviderContext()) {
 		// An explicit login replaces an earlier key override for this endpoint,
 		// but must not move the conversation or change its active credentials.
 		provider := modelProvider(c)

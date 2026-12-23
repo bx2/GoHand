@@ -1415,7 +1415,7 @@ func TestDiscardedHistoryImagesStayPrivate(t *testing.T) {
 	u.cancel = nil
 	u.finishWork(nil, true)
 	u.key("\x03")
-	if len(u.images) != 0 {
+	if len(u.editor.Images) != 0 {
 		t.Error("discarded screenshot is still active")
 	}
 	u.cancel = func() {}
@@ -1430,7 +1430,7 @@ func TestDiscardedHistoryImagesStayPrivate(t *testing.T) {
 		t.Fatal("deliberate recall lost the original screenshot")
 	}
 	u.key("\x0e")
-	if len(u.images) != 0 {
+	if len(u.editor.Images) != 0 {
 		t.Fatal("leaving history kept a discarded binding live")
 	}
 }
@@ -1446,7 +1446,7 @@ func TestDiscardedHistoryPasteStaysPrivate(t *testing.T) {
 	u.cancel = nil
 	u.finishWork(nil, true)
 	u.key("\x03")
-	if len(u.images)+len(u.pastes) != 0 {
+	if len(u.editor.Images)+len(u.editor.Pastes) != 0 {
 		t.Error("discarded draft bindings are still live")
 	}
 	u.cancel = func() {}
@@ -1571,12 +1571,12 @@ func TestRecoveredDraftBindingChangeNeedsPaint(t *testing.T) {
 	u.settleQueue(restoreDraft)
 	u.cancel = nil
 	u.handleKeys([]string{"\x03"})
-	if u.editor.Text != literal || len(u.images) != 0 || !u.reviewingDraft {
+	if u.editor.Text != literal || len(u.editor.Images) != 0 || !u.reviewingDraft {
 		t.Fatal("expected the parked literal marker")
 	}
 	u.cancel = func() {}
 	u.handleKeys([]string{termui.Up, termui.Enter})
-	if len(u.queued) != 0 || len(u.images) != 1 || u.editor.Text != literal {
+	if len(u.queued) != 0 || len(u.editor.Images) != 1 || u.editor.Text != literal {
 		t.Fatal("recalled screenshot bypassed confirmation")
 	}
 	u.handleKeys([]string{termui.Enter})
@@ -1603,7 +1603,7 @@ func TestCutDraftSurvivesSettingsCommand(t *testing.T) {
 	u.key(termui.Paste + literal)
 	u.key(termui.Enter)
 	u.key(termui.Up)
-	if u.editor.Text != literal || len(u.images)+len(u.pastes) != 0 {
+	if u.editor.Text != literal || len(u.editor.Images)+len(u.editor.Pastes) != 0 {
 		t.Fatal("changed literal markers or rebound them to the clipboard", u.editor.Text)
 	}
 }
@@ -1750,5 +1750,135 @@ func TestSharedShellStaysOnLoginEndpoint(t *testing.T) {
 				t.Fatal("expected login to switch the empty session")
 			}
 		})
+	}
+}
+
+func TestRecoveredDraftBehindWorkerNeedsPaint(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.submit("only if confirmed")
+	u.view = &workerView{}
+	u.a.AcknowledgeSettings(true)
+	u.settleQueue(restoreDraft)
+	u.handleKeys([]string{"\x04", termui.Enter})
+	if u.view != nil || len(u.queued) != 0 || !u.reviewingDraft || u.editor.Text != "only if confirmed" {
+		t.Fatal("closing a subagent confirmed a hidden parent draft")
+	}
+	u.handleKeys([]string{termui.Enter})
+	if len(u.queued) != 1 || u.queued[0].Text != "only if confirmed" {
+		t.Fatal("visible parent draft could not be confirmed")
+	}
+}
+
+func TestDeletedMarkersStayInsideUndo(t *testing.T) {
+	for _, cut := range []bool{false, true} {
+		t.Run(map[bool]string{true: "cut", false: "delete"}[cut], func(t *testing.T) {
+			u := sessionApp(t, config.OpenAI)
+			u.cancel = func() {}
+			u.addImage(shotA)
+			u.key(termui.Paste + strings.Repeat("private\n", 20))
+			literal := u.editor.Text
+			u.key(termui.Enter)
+			u.a.AcknowledgeSettings(true)
+			u.settleQueue(restoreDraft)
+			steps := 4
+			if cut {
+				u.key("\x15")
+				steps = 1
+			} else {
+				for range steps {
+					u.key("\x7f")
+				}
+			}
+			u.key(termui.Paste + "Explain " + literal)
+			for range steps + 1 {
+				u.key("\x1f")
+			}
+			if m := u.compose(u.editor.Text); !strings.Contains(m.Text, "private") || len(m.Images) != 1 {
+				t.Fatal("undo lost the original attachments")
+			}
+			for range steps + 1 {
+				u.key("\x1b_")
+			}
+			u.key(termui.Enter)
+			if len(u.queued) != 1 || u.queued[0].Text != "Explain "+literal || len(u.queued[0].Images) != 0 {
+				t.Fatal("literal markers expanded deleted attachments")
+			}
+		})
+	}
+}
+
+func TestResumedFallbackEffortFollowsModelSwitch(t *testing.T) {
+	for _, flag := range []string{"", "low"} {
+		t.Run("override="+flag, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			u.submit("/model " + config.PersistentModel + " persistent")
+			if !u.c.Persistent() {
+				t.Fatal("expected persistent startup model", u.c.Model, u.c.Effort)
+			}
+			u.opts.flags = Item{"model": "gpt-6.1-sol", "reasoning_effort": flag}
+			u.open(u.s, false, true)
+			u.submit("first")
+			request()
+			u.submit("/model " + config.PersistentModel)
+			preview := u.c.Effort
+			reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 100)
+			next := request()
+			reply(model.Assistant(config.Responses, "finished"), 180)
+			finishImageTurn(t, u)
+			want := "high"
+			if flag != "" {
+				want = "persistent"
+			}
+			u.open(u.s, false, false)
+			if next.Get("reasoning").String("effort") != preview || u.c.Effort != want {
+				t.Fatal("saved effort differs from accepted setting", preview, next.Get("reasoning"), u.c.Effort)
+			}
+		})
+	}
+}
+
+func TestLoginPreservesSharedShellBeforeFirstPrompt(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	defer u.closeAgent()
+	u.userShell("!printf 'only-%s' original")
+	nextShellEvent(t, u).done()
+	if u.busy() || !strings.Contains(obj.Compact(u.a.Items()), "only-original") {
+		t.Fatal("expected persisted shell context")
+	}
+	if err := services[2].defaults(); err != nil {
+		t.Fatal(err)
+	}
+	u.connected(services[2], "connected", nil)
+	if saved, err := u.s.Config(); err != nil || saved.Base != config.OpenAI || u.c.Base != config.OpenAI {
+		t.Fatal("login migrated saved shell context", err, saved.Base)
+	}
+	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	u.setModel("openrouter:vendor/model")
+	if u.c.Provider != config.Chat || !strings.Contains(obj.Compact(u.a.Items()), "only-original") {
+		t.Fatal("explicit provider change failed", u.c.Base)
+	}
+}
+
+func TestRecoveredUndoNeedsPaint(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.addImage(shotA)
+	literal := u.editor.Text
+	u.key(termui.Enter)
+	u.a.AcknowledgeSettings(true)
+	u.settleQueue(restoreDraft)
+	u.key("\x15")
+	u.key(termui.Paste + literal)
+	if len(u.editor.Images) != 0 {
+		t.Fatal("expected literal marker")
+	}
+	u.handleKeys([]string{"\x1f", "\x1f", termui.Enter})
+	if len(u.queued) != 0 || len(u.editor.Images) != 1 || u.editor.Text != literal {
+		t.Fatal("undo restored an unseen screenshot and submitted it")
+	}
+	u.handleKeys([]string{termui.Enter})
+	if len(u.queued) != 1 || len(u.queued[0].Images) != 1 {
+		t.Fatal("confirmation lost the screenshot")
 	}
 }

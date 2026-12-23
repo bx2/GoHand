@@ -111,9 +111,7 @@ type app struct {
 	history                                 []string
 	historyBindings                         map[int]promptBindings
 	savedDraft, cutDraft                    editorDraft
-	draftID                                 uint64
 	historyAt                               int
-	pastes, images                          map[string]string
 	nextPaste, nextImage                    int
 	commands                                []choice
 	menu                                    []choice
@@ -248,8 +246,8 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.cutDraft = editorDraft{}
 	u.editor = termui.Editor{Vim: u.opts.settings["editor_mode"] == "vim"}
 	u.nextPaste, u.nextImage = 0, 0
-	u.pastes = map[string]string{}
-	u.images = map[string]string{}
+	u.editor.Pastes = map[string]string{}
+	u.editor.Images = map[string]string{}
 	u.thumbnails = map[string]*previewImage{}
 	u.files = nil
 	u.resetMenu()

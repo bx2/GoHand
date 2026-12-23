@@ -180,8 +180,8 @@ func (u *app) settleQueue(action queueAction) {
 			parts := []string{drafts[0].text}
 			for _, d := range drafts[1:] {
 				parts = append(parts, d.text)
-				maps.Copy(u.images, d.bindings.images)
-				maps.Copy(u.pastes, d.bindings.pastes)
+				maps.Copy(u.editor.Images, d.bindings.images)
+				maps.Copy(u.editor.Pastes, d.bindings.pastes)
 			}
 			u.editor.Set(strings.Join(parts, "\n\n"))
 		}

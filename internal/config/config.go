@@ -105,8 +105,9 @@ type EndpointAuth struct {
 }
 
 type Config struct {
-	temporarySpeed *speedOverride
-	ProviderAuth   map[string]EndpointAuth `json:"provider_auth,omitempty"`
+	temporarySpeed  *speedOverride
+	temporaryEffort bool
+	ProviderAuth    map[string]EndpointAuth `json:"provider_auth,omitempty"`
 
 	Model          string       `json:"model"`
 	Provider       string       `json:"provider"`
@@ -282,6 +283,7 @@ func (c Config) WithEndpoint(dst Config) Config {
 	c.Defaults, c.ModelOptions, c.SendReasoning = dst.Defaults, dst.ModelOptions, dst.SendReasoning
 	c.Pricing = nil
 	c.temporarySpeed = nil
+	c.temporaryEffort = false
 	return c
 }
 
@@ -301,6 +303,9 @@ func (c *Config) SetModel(name string) error {
 				opts[k] = v
 			}
 		}
+		if opts["reasoning_effort"] != nil {
+			c.temporaryEffort = false
+		}
 		c.Extra = nil
 		if err := c.Apply(opts); err != nil {
 			return err
@@ -315,6 +320,18 @@ func (c *Config) SetModel(name string) error {
 	c.Effort = Fit(c.Effort, c.Efforts())
 	return nil
 }
+
+// OverrideEffort tracks a resume-only flag separately from an inherited
+// fallback, which should follow the user's next explicit model selection.
+func (c *Config) OverrideEffort(effort string) error {
+	if err := c.SetEffort(effort); err != nil {
+		return err
+	}
+	c.temporaryEffort = true
+	return nil
+}
+
+func (c Config) TemporaryEffort() bool { return c.temporaryEffort }
 
 func (c *Config) SetEffort(effort string) error {
 	return c.SetOfferedEffort(effort, c.Efforts())
@@ -331,6 +348,7 @@ func (c *Config) SetOfferedEffort(effort string, offered []string) error {
 		return fmt.Errorf("%s takes the reasoning effort %s.", c.Model, strings.Join(offered, ", "))
 	}
 	c.Effort = effort
+	c.temporaryEffort = false
 	return nil
 }
 

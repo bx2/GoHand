@@ -164,6 +164,11 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 			return err
 		}
 	}
+	// Fitting the saved effort to a temporary model can change the next
+	// selection's inherited effort, even on a switch back to the disk model.
+	if !c.TemporaryEffort() && c.Model != a.Config.Model {
+		saved.Effort = c.Effort
+	}
 	for _, field := range fields {
 		switch field {
 		case "service_tier":

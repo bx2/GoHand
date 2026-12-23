@@ -43,9 +43,12 @@ func (a *Agent) QueueShell(result ShellOutput) QueuedInput {
 	return a.enqueue(QueuedInput{Message: Message{Text: result.text()}, Shell: &result})
 }
 
-// Pending shared output belongs to the current endpoint even before it
-// reaches the transcript. A login must not treat that session as empty.
-func (a *Agent) HasPendingShell() bool {
+// HasProviderContext is for the current agent owner. Session.Empty only
+// counts prompts, not shared shell results or other context-only inputs.
+func (a *Agent) HasProviderContext() bool {
+	if !a.Session.Empty() || len(a.items) != 0 {
+		return true
+	}
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	return slices.ContainsFunc(a.inbox, func(m QueuedInput) bool { return m.Shell != nil })

@@ -37,7 +37,7 @@ type draftView struct {
 }
 
 func (u *app) draftView() draftView {
-	d := draftView{id: u.draftID, text: u.editor.Text, reviewing: u.reviewingDraft, remaining: len(u.recovered)}
+	d := draftView{id: u.editor.Revision, text: u.editor.Text, reviewing: u.reviewingDraft, remaining: len(u.recovered)}
 	if len(u.menu) != 0 {
 		d.completion = u.menu[u.menuAt].Label
 	}
@@ -50,17 +50,17 @@ func (u *app) handleKeys(keys []string) {
 	before := u.draftView()
 	// The screen is painted between reads, never between keys in a read.
 	// A second Enter must not confirm a newly revealed panel or draft.
-	panel := u.panel
-	visible := panel == nil && !u.searching
+	panel, view := u.panel, u.view
+	visible := panel == nil && !u.searching && view == nil
 	for _, k := range keys {
 		if u.quitting {
 			return
 		}
-		if k == termui.Enter && u.panel != panel {
+		if k == termui.Enter && (u.panel != panel || u.view != view) {
 			continue
 		}
 		// History recall can replace a recovered prompt without advancing it.
-		if u.reviewingDraft && u.panel == nil && !u.searching && (!visible || u.draftView() != before) {
+		if u.reviewingDraft && u.view == nil && u.panel == nil && !u.searching && (!visible || u.draftView() != before) {
 			if k == termui.Enter || !u.busy() && (k == termui.Esc || k == "\x03") {
 				continue
 			}
@@ -373,8 +373,7 @@ func (u *app) nextRecovered() {
 		return
 	}
 	// Enter or discard ends this draft even if the editor retains a cut buffer.
-	clear(u.images)
-	clear(u.pastes)
+	u.editor.Images, u.editor.Pastes = nil, nil
 	u.reviewingDraft = len(u.recovered) != 0
 	if u.reviewingDraft {
 		u.historyAt, u.savedDraft = len(u.history), editorDraft{}
@@ -495,7 +494,7 @@ func (u *app) submit(raw string) {
 		if u.slash(cmd, rest) {
 			return
 		}
-		if expanded, ok := config.Expand(u.c, expandPastes(v, u.pastes)); ok {
+		if expanded, ok := config.Expand(u.c, expandPastes(v, u.editor.Pastes)); ok {
 			modelText = expanded
 		} else if !strings.Contains(cmd[1:], "/") && !files.Exists(cmd) {
 			u.say("No command " + cmd + ". /help lists them; a space first sends it to the model.")
@@ -518,7 +517,7 @@ func (u *app) submit(raw string) {
 		u.queue(draft, msg)
 		return
 	}
-	u.addUser(Item{"text": strings.TrimSpace(expandPastes(raw, u.pastes)), "attachments": msg.Images})
+	u.addUser(Item{"text": strings.TrimSpace(expandPastes(raw, u.editor.Pastes)), "attachments": msg.Images})
 	u.startTurn(msg)
 }
 
@@ -651,7 +650,7 @@ func expandPastes(draft string, pastes map[string]string) string {
 // Collect only at editor eviction boundaries, not on every keystroke.
 // Parked drafts and history keep their own bindings, outside the editor.
 func (u *app) pruneDrafts() {
-	if len(u.pastes)+len(u.images)+len(u.thumbnails) == 0 {
+	if len(u.thumbnails) == 0 {
 		return
 	}
 	var keep map[string]bool
@@ -666,21 +665,11 @@ func (u *app) pruneDrafts() {
 	if !u.editor.VisitRetained(mark) {
 		return
 	}
-	for k := range u.images {
-		if !keep[k] {
-			delete(u.images, k)
-		}
-	}
 	// Prepared thumbnails can move to a delivered prompt without making
 	// the queued images available to the active editor.
 	for k := range u.thumbnails {
 		if !keep[k] && !slices.ContainsFunc(u.queued, func(q queuedMessage) bool { return strings.Contains(q.Draft, k) }) {
 			delete(u.thumbnails, k)
-		}
-	}
-	for k := range u.pastes {
-		if !keep[k] {
-			delete(u.pastes, k)
 		}
 	}
 }
@@ -710,10 +699,10 @@ func (u *app) markerReserved(key string) bool {
 
 func (u *app) bindPaste(data string, lines int) string {
 	for {
-		u.nextPaste = max(u.nextPaste, len(u.pastes)) + 1
+		u.nextPaste = max(u.nextPaste, len(u.editor.Pastes)) + 1
 		key := fmt.Sprintf("[Pasted text #%d +%d lines]", u.nextPaste, lines)
 		if !u.markerReserved(key) {
-			u.pastes[key] = data
+			u.editor.BindPaste(key, data)
 			return key
 		}
 	}
@@ -733,9 +722,9 @@ func (u *app) Yank() string {
 			return k
 		}
 		k := key
-		if url, ok := bindings.images[key]; ok && u.images[key] != url {
+		if url, ok := bindings.images[key]; ok && u.editor.Images[key] != url {
 			k = u.bindImage(url)
-		} else if body, ok := bindings.pastes[key]; ok && u.pastes[key] != body {
+		} else if body, ok := bindings.pastes[key]; ok && u.editor.Pastes[key] != body {
 			k = u.bindPaste(body, strings.Count(body, "\n")+1)
 		}
 		rebound[key] = k
@@ -753,14 +742,11 @@ func (u *app) addImage(data []byte) {
 }
 
 func (u *app) bindImage(url string) string {
-	if u.images == nil {
-		u.images = map[string]string{}
-	}
 	for {
-		u.nextImage = max(u.nextImage, len(u.images)) + 1
+		u.nextImage = max(u.nextImage, len(u.editor.Images)) + 1
 		key := fmt.Sprintf("[Image #%d]", u.nextImage)
 		if !u.markerReserved(key) {
-			u.images[key] = url
+			u.editor.BindImage(key, url)
 			return key
 		}
 	}
@@ -773,13 +759,13 @@ func (u *app) currentDraft() editorDraft {
 func (u *app) bindingsFor(text string) promptBindings {
 	var bindings promptBindings
 	for _, key := range draftMarker.FindAllString(text, -1) {
-		if url, ok := u.images[key]; ok {
+		if url, ok := u.editor.Images[key]; ok {
 			if bindings.images == nil {
 				bindings.images = make(map[string]string)
 			}
 			bindings.images[key] = url
 		}
-		if body, ok := u.pastes[key]; ok {
+		if body, ok := u.editor.Pastes[key]; ok {
 			if bindings.pastes == nil {
 				bindings.pastes = make(map[string]string)
 			}
@@ -794,11 +780,10 @@ func (u *app) queuedDraft(q queuedMessage) editorDraft {
 }
 
 func (u *app) setDraft(d editorDraft) {
-	u.draftID++
 	u.editor.Set(d.text)
-	u.images, u.pastes = map[string]string{}, map[string]string{}
-	maps.Copy(u.images, d.bindings.images)
-	maps.Copy(u.pastes, d.bindings.pastes)
+	u.editor.Images, u.editor.Pastes = map[string]string{}, map[string]string{}
+	maps.Copy(u.editor.Images, d.bindings.images)
+	maps.Copy(u.editor.Pastes, d.bindings.pastes)
 }
 
 func (u *app) recall(index int) {
@@ -836,7 +821,7 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(text) {
 		for i, key := range keys {
 			ref := attachments[i].String("image_url")
-			if ref != "" && u.images[key] == ref {
+			if ref != "" && u.editor.Images[key] == ref {
 				bindings[key] = key
 			} else if data, _, err := model.Attachment(u.s.Path, ref); err == nil {
 				bindings[key] = u.bindImage(model.DataURL(data))
@@ -876,7 +861,7 @@ func (u *app) imagePath(raw string) string {
 func (u *app) compose(v string) agent.Message {
 	// Only visible draft markers bind screenshots. A collapsed paste may
 	// contain literal examples such as [Image #1], even across recalls.
-	m := agent.Message{Text: expandPastes(v, u.pastes)}
+	m := agent.Message{Text: expandPastes(v, u.editor.Pastes)}
 	seen := map[string]bool{}
 	add := func(url string) {
 		if len(m.Images) == maxAttachments {
@@ -886,7 +871,7 @@ func (u *app) compose(v string) agent.Message {
 		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
 	}
 	for _, marker := range imageMarker.FindAllString(v, -1) {
-		if url := u.images[marker]; url != "" && !seen[marker] {
+		if url := u.editor.Images[marker]; url != "" && !seen[marker] {
 			add(url)
 			seen[marker] = true
 		}
@@ -984,7 +969,7 @@ func (u *app) editDraft() {
 		return
 	}
 	defer os.Remove(f.Name())
-	expanded := expandPastes(u.editor.Text, u.pastes)
+	expanded := expandPastes(u.editor.Text, u.editor.Pastes)
 	_, err = f.WriteString(expanded)
 	if err := errors.Join(err, f.Close()); err != nil {
 		u.error(err)
@@ -1006,5 +991,7 @@ func (u *app) editDraft() {
 		}
 	}
 	u.editor.Set(draft)
+	u.editor.Pastes = nil // the external editor received expanded text
+	u.editor.PruneBindings()
 	u.refreshMenu()
 }
