@@ -187,6 +187,14 @@ func TestModelPickerSwitchesStartedConversation(t *testing.T) {
 	}
 	u.submit("/model another/model:free")
 	check(config.OpenRouter, "another/model:free")
+	other, err := agent.New(u.a.Session, u.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldLogin, err := u.modelEndpoint("openai")
+	if err != nil {
+		t.Fatal(err)
+	}
 	// An explicit login supersedes the remembered auth=none on OpenAI.
 	openai := services[1]
 	msg, err := openai.save("new-key", true)
@@ -194,6 +202,9 @@ func TestModelPickerSwitchesStartedConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.connected(openai, msg, nil)
+	if err := other.SelectModel(oldLogin); err == nil || !strings.Contains(err.Error(), "login changed") {
+		t.Fatalf("stale login accepted: %v", err)
+	}
 	check(config.OpenRouter, "another/model:free")
 	u.open(u.a.Session, false, false)
 	u.submit("/model openai:gpt-6.1-sol")

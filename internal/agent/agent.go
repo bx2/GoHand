@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/user"
 	"slices"
@@ -283,6 +284,11 @@ func (a *Agent) refresh(fresh session.Session) error {
 	}
 	if saved.Provider != a.Config.Provider || saved.Base != a.Config.Base {
 		return errors.New("the session provider changed; reopen the session before continuing")
+	}
+	// A different terminal can replace the login for the next provider
+	// without moving this conversation. Never write back the stale binding.
+	if saved.Auth != a.Config.Auth || saved.KeyEnv != a.Config.KeyEnv || !maps.Equal(saved.ProviderAuth, a.Config.ProviderAuth) {
+		return errors.New("the session login changed; reopen the session before continuing")
 	}
 	previous := a.Session
 	if fresh.State.Hash != previous.State.Hash || fresh.HasToolProgress() || previous.HasToolProgress() {
