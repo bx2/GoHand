@@ -326,7 +326,7 @@ func TestWindowIncreaseBetweenSummaryParts(t *testing.T) {
 			}
 		}
 	}
-	if a.compact(t.Context(), "") || len(*requests) != 1 || a.Config.Window != 872000 || len(a.items) != 4 {
+	if a.compact(t.Context(), "") != compactionSkipped || len(*requests) != 1 || a.Config.Window != 872000 || len(a.items) != 4 {
 		t.Fatal("expected to keep original history after the window increased", len(*requests), a.Config.Window, len(a.items))
 	}
 }
@@ -594,5 +594,75 @@ func TestRejectionCannotRepricePendingSwitch(t *testing.T) {
 				t.Fatal("switched at an unconfirmed price", a.Config.Model, a.Config.Tier, result.Err, err)
 			}
 		})
+	}
+}
+
+func TestFollowUpDoesNotRepeatFailedSummary(t *testing.T) {
+	a, requests := conversation(t, Item{"compaction": Item{"enabled": true, "threshold_tokens": 10000, "keep_recent_tokens": 1000}}, []Item{say("")}, []Item{say("answer")}, []Item{say("unexpected")})
+	if err := a.AddContext(strings.Repeat("older ", 10000)); err != nil {
+		t.Fatal(err)
+	}
+	const followUp = "additional question"
+	a.Notify = func(kind string, _ Item) {
+		if kind == "compaction_failed" {
+			a.Queue(Message{Text: followUp})
+		}
+	}
+	submit(t, a, strings.Repeat("now ", 1100))
+	if len(*requests) != 2 || len((*requests)[0].Objects("tools")) != 0 || len((*requests)[1].Objects("tools")) == 0 || strings.Count(obj.Compact((*requests)[1]["input"]), followUp) != 1 {
+		t.Fatal("expected one failed summary, then the main request with the follow-up", len(*requests))
+	}
+}
+
+func TestNewModelCanCompactAfterFailedSummary(t *testing.T) {
+	const target = "gpt-6.2-sol"
+	policy := Item{"enabled": true, "threshold_tokens": 10000, "keep_recent_tokens": 1000,
+		"model_overrides": Item{config.Responses + "/" + target: Item{"threshold_tokens": 8000}}}
+	a, requests := conversation(t, Item{"compaction": policy}, []Item{say("")}, []Item{say("summary")}, []Item{say("answer")})
+	if err := a.AddContext(strings.Repeat("older ", 10000)); err != nil {
+		t.Fatal(err)
+	}
+	a.Notify = func(kind string, _ Item) {
+		if kind == "compaction_failed" {
+			if _, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: target}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	submit(t, a, strings.Repeat("now ", 1100))
+	if len(*requests) != 3 || (*requests)[1]["model"] != target || len((*requests)[1].Objects("tools")) != 0 || !strings.Contains(obj.Compact((*requests)[2]["input"]), "summary") {
+		t.Fatal("the failed summary disabled the new model's compaction policy", len(*requests))
+	}
+}
+
+func TestSmallerWindowWithEqualInputBudget(t *testing.T) {
+	const target = "gpt-5.4-mini"
+	a, requests := conversation(t, Item{"context_window": 32768, "compaction": Item{"reserve_tokens": 16384, "model_overrides": Item{config.Responses + "/" + target: Item{"reserve_tokens": 8192}}}}, []Item{say("finished")})
+	original := a.Config
+	a.Notify = func(kind string, d Item) {
+		if kind == "settings" {
+			result := d["result"].(SettingsResult)
+			if result.Err == nil || !strings.Contains(result.Err.Error(), "/compact") || !a.InputHeld() {
+				t.Fatal("expected rejection with the queued input held", result.Err)
+			}
+			a.AcknowledgeSettings(result.Err != nil)
+		}
+		if kind != "assistant" {
+			return
+		}
+		a.Session.State.Context = 13000
+		change, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: target, Window: "24576"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if inputLimit(original) != inputLimit(change.Preview) || original.Window <= change.Preview.Window {
+			t.Fatal("expected a smaller window with the same input limit", original.Window, change.Preview.Window)
+		}
+		a.Queue(Message{Text: strings.Repeat("more", 4500)})
+	}
+	submit(t, a, "first")
+	pending := a.TakePending()
+	if len(*requests) != 1 || a.Config.Model != original.Model || a.Config.Window != original.Window || len(pending) != 1 || !pending[0].Restore {
+		t.Fatal("smaller window released oversized input", a.Config.Model, a.Config.Window, len(pending))
 	}
 }

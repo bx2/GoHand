@@ -211,9 +211,14 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		a.syncWorkers()
 		m.Turn++
+		// Late input may cross the threshold, but must not buy another
+		// attempt at a failed summary. A new model has its own policy.
+		var failedSummaryModel string
 		for {
-			if !compacted && !retrying {
-				a.compact(ctx, "")
+			if !compacted && !retrying && c.Model != failedSummaryModel {
+				if a.compact(ctx, "") == compactionFailed {
+					failedSummaryModel = c.Model
+				}
 			}
 			modelID, window := c.Model, c.Window
 			if stop := a.costStop(); stop != "" {
@@ -257,7 +262,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			if !errors.As(err, &e) {
 				return failed(err)
 			}
-			if e.Overflow() && !compacted && a.compact(ctx, "overflow") {
+			if e.Overflow() && !compacted && a.compact(ctx, "overflow") == compactionApplied {
 				compacted = true
 				continue
 			}

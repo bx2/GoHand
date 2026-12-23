@@ -317,7 +317,7 @@ func TestSessionCostBetweenSummaries(t *testing.T) {
 	limit := 0.000001
 	a.Config.MaxCost = &limit
 	a.items = []Item{model.User(a.Config.Provider, []Item{model.Input(strings.Repeat("older ", 200))}), say("ok"), model.User(a.Config.Provider, []Item{model.Input("current")}), say(strings.Repeat("long ", 200))}
-	if a.compact(t.Context(), "manual") || len(*req) != 1 || a.costStop() == "" || len(a.items) != 4 {
+	if a.compact(t.Context(), "manual") != compactionFailed || len(*req) != 1 || a.costStop() == "" || len(a.items) != 4 {
 		t.Fatalf("requests: %d; state: %+v; items: %d", len(*req), a.Session.State, len(a.items))
 	}
 }

@@ -94,7 +94,7 @@ func inputLimit(c config.Config) int {
 }
 
 func shrinks(previous, next config.Config) bool {
-	return next.Window > 0 && (previous.Window <= 0 || inputLimit(next) < inputLimit(previous))
+	return next.Window > 0 && (previous.Window <= 0 || next.Window < previous.Window || inputLimit(next) < inputLimit(previous))
 }
 
 // A failed window check is distinct from a failed write: other level edits
@@ -337,12 +337,23 @@ func (a *Agent) compactionPlan(reason string) *plan {
 	return p
 }
 
-func (a *Agent) compact(ctx context.Context, reason string) bool {
+type compactionResult int
+
+const (
+	compactionSkipped compactionResult = iota
+	compactionFailed
+	compactionApplied
+)
+
+func (a *Agent) compact(ctx context.Context, reason string) compactionResult {
 	p := a.compactionPlan(reason)
 	if p == nil {
-		return false
+		return compactionSkipped
 	}
-	fail := func(msg string) bool { a.event("compaction_failed", Item{"error": msg}); return false }
+	fail := func(msg string) compactionResult {
+		a.event("compaction_failed", Item{"error": msg})
+		return compactionFailed
+	}
 	a.notify("compaction_start", Item{"tokens_before": p.before, "reason": p.reason})
 	a.compacting = true
 	defer func() { a.compacting = false }()
@@ -358,7 +369,7 @@ func (a *Agent) compact(ctx context.Context, reason string) bool {
 				previous := p
 				p = a.compactionPlan(reason)
 				if p == nil {
-					return false
+					return compactionSkipped
 				}
 				// The transcript is unchanged. Reuse an already summarized
 				// history only if the new cut covers exactly the same items.
@@ -422,8 +433,8 @@ func (a *Agent) compact(ctx context.Context, reason string) bool {
 	a.Session.State.Pending = true
 	if err := a.save(a.Session.Status); err != nil {
 		a.issue = err
-		return false
+		return compactionFailed
 	}
 	a.event("compaction", Item{"tokens_before": p.before, "estimated_tokens_after": a.Estimate, "old_items": n, "new_items": len(replacement), "archive": archive, "reason": p.reason, "fallback": p.fallback})
-	return true
+	return compactionApplied
 }

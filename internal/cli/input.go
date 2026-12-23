@@ -518,8 +518,8 @@ func (u *app) submit(raw string) {
 		u.login()
 		return
 	}
-	msg := u.composePrompt(args, prompt, offsets)
-	draft := u.rememberDraft(raw, msg)
+	msg, omitted := u.composePrompt(args, prompt, offsets)
+	draft := u.rememberDraft(raw, omitted)
 	if u.busy() {
 		u.queue(draft, msg)
 		return
@@ -528,20 +528,15 @@ func (u *app) submit(raw string) {
 	u.startTurn(msg)
 }
 
-func (u *app) rememberDraft(raw string, msg agent.Message) string {
-	// Local history and recovered drafts can retain the original bindings.
-	// Don't reinterpret a literal marker as a future screenshot, or try to
-	// reconstruct known bindings from an ambiguous mix of paths and images.
-	bindings := u.bindingsFor(unquoted(raw))
-	// Preserve literal examples. Only replace markers for real screenshots
-	// left out by the attachment limit.
-	draft := replaceUnquoted(raw, imageMarker, func(key string) string {
-		if url := bindings.images[key]; url != "" && !slices.ContainsFunc(msg.Images, func(img Item) bool { return img.String("image_url") == url }) {
-			delete(bindings.images, key)
-			return "[reattach image]"
-		}
-		return key
-	})
+func (u *app) rememberDraft(raw string, omitted []string) string {
+	// Keep the typed form and its bindings. Only the expanded command
+	// determines which markers are quoted, and the user may edit the draft
+	// before resending. Drop only screenshots actually refused by the limit.
+	draft := raw
+	for _, key := range omitted {
+		draft = strings.ReplaceAll(draft, key, "[reattach image]")
+	}
+	bindings := u.bindingsFor(draft)
 	if bindings.images != nil || bindings.pastes != nil {
 		if u.historyBindings == nil {
 			u.historyBindings = make(map[int]promptBindings)
@@ -807,8 +802,8 @@ func (u *app) currentDraft() editorDraft {
 	return editorDraft{text: u.editor.Text, bindings: u.bindingsFor(u.editor.Text)}
 }
 
-// Parking or cutting a live draft must keep even temporarily quoted
-// markers. Only submitted history drops the bindings of literal examples.
+// Keep even temporarily quoted markers. Quotes suppress expansion, not
+// the draft's ownership of the attachment.
 func (u *app) bindingsFor(text string) promptBindings {
 	var bindings promptBindings
 	for _, key := range draftMarker.FindAllString(text, -1) {
@@ -913,25 +908,28 @@ func (u *app) imagePath(raw string) string {
 }
 
 func (u *app) compose(v string) agent.Message {
-	return u.composePrompt(v, v, []int{0})
+	msg, _ := u.composePrompt(v, v, []int{0})
+	return msg
 }
 
 // Use the final line layout for quotes, but only bind markers that came
 // from the draft. Neither template examples nor paste contents can attach
 // a screenshot. File paths can still come from the full expanded prompt.
-func (u *app) composePrompt(args, prompt string, offsets []int) agent.Message {
-	var m agent.Message
+func (u *app) composePrompt(args, prompt string, offsets []int) (m agent.Message, omitted []string) {
 	seen := map[string]bool{}
-	add := func(url string) {
+	add := func(url string) bool {
 		if len(m.Images) == maxAttachments {
 			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
-			return
+			return false
 		}
 		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
+		return true
 	}
 	m.Text = expandMarkers(args, prompt, offsets, u.editor.Pastes, func(key string) {
 		if url := u.editor.Images[key]; url != "" && !seen[key] {
-			add(url)
+			if !add(url) {
+				omitted = append(omitted, key)
+			}
 			seen[key] = true
 		}
 	})
@@ -954,7 +952,7 @@ func (u *app) composePrompt(args, prompt string, offsets []int) agent.Message {
 			break
 		}
 	}
-	return m
+	return m, omitted
 }
 
 func (u *app) pasteImage() {

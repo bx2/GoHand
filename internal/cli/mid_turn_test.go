@@ -2119,3 +2119,65 @@ func TestTemplateQuoteDeterminesLiveArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestCommandRecoveryPreservesTypedBindings(t *testing.T) {
+	for _, tc := range []struct {
+		name, template string
+		images         int
+	}{{"quoted", "> $ARGUMENTS", 0}, {"inline", "Review $ARGUMENTS", 1}} {
+		for _, action := range []string{"withdraw", "reject"} {
+			t.Run(tc.name+"/"+action, func(t *testing.T) {
+				u := sessionApp(t, config.OpenAI)
+				u.cancel = func() {}
+				if err := os.MkdirAll(config.Path("commands"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(config.Path("commands", "check.md"), []byte(tc.template), 0600); err != nil {
+					t.Fatal(err)
+				}
+				u.editor.Insert("/check ")
+				if tc.name == "inline" {
+					u.editor.Insert("\n")
+				}
+				u.addImage(shotA)
+				u.paste(strings.Repeat("private\n", 25))
+				if tc.name == "inline" {
+					u.editor.At = len("/check \n")
+					u.editor.Insert("> ")
+				}
+				raw := u.editor.Text
+				u.key(termui.Enter)
+				before := u.queued[0].Message
+				if len(before.Images) != tc.images || strings.Contains(before.Text, "private") != (tc.images > 0) {
+					t.Fatal("wrong original expansion", before.Text)
+				}
+				if action == "withdraw" {
+					u.key(termui.Up)
+				} else {
+					u.a.AcknowledgeSettings(true)
+					u.settleQueue(restoreDraft)
+				}
+				if u.editor.Text != raw || len(u.editor.Images) != 1 || len(u.editor.Pastes) != 1 {
+					t.Fatal("lost the original draft or bindings", u.editor.Text)
+				}
+				u.key(termui.Enter)
+				if after := u.queued[0].Message; after.Text != before.Text || len(after.Images) != tc.images {
+					t.Fatal("resubmission changed the prompt", after.Text)
+				}
+			})
+		}
+	}
+}
+
+func TestOnlyAttachmentsOverLimitRequireReattachment(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	for range maxAttachments + 1 {
+		u.addImage(shotA)
+	}
+	u.key(termui.Enter)
+	u.key(termui.Up)
+	if !strings.HasSuffix(u.editor.Text, "[reattach image] ") || len(u.editor.Images) != maxAttachments {
+		t.Fatal("expected only the excess attachment to be marked", u.editor.Text)
+	}
+}
