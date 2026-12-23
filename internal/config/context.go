@@ -335,12 +335,21 @@ func Expand(c Config, text string) (string, bool) {
 	if !ok {
 		return text, false
 	}
-	body := cmd.Body
-	args = strings.TrimSpace(args)
-	if strings.Contains(body, "$ARGUMENTS") {
-		body = strings.ReplaceAll(body, "$ARGUMENTS", args)
-	} else if args != "" {
-		body = strings.TrimRight(body, "\t\n ") + "\n\n" + args
+	return cmd.Expand(strings.TrimSpace(args)), true
+}
+
+// Expand trims the template, never the supplied content. The terminal
+// strips command syntax before substituting a collapsed paste into args.
+func (cmd Command) Expand(args string) string {
+	body := strings.TrimSpace(cmd.Body)
+	if args == "" {
+		return strings.TrimSpace(strings.ReplaceAll(body, "$ARGUMENTS", ""))
 	}
-	return strings.TrimSpace(body), true
+	if strings.Contains(body, "$ARGUMENTS") {
+		return strings.ReplaceAll(body, "$ARGUMENTS", args)
+	}
+	if body == "" {
+		return args
+	}
+	return body + "\n\n" + args
 }

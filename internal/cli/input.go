@@ -243,7 +243,7 @@ func (u *app) key(k string) {
 		u.modelPicker()
 		return
 	case "\x07":
-		u.editDraft()
+		u.editDraft(u.edit)
 		return
 	case "\x12":
 		var values []choice
@@ -494,8 +494,8 @@ func (u *app) submit(raw string) {
 		if u.slash(cmd, rest) {
 			return
 		}
-		if expanded, ok := config.Expand(u.c, modelText); ok {
-			modelText = expanded
+		if template, ok := config.Commands(u.c)[cmd[1:]]; ok {
+			modelText = template.Expand(expandPastes(rest, u.editor.Pastes))
 		} else if !strings.Contains(cmd[1:], "/") && !files.Exists(cmd) {
 			u.say("No command " + cmd + ". /help lists them; a space first sends it to the model.")
 			u.editor.Set(raw)
@@ -977,20 +977,34 @@ func (u *app) edit(path string) error {
 	return err
 }
 
-func (u *app) editDraft() {
+func (u *app) editDraft(edit func(string) error) {
 	f, err := os.CreateTemp("", "gohand-*.md")
 	if err != nil {
 		u.error(err)
 		return
 	}
 	defer os.Remove(f.Name())
-	expanded := expandPastes(u.editor.Text, u.editor.Pastes)
+	// Expanding a paste can reveal a literal identical to a screenshot.
+	// Renumber the real marker before handing the draft to a text editor,
+	// while we can still tell the two occurrences apart. Work on a copy
+	// so a cancelled edit leaves the original draft and undo stack intact.
+	ed := u.editor
+	expanded := expandPastes(ed.Text, ed.Pastes)
+	for key, url := range ed.Images {
+		if strings.Count(expanded, key) > 1 {
+			ed.Text = strings.ReplaceAll(ed.Text, key, ed.BindImage(url, expanded))
+			delete(ed.Images, key) // BindImage copied the map.
+		}
+	}
+	if ed.Text != u.editor.Text {
+		expanded = expandPastes(ed.Text, ed.Pastes)
+	}
 	_, err = f.WriteString(expanded)
 	if err := errors.Join(err, f.Close()); err != nil {
 		u.error(err)
 		return
 	}
-	if err := u.edit(f.Name()); err != nil {
+	if err := edit(f.Name()); err != nil {
 		u.error(err)
 		return
 	}
@@ -1005,8 +1019,9 @@ func (u *app) editDraft() {
 			draft = " " + draft
 		}
 	}
-	u.editor.Set(draft)
-	u.editor.Pastes = nil // the external editor received expanded text
-	u.editor.PruneBindings()
+	ed.Set(draft)
+	ed.Pastes = nil // the external editor received expanded text
+	ed.PruneBindings()
+	u.editor = ed
 	u.refreshMenu()
 }

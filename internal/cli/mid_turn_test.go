@@ -2037,3 +2037,47 @@ func TestFailedForegroundShellShareDoesNotPromiseDelivery(t *testing.T) {
 		t.Fatal(log)
 	}
 }
+
+func TestEditedPasteCannotRetainDeletedScreenshot(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	literal := "example [Image #2]" + strings.Repeat("\nline", 21)
+	u.paste(literal)
+	u.editor.Insert("\n")
+	u.addImage(shotA)
+	u.key("\x15")
+	u.key("\x19")
+	u.editDraft(func(name string) error {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		body, marker, ok := strings.Cut(string(data), "\n[Image #")
+		if !ok || marker == "" || strings.TrimSpace(body) != literal {
+			t.Fatal("incorrect external draft", string(data))
+		}
+		return os.WriteFile(name, []byte(body), 0600)
+	})
+	u.key(termui.Enter)
+	if len(u.queued) != 1 || strings.TrimSpace(u.queued[0].Text) != literal || len(u.queued[0].Images) != 0 {
+		t.Fatal("literal in edited paste retained the deleted screenshot")
+	}
+}
+
+func TestPastedCommandArgumentKeepsWhitespace(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	if err := os.MkdirAll(config.Path("commands"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.Path("commands", "check.md"), []byte("def f():\n$ARGUMENTS\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	body := strings.Repeat("    pass\n", 21)
+	u.editor.Insert("/check ")
+	u.paste(body)
+	u.key(termui.Enter)
+	if len(u.queued) != 1 || u.queued[0].Text != "def f():\n"+body {
+		t.Fatal("paste lost indentation or trailing newline", u.queued)
+	}
+}

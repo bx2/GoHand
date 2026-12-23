@@ -188,3 +188,48 @@ func TestEditedContextFitsBothWindowChecks(t *testing.T) {
 		t.Fatal("rechecked against the old transcript", q)
 	}
 }
+
+func TestTemporaryModelPromotionChecksRuntimeWindow(t *testing.T) {
+	const mini = "gpt-5.4-mini"
+	a, requests := conversation(t, Item{"context_window": 500000, "model_options": Item{mini: Item{"context_window": 272000}}})
+	other := a.Config
+	if err := a.Config.SetModel(mini); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ResumeWindow(""); err != nil {
+		t.Fatal(err)
+	}
+	// Another terminal increases Mini's budget and switches back to Sol.
+	if err := other.SetModel(mini); err != nil {
+		t.Fatal(err)
+	}
+	other.SetWindowTokens(500000)
+	if err := other.SetModel(config.DefaultModel); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Session.SaveConfig(other); err != nil {
+		t.Fatal(err)
+	}
+	a.Session.State.Context = 250000
+	a.Queue(Message{Text: strings.Repeat("word ", 10000)})
+	change := Settings{Model: mini, Effort: "low"}
+	if _, err := a.QueueSettings(a.Config, change); err != nil {
+		t.Fatal(err)
+	}
+	r := a.FinishSettings()
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "/compact") || !a.TemporaryModel() || len(*requests) != 0 {
+		t.Fatal("promotion ignored the smaller runtime window", r.Err, a.Config.Window)
+	}
+	a.AcknowledgeSettings(true)
+	if q := a.TakePending(); len(q) != 1 || !q[0].Restore {
+		t.Fatal("oversized input was released")
+	}
+	if _, err := a.QueueSettings(a.Config, change); err != nil {
+		t.Fatal(err)
+	}
+	r = a.FinishSettings()
+	saved, err := a.Session.Config()
+	if err != nil || r.Err != nil || saved.Model != mini || saved.Window != 272000 || saved.Window != a.Config.Window {
+		t.Fatal("promotion saved a different budget", err, r.Err, saved.Window)
+	}
+}

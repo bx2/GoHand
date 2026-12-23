@@ -162,9 +162,13 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 			return err
 		}
 	}
-	// Another terminal may already have selected this model with a
-	// different window. Save the destination we actually previewed.
-	if c.Model != a.Config.Model && saved.Window != c.Window {
+	// Promoting a temporary --model is also a switch, even when the
+	// running model stays put. Validate and save the previewed budget,
+	// not a preference another terminal has since set for this model.
+	// Reselecting the current model in both places isn't a switch: a
+	// rejected window must not be reapplied by the level-only fallback.
+	switching := previous.Model != c.Model || a.Config.Model != c.Model
+	if switching && saved.Window != c.Window {
 		saved.SetWindowTokens(c.Window)
 	}
 	// Fitting the saved effort to a temporary model can change the next

@@ -103,7 +103,7 @@ To allow private calls as well, use `gohand --actors 3 --private-lines`. An agen
 
 You can change `/model`, `/effort`, `/speed`, and `/window` while GoHand is working. To switch providers, wait until the turn ends and use `/model`. The bottom bar shows your selection and **pending** (or **…** in a narrow terminal). The current request, including any retries, keeps its original settings. GoHand uses your latest choices for the next request, even if it's in the same turn after a tool call. If the turn ends first, GoHand saves your choices before sending any queued follow-up.
 
-If GoHand can’t apply a pending change, or if you switch providers or sign-in methods, GoHand returns queued follow-ups to the editor one at a time. Check the settings, then press **Enter** to send the visible draft. The next draft appears for review. GoHand never sends the rest automatically.
+If GoHand can’t apply a pending change, it returns queued follow-ups to the editor one at a time. The same happens if signing in or out changes the provider or sign-in method. Check the settings, then press **Enter** to send the visible draft. The next draft appears for review. GoHand never sends the rest automatically.
 
 Changing effort or speed in the terminal saves your choice for this session only. If you resume with a different `--model`, changing effort, speed, or window also saves that model for the session. Starting a new session, including with `/new`, uses the [defaults in your personal settings](configuration.md).
 
