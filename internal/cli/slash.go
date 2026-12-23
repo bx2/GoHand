@@ -339,6 +339,12 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 }
 
 func (u *app) setModel(value string) {
+	u.selectModel(value, !u.busy())
+}
+
+// The current-provider picker never authorizes sharing the transcript with
+// a new endpoint, even if the worker has finished by the time Enter arrives.
+func (u *app) selectModel(value string, allowProviderChange bool) {
 	parts := strings.Fields(value)
 	if len(parts) == 0 {
 		return
@@ -358,7 +364,7 @@ func (u *app) setModel(value string) {
 	}
 	// Endpoint changes convert the transcript and authorize sharing it with
 	// a different provider. Never do that while a worker owns the session.
-	if u.busy() {
+	if !allowProviderChange {
 		u.show("Switch providers between turns")
 		return
 	}
@@ -412,7 +418,7 @@ func (u *app) modelPicker() {
 		ids := config.ModelNames(c)
 		u.chooseLevel("Model", "Current provider only. Switch providers between turns.", choices(ids), slices.Index(ids, c.Model), func(i int, value string) {
 			if i >= 0 {
-				u.setModel(value)
+				u.selectModel(value, false)
 			}
 		})
 		u.panel.Filter, u.panel.AllowNew = true, true

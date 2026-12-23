@@ -97,12 +97,24 @@ func shrinks(previous, next config.Config) bool {
 	return next.Window > 0 && (previous.Window <= 0 || inputLimit(next) < inputLimit(previous))
 }
 
+// A failed window check is distinct from a failed write: other level edits
+// on the active model can still commit without the requested preset.
+type windowError struct{ error }
+
+func (e *windowError) Unwrap() error { return e.error }
+
 // Check the active transcript under the writer lock. Do not silently run a
 // paid summary, accept an offline edit or truncate history on a shortcut.
 func (a *Agent) checkWindow(previous, next config.Config) error {
-	if !shrinks(previous, next) {
-		return nil
+	if shrinks(previous, next) {
+		if err := a.windowFits(next); err != nil {
+			return &windowError{err}
+		}
 	}
+	return nil
+}
+
+func (a *Agent) windowFits(next config.Config) error {
 	items := a.items
 	raw, err := os.ReadFile(a.Session.File(session.TranscriptFile))
 	if err != nil && !(errors.Is(err, os.ErrNotExist) && a.Session.State.Hash == "") {

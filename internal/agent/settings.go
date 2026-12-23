@@ -218,20 +218,16 @@ func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 		return r
 	}
 	apply := func(s Settings) bool {
-		// Validate a shrink separately. Never let it roll back an independent
-		// speed downgrade, even if the user reselected the current model.
-		if s.Model == a.Config.Model && s.Window != "" {
-			next := a.Config
-			err := next.SetWindow(s.Window)
-			if err == nil {
-				err = a.checkWindow(a.Config, next)
-			}
-			if err != nil {
-				r.Err = errors.Join(r.Err, err)
-				s.Window = ""
-			}
-		}
 		err := a.applyEdit(s, resolved.Preview, p.Preview.Tier)
+		// Either the runtime or the saved-session check can reject a
+		// reduction. In both cases the write hasn't happened yet. Keep
+		// independent edits, but never retry an actual failed write.
+		var window *windowError
+		if s.Model == a.Config.Model && s.Window != "" && errors.As(err, &window) {
+			r.Err = errors.Join(r.Err, window)
+			s.Window = ""
+			err = a.applyEdit(s, resolved.Preview, p.Preview.Tier)
+		}
 		r.Err = errors.Join(r.Err, err)
 		if err == nil && s.Window != "" {
 			r.Windows = append(r.Windows, a.Config)
@@ -272,6 +268,10 @@ func (a *Agent) applyEdit(s Settings, resolved config.Config, shownTier string) 
 	}
 	if s.Switch {
 		if err := a.checkUpdate(c, false); err != nil {
+			return err
+		}
+	} else if s.Window != "" {
+		if err := a.checkWindow(a.Config, c); err != nil {
 			return err
 		}
 	}

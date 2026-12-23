@@ -236,6 +236,11 @@ func (u *app) footerWidth(w int) string {
 		left += reset + "   " + hint
 	} else if u.flash != "" && u.pendingSettings == nil || u.searching {
 		return ansi.Truncate("  "+hint, w, "…")
+	} else if u.flash != "" && ansi.StringWidth(badge+hint)+3 <= w {
+		// A narrow terminal must still explain a refused edit without
+		// hiding the pending paid tier. Keep the effort icon if it fits.
+		room := w - ansi.StringWidth(badge+hint) - 3
+		return dim + modelLabel(room) + badge + reset + "   " + hint
 	} else if size != "" && ansi.StringWidth(left+right) > w-4 {
 		room := w - 4 - ansi.StringWidth(badge+right)
 		if room < 4 {

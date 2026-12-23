@@ -455,3 +455,25 @@ func TestHeldPromptStillCountsSharedShellOnShrink(t *testing.T) {
 		t.Fatal("missed late shell output behind a held draft")
 	}
 }
+
+func TestWindowRecheckKeepsDowngrade(t *testing.T) {
+	a, _ := conversation(t, Item{"model": config.PersistentModel, "service_tier": "fast", "context_window": 872000})
+	// The runtime check passes but the writer's check against the larger
+	// saved window rejects the same edit, as with input arriving mid-save.
+	if err := a.Config.SetWindow("default"); err != nil {
+		t.Fatal(err)
+	}
+	a.Session.State.Context = 254000
+	a.Session.State.Request = a.signature(a.Config)
+	a.Session.State.Prefix = fingerprint(a.items)
+	a.Session.State.Count = len(a.items)
+	a.Queue(Message{Text: strings.Repeat("late ", 8000)})
+	if _, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: a.Config.Model, Speed: "standard", Window: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	r := a.FinishSettings()
+	saved, err := a.Session.Config()
+	if err != nil || r.Err == nil || !strings.Contains(r.Err.Error(), "/compact") || len(r.Windows) != 0 || !r.ModelSelected || saved.Window != 872000 || saved.Tier != "default" || a.Config.Tier != "default" {
+		t.Fatal("late window failure lost Standard", err, r.Err, saved.Window, saved.Tier, a.Config.Tier)
+	}
+}

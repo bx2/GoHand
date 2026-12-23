@@ -694,11 +694,17 @@ func (u *app) paste(data string) {
 	u.editor.Insert(text(data))
 }
 
+// A yank allocates bindings before inserting the cut text. Literal examples
+// in either part of the resulting draft must stay literal.
+func (u *app) markerReserved(key string) bool {
+	return strings.Contains(u.editor.Text, key) || strings.Contains(u.cutDraft.text, key)
+}
+
 func (u *app) bindPaste(data string, lines int) string {
 	for {
 		u.nextPaste = max(u.nextPaste, len(u.pastes)) + 1
 		key := fmt.Sprintf("[Pasted text #%d +%d lines]", u.nextPaste, lines)
-		if !strings.Contains(u.editor.Text, key) {
+		if !u.markerReserved(key) {
 			u.pastes[key] = data
 			return key
 		}
@@ -745,7 +751,7 @@ func (u *app) bindImage(url string) string {
 	for {
 		u.nextImage = max(u.nextImage, len(u.images)) + 1
 		key := fmt.Sprintf("[Image #%d]", u.nextImage)
-		if !strings.Contains(u.editor.Text, key) {
+		if !u.markerReserved(key) {
 			u.images[key] = url
 			return key
 		}

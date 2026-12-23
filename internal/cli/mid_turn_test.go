@@ -1625,7 +1625,46 @@ func TestBusyProviderNoticeWithPendingSpeed(t *testing.T) {
 	u.cancel = func() {}
 	u.submit("/speed fast")
 	u.submit("/model openrouter:vendor/other")
-	if line := ansi.Strip(u.footerWidth(80)); !strings.Contains(line, "between turns") || !strings.Contains(line, "pending") || !strings.Contains(line, "⚡") || ansi.StringWidth(line) > 80 {
-		t.Fatal("missing warning or pending setting", line)
+	for _, width := range []int{50, 60, 80} {
+		line := ansi.Strip(u.footerWidth(width))
+		if !strings.Contains(line, "between turns") || !strings.Contains(line, "pending") || !strings.Contains(line, "⚡") || ansi.StringWidth(line) > width {
+			t.Error("missing warning or pending setting", line)
+		}
+	}
+}
+
+func TestCutDraftReservesLiteralMarkers(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	literal := "example [Image #2] [Pasted text #2 +25 lines] "
+	u.editor.Set(literal)
+	u.addImage(shotA)
+	u.key(termui.Paste + strings.Repeat("secret\n", 24))
+	u.key("\x15")
+	u.key(termui.Paste + "/speed fast")
+	u.key(termui.Enter)
+	u.key("\x19")
+	if msg := u.compose(u.editor.Text); len(msg.Images) != 1 || !strings.Contains(msg.Text, "secret") {
+		t.Fatal("missing deliberate attachments")
+	}
+	for range 4 { // both trailing markers and their spaces
+		u.key("\x7f")
+	}
+	u.key(termui.Enter)
+	if len(u.queued) != 1 || len(u.queued[0].Images) != 0 || u.queued[0].Text != literal {
+		t.Fatal("literal markers captured deleted attachments")
+	}
+}
+
+func TestBusyPickerStaysScopedAfterTurn(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.modelPicker()
+	u.cancel = nil
+	u.finishWork(nil, false)
+	u.panel.Complete(0, "openrouter:vendor/model")
+	if u.c.Base != config.OpenAI || !strings.Contains(u.flash, "between turns") {
+		t.Fatal("delayed picker authorized a different endpoint", u.c.Base, u.flash)
 	}
 }
