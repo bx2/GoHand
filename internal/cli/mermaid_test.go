@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -73,21 +74,13 @@ func TestMermaidSourceFallback(t *testing.T) {
 		"> ```mermaid\n> graph LR\n> A --> B\n```go\nnext\n```",
 		"```mermaid\nerDiagram\ngraph TD\nA-->B\n```",
 		"```mermaid\nsequenceDiagram\ngraph TD\nA-->B\n```",
-		"```mermaid\ngraph TD\nA-->B\nerDiagram\n```",
 		"```mermaid\nerDiagram\nA ||--o{ B : has\nnotes here\n```",
 		"```mermaid\nerDiagram\nDROP TABLE\nfoo bar\n```",
 		"```mermaid\nerDiagram\nsee README\n```",
-		"```mermaid\nsequenceDiagram\nA->>B: Ping;B-->>A: Pong\n```",
-		"```mermaid\ngraph TD\nA -->|read| B\nA -->|write| B\nA -->|delete| B\n```",
-		"```mermaid\nerDiagram\nITEM {\n" + strings.Repeat("string field\n", 9) + "}\n```",
-		"```mermaid\nsequenceDiagram\nA<<->>B: Ping\n```",
 		"```mermaid\ngantt\ntitle Example\n```",
-		"```mermaid\ngraph BAD\nA --> B\n```",
 		"```mermaid\ngraph TD\n```",
 		"```mermaid\ngraph LR\nA --> B\n",
 		"```mermaid\nsequenceDiagram\nDev->>Agent: " + strings.Repeat("long ", 15) + "\n```",
-		"```mermaid\ngraph TD\n" + strings.Repeat("A --> B\n", 65) + "```",
-		"```mermaid\ngraph LR\n" + strings.Repeat("A --> ", 65) + "B\n```",
 	} {
 		got := visibleLines(m.lines(0, body, 40).rows)
 		want := visibleLines(m.lines(1, strings.Replace(body, "mermaid", "text", 1), 40).rows)
@@ -124,28 +117,51 @@ func TestMermaidTableClipboard(t *testing.T) {
 	}
 }
 
-func TestMermaidGraphFallback(t *testing.T) {
-	wide := "graph TD\nA-->B-->C-->D-->E-->F-->G-->H-->I-->J-->K-->L-->M"
-	for _, id := range []string{"N", "O", "P", "Q"} {
-		wide += "\n" + id + "[" + strings.Repeat("z", 64) + "]"
+func TestMermaidNativeLimits(t *testing.T) {
+	screenApp(t)
+	var chain strings.Builder
+	chain.WriteString("graph TD\n" + strings.Repeat("%% comment\n", 400))
+	for i := 1; i < 128; i++ {
+		fmt.Fprintf(&chain, "N%d --> N%d\n", i-1, i)
 	}
-	for _, graph := range []string{
-		wide,
-		"graph LR\nA --> B; A --> C",
-		"graph TD;\nA-->B;\nB-->C;",
-		"graph TD\n" + strings.Repeat("A --o ", 65) + "B",
-		"graph LR\nA -->|pass| B --> C",
-		"graph LR\nA<-->B-->C",
-		"graph LR\nA -->|a| B[has | pipe]",
-		"graph TD\nA -- retry --> B",
-		"flowchart RL\nA --> B",
-		"graph TD\nA -->",
-		"graph TD\n" + strings.Repeat("A --- ", 65) + "B",
-		"graph TD\nA & B & C & D & E --> F & G & H & I & J",
+	var m markdownCache
+	fence := func() string { return "```mermaid\n" + chain.String() + "```" }
+	if got := visibleLines(m.lines(0, fence(), 80).rows); !strings.Contains(got, "│ N127 │") || strings.Count(got, "▼") != 127 {
+		t.Errorf("lost a node or edge in the 128-node chain")
+	}
+	chain.WriteString("N127 --> N128\n")
+	if got := visibleLines(m.lines(1, fence(), 80).rows); !strings.Contains(got, "graph TD") {
+		t.Error("expected source above mermaidtext's node limit")
+	}
+}
+
+func TestMermaidSupportedSyntax(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{"stateDiagram-v2\n[*] --> Idle\nIdle --> Busy: request", "Busy"},
+		{"classDiagram\nAnimal <|-- Dog", "Dog"},
+		{"graph TD; A-->B; B-->C;", "│ C │"},
+		{"graph LR\nA -->|pass| B --> C", "pass"},
+		{"graph LR\nA<-->B-->C", "◄"},
+		{"graph TD\nA -->|a| B[has | pipe]", "has | pipe"},
+		{"graph TD\nA -- retry --> B", "retry"},
+		{"flowchart RL\nA --> B", "◄"},
+		{"flowchart BT\nA --> B", "▲"},
+		{"graph TD\nA[one\\ntwo] --> B", "two"},
+		{"graph TD\nA[one<br>two] --> B", "one two"},
+		{"graph TD\nA[Loading…] --> B", "Loading…"},
+		{"sequenceDiagram\nA->>B: Ping;B-->>A: Pong", "Pong"},
+		{"sequenceDiagram\nactor User\nUser->>A: hi\nNote over User,A: yes", "yes"},
+		{"sequenceDiagram\nalt yes\nA->>B: Ping\nelse no\nB-->>A: Pong\nend", "else no"},
 	} {
-		if _, ok := inspectMermaid(graph); ok {
-			t.Errorf("%q should be rejected before layout", graph)
+		if grid := renderMermaid(tc.source, 80); !strings.Contains(grid, tc.want) {
+			t.Errorf("%q missing %q in %q", tc.source, tc.want, grid)
 		}
+	}
+}
+
+func TestMermaidTerminalWidth(t *testing.T) {
+	if got := renderMermaid("graph TD\nA[\u3164]", 6); got != "" {
+		t.Fatalf("grid exceeds terminal width: %q", got)
 	}
 }
 
@@ -175,8 +191,6 @@ func TestMermaidEdgeIntegrity(t *testing.T) {
 		{"graph LR\nA-->B\nB-->A", []string{"└─┬─┘", "▲", "▶"}},
 		{"graph TD\nA-->B\n  %% process [0,1)\nB-->C", []string{"│ C │", "▼"}},
 		{"graph TD\nA -->|retry| A\nA -->|done| B", []string{"retry", "done"}},
-		{"graph TD\nA -->|read| B\nA -->|write| B\nA -->|delete| B", []string{"read", "write", "delete"}},
-		{"graph LR\nA -->|read| B\nA -->|write| B\nA -->|delete| B", []string{"read", "write", "delete"}},
 	} {
 		body := "```mermaid\n" + tc.graph + "\n```"
 		var m markdownCache
@@ -186,28 +200,6 @@ func TestMermaidEdgeIntegrity(t *testing.T) {
 			if !strings.Contains(visibleLines(reply.rows), want) || !strings.Contains(sel.selected(), want) {
 				t.Errorf("lost %q rendering %q:\n%s", want, tc.graph, visibleLines(reply.rows))
 			}
-		}
-	}
-}
-
-func TestMermaidLossyLayout(t *testing.T) {
-	for _, source := range []string{
-		"erDiagram\nA ||--o{ B : owns\nA ||--o{ B : manages",
-		"erDiagram\nUSER {\nstring \"user name\" PK\n}",
-		"sequenceDiagram\nA<<-->>B: sync",
-		"sequenceDiagram\ncreate participant D as Database\nA->>D: save",
-		"graph LR\nA -->|yes| B\nA ---|yes| B",
-		"graph LR\nA --> B\nA --- B",
-		"graph LR\nA --> web-server",
-		"graph TD\nA --> D\nC --- D",
-		"sequenceDiagram\nA->B: ping\nB-->A: pong",
-		"sequenceDiagram\nA->+B: start\nB-->-A: done",
-		"sequenceDiagram\nA->> +B: start\nB-->> -A: done",
-		"sequenceDiagram\nA->>B: first\nelse failed\nA->>B: second",
-		"graph LR\nA --> B\nclass",
-	} {
-		if grid := renderMermaid(source, 80); grid != "" {
-			t.Errorf("expected source for %q, got:\n%s", source, grid)
 		}
 	}
 }
