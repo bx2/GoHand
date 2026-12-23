@@ -154,11 +154,7 @@ func doctor(ctx context.Context, o options) int {
 			break
 		}
 	}
-	node := "no"
-	if _, err := exec.LookPath("node"); err == nil {
-		node = "yes"
-	}
-	row("✓", "tools", fmt.Sprintf("editor=%s, clipboard=%s, node=%s", editor, clip, node))
+	row("✓", "tools", fmt.Sprintf("editor=%s, clipboard=%s", editor, clip))
 	var total int64
 	var parts []string
 	for _, name := range []string{"sessions", "trash"} {
