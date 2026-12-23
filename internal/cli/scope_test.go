@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"maps"
+
 	"gohand/internal/config"
 	"gohand/internal/session"
 	"testing"
@@ -134,5 +136,33 @@ func TestStartupSpeedOutlivesModelSwitches(t *testing.T) {
 	u.open(u.s, false, false)
 	if u.c.Speed() != "fast" {
 		t.Fatal("resume kept an unsaved startup override", u.c.Speed())
+	}
+}
+
+func TestColdStartSpeedIsNeverSaved(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "personal")
+	u := sessionApp(t, config.OpenAI)
+	// The UI consumes and removes startup flags; keep an independent copy.
+	flags := Item{"speed": "ultrafast"}
+	u.opts.flags = maps.Clone(flags)
+	u.open(session.Session{}, false, true)
+	if u.c.Speed() != "ultrafast" {
+		t.Fatal(u.c.Speed(), u.flash)
+	}
+	saved, err := u.s.Config()
+	if err != nil || saved.Speed() != "standard" || len(saved.ModelOptions) > 0 {
+		t.Fatal("startup speed persisted into the session file", saved.Options(), err)
+	}
+	fresh, err := config.New(u.c.Dir, true, u.opts.settings, flags)
+	if err != nil || fresh.Speed() != "ultrafast" || len(fresh.ModelOptions) != 0 {
+		t.Fatal(fresh.Options(), err)
+	}
+	u.submit("/model " + config.PersistentModel)
+	if u.c.Speed() != "standard" || u.a.Config.Speed() != "standard" {
+		t.Fatal("unsupported models must keep their own tier", u.c.Speed(), u.flash)
+	}
+	u.submit("/model " + config.DefaultModel)
+	if u.c.Speed() != "ultrafast" {
+		t.Fatal("switching back lost the startup speed", u.c.Speed(), u.flash)
 	}
 }

@@ -366,7 +366,9 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 		}
 	}
 	if speed := flags.String("speed"); speed != "" {
-		if err := c.SetSpeed(speed); err != nil {
+		// A startup flag belongs to this conversation only; never write
+		// it into model preferences restored after switching models.
+		if err := c.OverrideSpeed(speed); err != nil {
 			return c, err
 		}
 	}
