@@ -2,8 +2,11 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"gohand/internal/agent"
@@ -116,4 +119,74 @@ func TestModelPreferenceStaysWithEndpoint(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestModelPickerSwitchesStartedConversation(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "openai-test")
+	t.Setenv("OPENROUTER_API_KEY", "router-test")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/responses":
+			fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"saved reply"}]}]}`)
+		case "/v1/models":
+			fmt.Fprint(w, `{"data":[{"id":"gpt-6.1-sol"}]}`)
+		case "/api/v1/models":
+			if r.Header.Get("Authorization") != "Bearer router-test" {
+				t.Error("wrong OpenRouter credentials")
+			}
+			fmt.Fprint(w, `{"data":[{"id":"vendor/model:free"}]}`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(400)
+		}
+	}))
+	defer server.Close()
+	target, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := http.DefaultTransport
+	http.DefaultTransport = fixtureTransport{target}
+	defer func() { http.DefaultTransport = previous }()
+	u := sessionApp(t, config.OpenAI)
+	u.a.Config.Steering = false // Use the fixture HTTP transport instead of a WebSocket.
+	if result := u.a.Submit(t.Context(), agent.Message{Text: "saved prompt"}, false); !result.OK() {
+		t.Fatal(result)
+	}
+	if u.a.Session.Empty() {
+		t.Fatal("expected started conversation")
+	}
+	stale, err := agent.New(u.a.Session, u.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.submit("/model")
+	finishImageTurn(t, u)
+	if u.panel == nil || len(u.panel.Choices) != 2 || u.panel.Choices[0].Label != "openai:gpt-6.1-sol" || u.panel.Choices[1].Label != "openrouter:vendor/model:free" {
+		t.Fatalf("unexpected model choices: %+v", u.panel)
+	}
+	u.panel.Complete(1, u.panel.Choices[1].Label)
+	check := func(base, name string) {
+		t.Helper()
+		saved, err := u.s.Config()
+		if err != nil || saved.Base != base || saved.Model != name || u.c.Model != name {
+			t.Fatalf("saved %s:%s, error %v, UI %s", saved.Base, saved.Model, err, u.flash)
+		}
+		transcript := files.Text(u.s.File(session.TranscriptFile))
+		if !strings.Contains(transcript, "saved prompt") || !strings.Contains(transcript, "saved reply") {
+			t.Fatal(transcript)
+		}
+	}
+	check(config.OpenRouter, "vendor/model:free")
+	if err := stale.AddContext("stale"); err == nil {
+		t.Fatal("stale terminal wrote to switched conversation")
+	}
+	u.submit("/model another/model:free")
+	check(config.OpenRouter, "another/model:free")
+	u.submit("/model openai:gpt-6.1-sol")
+	check(config.OpenAI, "gpt-6.1-sol")
+	t.Setenv("OPENROUTER_API_KEY", "")
+	u.submit("/model openrouter:vendor/model")
+	check(config.OpenAI, "gpt-6.1-sol")
 }

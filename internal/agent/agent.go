@@ -316,16 +316,16 @@ func (a *Agent) request() model.Request {
 	return r
 }
 
-func (a *Agent) update(c config.Config) error {
+func (a *Agent) update(c config.Config, explicitModel bool) error {
 	if err := c.Check(); err != nil {
 		return err
 	}
 	old := a.Config
 	// Login may have started before another writer sent the first message.
-	if !a.Session.Empty() && (old.Provider != c.Provider || old.Base != c.Base) {
-		return errors.New("this conversation stays on its current provider; start a new one with /new")
+	if !explicitModel && !a.Session.Empty() && (old.Provider != c.Provider || old.Base != c.Base) {
+		return errors.New("this conversation stays on its current provider; switch with /model or start a new one with /new")
 	}
-	if old.Provider == c.Provider && (len(old.Windows()) > 0 || len(c.Windows()) > 0) {
+	if old.Provider != c.Provider || len(old.Windows()) > 0 || len(c.Windows()) > 0 {
 		if err := a.checkWindow(old.Window, c); err != nil {
 			return err
 		}
@@ -353,7 +353,13 @@ func (a *Agent) update(c config.Config) error {
 }
 
 func (a *Agent) Update(c config.Config) error {
-	return a.withWriter(func() error { return a.update(c) })
+	return a.withWriter(func() error { return a.update(c, false) })
+}
+
+// SelectModel allows only an explicit /model choice to move a live conversation.
+// withWriter still rejects a stale terminal after another writer switches.
+func (a *Agent) SelectModel(c config.Config) error {
+	return a.withWriter(func() error { return a.update(c, true) })
 }
 
 // ResumeWindow checks a startup model/window change against fresh session

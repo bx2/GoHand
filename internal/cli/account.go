@@ -285,7 +285,7 @@ func (u *app) connected(s service, msg string, err error) queueAction {
 		return restoreDraft
 	}
 	if !u.s.Empty() && (u.c.Provider != c.Provider || u.c.Base != c.Base) {
-		u.say("New sessions use " + s.label + ". This session stays on " + u.c.Model + ". Start a new one with /new.")
+		u.say("New sessions use " + s.label + ". This session stays on " + u.c.Model + ". Switch with /model or start a new session with /new.")
 		return restoreDraft
 	}
 	c.Project = u.c.Project
