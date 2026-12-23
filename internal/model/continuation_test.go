@@ -155,7 +155,7 @@ func TestSocketRecovery(t *testing.T) {
 			for range 3 {
 				advance(t, cl, &r)
 			}
-			if calls.Load() != 4 || cl.wsOff {
+			if calls.Load() != 4 || cl.wsOff != nil {
 				t.Fatal(calls.Load(), cl.wsOff)
 			}
 		})
@@ -323,7 +323,7 @@ func TestSocketFallbackUsesFullContext(t *testing.T) {
 	for range 3 {
 		advance(t, cl, &r)
 	}
-	if upgrades.Load() != 2 || !cl.wsOff {
+	if upgrades.Load() != 2 || !cl.wsOff.matches(r.Config) {
 		t.Fatal(upgrades.Load(), cl.wsOff)
 	}
 }
@@ -373,4 +373,27 @@ func TestPersistentPrefixOnEffortSwitch(t *testing.T) {
 	if again["previous_response_id"] != nil || again["tool_choice"] != nil || obj.Compact(again["tools"]) != obj.Compact(first["tools"]) || len(input) != 7 || input[3]["phase"] != "commentary" || input[5]["phase"] != "commentary" || again.Get("reasoning")["effort"] != "disabled" {
 		t.Fatal(again)
 	}
+}
+
+func TestFallbackDoesNotDisableNewEndpoint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if websocket.IsWebSocketUpgrade(r) {
+			http.Error(w, "upgrade refused", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(completed("r1", Assistant(config.Responses, "ok"))["response"])
+	}))
+	defer srv.Close()
+	cl, r := socketRequest(t, srv.URL)
+	advance(t, cl, &r)
+	if cl.useWS(r) {
+		t.Fatal("fallback not remembered")
+	}
+	cl.Close()
+	r.Config.Base = socketServer(t, func(_ int, _ Item) Item { return completed("r2", Assistant(config.Responses, "ok")) }).URL
+	if !cl.useWS(r) {
+		t.Fatal("new endpoint inherited WebSocket fallback")
+	}
+	advance(t, cl, &r)
 }

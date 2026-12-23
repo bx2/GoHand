@@ -142,7 +142,7 @@ In the bottom bar, `70%/272k` means you’ve used 70% of a 272,000-token window.
 
 A larger window doesn't raise your account's input limit or restore messages already summarized. [Longer requests can cost more](https://developers.openai.com/api/docs/pricing).
 
-**Switch to a smaller window.** Enter a smaller token count or choose a smaller preset. GoHand checks the estimated conversation size plus space for the reply (16,384 tokens by default). For example, 490K tokens plus that reserve won't fit in 500K. GoHand keeps the larger window without dropping messages or calling the model. To make room, enter `/compact` while the larger window is active, then try again. Summarizing uses model tokens.
+**Switch to a smaller window.** Enter a smaller token count or choose a smaller preset. GoHand checks the estimated conversation size plus space for the reply (16,384 tokens by default). For example, 490K tokens plus that reserve won't fit in 500K. GoHand keeps the larger window without dropping messages or calling the model. To make room, enter `/trim` while the larger window is active to shorten long older tool results without spending model tokens, or `/compact` to summarize them with the model, then try again.
 
 **Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model and access method. To set the window for just one session, use `gohand --model gpt-6.3-astra --window 500000` or `gohand --resume ID --window 872000`.
 
@@ -171,7 +171,7 @@ GoHand stores sessions in `~/.gohand/sessions/ID/`. Set `GOHAND_HOME` to change 
 
 - `session.jsonl` is append-only. It records the conversation, tool calls, results, and usage. A rewind adds a boundary instead of deleting old entries.
 - `metadata.json` is a local index. GoHand builds it from `session.jsonl` and updates it as the conversation grows. The first time you open an older session or check usage, indexing large logs can take a few seconds. You can delete the index without losing history.
-- `transcript.json` is the model's editable context. `/context` opens it in your editor. Keep the `{"items": [...]}` structure. `/compact` uses the model to summarize earlier context. Neither operation rewrites the conversation you see on resume or export.
+- `transcript.json` is the model's editable context. `/context` opens it in your editor. Keep the `{"items": [...]}` structure. `/compact` uses the model to summarize earlier context; `/trim` instead shortens long older tool results locally. Neither operation rewrites the conversation you see on resume or export.
 
 Editing context isn't a way to erase sensitive information. History, traces, and recovery files can still contain it.
 

@@ -20,14 +20,10 @@ import (
 var Version = "dev"
 
 const (
-	Responses             = "openai-responses"
-	Chat                  = "openai-chat"
-	OpenAI                = "https://api.openai.com/v1"
-	OpenRouter            = "https://openrouter.ai/api/v1"
-	DefaultModel          = "gpt-6.1-sol"
-	RouterModel           = "anthropic/claude-opus-5.5"
-	PersistentModel       = "gpt-6.3-astra"
-	PersistentRequirement = "Persistent mode requires gpt-6.3-astra on the OpenAI Responses API."
+	Responses  = "openai-responses"
+	Chat       = "openai-chat"
+	OpenAI     = "https://api.openai.com/v1"
+	OpenRouter = "https://openrouter.ai/api/v1"
 )
 
 func Home() string {
@@ -104,6 +100,7 @@ type EndpointAuth struct {
 
 type Config struct {
 	ProviderAuth map[string]EndpointAuth `json:"provider_auth,omitempty"`
+	SessionTiers obj.Object              `json:"session_tiers,omitempty"`
 
 	Model          string       `json:"model"`
 	Provider       string       `json:"provider"`
@@ -140,11 +137,29 @@ type Config struct {
 	Steering       any          `json:"mid_turn_steering,omitempty"`
 	Compaction     obj.Object   `json:"compaction,omitempty"`
 	OptionScope    string       `json:"model_option_scope,omitempty"`
-	ModelOptions   obj.Object   `json:"model_options,omitempty"`
-	Defaults       obj.Object   `json:"model_defaults,omitempty"`
+	// speedOverride remembers a startup speed choice for this
+	// conversation without writing it to files or personal defaults.
+	speedOverride string     `json:"-"`
+	baseTier      string     `json:"-"`
+	ModelOptions  obj.Object `json:"model_options,omitempty"`
+	Defaults      obj.Object `json:"model_defaults,omitempty"`
 
 	SystemPromptPath string `json:"system_prompt_path,omitempty"`
 	GlobalAgentsPath string `json:"global_agents_path,omitempty"`
+}
+
+// SaveView hides a startup speed choice from the saved session file.
+func (c Config) SaveView() Config {
+	if c.speedOverride != "" {
+		c.Tier = c.baseTier
+	}
+	return c
+}
+
+// KeepSpeedOverride carries a conversation-scoped startup choice onto a
+// configuration rebuilt for another provider.
+func (c *Config) KeepSpeedOverride(from Config) {
+	c.speedOverride, c.baseTier = from.speedOverride, from.baseTier
 }
 
 func defaults() Config {
@@ -162,9 +177,6 @@ func Provider(name string) string {
 }
 
 func (c Config) Persistent() bool { return c.Effort == "persistent" }
-func (c Config) SupportsPersistent() bool {
-	return c.Provider == Responses && BaseModel(c.Model) == PersistentModel
-}
 
 func (c Config) APIKeyEnv() string {
 	if c.KeyEnv != "" {
@@ -258,23 +270,10 @@ func (c Config) OptionKey() string {
 	if scope := c.optionScope(); scope != "" {
 		return scope + ":" + c.Model
 	}
-	return c.Model
-}
-
-func (c Config) Options() obj.Object {
-	return c.ModelOptions.Get(c.Model).With(c.ModelOptions.Get(c.OptionKey()))
-}
-
-// ScopedOptions excludes bare model IDs that belong to a different endpoint.
-func ScopedOptions(options obj.Object) obj.Object {
-	out := obj.Object{}
-	for key, v := range options {
-		prefix, _, ok := strings.Cut(key, ":")
-		if ok && (prefix == "codex" || prefix == "openai" || prefix == "openrouter") {
-			out[key] = v
-		}
+	if reservedPrefix(c.Model) {
+		return ":" + c.Model
 	}
-	return out
+	return c.Model
 }
 
 func (c Config) Check() error {
@@ -283,6 +282,9 @@ func (c Config) Check() error {
 	}
 	if c.Model == "" || c.Base == "" {
 		return errors.New("a model and API base are required")
+	}
+	if strings.Contains(c.Model, "*") {
+		return errors.New("choose a model ID; wildcards are only valid in models.overrides")
 	}
 	if c.Persistent() && !c.SupportsPersistent() {
 		return errors.New(PersistentRequirement)
@@ -335,9 +337,9 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 		c.Base = OpenRouter
 		c.Model = RouterModel
 	}
-	keys := []string{"system_prompt_path", "global_agents_path", "reasoning_effort", "max_cost_usd", "bash_timeout_s", "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates", "send_reasoning"}
+	keys := []string{"system_prompt_path", "global_agents_path", "reasoning_effort", "max_cost_usd", "bash_timeout_s", "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates"}
 	if Provider(settings.String("provider")) == name {
-		keys = append(keys, "api_base", "auth", "api_key_env", "model", "request_extra", "max_output_tokens", "context_window", "image_max_bytes", "model_options", "service_tier")
+		keys = append(keys, "api_base", "auth", "api_key_env", "model", "request_extra", "max_output_tokens", "context_window", "image_max_bytes", "model_options", "service_tier", "mid_turn_steering", "prompt_cache_key", "send_reasoning")
 	} else {
 		c.ModelOptions = ScopedOptions(settings.Get("model_options"))
 	}
@@ -349,19 +351,28 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 	if err := c.Apply(settings.Pick(keys...)); err != nil {
 		return c, err
 	}
-	// A key named in settings belongs to the configured endpoint, not to
-	// a different address supplied on the command line.
+	// Don't send the configured endpoint's key, reasoning or request
+	// preferences to another address supplied on the command line.
 	if base := flags.String("api_base"); base != "" && strings.TrimRight(base, "/") != strings.TrimRight(c.Base, "/") {
 		c.KeyEnv = ""
 		if c.Auth == "chatgpt" {
 			c.Auth = "auto" // The subscription belongs only to the OpenAI endpoint.
 		}
+		c.Extra, c.SendReasoning, c.Steering, c.Cache = nil, nil, nil, defaults().Cache
+		if c.Tier != "default" {
+			c.Tier = ""
+		}
+		c.ModelOptions = optionsForNewBase(c.ModelOptions)
 	}
 	if err := c.Apply(flags.Without("provider")); err != nil {
 		return c, err
 	}
 	c.Dir = dir
-	c.Defaults = obj.Object{"reasoning_effort": c.Effort, "context_window": c.Window, "max_output_tokens": c.MaxOutput, "image_max_bytes": c.ImageLimit, "service_tier": c.Tier, "request_extra": c.Extra}
+	c.Defaults = obj.Object{
+		"reasoning_effort": c.Effort, "context_window": c.Window, "max_output_tokens": c.MaxOutput,
+		"image_max_bytes": c.ImageLimit, "service_tier": c.Tier, "request_extra": c.Extra,
+		"send_reasoning": c.SendReasoning, "mid_turn_steering": c.Steering, "prompt_cache_key": c.Cache,
+	}
 	if err := c.SetModel(c.Model); err != nil {
 		return c, err
 	}
@@ -371,7 +382,9 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 		}
 	}
 	if speed := flags.String("speed"); speed != "" {
-		if err := c.SetSpeed(speed); err != nil {
+		// A startup flag belongs to this conversation only; never write
+		// it into model preferences restored after switching models.
+		if err := c.OverrideSpeed(speed); err != nil {
 			return c, err
 		}
 	}
@@ -393,13 +406,20 @@ func (c *Config) SetModel(name string) error {
 		c.Tier = c.Defaults.String("service_tier")
 	}
 	if len(c.ModelOptions) > 0 {
-		opts := maps.Clone(c.Defaults)
-		if opts == nil {
-			opts = obj.Object{}
+		// Sessions saved before these became per-model preferences have
+		// their original values at the top level only.
+		if _, ok := c.Defaults["prompt_cache_key"]; !ok {
+			c.Defaults = obj.Object{"prompt_cache_key": c.Cache, "mid_turn_steering": c.Steering, "send_reasoning": c.SendReasoning}.With(c.Defaults)
 		}
-		for k, v := range c.Options().Pick("reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes", "service_tier", "request_extra") {
-			if v != nil {
-				opts[k] = v
+		opts := c.options(c.Defaults).Pick(
+			"reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes", "service_tier",
+			"send_reasoning", "mid_turn_steering", "prompt_cache_key", "request_extra",
+		)
+		// Null means automatic for these two options. For scalar limits and
+		// booleans, unmarshalling null would retain the previous model's value.
+		for k, v := range opts {
+			if v == nil && k != "send_reasoning" && k != "mid_turn_steering" {
+				opts[k] = c.Defaults[k]
 			}
 		}
 		c.Extra = nil
@@ -415,6 +435,7 @@ func (c *Config) SetModel(name string) error {
 	if c.Accelerated() && !slices.Contains(c.Speeds(), c.Speed()) {
 		c.Tier = ""
 	}
+	c.ReapplySessionSpeed()
 	c.Effort = Fit(c.Effort, c.Efforts())
 	return nil
 }

@@ -25,6 +25,7 @@ var builtins = []choice{
 	{Label: "/fork", Hint: "copy this conversation into a new session and go on there (also /branch)"},
 	{Label: "/context", Hint: "open the model's editable transcript in $EDITOR"},
 	{Label: "/compact", Hint: "summarize older messages now and keep recent context (uses model tokens)"},
+	{Label: "/trim", Hint: "shorten long older tool results now and keep recent context (no model tokens)"},
 	{Label: "/thinking", Hint: "show the model's reasoning summaries (full) or leave them out"},
 	{Label: "/export", Hint: "save this session as a web page (or Markdown: /export notes.md)"},
 	{Label: "/new", Hint: "start a new session in this directory"},
@@ -76,7 +77,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 9: "Session", 14: "Model", 19: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 10: "Session", 15: "Model", 20: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
@@ -238,6 +239,12 @@ func (u *app) slash(cmd, arg string) bool {
 			err := a.Compact(ctx)
 			return func() queueAction { return u.commandResult(err) }
 		})
+	case "/trim":
+		a := u.a
+		u.work("Trimming older tool results", func(ctx context.Context) completion {
+			err := a.Trim(ctx)
+			return func() queueAction { return u.commandResult(err) }
+		})
 	case "/copy":
 		u.copyReply(arg)
 	case "/export":
@@ -316,10 +323,21 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 	if binding, ok := c.ProviderAuth[provider]; ok {
 		flags["auth"], flags["api_key_env"] = binding.Auth, binding.KeyEnv
 	}
+	// A round trip through another provider must not re-enable a paid
+	// model override that /speed standard disabled in this session.
+	if provider == "openai" && len(c.SessionTiers) > 0 {
+		models := settings.Get("model_options").With(nil)
+		for key, tier := range c.SessionTiers {
+			models[key] = models.Get(key).With(Item{"service_tier": tier})
+		}
+		settings = settings.With(Item{"model_options": models})
+	}
 	dst, err := config.New(c.Dir, true, settings, flags)
 	if err != nil {
 		return c, err
 	}
+	dst.KeepSpeedOverride(c)
+	dst.ReapplySessionSpeed()
 	// Save only official endpoint bindings. A custom endpoint's key must
 	// never be reused at the official endpoint of the same API format.
 	if current := modelProvider(c); current != "custom" {
@@ -333,7 +351,8 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 	c.Provider, c.Base, c.KeyEnv, c.Auth = dst.Provider, dst.Base, dst.KeyEnv, dst.Auth
 	c.Model, c.Effort, c.Window, c.Tier = dst.Model, dst.Effort, dst.Window, dst.Tier
 	c.MaxOutput, c.ImageLimit, c.Extra = dst.MaxOutput, dst.ImageLimit, dst.Extra
-	c.Defaults, c.ModelOptions, c.SendReasoning = dst.Defaults, dst.ModelOptions, dst.SendReasoning
+	c.Defaults, c.ModelOptions = dst.Defaults, dst.ModelOptions
+	c.SendReasoning, c.Steering, c.Cache = dst.SendReasoning, dst.Steering, dst.Cache
 	c.Pricing = nil
 	return c, nil
 }
