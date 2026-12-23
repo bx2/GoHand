@@ -114,7 +114,7 @@ func doctor(ctx context.Context, o options) int {
 	if err != nil {
 		row("✗", "settings", err.Error())
 	} else if auth.Problem(c) != nil {
-		row("✗", "credentials", "not configured — run `gohand login` or set an API key")
+		row("✗", "credentials", "not configured — run `gohand auth chatgpt` or set an API key")
 	} else {
 		row("✓", "credentials", "configured")
 	}

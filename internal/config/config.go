@@ -239,6 +239,34 @@ func (c Config) optionScope() string {
 	return "openai"
 }
 
+// PinWallet freezes an already resolved OpenAI subscription or API-key
+// choice. It never consults today's credentials to reinterpret that choice.
+func (c *Config) PinWallet() {
+	if c.Auth != "auto" && c.Auth != "" {
+		return
+	}
+	switch c.OptionScope {
+	case "codex":
+		c.Auth = "chatgpt"
+	case "openai":
+		c.Auth = "api_key"
+	}
+}
+
+// KeepsWorkers reports whether an existing team can continue on its original
+// endpoint and payer. Pinning the wallet already selected by auto is not a
+// switch. Writer validation still compares the exact persisted binding.
+func (c Config) KeepsWorkers(next Config) bool {
+	if c.Provider != next.Provider || c.Base != next.Base || c.APIKeyEnv() != next.APIKeyEnv() {
+		return false
+	}
+	if c.Auth == next.Auth {
+		return true
+	}
+	c.PinWallet()
+	return c.OptionScope == next.OptionScope && c.Auth == next.Auth
+}
+
 // CheckScope protects writes from an auto-auth change in another terminal.
 func (c Config) CheckScope() error {
 	previous := c.OptionScope
@@ -338,6 +366,9 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 	// preferences to another address supplied on the command line.
 	if base := flags.String("api_base"); base != "" && strings.TrimRight(base, "/") != strings.TrimRight(c.Base, "/") {
 		c.KeyEnv = ""
+		if c.Auth == "chatgpt" {
+			c.Auth = "auto" // The subscription belongs only to the OpenAI endpoint.
+		}
 		c.Extra, c.SendReasoning, c.Steering, c.Cache = nil, nil, nil, defaults().Cache
 		if c.Tier != "default" {
 			c.Tier = ""

@@ -41,7 +41,11 @@ func TestLoginRefreshLogout(t *testing.T) {
 				}
 				claims := obj.Object{"iss": issuer, "aud": "test-client", "exp": time.Now().Unix() + 3600, "nonce": q.Get("nonce"), "sub": "local-user"}
 				token := "fixture." + base64.RawURLEncoding.EncodeToString([]byte(obj.Compact(claims))) + ".fixture"
-				send(obj.Object{"access_token": "first", "refresh_token": "initial", "id_token": token, "scope": planScope, "expires_in": 3600})
+				scope := planScope
+				if q.Get("client_id") == "test-client" {
+					scope = "openid" // Reauthentication without plan permission.
+				}
+				send(obj.Object{"access_token": "first", "refresh_token": "initial", "id_token": token, "scope": scope, "expires_in": 3600})
 			case "refresh_token":
 				if r.FormValue("refresh_token") != "initial" {
 					t.Error("wrong refresh token")
@@ -60,14 +64,14 @@ func TestLoginRefreshLogout(t *testing.T) {
 	}))
 	defer server.Close()
 	t.Setenv("GOHAND_AUTH_BASE", server.URL)
-	account, err := Login(ctx, 0, false, func(raw string) {
+	open := func(raw string) {
 		u, err := url.Parse(raw)
 		if err != nil || !strings.HasPrefix(raw, server.URL+"/api/accounts/authorize?") {
 			t.Fatal("wrong login endpoint")
 		}
 		q := u.Query()
 		authorize <- q
-		if q.Get("client_id") != dynamicClient || !strings.Contains(q.Get("scope"), planScope) || !strings.HasPrefix(q.Get("redirect_uri"), "http://127.0.0.1:") {
+		if (q.Get("client_id") != dynamicClient && q.Get("client_id") != "test-client") || !strings.Contains(q.Get("scope"), planScope) || !strings.HasPrefix(q.Get("redirect_uri"), "http://127.0.0.1:") {
 			t.Fatal("bad local callback or scope")
 		}
 		for _, state := range []string{"wrong", q.Get("state")} {
@@ -85,7 +89,8 @@ func TestLoginRefreshLogout(t *testing.T) {
 				t.Fatalf("unexpected callback status %d", resp.StatusCode)
 			}
 		}
-	})
+	}
+	account, err := Login(ctx, 0, false, open)
 	if err != nil || !account.Plan || account.Subject != "local-user" {
 		t.Fatal("login", err)
 	}
@@ -98,6 +103,16 @@ func TestLoginRefreshLogout(t *testing.T) {
 	}
 	if token, kind, err := Token(ctx, cfg, "first"); err != nil || kind != "chatgpt" || token != "second" {
 		t.Fatal("refresh", err)
+	}
+	// A denied replacement must leave the working plan and its rotated
+	// credential intact, even when a billable API key is also available.
+	t.Setenv("OPENAI_API_KEY", "personal")
+	if _, err := Login(ctx, 0, false, open); err == nil || !strings.Contains(err.Error(), "plan usage was not granted") {
+		t.Fatalf("expected plan denial on reauthentication, got %v", err)
+	}
+	store, err := Read()
+	if err != nil || !store.HasPlan() || store.Account().Refresh != "rotated" || store.Kind(cfg) != "chatgpt" {
+		t.Fatal("denied replacement changed the active wallet", err)
 	}
 	if ok, err := Logout(ctx); err != nil || !ok {
 		t.Fatal("logout", err)

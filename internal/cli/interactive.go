@@ -261,7 +261,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	if initial && u.opts.first != "" {
 		u.submit(u.opts.first)
 	} else if auth.Problem(c) != nil {
-		u.login()
+		u.auth()
 	}
 }
 
@@ -661,7 +661,7 @@ func (u *app) save(key string, value any) {
 // Efforts reads the on-disk catalog. Resolve it when the model or provider
 // changes, not on every keystroke or animation frame.
 func (u *app) useModel(c config.Config) {
-	if u.c.Provider != c.Provider || u.c.Base != c.Base || u.c.Auth != c.Auth || u.c.KeyEnv != c.KeyEnv {
+	if !u.c.KeepsWorkers(c) {
 		u.resetWorkers()
 	}
 	u.c, u.efforts = c, c.Efforts()

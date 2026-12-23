@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"gohand/internal/auth"
 	"gohand/internal/config"
 	"gohand/internal/obj"
 )
@@ -138,12 +139,13 @@ func (e *Failure) Message(c config.Config, kind string) string {
 		return "No answer from " + h + retried + ": " + d
 	case 401:
 		if kind == "chatgpt" {
-			return h + " did not accept the ChatGPT sign-in (HTTP 401): " + d + " Run `gohand login` to sign in again."
+			return h + " did not accept the ChatGPT sign-in (HTTP 401): " + d + " Run `gohand auth chatgpt` to sign in again."
 		}
-		if c.APIKeyEnv() == "" {
+		env := c.APIKeyEnv()
+		if env == "" {
 			return h + " asked for an API key and none was sent (HTTP 401): " + d + ` Name the variable that holds the key for this address with --api-key-env (or "key_env" under "api" in config.json).`
 		}
-		return h + " did not accept the API key (HTTP 401): " + d + " Check the key in $" + c.APIKeyEnv() + ", or save a new one with `gohand login`."
+		return h + " did not accept the API key (HTTP 401): " + d + " Check the key in $" + env + ", or save a new one with `" + auth.KeyCommand(env) + "`."
 	case 403:
 		return h + " refused the request (HTTP 403): " + d
 	case 404:

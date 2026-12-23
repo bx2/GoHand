@@ -397,7 +397,7 @@ func (a *Agent) update(c config.Config, explicitModel bool) error {
 			return err
 		}
 	}
-	bindingChanged := switching || old.Auth != c.Auth || old.KeyEnv != c.KeyEnv
+	bindingChanged := !old.KeepsWorkers(c)
 	if bindingChanged || old.Model != c.Model {
 		a.Client.Close()
 	}

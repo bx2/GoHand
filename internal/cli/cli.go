@@ -48,8 +48,11 @@ Usage: gohand [options] ["first message"]
       --version          show version
 
 Commands:
-  login [chatgpt|openai|openrouter]   sign in or save a key
-  logout [chatgpt|openai|openrouter]  revoke sign-in or forget a saved key
+  auth                                list credentials
+  auth SERVICE                        sign in with ChatGPT or save an API key
+  auth --key-env VAR                  save an API key for a custom variable
+  auth forget SERVICE                 revoke a sign-in or remove a saved key
+  auth forget --key-env VAR           remove a saved key by variable name
   status                              show the credentials available
   models                              list models or update the catalog
   sessions                            list, export or remove sessions
@@ -62,6 +65,8 @@ Commands:
   gc                                  reclaim disk space
   update                              show how to update the source build
   check                               test a provider with a small task
+
+For auth, SERVICE is chatgpt, openai or openrouter.
 
 Commands run with your permissions, without a sandbox or approval prompts.`
 
@@ -83,7 +88,7 @@ func flags(name string) *pflag.FlagSet {
 
 func subcommand(name string) bool {
 	switch name {
-	case "login", "logout", "status", "models", "sessions", "trace", "skills", "mcp", "stats", "doctor", "gc", "check", "acp", "update":
+	case "auth", "status", "models", "sessions", "trace", "skills", "mcp", "stats", "doctor", "gc", "check", "acp", "update":
 		return true
 	}
 	return false
@@ -99,6 +104,10 @@ scan:
 		case "--":
 			top = append(top, args[i:]...)
 			break scan
+		case "login":
+			return o, errors.New("`gohand login` was replaced by `gohand auth chatgpt`, `gohand auth openai`, or `gohand auth openrouter`")
+		case "logout":
+			return o, errors.New("`gohand logout` was replaced by `gohand auth forget SERVICE` (chatgpt, openai or openrouter)")
 		case "license":
 			// Never send the former offline command to the model as a prompt.
 			return o, errors.New("unknown command: license")
