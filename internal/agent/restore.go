@@ -71,7 +71,7 @@ func (a *Agent) restoreTurn(index int, point rewindPoint, hash string) error {
 	s.State.PersistentPrefix = point.PersistentPrefix
 	s.State.Pending = point.Recovery != nil
 	t := transcript{items: point.Items, hash: hash}
-	err := s.WithTranscriptBackup(func() error {
+	err := s.WithTranscriptBackup(false, func() error {
 		if err := t.persist(s, a.Config, point.Recovery); err != nil {
 			return err
 		}
