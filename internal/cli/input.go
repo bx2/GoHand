@@ -349,17 +349,40 @@ func (u *app) resetMenu() {
 	u.menu = nil
 }
 
+func isSubsequence(query, name string) bool {
+	for _, r := range query {
+		var found bool
+		_, name, found = strings.Cut(name, string(r))
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 func (u *app) refreshMenu() {
 	u.menu = nil
 	u.menuAt = 0
 	before := u.editor.Before()
 	if strings.HasPrefix(before, "/") && !strings.ContainsAny(before, " \n\t") {
 		u.replace = len(before)
+		query := strings.ToLower(before[1:])
+		var substrings, subsequences []choice
 		for _, row := range u.commands {
-			if strings.HasPrefix(row.Label, strings.ToLower(before)) {
+			name := strings.ToLower(strings.TrimPrefix(row.Label, "/"))
+			switch strings.Index(name, query) {
+			case 0:
 				u.menu = append(u.menu, row)
+			case -1:
+				if isSubsequence(query, name) {
+					subsequences = append(subsequences, row)
+				}
+			default:
+				substrings = append(substrings, row)
 			}
 		}
+		u.menu = append(u.menu, substrings...)
+		u.menu = append(u.menu, subsequences...)
 		return
 	}
 	word := before[strings.LastIndexAny(before, " \t\n")+1:]
