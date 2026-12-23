@@ -107,8 +107,13 @@ func (a *Agent) send(ctx context.Context, from, id, message string) string {
 	}
 	if g.lease == nil {
 		// The terminal can wake a worker without starting a root turn.
-		if _, err := g.acquireWriter(); err != nil {
+		fresh, err := g.acquireWriter()
+		if err != nil {
 			return "send_message: " + err.Error()
+		}
+		if fresh.State.RewindID != g.owner.Session.State.RewindID {
+			g.releaseIdle()
+			return "send_message: session rewound elsewhere; return to the parent conversation"
 		}
 	}
 	if j.task == "" {

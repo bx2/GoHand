@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 
+	"gohand/internal/files"
 	"gohand/internal/session"
 )
 
@@ -63,6 +64,7 @@ func (a *Agent) rewind(shown *RewindPreview, index int) error {
 func (a *Agent) restoreTurn(index int, point rewindPoint, hash string) error {
 	s := a.Session
 	s.Status = "idle"
+	s.State.RewindID = files.ID(8)
 	s.State.Fresh = index == 0
 	s.State.Prefix = ""
 	s.State.Context = 0

@@ -19,7 +19,16 @@ func (g *agentTeam) withWriter(write func(session.Session) error) error {
 		return err
 	}
 	g.writing = true
+	// Rewinding can restore the same transcript hash. Close admission before
+	// dropping the lock so no terminal message can wake a discarded worker.
+	rewound := fresh.State.RewindID != g.owner.Session.State.RewindID
+	if rewound {
+		g.stopping = true
+	}
 	g.mu.Unlock()
+	if rewound {
+		g.owner.retireWorkers()
+	}
 	defer func() {
 		g.mu.Lock()
 		g.writing = false

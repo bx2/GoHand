@@ -676,7 +676,7 @@ func (u *app) save(key string, value any) {
 // Efforts reads the on-disk catalog. Resolve it when the model or provider
 // changes, not on every keystroke or animation frame.
 func (u *app) useModel(c config.Config) {
-	if u.c.Provider != c.Provider || u.c.Base != c.Base {
+	if u.c.Provider != c.Provider || u.c.Base != c.Base || u.c.Auth != c.Auth || u.c.KeyEnv != c.KeyEnv {
 		u.resetWorkers()
 	}
 	u.c, u.efforts = c, c.Efforts()

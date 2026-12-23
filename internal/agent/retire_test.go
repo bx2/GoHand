@@ -12,7 +12,7 @@ import (
 )
 
 func TestRetireWorkers(t *testing.T) {
-	for _, change := range []string{"rewind", "provider", "endpoint"} {
+	for _, change := range []string{"rewind", "provider", "endpoint", "auth", "keyEnv"} {
 		t.Run(change, func(t *testing.T) {
 			a, _ := conversation(t, nil)
 			defer a.Close()
@@ -70,9 +70,14 @@ func TestRetireWorkers(t *testing.T) {
 				}
 			} else {
 				c := a.Config
-				if change == "provider" {
+				switch change {
+				case "auth":
+					c.Auth = "api_key"
+				case "keyEnv":
+					c.KeyEnv = "OTHER_KEY"
+				case "provider":
 					c.Provider = config.Chat
-				} else {
+				default:
 					c.Base = "https://other.invalid/v1"
 				}
 				if err := a.SelectModel(c); err != nil {
@@ -105,7 +110,7 @@ func TestRetireWorkers(t *testing.T) {
 				}
 			}
 			for _, j := range team.children {
-				if j.worker.Config.Base != a.Config.Base || j.worker.Config.Provider != a.Config.Provider || !strings.Contains(obj.Compact(a.tools), j.id) {
+				if j.worker.Config.Auth != a.Config.Auth || j.worker.Config.KeyEnv != a.Config.KeyEnv || j.worker.Config.Base != a.Config.Base || j.worker.Config.Provider != a.Config.Provider || !strings.Contains(obj.Compact(a.tools), j.id) {
 					t.Fatal("incorrect replacement standby", j.id)
 				}
 			}
@@ -141,5 +146,35 @@ func TestKeepWorkersOnRejectedChangesAndSameEndpoint(t *testing.T) {
 	}
 	if w := a.Workers(); len(w) != 1 || w[0].String("id") != id || !a.hasDirectMessage() {
 		t.Fatal("lost standby or mail", w)
+	}
+}
+
+func TestExternalRewindRetiresWorkers(t *testing.T) {
+	a, req := conversation(t, nil, []Item{say("old root")}, []Item{say("discarded report")}, []Item{say("new root")})
+	defer a.Close()
+	if err := a.EnableActors(1); err != nil {
+		t.Fatal(err)
+	}
+	submit(t, a, "old task")
+	id := a.standingIDs[0]
+	a.MessageWorker(t.Context(), id, "old assignment")
+	a.Drain(t.Context())
+	if !a.hasPending() {
+		t.Fatal("missing report")
+	}
+	b, err := New(a.Session, a.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if err := b.Rewind(0); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.MessageWorker(t.Context(), id, "resume"); !strings.Contains(got, "rewound") {
+		t.Fatal(got)
+	}
+	submit(t, a, "new task")
+	if len(*req) != 3 || strings.Contains(obj.Compact((*req)[2]), "discarded report") || a.standingIDs[0] == id {
+		t.Fatal("discarded context survived external rewind")
 	}
 }

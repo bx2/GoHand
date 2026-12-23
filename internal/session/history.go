@@ -65,6 +65,7 @@ func (u State) UsageFields() obj.Object {
 }
 
 type State struct {
+	RewindID         string        `json:"rewind_id,omitempty"`
 	Workers          WorkerUsage   `json:"workers,omitzero"`
 	PersistentPrefix bool          `json:"persistent_prefix,omitempty"`
 	Fresh            bool          `json:"fresh,omitempty"`

@@ -79,7 +79,7 @@ To talk to a worker directly:
 2. Type a message and press **Enter**. A running worker receives it during generation when supported or at the next step. A finished or stopped worker resumes with its previous conversation. Agents can also message each other directly.
 3. Press **Ctrl+C** in the worker view to stop just that worker. Its edits and conversation remain, and other workers continue. Press **Esc** to return to the parent.
 
-In the parent view, **Esc** during a turn interrupts the parent and all running workers. Closing or switching sessions stops background work. Rewinding or switching providers or API endpoints also stops workers and jobs and clears pending agent messages. These actions don’t undo file edits. While work is running, another terminal can’t run or delete the same session. Each worker’s saved transcript and logs remain under `agents/ID/` in its parent's session folder.
+In the parent view, **Esc** during a turn interrupts the parent and all running workers. Closing or switching sessions stops background work. Rewinding or changing providers, API endpoints, or login methods also stops workers and jobs and clears pending agent messages. These actions don’t undo file edits. While work is running, another terminal can’t run or delete the same session. Each worker’s saved transcript and logs remain under `agents/ID/` in its parent's session folder.
 
 Session totals include worker usage. The context meter shows only the main conversation. For scripts, `-p` lets workers finish before the process exits, without starting another parent review. With `--json`, look for `agent_progress` events. In an ACP editor, GoHand waits for workers to finish before it marks the turn complete.
 

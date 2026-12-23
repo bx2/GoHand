@@ -394,11 +394,12 @@ func (a *Agent) update(c config.Config, explicitModel bool) error {
 			return err
 		}
 	}
-	if switching || old.Model != c.Model || old.Auth != c.Auth || old.KeyEnv != c.KeyEnv {
+	bindingChanged := switching || old.Auth != c.Auth || old.KeyEnv != c.KeyEnv
+	if bindingChanged || old.Model != c.Model {
 		a.Client.Close()
 	}
 	a.Config, a.Session, a.transcript = c, next.Session, next.transcript
-	if switching {
+	if bindingChanged {
 		a.retireWorkers()
 	}
 	a.prompt, a.notes, a.Estimate = next.prompt, next.notes, next.Estimate
