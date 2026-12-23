@@ -131,8 +131,14 @@ func (a *Agent) account(u Item, purpose string) {
 		data["purpose"] = purpose
 	}
 	a.record("model_call", data)
+	if a.self != nil {
+		a.publishUsage(data)
+	} else if a.team != nil {
+		a.team.chargeRoot(cost, known)
+		a.syncWorkers()
+	}
 	if a.Terminal {
-		a.notify("usage", Item{"last_response": m.LastResponse, "usage": m.Usage, "context": m.Context, "cost": m.Cost, "known": m.Known, "auth": m.Auth, "estimate": a.Estimate})
+		a.notify("usage", Item{"workers": m.Workers, "last_response": m.LastResponse, "usage": m.Usage, "context": m.Context, "cost": m.Cost, "known": m.Known, "auth": m.Auth, "estimate": a.Estimate})
 	}
 }
 
@@ -141,10 +147,14 @@ func (a *Agent) costStop() string {
 	if budget == nil {
 		return ""
 	}
-	if !a.Session.State.Known {
+	cost, known := a.Session.State.Cost, a.Session.State.Known
+	if a.team != nil {
+		cost, known = a.team.spent()
+	}
+	if !known {
 		return fmt.Sprintf("Cannot enforce max_cost_usd=%g: the session cost is unknown", *budget)
 	}
-	if a.Session.State.Cost >= *budget {
+	if cost >= *budget {
 		return fmt.Sprintf("max_cost_usd=%g reached", *budget)
 	}
 	return ""
@@ -199,6 +209,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if !retrying {
 			a.addPendingInput(ctx)
 		}
+		a.syncWorkers()
 		m.Turn++
 		for {
 			if !compacted && !retrying {
@@ -233,6 +244,9 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			return failed(ctx.Err())
 		}
 		a.guardShrink = false // The next request now owns the reduced window.
+		if a.team.lines {
+			a.publishView()
+		}
 		a.notify("model_call", Item{"turn": m.Turn})
 		count, prefix, request := len(a.items), a.inputFingerprint(), a.signature(a.Config)
 		a.partial.Reset()
@@ -336,7 +350,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			if ctx.Err() != nil {
 				return failed(ctx.Err())
 			}
-			if err = a.tool(ctx, call, i+1); err != nil {
+			if err = a.tool(ctx, call, i+1, i+1 == len(r.Calls)); err != nil {
 				return failed(err)
 			}
 		}

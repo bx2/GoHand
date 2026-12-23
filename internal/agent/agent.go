@@ -62,8 +62,16 @@ func (o Outcome) OK() bool     { return o.Status == "replied" || o.Status == "do
 func failed(err error) Outcome { return Outcome{"error", err.Error()} }
 
 type Agent struct {
-	trace session.Recorder
-	timer responseTimer
+	team         *agentTeam
+	standbys     int
+	standingIDs  []string
+	standbyTools []Item
+	view         *callView
+	self         *subagent
+	initial      func() (string, error)
+	notifyMu     sync.Mutex
+	trace        session.Recorder
+	timer        responseTimer
 	transcript
 	Session            session.Session
 	Config             config.Config
@@ -106,6 +114,7 @@ func New(s session.Session, c config.Config) (*Agent, error) {
 	if err := a.load(s); err != nil {
 		return nil, err
 	}
+	a.initTeam()
 	return a, nil
 }
 
@@ -122,6 +131,8 @@ func (a *Agent) EnableTracing() {
 		}
 	}
 }
+
+const builtInTools = "Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and stop_agent."
 
 // Publish the prompt, editable transcript and matching session metadata together.
 // On failure a retry must still see the previous hash and try the full load again.
@@ -160,8 +171,10 @@ func (a *Agent) setPrompt(s session.Session, prompt string) {
 		part = "an image_url part"
 	}
 	if a.Config.SystemPromptPath == "" {
-		// Sessions created before parallel keep a copy of the old tool list.
-		prompt = strings.ReplaceAll(prompt, "\nTool: bash.\n", "\nTools: bash and parallel.\n")
+		// Older sessions keep a copy of their original tool list.
+		for _, old := range []string{"Tool: bash.", "Tools: bash and parallel.", "Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and cancel_agent."} {
+			prompt = strings.ReplaceAll(prompt, "\n"+old+"\n", "\n"+builtInTools+"\n")
+		}
 	}
 	a.prompt = strings.NewReplacer("{transcript_path}", s.File(session.TranscriptFile), "{image_part}", part).Replace(prompt)
 	if a.Config.Progress {
@@ -206,6 +219,9 @@ func (a *Agent) ApplyCatalog(ctx context.Context, wait bool) bool {
 func (a *Agent) Items() []Item { return slices.Clone(a.items) }
 func (a *Agent) notify(kind string, d Item) {
 	if a.Notify != nil {
+		// Child progress can arrive while the parent is streaming.
+		a.notifyMu.Lock()
+		defer a.notifyMu.Unlock()
 		a.Notify(kind, d)
 	}
 }
@@ -271,16 +287,20 @@ func (a *Agent) repair() {
 }
 
 func (a *Agent) withWriter(fn func() error) error {
-	return a.Session.WithWriter(func(fresh session.Session) error {
+	write := func(fresh session.Session) error {
 		if err := a.refresh(fresh); err != nil {
 			return err
 		}
 		a.issue = nil
 		return fn()
-	})
+	}
+	if a.self != nil || a.team == nil {
+		return a.Session.WithWriter(write)
+	}
+	return a.team.withWriter(write)
 }
 
-func (a *Agent) refresh(fresh session.Session) error {
+func (a *Agent) checkBinding(fresh session.Session) error {
 	// Model and effort can be overridden on resume. The endpoint and
 	// native transcript format, however, belong to the saved session.
 	saved, err := fresh.Config()
@@ -294,6 +314,15 @@ func (a *Agent) refresh(fresh session.Session) error {
 	// without moving this conversation. Never write back the stale binding.
 	if saved.Auth != a.Config.Auth || saved.KeyEnv != a.Config.KeyEnv || !maps.Equal(saved.ProviderAuth, a.Config.ProviderAuth) {
 		return errors.New("the session login changed; reopen the session before continuing")
+	}
+	return nil
+}
+
+func (a *Agent) refresh(fresh session.Session) error {
+	if a.self != nil || a.team == nil {
+		if err := a.checkBinding(fresh); err != nil {
+			return err
+		}
 	}
 	previous := a.Session
 	if fresh.State.Hash != previous.State.Hash || fresh.HasToolProgress() || previous.HasToolProgress() {
@@ -323,6 +352,13 @@ func (a *Agent) request() model.Request {
 	r := model.Request{
 		Config: a.Config, ID: a.Session.CacheID, Prompt: a.prompt, Home: a.Session.Path,
 		Items: a.items, Tools: a.tools, Steerable: a.Terminal, PersistentPrefix: a.Session.State.PersistentPrefix,
+	}
+	if a.team != nil && a.team.jobs != nil && a.Config.SystemPromptPath == "" && strings.Contains(r.Prompt, builtInTools) {
+		names := make([]string, len(a.tools))
+		for i, tool := range a.tools {
+			names[i] = tool.String("name")
+		}
+		r.Prompt = strings.Replace(r.Prompt, builtInTools, "Tools: "+strings.Join(names, ", ")+".", 1)
 	}
 	if a.Session.State.Deadline > 0 {
 		r.Deadline = time.Unix(a.Session.State.Deadline, 0)
@@ -367,11 +403,15 @@ func (a *Agent) update(c config.Config, explicitModel bool) error {
 			return err
 		}
 	}
-	if switching || old.Model != c.Model || old.Auth != c.Auth || old.KeyEnv != c.KeyEnv {
+	bindingChanged := switching || old.Auth != c.Auth || old.KeyEnv != c.KeyEnv
+	if bindingChanged || old.Model != c.Model {
 		a.Client.Close()
 	}
 	a.Config, a.Session, a.transcript = c, next.Session, next.transcript
 	a.resumeFrom = ""
+	if bindingChanged {
+		a.retireWorkers()
+	}
 	a.prompt, a.notes, a.Estimate = next.prompt, next.notes, next.Estimate
 	if edit != nil {
 		a.notify("context_edit", edit)
@@ -440,7 +480,12 @@ func (a *Agent) UpdateAuth(c config.Config) error {
 		if err := a.Session.SaveConfig(saved); err != nil {
 			return err
 		}
+		changed := a.Config.Auth != c.Auth || a.Config.KeyEnv != c.KeyEnv
 		a.Config.Auth, a.Config.KeyEnv, a.Config.ProviderAuth = c.Auth, c.KeyEnv, c.ProviderAuth
+		if changed {
+			a.Client.Close()
+			a.retireWorkers()
+		}
 		return nil
 	})
 }
@@ -479,10 +524,7 @@ func (a *Agent) Wait(ctx context.Context, ms any) string {
 	timer := time.NewTimer(min(time.Duration(val)*time.Millisecond, time.Until(time.Unix(a.Session.State.Deadline, 0))))
 	defer timer.Stop()
 	for {
-		a.inboxMu.Lock()
-		pending := len(a.inbox) > 0 && !a.inputHeld()
-		a.inboxMu.Unlock()
-		if pending {
+		if a.hasPending() {
 			return "Sleep interrupted by a user message."
 		}
 		select {

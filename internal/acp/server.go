@@ -135,6 +135,7 @@ func (s *server) dispatch(method string, id any, p item) item {
 			if c.cancel != nil {
 				c.cancel()
 			}
+			c.agent.InterruptWorkers()
 			return success(item{})
 		}
 		msg, err := content(p["prompt"])

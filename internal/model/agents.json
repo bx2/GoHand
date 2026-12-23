@@ -1,0 +1,58 @@
+[
+  {
+    "type": "function",
+    "name": "spawn_agent",
+    "strict": false,
+    "description": "Starts an independent GoHand conversation in the background and returns its ID immediately. Workers share the folder, permissions, skills, MCP access and tools (including bash, parallel and spawn_agent). They can keep working across turns in this open session. Completion reports arrive in the parent inbox.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "task": {"type": "string", "description": "The worker’s initial request."},
+        "context": {"type": "string", "enum": ["fresh", "fork"], "description": "fresh (default): task and environment only. fork: start from your current model context before this tool batch. Both continue independently."},
+        "model": {"type": "string", "description": "Model ID on the same provider. Defaults to inherit."},
+        "effort": {"type": "string", "description": "Reasoning effort for that model. Defaults to inherit."}
+      },
+      "required": ["task"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "send_message",
+    "description": "Sends a message to another agent by ID, including siblings, root or parent. It can steer a live call, queue for the next step or resume an idle worker in its existing conversation. An idle root receives mail on its next turn.",
+    "parameters": {
+      "type": "object",
+      "properties": {"id": {"type": "string"}, "message": {"type": "string"}},
+      "required": ["id", "message"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "list_agents",
+    "description": "Lists this session’s agents, IDs, parents, tasks, status and your own entry, without waiting.",
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": false}
+  },
+  {
+    "type": "function",
+    "name": "wait_agent",
+    "strict": false,
+    "description": "Returns worker results and usage in ID order, waiting for the current runs. With no IDs, selects all direct children. Other incoming messages can interrupt the wait; running entries are unfinished.",
+    "parameters": {
+      "type": "object",
+      "properties": {"ids": {"type": "array", "items": {"type": "string"}, "minItems": 1}},
+      "additionalProperties": false
+    }
+  },
+  {
+    "type": "function",
+    "name": "stop_agent",
+    "description": "Stops the current run of one worker by ID, leaving its conversation, descendants and file changes intact. A message can resume it.",
+    "parameters": {
+      "type": "object",
+      "properties": {"id": {"type": "string"}},
+      "required": ["id"],
+      "additionalProperties": false
+    }
+  }
+]

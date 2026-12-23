@@ -49,6 +49,11 @@
     "progress_updates": null
   },
 
+  "subagents": {
+    "actors": 0,
+    "private_lines": false
+  },
+
   "shell": {
     "timeout_s": 120,
     "environment": {

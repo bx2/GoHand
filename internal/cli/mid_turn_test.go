@@ -1696,3 +1696,59 @@ func TestYankReservesUndoMarkers(t *testing.T) {
 		t.Fatal("undo bound literal markers to cut attachments")
 	}
 }
+
+func TestIdleLevelsWithBackgroundJob(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	defer u.closeAgent()
+	u.submit("run a job")
+	request()
+	reply(Item{"type": "function_call", "name": "bash", "call_id": "job", "arguments": `{"command":"sleep 30","background":true}`}, 100)
+	request()
+	reply(model.Assistant(config.Responses, "working"), 120)
+	finishImageTurn(t, u)
+	if lock, err := u.s.Lock(); err == nil {
+		lock.Close()
+		t.Fatal("expected the job to keep the session locked")
+	}
+	u.key(termui.Faster)
+	u.key(termui.Lower)
+	u.finishLevelSave()
+	saved, err := u.s.Config()
+	if err != nil || saved.Speed() != "fast" || saved.Effort != "medium" || u.a.Config.Speed() != "fast" || u.a.Config.Effort != "medium" {
+		t.Fatal("background job blocked idle settings", err, saved.Speed(), saved.Effort)
+	}
+	if lock, err := u.s.Lock(); err == nil {
+		lock.Close()
+		t.Fatal("settings released the active job's lock")
+	}
+}
+
+func TestSharedShellStaysOnLoginEndpoint(t *testing.T) {
+	for _, when := range []string{"before", "after"} {
+		t.Run(when, func(t *testing.T) {
+			u := sessionApp(t, config.OpenAI)
+			defer u.closeAgent()
+			u.cancel = func() {}
+			u.userShell("!printf 'only-%s' original")
+			shell := nextShellEvent(t, u)
+			if when == "before" {
+				shell.done()
+			}
+			if err := services[2].defaults(); err != nil {
+				t.Fatal(err)
+			}
+			u.cancel = nil
+			u.finishWork(func() queueAction { return u.connected(services[2], "connected", nil) }, false)
+			if when == "after" {
+				shell.done()
+			}
+			saved, err := u.s.Config()
+			if err != nil || saved.Provider == config.Chat && strings.Contains(obj.Compact(u.a.Items()), "only-original") {
+				t.Fatal("shell output crossed providers", err)
+			}
+			if when == "after" && saved.Provider != config.Chat {
+				t.Fatal("expected login to switch the empty session")
+			}
+		})
+	}
+}

@@ -35,6 +35,7 @@ func (u *app) rewind() {
 				return
 			}
 			u.s = u.a.Session
+			u.resetWorkers()
 			u.estimate = 0
 			u.reloadHistory()
 			u.setDraft(editorDraft{})

@@ -34,6 +34,7 @@ var builtins = []choice{
 	{Label: "/new", Hint: "start a new session in this directory"},
 	{Label: "/rename", Hint: "give this session a title"},
 	{Label: "/session", Hint: "session details, model, usage and resume command (also /status)"},
+	{Label: "/subagents", Hint: "view, message or stop a background agent"},
 	{Label: "/quit", Hint: "leave (Ctrl-D also works)"},
 	{Label: "/model", Hint: "switch model or provider"},
 	{Label: "/effort", Hint: "reasoning effort, among those the model takes"},
@@ -65,7 +66,7 @@ func (u *app) slash(cmd, arg string) bool {
 	if !slices.ContainsFunc(builtins, func(v choice) bool { return v.Label == cmd }) {
 		return false
 	}
-	if u.busy() && !slices.Contains([]string{"/quit", "/help", "/thinking", "/theme", "/mouse", "/vim", "/copy", "/usage", "/session", "/skills", "/effort", "/speed", "/window", "/model"}, cmd) {
+	if u.busy() && !slices.Contains([]string{"/quit", "/help", "/thinking", "/theme", "/mouse", "/vim", "/copy", "/usage", "/session", "/subagents", "/skills", "/effort", "/speed", "/window", "/model"}, cmd) {
 		u.editor.Set(strings.TrimSpace(cmd + " " + arg))
 		u.show(cmd + " runs once the model is done; it is back in the input (esc stops the model)")
 		return true
@@ -77,7 +78,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 9: "Session", 13: "Model", 18: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 9: "Session", 14: "Model", 19: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
@@ -107,6 +108,8 @@ func (u *app) slash(cmd, arg string) bool {
 		} else {
 			u.rename(arg)
 		}
+	case "/subagents":
+		u.pickWorker()
 	case "/session", "/usage":
 		if cmd == "/session" {
 			title := u.s.Title

@@ -25,6 +25,8 @@ func (r ShellOutput) text() string {
 }
 
 type QueuedInput struct {
+	mail     *agentMail
+	incoming *transfer
 	Message
 	Shell      *ShellOutput
 	ID         int
@@ -33,10 +35,20 @@ type QueuedInput struct {
 	OverBudget bool // arrived after validation and no longer fits the new window
 }
 
+func (m QueuedInput) isPrompt() bool { return m.Shell == nil && m.mail == nil }
+
 func (a *Agent) Queue(m Message) QueuedInput { return a.enqueue(QueuedInput{Message: m}) }
 
 func (a *Agent) QueueShell(result ShellOutput) QueuedInput {
 	return a.enqueue(QueuedInput{Message: Message{Text: result.text()}, Shell: &result})
+}
+
+// Pending shared output belongs to the current endpoint even before it
+// reaches the transcript. A login must not treat that session as empty.
+func (a *Agent) HasPendingShell() bool {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	return slices.ContainsFunc(a.inbox, func(m QueuedInput) bool { return m.Shell != nil })
 }
 
 func (a *Agent) enqueue(m QueuedInput) QueuedInput {
@@ -46,7 +58,8 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	m.ID = a.nextInputID
 	// A steer inherits the in-flight model and tier. Keep input behind a
 	// pending settings change or any earlier message waiting for the next call.
-	if a.settings == nil && !a.inputHeld() && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
+	steerable := m.mail == nil || !m.mail.job && m.mail.completion == nil
+	if steerable && a.settings == nil && !a.inputHeld() && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
 		m.Forwarded = a.Client.Steering.Send(model.Steer{ID: m.ID, Text: m.Text, Images: m.Images})
 	}
 	a.inbox = append(a.inbox, m)
@@ -57,8 +70,8 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	return m
 }
 
-// A rejection must block both delivery and steering until the terminal sees
-// it, even if the inbox was empty when the worker rejected the change.
+// A rejection must block terminal input until the terminal sees it, even
+// if the inbox was empty when the worker rejected the change.
 // Called with inboxMu held.
 func (a *Agent) inputHeld() bool {
 	return a.rejected || slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return q.Restore })
@@ -84,10 +97,20 @@ func (a *Agent) AcknowledgeSettings(failed bool) {
 	}
 	a.rejected = false
 	for i, m := range a.inbox {
-		if m.Shell == nil {
+		if m.isPrompt() {
 			a.inbox[i].Restore = true
 		}
 	}
+}
+
+// Only terminal input belongs to a settings preview. Workers and jobs can
+// still reach the next model step while drafts await confirmation.
+// Called with inboxMu held.
+func (a *Agent) eligibleInputs() func(QueuedInput) bool {
+	if a.inputHeld() {
+		return isMail
+	}
+	return allInputs
 }
 
 // A smaller window must also fit the follow-ups waiting at this boundary.
@@ -95,17 +118,24 @@ func (a *Agent) AcknowledgeSettings(failed bool) {
 // snapshotting images to disk or blocking new edits during the estimate.
 func (a *Agent) pendingTokens(provider string) int {
 	a.inboxMu.Lock()
-	pending, held := slices.Clone(a.inbox), a.inputHeld()
+	match, pending := a.budgetedInputs(), slices.Clone(a.inbox)
 	a.inboxMu.Unlock()
-	return queuedTokens(provider, pending, held)
+	return queuedTokens(provider, pending, match)
 }
 
-func queuedTokens(provider string, pending []QueuedInput, held bool) int {
+// A held prompt returns to the editor, but shared shell results are saved
+// at settlement even when only mail can reach the next inference.
+func (a *Agent) budgetedInputs() func(QueuedInput) bool {
+	if a.inputHeld() {
+		return func(q QueuedInput) bool { return !q.isPrompt() }
+	}
+	return allInputs
+}
+
+func queuedTokens(provider string, pending []QueuedInput, match func(QueuedInput) bool) int {
 	n := 0
 	for _, m := range pending {
-		// Held prompts return to the editor. Shared shell output is always
-		// committed to the transcript at settlement, even behind a held draft.
-		if held && m.Shell == nil {
+		if !match(m) {
 			continue
 		}
 		parts := append([]Item{model.Input(m.Text)}, m.Images...)
@@ -114,21 +144,27 @@ func queuedTokens(provider string, pending []QueuedInput, held bool) int {
 	return n
 }
 
-// Check precisely the batch about to be drained, with inboxMu held. A late
-// Enter cannot trigger a paid summary under the just-reduced window.
-func (a *Agent) guardInput() {
+// Check the batch about to be drained with inboxMu held. Late input cannot
+// force a summary under the just-reduced window or turn mail into a draft.
+func (a *Agent) guardInput() func(QueuedInput) bool {
 	if !a.guardShrink || a.Config.Window <= 0 || len(a.inbox) == 0 {
-		return
+		return a.eligibleInputs()
 	}
-	used := a.contextTokens(a.items, a.Config, !a.Session.State.Pending)
-	if n := queuedTokens(a.Config.Provider, a.inbox, a.inputHeld()); n == 0 || used+n <= inputLimit(a.Config) {
-		return
+	remaining := inputLimit(a.Config) - a.contextTokens(a.items, a.Config, !a.Session.State.Pending)
+	if n := queuedTokens(a.Config.Provider, a.inbox, a.budgetedInputs()); n == 0 || n <= remaining {
+		return a.eligibleInputs()
 	}
-	// Shell results are also input. Hold them for persistence between turns,
-	// never let them force a summary or release a later follow-up.
-	for i := range a.inbox {
-		a.inbox[i].Restore, a.inbox[i].OverBudget = true, true
+	// Hold terminal prompts and shell output for review or persistence.
+	// Deliver mail separately if it fits, otherwise leave it in the inbox.
+	for i, m := range a.inbox {
+		if !isMail(m) {
+			a.inbox[i].Restore, a.inbox[i].OverBudget = true, true
+		}
 	}
+	if queuedTokens(a.Config.Provider, a.inbox, isMail) <= remaining {
+		return isMail
+	}
+	return nil
 }
 
 // Settle settings and take eligible input at the same boundary. A second
@@ -140,16 +176,17 @@ func (a *Agent) addPendingInput(ctx context.Context) bool {
 		a.applyPendingSettings()
 		a.inboxMu.Lock()
 	}
-	a.guardInput()
-	if ctx.Err() != nil || a.inputHeld() {
+	match := a.guardInput()
+	if ctx.Err() != nil || match == nil {
 		a.inboxMu.Unlock()
 		return false
 	}
-	messages := a.drainInput()
+	messages := a.takeInputsLocked(match)
 	a.inboxMu.Unlock()
 	for _, msg := range messages {
-		if msg.Shell != nil {
+		if !msg.isPrompt() {
 			a.appendContext(msg.Text, msg.Shell)
+			a.received(msg.incoming, "context")
 		} else {
 			a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
 		}
@@ -162,13 +199,7 @@ func (a *Agent) TakePending() []QueuedInput {
 	defer a.inboxMu.Unlock()
 	a.guardInput()
 	a.guardShrink = false
-	return a.drainInput()
-}
-
-func (a *Agent) drainInput() []QueuedInput {
-	in := a.inbox
-	a.inbox = nil
-	return in
+	return a.takeInputsLocked(func(q QueuedInput) bool { return q.mail == nil })
 }
 
 // A successor can be interrupted or retried after committing a steer. Its
@@ -207,7 +238,8 @@ func (a *Agent) steered(id int) {
 	m := a.inbox[i]
 	a.inbox = slices.Delete(a.inbox, i, i+1)
 	a.inboxMu.Unlock()
-	if m.Shell != nil {
+	a.received(m.incoming, "steer")
+	if !m.isPrompt() {
 		a.recordContext(m.Text, m.Shell)
 	} else {
 		m.Images = model.SnapshotParts(a.Session.Path, m.Images)
@@ -224,7 +256,7 @@ func (a *Agent) requeue(id int) {
 	for i, m := range a.inbox {
 		if m.Forwarded && (id == 0 || m.ID == id) {
 			a.inbox[i].Forwarded = false
-			if m.Shell == nil {
+			if m.isPrompt() {
 				ids = append(ids, m.ID)
 			}
 		}
@@ -242,7 +274,7 @@ func (a *Agent) Unqueue(id int) (QueuedInput, bool) {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	for i, m := range a.inbox {
-		if m.ID == id && m.Shell == nil && !m.Forwarded {
+		if m.ID == id && m.isPrompt() && !m.Forwarded {
 			a.inbox = slices.Delete(a.inbox, i, i+1)
 			m.Restore = m.Restore || a.rejected
 			return m, true

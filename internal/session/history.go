@@ -65,6 +65,8 @@ func (u State) UsageFields() obj.Object {
 }
 
 type State struct {
+	RewindID         string        `json:"rewind_id,omitempty"`
+	Workers          WorkerUsage   `json:"workers,omitzero"`
 	PersistentPrefix bool          `json:"persistent_prefix,omitempty"`
 	Fresh            bool          `json:"fresh,omitempty"`
 	LastResponse     ResponseStats `json:"last_response,omitzero"`
@@ -109,6 +111,12 @@ func (s Session) Cost() string {
 
 func (s Session) record(kind string, fields Event) Event {
 	return fields.With(Event{"type": kind, "timestamp": time.Now().UTC().Format(time.RFC3339Nano), "turn": s.State.Turn})
+}
+
+// AppendActivity records cross-conversation metadata. There is no single
+// owner turn: workers and jobs can be active while the root is idle.
+func (s Session) AppendActivity(fields Event) error {
+	return appendEvent(s.File(HistoryFile), fields.With(Event{"type": "agent_activity", "timestamp": time.Now().UTC().Format(time.RFC3339Nano)}))
 }
 
 func (s Session) Append(kind string, fields Event) error {
@@ -168,10 +176,27 @@ func appendEvent(path string, first Event, rest ...Event) error {
 }
 
 func Create(c config.Config, interactive bool, prompt string) (Session, error) {
-	now := time.Now()
-	id := now.Format("20060102-150405") + "-" + files.ID(3)
-	s := Session{ID: id, Path: config.Path("sessions", id), CacheID: files.UUIDHex(), Created: now, Dir: c.Dir, Interactive: interactive, State: State{Known: true}}
-	if err := os.MkdirAll(config.Path("sessions"), 0700); err != nil {
+	id := time.Now().Format("20060102-150405") + "-" + files.ID(3)
+	return create(c, interactive, prompt, config.Path("sessions"), id, files.UUIDHex())
+}
+
+// A child gets a private writer, transcript and logs, never a second entry
+// in the session picker. The parent already owns its writer lock.
+func (s Session) CreateChild(c config.Config) (Session, error) {
+	prompt, err := os.ReadFile(s.File("prompt.md"))
+	if err != nil {
+		return Session{}, err
+	}
+	key := s.CacheID
+	if c.Provider != config.Responses {
+		key = files.UUIDHex()
+	}
+	return create(c, false, string(prompt), s.File("agents"), files.ID(4), key)
+}
+
+func create(c config.Config, interactive bool, prompt, root, id, cacheID string) (Session, error) {
+	s := Session{ID: id, Path: filepath.Join(root, id), CacheID: cacheID, Created: time.Now(), Dir: c.Dir, Interactive: interactive, State: State{Known: true}}
+	if err := os.MkdirAll(root, 0700); err != nil {
 		return s, err
 	}
 	if err := os.Mkdir(s.Path, 0700); err != nil {
@@ -242,7 +267,8 @@ func clipTitle(text string) string {
 }
 
 type metadata struct {
-	RequestHash                        string `json:"sha256"`
+	WorkerDelta                        *WorkerUsage `json:"worker_delta"`
+	RequestHash                        string       `json:"sha256"`
 	Type, ID, CWD, Status, Title, Text string
 	CacheID                            string    `json:"session_id"`
 	Timestamp                          time.Time `json:"timestamp"`
@@ -275,13 +301,21 @@ func (s *Session) apply(e metadata) {
 		}
 	case "trace_request":
 		s.LastRequest = e.RequestHash
+	case "model_call", "worker_usage":
+		if e.WorkerDelta != nil {
+			s.State.AddWorkers(*e.WorkerDelta)
+		}
 	case "tool_call":
 		s.State.Tools++
 	case "tool_result":
 		s.State.Bash = max(s.State.Bash, e.Bash)
 	case "tool_batch", "checkpoint", "finish", "fork":
 		if e.State != nil {
+			workers := s.State.Workers
 			s.State = *e.State
+			if e.Type != "fork" {
+				s.State.IncludeWorkers(workers)
+			}
 		}
 		s.Status = e.Status
 	}

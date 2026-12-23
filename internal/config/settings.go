@@ -54,6 +54,10 @@ var settingGroups = map[string]map[string]string{
 		"auto_titles":      "session_titles",
 		"progress_updates": "progress_updates",
 	},
+	"subagents": {
+		"actors":        "actors",
+		"private_lines": "private_lines",
+	},
 	"shell": {
 		"timeout_s":   "bash_timeout_s",
 		"environment": "shell_environment_policy",
@@ -145,6 +149,8 @@ func groupSettings(o, original obj.Object) {
 	}
 }
 
+const MaxActors = 64
+
 func Load() (obj.Object, error) {
 	p := Path("config.json")
 	s, err := files.Object(p)
@@ -156,6 +162,17 @@ func Load() (obj.Object, error) {
 	}
 	if err = validateCompaction(s["compaction"]); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	if v := s["actors"]; v != nil {
+		n, ok := v.(float64)
+		if !ok || n < 0 || n > MaxActors || n != float64(int(n)) {
+			return nil, fmt.Errorf("%s: subagents.actors must be an integer from 0 to %d", p, MaxActors)
+		}
+	}
+	if v := s["private_lines"]; v != nil {
+		if _, ok := v.(bool); !ok {
+			return nil, fmt.Errorf("%s: subagents.private_lines must be a boolean", p)
+		}
 	}
 	return s, nil
 }

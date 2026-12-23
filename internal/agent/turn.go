@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"gohand/internal/model"
@@ -13,7 +14,9 @@ type Turn struct {
 	Message
 	InitialContext func() (string, error) // evaluated only for the first prompt, including after rewind
 	ResumeContext  string                 // optional, e.g. an editor's refreshed server list
-	HeadlessTask   bool                   // only a new -p task ends in "done" rather than "replied"
+	incoming       *transfer
+	mailOnly       bool // a direct message reactivated a worker
+	HeadlessTask   bool // only a new -p task ends in "done" rather than "replied"
 }
 
 // Submit a plain prompt without adding environment instructions.
@@ -79,7 +82,7 @@ func (a *Agent) beginTurn(t Turn) error {
 			return err
 		}
 	}
-	if a.Terminal {
+	if a.Terminal && !t.mailOnly {
 		p.checkpoint, err = a.checkpoint()
 		if err != nil {
 			return err
@@ -91,7 +94,16 @@ func (a *Agent) beginTurn(t Turn) error {
 		p.input = initial + t.Text
 		p.Text = strings.TrimSuffix(t.Text, "\n")
 	}
-	a.add(p)
+	// Parent mail accumulated between turns predates the new prompt. A
+	// worker, however, can receive mail as soon as its ID is published:
+	// let the loop deliver it after the initial assignment, never before.
+	if a.self == nil {
+		a.deliverMail()
+	}
+	if !t.mailOnly {
+		a.add(p)
+		a.received(t.incoming, "first")
+	}
 	a.Session.State.Fresh = false
 	return a.save("running")
 }
@@ -100,7 +112,10 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	if err := a.Config.Check(); err != nil {
 		return failed(err)
 	}
-	if ctx.Err() != nil {
+	// A worker can be stopped before this goroutine gets scheduled. Save
+	// its initial task and environment even then, so a later message can
+	// resume it. The loop checks cancellation before calling the model.
+	if ctx.Err() != nil && (a.self == nil || turn.mailOnly) {
 		return Outcome{"interrupted", "interrupted by the user"}
 	}
 	a.reload("between turns")
@@ -108,10 +123,28 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	a.flush()
 	a.Session.State.Deadline = 0
 	a.partial.Reset()
+	if a.self == nil {
+		if turn.InitialContext != nil {
+			turn.InitialContext = sync.OnceValues(turn.InitialContext)
+		}
+		a.initial = turn.InitialContext
+		if err := a.prepareStandbys(ctx); err != nil {
+			return failed(err)
+		}
+		a.team.setActive(true)
+		defer a.team.setActive(false)
+	}
 	if err := a.beginTurn(turn); err != nil {
 		return failed(err)
 	}
 	result := a.loop(ctx, turn.HeadlessTask)
+	if a.team.lines {
+		a.clearView()
+	}
+	if a.self == nil && ctx.Err() != nil {
+		a.team.stopAll(false)
+	}
+	a.syncWorkers()
 	if ctx.Err() != nil {
 		a.items, _ = model.Pair(a.Config.Provider, a.items, "[interrupted by the user before this finished]")
 		if cut := strings.TrimSpace(a.partial.String()); cut != "" {

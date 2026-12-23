@@ -98,6 +98,10 @@ func (u *app) key(k string) {
 		u.screen.Reset()
 		return
 	}
+	if u.view != nil {
+		u.workerKey(k)
+		return
+	}
 	if strings.HasPrefix(k, "\x1b[<") {
 		u.mouse(k)
 		return
@@ -588,12 +592,16 @@ func (u *app) userShell(s string) {
 				// Reopen without UI callbacks: even a context-edit notice from
 				// the original session must not appear in the new conversation.
 				cfg, err := origin.Config()
-				if err != nil {
+				if err != nil || cfg.Provider != c.Provider || cfg.Base != c.Base {
 					return restoreDraft
 				}
 				if a, err := agent.New(origin, cfg); err == nil {
 					_ = a.ShareShell(result)
 				}
+				return restoreDraft
+			}
+			if c.Provider != u.c.Provider || c.Base != u.c.Base {
+				u.say("Provider changed. This shell output was not shared.")
 				return restoreDraft
 			}
 			later := "with your next message"

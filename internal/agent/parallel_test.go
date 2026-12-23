@@ -94,7 +94,7 @@ func TestParallelInvalidBatchRunsNothing(t *testing.T) {
 		[]Item{cmd, cmd.With(Item{"timeout_s": 1.5})}, []Item{cmd, cmd.With(Item{"timeout_s": nil})},
 	} {
 		call := model.Call{ID: fmt.Sprint(i), Name: "parallel", Args: obj.Compact(Item{"commands": commands})}
-		if err := a.tool(t.Context(), call, i+1); err != nil {
+		if err := a.tool(t.Context(), call, i+1, true); err != nil {
 			t.Fatal(err)
 		}
 		if it := a.items[i]; model.AnswerID(it) != call.ID || !strings.Contains(it.String("output"), "nothing was run") {
