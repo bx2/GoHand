@@ -187,8 +187,20 @@ func TestModelPickerSwitchesStartedConversation(t *testing.T) {
 	}
 	u.submit("/model another/model:free")
 	check(config.OpenRouter, "another/model:free")
+	// An explicit login supersedes the remembered auth=none on OpenAI.
+	openai := services[1]
+	msg, err := openai.save("new-key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.connected(openai, msg, nil)
+	check(config.OpenRouter, "another/model:free")
+	u.open(u.a.Session, false, false)
 	u.submit("/model openai:gpt-6.1-sol")
 	check(config.OpenAI, "gpt-6.1-sol")
+	if u.c.Auth != "api_key" {
+		t.Fatalf("login ignored: %s", u.c.Auth)
+	}
 	t.Setenv("OPENROUTER_API_KEY", "")
 	u.submit("/model openrouter:vendor/model")
 	check(config.OpenAI, "gpt-6.1-sol")

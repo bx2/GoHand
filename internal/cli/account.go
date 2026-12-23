@@ -284,6 +284,19 @@ func (u *app) connected(s service, msg string, err error) queueAction {
 		return restoreDraft
 	}
 	if !u.s.Empty() && (u.c.Provider != c.Provider || u.c.Base != c.Base) {
+		// An explicit login replaces an earlier key override for this endpoint,
+		// but must not move the conversation or change its active credentials.
+		provider := modelProvider(c)
+		if _, remembered := u.c.ProviderAuth[provider]; remembered {
+			current := u.c
+			current.ProviderAuth = maps.Clone(current.ProviderAuth)
+			current.ProviderAuth[provider] = config.EndpointAuth{Auth: c.Auth, KeyEnv: c.KeyEnv}
+			if err := u.a.Update(current); err != nil {
+				u.error(err)
+				return restoreDraft
+			}
+			u.useModel(current)
+		}
 		u.say("New sessions use " + s.label + ". This session stays on " + u.c.Model + ". Switch with /model or start a new session with /new.")
 		return restoreDraft
 	}
