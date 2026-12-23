@@ -88,10 +88,6 @@ func (c Config) updateEndpoint(edit func(obj.Object)) (bool, error) {
 	return err == nil, err
 }
 
-func (c Config) SaveDefaultModel() (bool, error) {
-	return c.updateEndpoint(func(o obj.Object) { o["model"] = c.Model })
-}
-
 type ShellPolicy struct {
 	Inherit       string         `json:"inherit"`
 	IgnoreDefault *bool          `json:"ignore_default_excludes"`

@@ -41,7 +41,7 @@ func settingsApp(t *testing.T) (*app, func() Item, func(Item, int)) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	u := windowApp(t, srv.URL)
+	u := windowModelApp(t, srv.URL, config.DefaultModel)
 	t.Cleanup(u.interrupt)
 	u.screen.Width, u.screen.Height = 100, 30
 	u.opts.settings["api_base"] = srv.URL
@@ -343,9 +343,10 @@ func TestPendingWindowSurvivesModelSelection(t *testing.T) {
 				t.Fatal("lost model selection", u.footer())
 			}
 			u.submit("/new")
-			if modelID != config.PersistentModel {
-				u.submit("/model " + config.PersistentModel)
+			if u.c.Model != config.DefaultModel {
+				t.Fatal("switch changed the model for new sessions", u.c.Model)
 			}
+			u.submit("/model " + config.PersistentModel)
 			if u.c.Window != 872000 {
 				t.Fatal("lost the personal window preference", u.c.Window)
 			}
@@ -473,7 +474,7 @@ func TestEmptyReplyRetriesKeepSettings(t *testing.T) {
 	finishImageTurn(t, u)
 }
 
-func TestRejectedWindowKeepsAcceptedModelDefault(t *testing.T) {
+func TestRejectedWindowKeepsAcceptedModelInSession(t *testing.T) {
 	u, request, reply := settingsApp(t)
 	u.submit("/model " + config.PersistentModel)
 	u.submit("/window extended")
@@ -486,9 +487,13 @@ func TestRejectedWindowKeepsAcceptedModelDefault(t *testing.T) {
 	if u.c.Model != "gpt-6.2-sol" || !strings.Contains(visibleLines(u.conversation()), "/compact") {
 		t.Fatal("expected a rejected window and accepted model", u.footer())
 	}
-	u.submit("/new")
+	u.open(u.s, false, false)
 	if u.c.Model != "gpt-6.2-sol" {
-		t.Fatal("lost the accepted model default", u.c.Model)
+		t.Fatal("lost the accepted model on resume", u.c.Model)
+	}
+	u.submit("/new")
+	if u.c.Model != config.DefaultModel {
+		t.Fatal("switch changed the default model", u.c.Model)
 	}
 }
 
@@ -558,6 +563,10 @@ func TestSwitchDoesNotSaveTemporaryTier(t *testing.T) {
 			u.open(u.s, false, false)
 			if u.c.Model != modelID || u.c.Speed() != "standard" || u.c.Effort != "high" {
 				t.Fatal("resumed with a temporary override", u.c.Model, u.c.Speed(), u.c.Effort)
+			}
+			u.submit("/new")
+			if u.c.Model != "gpt-6.2-sol" || u.c.Speed() != "standard" || u.c.Effort != "high" {
+				t.Fatal("expected only the startup model in the new session", u.c.Model, u.c.Speed(), u.c.Effort)
 			}
 		})
 	}

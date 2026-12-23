@@ -133,6 +133,11 @@ func (s Settings) configure(c *config.Config) error {
 	if s.Window != "" {
 		return c.SetWindow(s.Window)
 	}
+	// Reselecting a model skips SetModel to preserve its active levels.
+	// Still pick up a newly discovered window unless explicitly configured.
+	if s.Switch {
+		c.RefreshWindow()
+	}
 	return nil
 }
 

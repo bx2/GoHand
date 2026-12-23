@@ -70,8 +70,8 @@ func (u *app) settingsApplied(r agent.SettingsResult) {
 	if r.Err != nil {
 		u.levelError(r.Err)
 	}
-	if r.ModelSelected {
-		u.saveDefaultModel(c)
+	if r.ModelSelected && u.pendingSettings == nil && r.Err == nil {
+		u.showModel(c)
 	}
 }
 

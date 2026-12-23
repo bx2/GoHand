@@ -383,25 +383,11 @@ func (u *app) selectModel(value string, allowProviderChange bool) {
 	u.s = u.a.Session
 	u.useModel(c)
 	u.signIn = signInLabel(c)
-	u.saveDefaultModel(c)
+	u.showModel(c)
 }
 
-func (u *app) saveDefaultModel(c config.Config) {
-	saved, err := c.SaveDefaultModel()
-	if err != nil {
-		u.error(err)
-		return
-	}
-	if saved && c.MatchesEndpoint(u.opts.settings) {
-		u.opts.settings["model"] = c.Model
-		// An explicit startup model otherwise shadows the new preference.
-		if c.MatchesEndpoint(u.opts.settings.With(u.opts.flags)) {
-			delete(u.opts.flags, "model")
-		}
-	}
-	if u.pendingSettings == nil {
-		u.show("Model: " + modelProvider(c) + ":" + c.Model + " · " + c.Effort)
-	}
+func (u *app) showModel(c config.Config) {
+	u.show("Model: " + modelProvider(c) + ":" + c.Model + " · " + c.Effort)
 }
 
 func (u *app) modelPicker() {

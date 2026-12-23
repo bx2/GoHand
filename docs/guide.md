@@ -105,7 +105,7 @@ You can change `/model`, `/effort`, `/speed`, and `/window` while GoHand is work
 
 If GoHand can’t apply a pending change, it returns queued follow-ups to the editor one at a time. The same happens if signing in or out changes the provider or sign-in method. Check the settings, then press **Enter** to send the visible draft. The next draft appears for review. GoHand never sends the rest automatically.
 
-Changing effort or speed in the terminal saves your choice for this session only. If you resume with a different `--model`, changing effort, speed, or window also saves that model for the session. `/new` resets effort and speed to your [personal defaults](configuration.md). It can still use the `--model` you specified at startup.
+Changes to the model, effort, or speed in the terminal apply only to this session. If you resume with a different `--model`, changing effort, speed, or window also saves that model for the session. `/new` uses the `--model` you specified at startup or your [default model](configuration.md). It resets effort and speed to your personal defaults.
 
 If you use ChatGPT sign-in, GoHand keeps the tool definitions and message labels stable after a successful persistent response. This helps OpenAI reuse cached input when you switch out of persistent mode and back. The clock stays unavailable at other effort levels. The first switch into persistent mode can still miss the cache.
 
