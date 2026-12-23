@@ -188,3 +188,20 @@ func TestMermaidEdgeIntegrity(t *testing.T) {
 		}
 	}
 }
+
+func TestMermaidLossyLayout(t *testing.T) {
+	for _, source := range []string{
+		"erDiagram\nA ||--o{ B : owns\nA ||--o{ B : manages",
+		"erDiagram\nUSER {\nstring \"user name\" PK\n}",
+		"sequenceDiagram\nA<<-->>B: sync",
+		"sequenceDiagram\ncreate participant D as Database\nA->>D: save",
+		"graph LR\nA -->|yes| B\nA ---|yes| B",
+		"graph LR\nA --> B\nA --- B",
+		"graph LR\nA --> web-server",
+		"graph LR\nA --> B\nclass",
+	} {
+		if grid := renderMermaid(source, 80); grid != "" {
+			t.Errorf("expected source for %q, got:\n%s", source, grid)
+		}
+	}
+}
