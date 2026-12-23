@@ -54,7 +54,7 @@ func (u *app) handleKeys(keys []string) {
 func (u *app) key(k string) {
 	if k == termui.FocusIn || k == termui.FocusOut {
 		u.blurred = k == termui.FocusOut
-		u.hover = nil
+		u.hover, u.peek = nil, ""
 		return
 	}
 	defer u.pruneDrafts()
@@ -75,13 +75,21 @@ func (u *app) key(k string) {
 		u.mouse(k)
 		return
 	}
-	u.hover = nil
+	u.hover, u.peek = nil, ""
 	u.selection.clear()
 	if u.panel != nil {
 		u.panel.Key(k)
 		return
 	}
 	if u.a == nil {
+		return
+	}
+	if len(u.tree) > 1 && (k == "\x1b[1;2D" || k == "\x1b[1;2C") {
+		next := u.active - 1
+		if k == "\x1b[1;2C" {
+			next = u.active + 1
+		}
+		u.focusTopic(next, nil)
 		return
 	}
 	if k == termui.End && u.scroll > 0 {

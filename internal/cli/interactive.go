@@ -37,7 +37,7 @@ type queuedMessage struct {
 }
 
 type app struct {
-	hover                     *paragraph
+	topicUI
 	blurred                   bool
 	workerMu                  sync.Mutex
 	workerEvents              []event
@@ -138,11 +138,18 @@ func terminal(ctx context.Context, o options) int {
 				used += u.s.Cost() + " · "
 			}
 		}
-		fmt.Printf("Session saved · %sgohand --resume %s\n", used, u.s.ID)
+		fmt.Printf("Session saved · %sgohand --resume %s\n", used, u.resumeID())
 	} else if u.flash != "" {
 		return problem(errors.New(u.flash))
 	}
 	return 0
+}
+
+func (u *app) resumeID() string {
+	if len(u.tree) > 0 {
+		return u.tree[0].Session.ID
+	}
+	return u.s.ID
 }
 
 func (u *app) open(s session.Session, fork, initial bool) {
@@ -161,6 +168,13 @@ func (u *app) open(s session.Session, fork, initial bool) {
 				u.open(s, fork, initial)
 			})
 			return
+		}
+	}
+	var tree []session.TopicNode
+	if !fork && s.ID != "" {
+		tree = s.TopicTree()
+		if initial {
+			s = s.InteractiveResume(tree)
 		}
 	}
 	o := u.opts
@@ -185,15 +199,20 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	if s.ID == "" {
 		warnings = c.UseInstructionDefaults()
 	}
-	a, err := o.start(s, c)
-	if err != nil {
-		u.error(err)
-		return
-	}
-	if u.a != nil {
-		u.closeAgent()
-		if u.s.Empty() && u.s.ID != a.Session.ID {
-			_ = u.s.DiscardEmpty()
+	var a *agent.Agent
+	v := u.views[s.ID]
+	if v != nil && v.workers != nil && v.workers.UnfoldWorkers(s, c) {
+		a, v.workers = v.workers, nil
+		c = a.Config
+	} else {
+		a, err = o.start(s, c)
+		if err != nil {
+			u.error(err)
+			return
+		}
+		if v != nil && v.workers != nil {
+			v.workers.Close()
+			v.workers = nil
 		}
 	}
 	// Startup levels and window apply only to the initial session. /new
@@ -201,6 +220,11 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "window")
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
+	discard := u.a != nil && u.s.Empty() && u.s.ID != a.Session.ID && len(u.tree) == 0 && len(tree) < 2
+	u.switchTree(tree, a.Session)
+	if discard {
+		_ = u.s.DiscardEmpty()
+	}
 	u.a, u.s = a, a.Session
 	u.useModel(c)
 	u.estimate, u.bodyLines = a.Estimate, 0
@@ -211,7 +235,8 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.queued = nil
 	u.resetWorkers()
 	u.panel = nil
-	u.searching = false
+	u.searching, u.shortcuts = false, false
+	u.lastEsc = time.Time{}
 	u.find.Set("")
 	u.editor = termui.Editor{Vim: u.opts.settings["editor_mode"] == "vim"}
 	u.nextPaste, u.nextImage = 0, 0
@@ -247,12 +272,17 @@ func (u *app) open(s session.Session, fork, initial bool) {
 		case <-sessionCtx.Done():
 		}
 	}
-	a.Start(u.ctx)
-	u.hover = nil
+	if v := u.views[u.s.ID]; v != nil && v.editor != nil {
+		// Refocusing an open conversation shouldn't repeat startup hooks.
+		a.RefreshModels(u.ctx)
+	} else {
+		a.Start(u.ctx)
+	}
+	u.restoreTopic()
 	for _, warning := range warnings {
 		u.say(warning)
 	}
-	if s.ID != "" {
+	if s.ID != "" && len(u.tree) == 0 {
 		u.say(fmt.Sprintf("Resumed · %d model calls so far · %s · %s", u.s.State.Turn, c.Model, c.Effort))
 	}
 	if fork {
@@ -333,7 +363,7 @@ func (u *app) run() {
 		} else if i := u.activityRow; i >= 0 && accent != "" {
 			// Paint retains the last frame for comparison. Only replace the
 			// status row between events, without laying out the transcript.
-			if line := u.activityLine(time.Now()); line != u.rows[i] {
+			if line := u.folds.wrap(u.activityLine(time.Now()), i); line != u.rows[i] {
 				u.rows = slices.Clone(u.rows)
 				u.rows[i] = line
 				dirty = true
@@ -379,7 +409,11 @@ func (u *app) error(err error) {
 
 func (u *app) reloadHistory() {
 	u.selection = selection{}
-	u.log, u.history = u.s.VisibleWithPrompts()
+	if u.inTopic() {
+		u.log, u.history, u.inheritedReplies = u.s.TopicHistory()
+	} else {
+		u.log, u.history = u.s.VisibleWithPrompts()
+	}
 	u.historyImages = make(map[int][]Item)
 	index := 0
 	for _, e := range u.log {
@@ -436,11 +470,6 @@ func (u *app) startTurn(m agent.Message) {
 				u.autoTitle()
 				u.push("receipt", "Worked for "+elapsed(took))
 			case result.Status == "interrupted":
-				if u.live != "" {
-					u.push("assistant", u.live)
-					u.replyBuffer.Reset()
-					u.live = ""
-				}
 				u.push("interrupt", "Interrupted · tell the model what to do instead")
 			default:
 				u.push("error", result.Summary)
@@ -531,7 +560,7 @@ func (u *app) observe(kind string, d Item) {
 	case "assistant":
 		u.replyBuffer.Reset()
 		u.live = ""
-		u.push("assistant", d.String("text"))
+		u.log = append(u.log, d.With(Item{"type": "assistant"}))
 	case "job_start":
 		u.jobs = append(u.jobs, d.String("job_id"))
 	case "job_end":

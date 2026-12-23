@@ -41,6 +41,13 @@ func TestAssistantDelivery(t *testing.T) {
 			}
 		})
 	}
+	delivered.Reset()
+	c.event("model_call", nil)
+	c.event("text", item{"delta": "Half of a reply \n"})
+	c.event("assistant", item{"text": "Half of a reply", "partial": true})
+	if got := delivered.String(); got != "Half of a reply \n" {
+		t.Fatalf("duplicated interrupted stream: %q", got)
+	}
 	c.event("model_call", nil)
 	c.event("text", item{"delta": "partial"})
 	c.event("retry", nil)

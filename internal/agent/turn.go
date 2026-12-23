@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -93,6 +94,13 @@ func (a *Agent) beginTurn(t Turn) error {
 		p.input = initial + t.Text
 		p.Text = strings.TrimSuffix(t.Text, "\n")
 	}
+	// Keep the focus out of the editor, attachment parsing and prompt log.
+	// Interactive, queued and headless submissions all pass this boundary.
+	if !t.mailOnly {
+		if focus := a.Session.PendingTopic(); focus != "" {
+			p.input = fmt.Sprintf("[Topic from an earlier assistant reply: %q]\n\n", focus) + p.input
+		}
+	}
 	// Parent mail accumulated between turns predates the new prompt. A
 	// worker, however, can receive mail as soon as its ID is published:
 	// let the loop deliver it after the initial assignment, never before.
@@ -147,7 +155,7 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	if ctx.Err() != nil {
 		a.items, _ = model.Pair(a.Config.Provider, a.items, "[interrupted by the user before this finished]")
 		if cut := strings.TrimSpace(a.partial.String()); cut != "" {
-			a.record("assistant", Item{"text": cut, "partial": true})
+			a.reply(Item{"text": cut, "partial": true})
 			a.items = append(a.items, model.Assistant(a.Config.Provider, cut))
 		}
 		a.notes = append(a.notes, "[harness] the user interrupted your previous turn.")

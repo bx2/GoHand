@@ -146,9 +146,19 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 **Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model and access method. To set the window for just one session, use `gohand --model gpt-6.3-astra --window 500000` or `gohand --resume ID --window 872000`.
 
+## Explore conversations side by side
+
+When the model and any background agents or jobs finish, double-click a paragraph in the reply. A topic opens on the right with an empty input. Type your question and press Enter. The model sees the earlier conversation and the selected paragraph, but the new column shows only messages written in this topic. All topics share project files.
+
+Click a folded column to expand it, or press Shift+Left or Shift+Right to move between columns. GoHand keeps your draft and scroll position in each column while the app is open. Each dot marks one topic. Hover over a column or dot to preview its title. Click a dot in a folded column to jump to the paragraph where the topic started. Click the dot beside a paragraph in the open column to enter that topic.
+
+Double-click another paragraph in any column after expanding it to open a new topic beside it. Existing topics move to the right. Double-click the same paragraph to reopen its topic.
+
+To continue after you quit, run the `gohand --resume` command shown on exit. It opens the tree with the last conversation you used in focus. Unsent drafts aren't saved on exit.
+
 ## Quote a paragraph
 
-When the model finishes, hover over a paragraph in its reply. Double-click the highlighted paragraph to quote it above your draft in the same conversation. Add your question and press Enter to send it. Clear any shell or slash command before quoting. Lines beginning with `> ` are literal: GoHand won’t expand paste markers or attach images from them.
+When the model finishes, hover over a paragraph in its reply. Hold Ctrl and double-click the highlighted paragraph to quote it above your draft in the same conversation. Add your question and press Enter to send it. Clear any shell or slash command before quoting. Lines beginning with `> ` are literal: GoHand won’t expand paste markers or attach images from them.
 
 ## Resume, branch, or rewind
 

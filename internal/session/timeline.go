@@ -16,10 +16,12 @@ type Turn struct {
 
 // Timeline projects the append-only log onto the current conversation.
 type Timeline struct {
-	Turns   []Turn
-	prompts []string
-	visible []Event
-	keys    []eventKey
+	Turns                 []Turn
+	prompts               []string
+	visible               []Event
+	keys                  []eventKey
+	forkEvent, forkPrompt int
+	ForkTurn              int // first local turn after the most recent fork
 }
 
 type eventKey struct{ Type, Timestamp, Checkpoint string }
@@ -51,6 +53,19 @@ func (s Session) VisibleWithPrompts() ([]Event, []string) {
 	return t.visible, t.prompts
 }
 
+// TopicHistory shows only this branch's own events and prompts. Saved
+// paragraph links number replies in the full conversation, so keep the
+// inherited reply count even though the UI doesn't render that prefix.
+func (s Session) TopicHistory() (events []Event, prompts []string, inheritedReplies int) {
+	t, _ := s.readTimeline(true)
+	for _, key := range t.keys[:t.forkEvent] {
+		if key.Type == "assistant" {
+			inheritedReplies++
+		}
+	}
+	return slices.Clone(t.visible[t.forkEvent:]), slices.Clone(t.prompts[t.forkPrompt:]), inheritedReplies
+}
+
 // Prompts includes queued messages but not shell output shared with the model.
 func (s Session) Prompts() []string {
 	t, _ := s.Timeline()
@@ -67,12 +82,19 @@ func (s Session) readTimeline(render bool) (Timeline, error) {
 			return // tolerate torn log entries as in visit
 		}
 		switch e.Type {
+		case "fork":
+			// Nested branches also contain their ancestors' fork records.
+			t.forkEvent, t.forkPrompt, t.ForkTurn = len(t.keys), len(t.prompts), len(t.Turns)
+			return
 		case "rewind":
 			if e.Users >= 0 && e.Users < len(t.Turns) {
 				at := t.Turns[e.Users]
 				t.Turns = t.Turns[:e.Users]
 				t.prompts = t.prompts[:at.prompt]
 				t.keys = t.keys[:at.event]
+				t.forkEvent = min(t.forkEvent, at.event)
+				t.forkPrompt = min(t.forkPrompt, at.prompt)
+				t.ForkTurn = min(t.ForkTurn, e.Users)
 				if render {
 					t.visible = t.visible[:at.event]
 				}

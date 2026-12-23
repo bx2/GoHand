@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,7 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func TestDoubleClickQuotesParagraph(t *testing.T) {
+func TestCtrlDoubleClickQuotesParagraph(t *testing.T) {
 	u := sessionApp(t, "http://127.0.0.1:1")
 	u.screen.Width, u.screen.Height, u.screen.Mouse = 50, 30, true
 	id := u.s.ID
@@ -25,8 +26,8 @@ func TestDoubleClickQuotesParagraph(t *testing.T) {
 		}
 		y := ps[1].first - u.selection.top
 		for range 2 {
-			mouseAt(u, "down", 5, y)
-			mouseAt(u, "up", 5, y)
+			u.key(fmt.Sprintf("\x1b[<16;6;%dM", y+1))
+			u.key(fmt.Sprintf("\x1b[<16;6;%dm", y+1))
 		}
 		if draft != "" && (draft[0] == '!' || draft[0] == '/') {
 			if u.editor.Text != draft || u.editor.At != at || u.busy() {

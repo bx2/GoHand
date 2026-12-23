@@ -124,9 +124,9 @@ func wrapStyled(s string, w int) []string {
 var shortcuts = [][2]string{{"/", "commands"}, {"@", "mention a file"}, {"!", "shell command"}, {"enter", "send"}, {"alt+enter", "new line"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+< >", "adjust effort"}, {"alt+; '", "adjust speed"}, {"alt+- =", "context window"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
 
 func (u *app) shortcutRows() []string {
-	cols := min(3, max(1, (u.screen.Width-1)/29))
+	cols := min(3, max(1, (u.pane().width-1)/29))
 	n := (len(shortcuts) + cols - 1) / cols
-	capacity := u.screen.Height - 5
+	capacity := u.pane().height - 5
 	if u.busy() {
 		capacity -= 2
 	}
@@ -164,7 +164,7 @@ func windowLabel(tokens int) string {
 }
 
 func (u *app) footer() string {
-	w := u.screen.Width
+	w := u.pane().width
 	model := "  " + text(u.c.Model)
 	effort := ""
 	if icon := u.effortIcon(u.c.Effort); icon != "" {
@@ -276,7 +276,7 @@ func (u *app) footer() string {
 }
 
 func (u *app) menuRows(h int) []string {
-	w := u.screen.Width
+	w := u.pane().width
 	n := max(1, min(8, h-1))
 	start := max(0, min(len(u.menu)-n, u.menuAt-n/2))
 	size := 0
@@ -315,7 +315,7 @@ func (u *app) cursorStyle() termui.CursorStyle {
 }
 
 func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
-	w := u.screen.Width
+	w := u.pane().width
 	if u.searching {
 		line := accent + bold + "⌕ " + reset + dim + "search: " + reset
 		return []string{line + text(u.find.Text)}, ansi.StringWidth(line + text(u.find.Before())), 0
@@ -386,7 +386,7 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 func (u *app) bottom() (rows []string, x, y int) {
 	u.activityRow = -1
 	u.placements = nil
-	w, h := u.screen.Width, u.screen.Height
+	w, h := u.pane().width, u.pane().height
 	if p := u.panel; p != nil {
 		rows, x, y = p.Rows(w, h, accent, dim, band)
 		if len(rows) < h {
@@ -402,6 +402,9 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = append(rows, u.progress(time.Now())...)
 	}
 	color := rule
+	if u.inTopic() {
+		color = accent
+	}
 	if strings.HasPrefix(u.editor.Text, "!") {
 		color = shellColor
 	}
@@ -443,11 +446,15 @@ func (u *app) frame() ([]string, int, int) {
 	if u.view != nil {
 		return u.workerFrame()
 	}
-	w, h := u.screen.Width, u.screen.Height
+	w, h := u.pane().width, u.pane().height
 	t := u.layout()
 	body := t.rows
 	bottom, x, y := u.bottom()
 	n := max(0, h-len(bottom))
+	if u.jumpTo != nil {
+		u.scroll = len(body) - n - u.jumpTo.row(t)
+		u.jumpTo = nil
+	}
 	if (u.scroll > 0 || u.selection.dragging && u.bodyLines >= u.viewport) && u.bodyLines > 0 && !u.searching {
 		u.scroll += len(body) - u.bodyLines
 		// Keep the top of a scrolled conversation steady when a resize or
@@ -482,7 +489,7 @@ func (u *app) frame() ([]string, int, int) {
 	if y >= 0 {
 		y += n
 	}
-	return rows, min(x, w-1), y
+	return u.frameTopics(rows, min(x, w-1), y, t, start, visible)
 }
 
 func (u *app) messageJump(down bool) {

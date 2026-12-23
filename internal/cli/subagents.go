@@ -33,6 +33,15 @@ func (u *app) resetWorkers() {
 }
 
 func (u *app) closeAgent() {
+	for _, view := range u.views {
+		if view.workers != nil {
+			view.workers.Close()
+		}
+	}
+	u.closeActiveAgent()
+}
+
+func (u *app) closeActiveAgent() {
 	// Workers may be publishing into a full event queue when the terminal
 	// stops reading or switches sessions. Release those senders before joining.
 	if u.retire != nil {

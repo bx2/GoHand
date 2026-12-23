@@ -20,6 +20,14 @@ type timelineStrip struct {
 	images      []*previewImage
 }
 
+// Size strips inside the conversation. The frame translates their placements
+// to screen coordinates together with the text cursor.
+func (u *app) imageScreen() *termui.Terminal {
+	s := u.screen
+	s.Width = u.pane().width
+	return &s
+}
+
 func (u *app) previewsEnabled() bool {
 	return u.screen.Graphics && u.opts.settings["image_previews"] != false
 }
@@ -46,7 +54,7 @@ func (u *app) draftImages(bottom, maxRows int) ([]termui.Placement, int) {
 		}
 		images = append(images, u.thumbnails[key])
 	}
-	return u.screen.ImageStrip(u.readyImages(images), bottom, maxRows)
+	return u.imageScreen().ImageStrip(u.readyImages(images), bottom, maxRows)
 }
 
 // When a draft is sent, move its previews into that message. Recalling the
@@ -104,12 +112,12 @@ func (u *app) messageImages(pos int, e Item) []*previewImage {
 // Reserve the same rows before and after decoding so search, selection and
 // scrolling use one coordinate system, including for offscreen messages.
 func (u *app) reserveImages(t *timeline, pos int, e Item) {
-	height := min(5, u.screen.Height/6)
+	height := min(5, u.pane().height/6)
 	if !u.previewsEnabled() || height < 2 || e["attachments"] == nil {
 		return
 	}
 	images := u.messageImages(pos, e)
-	if u.screen.ImageColumns(len(images)) == 0 {
+	if u.imageScreen().ImageColumns(len(images)) == 0 {
 		return
 	}
 	for _, image := range images {
@@ -130,7 +138,7 @@ func (u *app) placeImages(strips []timelineStrip, top, end int) {
 		if strip.row >= end || strip.row+strip.height <= top {
 			continue
 		}
-		ps, height := u.screen.ImageStrip(u.readyImages(strip.images), strip.row+strip.height, strip.height)
+		ps, height := u.imageScreen().ImageStrip(u.readyImages(strip.images), strip.row+strip.height, strip.height)
 		for _, p := range ps {
 			p.X++ // align with the message text
 			p.Y -= (strip.height - height) / 2

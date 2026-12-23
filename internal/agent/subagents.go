@@ -356,6 +356,34 @@ func (g *agentTeam) stopAll(closeSession bool) {
 	g.mu.Unlock()
 }
 
+// FoldWorkers is called only after the terminal checks for active work.
+// A completed directory or unread result still belongs to this agent.
+// Keep those in memory while folded, but not the idle connections.
+func (a *Agent) FoldWorkers() bool {
+	g := a.team
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.children) == 0 && !a.hasPending() {
+		return false
+	}
+	a.Client.Close()
+	for _, j := range g.children {
+		j.worker.Client.Close()
+	}
+	return true
+}
+
+// A parked team keeps the original project permissions and endpoint. Only
+// restore it if the freshly resolved session still permits both.
+func (a *Agent) UnfoldWorkers(s session.Session, c config.Config) bool {
+	return s.ID == a.Session.ID && s.State.RewindID == a.Session.State.RewindID &&
+		a.Config.Dir == c.Dir && a.Config.Project == c.Project && a.Config.OptionScope == c.OptionScope &&
+		a.Config.KeepsWorkers(c) && a.checkBinding(s) == nil && a.refresh(s) == nil
+}
+
 // Close is called by the owner after the last foreground operation. It joins
 // all generations still writing files before disposing of the session.
 func (a *Agent) Close() {

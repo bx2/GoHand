@@ -55,6 +55,14 @@ func newReplyRenderer(width int, styles *md.StyleConfig) *replyRenderer {
 	return r
 }
 
+// These row tags only travel from the renderer to appendRows. text()
+// removes control characters from the input before parsing Markdown.
+const (
+	gridRow    = "\x00"
+	stackedRow = "\x01"
+	diagramRow = "\x02"
+)
+
 func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, error) {
 	var grids []*tableText
 	var blocks []ast.Node
@@ -87,7 +95,7 @@ func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, 
 		})
 	}
 	for _, block := range blocks {
-		var grid string
+		var grid, tag string
 		switch b := block.(type) {
 		case *gfm.Table:
 			var layout *tableText
@@ -96,18 +104,21 @@ func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, 
 			if err != nil {
 				return "", nil, err
 			}
+			tag = stackedRow
 			if layout != nil {
 				grids = append(grids, layout)
-				// Reserve selection metadata for actual table rows, not lookalike
-				// borders in diagrams or code. text() strips NUL from the input.
-				grid = "\x00" + strings.ReplaceAll(grid, "\n", "\n\x00")
+				tag = gridRow
 			}
 		case *ast.FencedCodeBlock:
+			tag = diagramRow
 			grid = r.mermaid.render(b, src, r.blockWidth(b))
 			if grid == "" {
-				continue
+				// Use the same literal block for source and artwork. A diagram
+				// is one paragraph even when its source contains empty lines.
+				grid = strings.TrimSuffix(string(b.Lines().Value(src)), "\n")
 			}
 		}
+		grid = tag + strings.ReplaceAll(grid, "\n", "\n"+tag)
 		// Glamour decodes entities and backslash escapes in text nodes. The
 		// rendered grids are already terminal text, so keep them literal.
 		start := len(src)

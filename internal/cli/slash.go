@@ -110,7 +110,7 @@ func (u *app) slash(cmd, arg string) bool {
 				title = "Untitled"
 			}
 			u.say(fmt.Sprintf("Session %s · %s\nStarted %s\nWorking directory: %s\nSession directory: %s\nResume: gohand --resume %s",
-				u.s.ID, title, u.s.Created.Local().Format("2006-01-02 15:04 MST"), u.c.Dir, u.s.Path, u.s.ID))
+				u.s.ID, title, u.s.Created.Local().Format("2006-01-02 15:04 MST"), u.c.Dir, u.s.Path, u.resumeID()))
 			store, _ := auth.Read()
 			label := u.c.Model + " · " + u.c.Effort
 			if len(u.c.Speeds()) > 0 {

@@ -86,6 +86,7 @@ func (u *app) welcome(w int) []string {
 
 type timeline struct {
 	paragraphs []paragraph
+	messages   []int
 	width      int
 	rows       []string
 	runs       textRuns
@@ -134,6 +135,7 @@ func (t *timeline) message(body string, user bool) {
 		return
 	}
 	t.gap("user")
+	t.messages = append(t.messages, len(t.rows))
 	t.inTurn = true
 	lines := strings.Split(body, "\n")
 	omitted := -1
@@ -255,7 +257,7 @@ func (u *app) layout() timeline {
 	if u.markdown.dir != u.c.Dir {
 		u.markdown = markdownCache{dir: u.c.Dir}
 	}
-	key := layoutKey{width: u.screen.Width, height: u.screen.Height, events: len(u.log),
+	key := layoutKey{width: u.pane().width, height: u.pane().height, events: len(u.log),
 		expanded: u.expanded, thinking: u.opts.settings["thinking"] == "full", previews: u.previewsEnabled(),
 		session: u.s.ID, model: u.c.Model, effort: u.c.Effort, provider: u.c.Provider, dir: u.c.Dir, signIn: u.signIn, styles: replyStyles}
 	if key.expanded {
@@ -299,7 +301,7 @@ func (t *timeline) showReasoning(body string) {
 }
 
 func (u *app) layoutHistory() timeline {
-	w := u.screen.Width
+	w := u.pane().width
 	t := timeline{width: w}
 	if !u.expanded {
 		if u.commandKinds == nil {
@@ -312,10 +314,11 @@ func (u *app) layoutHistory() timeline {
 		}
 		t.outputs = u.outputs.blocks
 	}
-	if u.s.ID != "" {
+	if u.s.ID != "" && len(u.tree) == 0 {
 		t.rows = u.welcome(w)
 	}
 	var started time.Time
+	replyIndex := u.inheritedReplies
 	links := linkCommands(u.log)
 	for pos := 0; pos < len(u.log); pos++ {
 		e := u.log[pos]
@@ -333,9 +336,11 @@ func (u *app) layoutHistory() timeline {
 			t.message(body, true)
 			u.reserveImages(&t, pos, e)
 		case "assistant":
+			replyIndex++
 			reply := u.markdown.lines(pos, body, w-4)
 			t.reply(reply)
-			t.indexParagraphs(reply)
+			t.messages = append(t.messages, len(t.rows)-len(reply.rows))
+			t.indexParagraphs(reply, replyIndex, e.String("timestamp"))
 		case "tool_call":
 			t.gap("tool")
 			switch e.String("name") {
@@ -356,7 +361,7 @@ func (u *app) layoutHistory() timeline {
 			if t.inTurn {
 				lead = indent
 			}
-			t.output(e.String("output"), lead, max(u.screen.Height-12, 20))
+			t.output(e.String("output"), lead, max(u.pane().height-12, 20))
 			if exit := e.Int("exit"); exit != 0 {
 				t.rows = append(t.rows, rule+lead+bad+fmt.Sprintf("exit %d", exit))
 			}

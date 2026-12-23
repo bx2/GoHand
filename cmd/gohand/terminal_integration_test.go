@@ -170,6 +170,44 @@ func terminalResume(t *testing.T, s *sandbox) {
 	}
 }
 
+func terminalTopics(t *testing.T, s *sandbox) {
+	s.provider(t, nil, reply(answer("First idea.\n\nSecond idea.")), func(w http.ResponseWriter, req message) {
+		inputs := req.Objects("input")
+		last := model.Text(inputs[len(inputs)-1]["content"])
+		if !strings.Contains(last, "First idea.") || !strings.HasSuffix(last, "Explain it") {
+			t.Errorf("headless resume lost topic focus: %q", last)
+		}
+		reply(answer("Here is how."))(w, req)
+	})
+	term := s.launch(t)
+	term.send("Ideas?\r")
+	term.wait("Worked for")
+	// The first reply begins after the six-line welcome and the user prompt.
+	const click = "\x1b[<0;7;10M\x1b[<0;7;10m"
+	term.send(click + click)
+	term.wait("↳ First idea.")
+	term.send("branch draft")
+	term.wait("branch draft")
+	term.send("\x1b[<0;2;1M\x1b[<0;2;1m")
+	term.wait("1/2")
+	term.send("\x1b[1;2C")
+	term.wait("branch draft")
+	term.send("\x03")
+	term.wait("Ask anything")
+	id := term.quit()
+	var branch string
+	if err := files.ReadJSON(filepath.Join(s.home, "sessions", id, "active-topic.json"), &branch); err != nil {
+		t.Fatal(err)
+	}
+	s.output(t, "--resume", branch, "-p", "Explain it")
+	term = s.launch(t, "--resume", id)
+	term.send("\x1b[1;2D")
+	term.wait("1/2")
+	if term.quit() != id {
+		t.Fatal("topic switch changed the root resume ID")
+	}
+}
+
 func terminalEditPastes(t *testing.T, s *sandbox) {
 	png := []byte("\x89PNG\r\n\x1a\nfixture")
 	if err := files.Write(filepath.Join(s.dir, "shot.png"), png); err != nil {

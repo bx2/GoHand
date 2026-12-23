@@ -46,6 +46,10 @@ func TestSubagentViewDuringIdleParent(t *testing.T) {
 		input := obj.Compact(req["input"])
 		answer := "parent reply"
 		switch {
+		case strings.Contains(input, "read the report"):
+			if strings.Count(input, "resumed reply") != 1 {
+				t.Errorf("missing or duplicate worker result: %s", input)
+			}
 		case strings.Contains(input, "direct follow-up"):
 			if !strings.Contains(input, "worker task") {
 				t.Error("worker context lost")
@@ -89,6 +93,9 @@ func TestSubagentViewDuringIdleParent(t *testing.T) {
 	if !strings.Contains(visibleLines(rows), "Background agents") || u.activityRow >= 0 {
 		t.Fatal(visibleLines(rows))
 	}
+	if u.canSwitchTopic() || !strings.Contains(u.flash, "background") {
+		t.Fatal("topic switch would cancel the active worker")
+	}
 	u.editor.Set("saved parent draft")
 	u.slash("/subagents", "")
 	if u.panel == nil {
@@ -114,6 +121,23 @@ func TestSubagentViewDuringIdleParent(t *testing.T) {
 	u.key(termui.Esc)
 	if u.view != nil || u.busy() || u.editor.Text != "saved parent draft" || calls.Load() != 4 || u.s.State.Calls != 3 || len(u.s.Prompts()) != 1 {
 		t.Fatal(u.editor.Text, calls.Load(), u.s.State)
+	}
+	// The worker completed after the parent's last model step. Its report
+	// lives in the parent's inbox until the next turn, not in the fork.
+	u.a.Drain(t.Context())
+	u.screen.Mouse = true
+	doubleClickTopic(t, u, 0)
+	if len(u.a.Workers()) != 0 || strings.Contains(obj.Compact(u.a.Items()), "resumed reply") {
+		t.Fatal("topic inherited another session's worker")
+	}
+	u.focusTopic(0, nil)
+	if len(u.a.Workers()) != 1 || u.editor.Text != "saved parent draft" {
+		t.Fatal("lost the parent team", u.a.Workers(), u.editor.Text)
+	}
+	u.submit("read the report")
+	finishImageTurn(t, u)
+	if calls.Load() != 5 {
+		t.Fatal(calls.Load())
 	}
 }
 
