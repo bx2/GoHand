@@ -27,14 +27,33 @@ In each direction, 20 of 20 matched histories had a cache hit, up from 7 of 20. 
 - **Explicit cache breakpoints and 12-hour retention.** The provider rejected both settings over WebSocket and HTTPS. With default caching, all eight histories reused as many tokens after 30 minutes as they did immediately. At one hour, only three had any cache reads. Revisit if the provider adds support.
 - **Native OpenAI compaction.** Keep GoHand’s current summaries and recent messages. Across 14 histories, native whole-history compaction took a median 13.9 seconds versus 37.5 seconds for GoHand, but recovered only 12 of 54 file references versus GoHand’s 40. Keeping recent messages intact raised native recall to 34/54. Test task continuation before changing the default.
 
-## Phase 3: Explore new capabilities
+## Phase 3: Keep conversations responsive during parallel work
 
-- [ ] **Next: Check native parallel subagent support.** Verify what the API and ChatGPT sign-in allow, including concurrency, parent context reuse, and per-agent model and effort selection.
-- [ ] Prototype independent read-only investigations. Compare task success, elapsed time, and token usage against one agent using parallel commands on the same historical tasks.
-- [ ] If the prototype shows a benefit, add progress, cancellation, and per-agent usage reporting before considering write access.
-- [ ] Run multiple conversations on one WebSocket using separate streams.
-- [ ] Fork a response chain to explore alternatives without resending the shared context.
+### Shipped
+
+- [x] **Delegate work to background agents.** GoHand runs each worker on a separate connection. Workers can edit files, use a different model or reasoning effort, and continue across turns. Use `/subagents` to check progress and token counts, send a message, or stop a worker. See [Delegate tasks to background agents](docs/guide.md#delegate-tasks-to-background-agents).
+- [x] **Fork a conversation locally.** Workers start fresh by default. A fork replays the parent’s conversation and attachments, which can increase input token usage.
+- [x] **Respond while commands run.** GoHand can run a slow command in the background and respond to corrections before it finishes.
+
+### Pilot results
+
+In the [18-run coding pilot][pilot], each approach produced two passing patches in six attempts. Median elapsed time including timeouts was 108 seconds for one agent, 146 seconds with two fresh workers, and 124 seconds with two forked workers.
+
+On a [larger settings migration][migration], the model chose to start two workers and finished in 270 seconds versus 334 seconds alone, using 58% more uncached input tokens. Both patches passed. One run per condition isn’t enough to establish a speedup.
+
+In the [interruption pilot][interruptions], GoHand acknowledged corrections in 1.4–3.8 seconds with background commands versus 21.7–25.7 seconds with blocking commands (four trials each).
+
+### Open questions
+
+- [ ] **Next: When does delegation pay off?** Compare one agent using parallel commands with a model free to delegate on several unrelated features spanning multiple packages. Use the same prompts and regression checks, vary the run order, and record whether the model actually delegates.
+- [ ] Test whether multiple conversations can share one WebSocket using separate streams.
+- [ ] Explore forking a response chain without resending shared context. In the [ChatGPT sign-in pilot][connections], a second connection rejected the parent’s `previous_response_id`.
 
 ## Measure the results
 
 Compare equivalent tasks at the same model, effort, and speed. Track time from submission to first visible text and first tool activity, time from tool completion to the next model output, and total task time. Report median and 95th-percentile latency alongside cache hits, cost, and task success. Keep local transport benchmarks separate from live model timings.
+
+[pilot]: https://github.com/bx2/GoHand/blob/58d1146e3052964ab951d24ae8ddedbb8ca5988f/internal/agent/testdata/replay/PILOT.md
+[migration]: https://github.com/bx2/GoHand/blob/58d1146e3052964ab951d24ae8ddedbb8ca5988f/internal/agent/testdata/replay/STEERING.md
+[interruptions]: https://github.com/bx2/GoHand/blob/58d1146e3052964ab951d24ae8ddedbb8ca5988f/internal/agent/testdata/replay/ACTORS.md
+[connections]: https://github.com/bx2/GoHand/blob/58d1146e3052964ab951d24ae8ddedbb8ca5988f/ROADMAP.md#phase-3-explore-new-capabilities
