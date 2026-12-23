@@ -40,28 +40,17 @@ func firstField(s string) string {
 // renderFlowchart parses and renders a graph/flowchart diagram. It declines
 // (matched=false) whenever parseGraph fails — upstream parse_graph returns
 // None and render falls through to the next parser and ultimately source
-// fallback (mermaid.rs:70-92) — and maps layout errors to fallback reasons:
-// Oversize::Width to FallbackTooWide, Oversize::Cells to FallbackOversize.
-func renderFlowchart(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool) {
+// fallback (mermaid.rs:70-92) — and maps layout errors to fallback reasons.
+func renderFlowchart(statements sourceStatements, options Options) (Art, FallbackReason, bool) {
 	g := parseGraph(statements)
 	if g == nil {
 		return Art{}, FallbackNone, false
 	}
-	var art Art
-	var ov oversize
-	if len(g.groups) == 0 {
-		art, ov = layoutFlowchart(g, maxWidth)
-	} else {
-		art, ov = renderGrouped(g, maxWidth)
+	layout := layoutFlowchart
+	if len(g.groups) > 0 {
+		layout = renderGrouped
 	}
-	switch ov {
-	case oversizeWidth:
-		return Art{}, FallbackTooWide, true
-	case oversizeCells:
-		return Art{}, FallbackOversize, true
-	}
-	art.DiagramType = "flowchart"
-	return art, FallbackNone, true
+	return renderGraph(g, "flowchart", options, layout)
 }
 
 // parseGraph parses a graph/flowchart source into a graph, or nil when the

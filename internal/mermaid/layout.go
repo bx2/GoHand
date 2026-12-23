@@ -29,13 +29,39 @@ func absDiff(a, b int) int {
 }
 
 // oversize says a layout exceeded a safety limit (mermaid.rs:54).
-type oversize uint8
+type oversize struct {
+	reason FallbackReason
+	width  int
+}
 
-const (
-	oversizeNone oversize = iota
-	oversizeWidth
-	oversizeCells
-)
+// Opposite directions on the same axis only mirror the canvas, so one
+// more layout covers all possible widths. Never discard a fitting original.
+func renderGraph(g *graph, kind string, options Options, layout func(*graph, int) (Art, oversize)) (Art, FallbackReason, bool) {
+	attempt := func() (Art, oversize) {
+		art, ov := layout(g, options.layoutLimit())
+		if w := options.checkRows(art); w > 0 {
+			return Art{}, oversize{reason: FallbackTooWide, width: w}
+		}
+		return art, ov
+	}
+	art, ov := attempt()
+	if options.TryAlternate && ov.reason == FallbackTooWide {
+		if g.dir == dirDown || g.dir == dirUp {
+			g.dir = dirRight
+		} else {
+			g.dir = dirDown
+		}
+		alt, other := attempt()
+		if other.reason == FallbackNone || (other.reason == FallbackTooWide && other.width < ov.width) {
+			art, ov = alt, other
+		}
+	}
+	if ov.reason != FallbackNone {
+		return Art{RequiredWidth: ov.width}, ov.reason, true
+	}
+	art.DiagramType = kind
+	return art, FallbackNone, true
+}
 
 // placed is a node's final box geometry: top-left corner, size, center, and
 // rank (mermaid.rs:1719).
@@ -83,7 +109,7 @@ type routePlan struct {
 func layoutFlowchart(g *graph, maxWidth int) (Art, oversize) {
 	extras := make([]nodeExtra, len(g.nodes))
 	c, ov := layoutCanvas(g, extras, maxWidth)
-	if ov != oversizeNone {
+	if ov.reason != FallbackNone {
 		return Art{}, ov
 	}
 	switch g.dir {
@@ -92,7 +118,7 @@ func layoutFlowchart(g *graph, maxWidth int) (Art, oversize) {
 	case dirLeft:
 		c.flipHorizontal()
 	}
-	return canvasArt(c), oversizeNone
+	return canvasArt(c), oversize{}
 }
 
 // canvasArt converts a finalized canvas into Art rows. A fully blank row
@@ -101,7 +127,7 @@ func layoutFlowchart(g *graph, maxWidth int) (Art, oversize) {
 // space span there, mermaid.rs:1576).
 func canvasArt(c *canvas) Art {
 	lines, plainLines := c.toLines()
-	return Art{Lines: lines, PlainLines: plainLines}
+	return Art{Lines: lines, PlainLines: plainLines, canvasWidth: c.w}
 }
 
 // layoutCanvas is the master TD/LR layout (mermaid.rs:1763): rank, order,
@@ -110,7 +136,7 @@ func canvasArt(c *canvas) Art {
 func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize) {
 	n := len(g.nodes)
 	if n == 0 {
-		return nil, oversizeCells
+		return nil, oversize{reason: FallbackOversize}
 	}
 
 	ranks := computeRanks(g)
@@ -199,20 +225,24 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 	// BT/RL reuse the TD/LR layout, then flip the finished canvas (so text
 	// stays readable) into the bottom-up / right-to-left orientation.
 	vertical := g.dir == dirDown || g.dir == dirUp
+	branches, ok := planBranches(g, ranks, byRank, &sizes, vertical)
+	if !ok {
+		return nil, oversize{reason: FallbackUnsupported}
+	}
 	var plan routePlan
 	if vertical {
-		plan = placeTD(ranks, maxRank, byRank, &sizes, g, pl)
+		plan = placeTD(ranks, maxRank, byRank, &sizes, g, pl, branches)
 	} else {
-		plan = placeLR(ranks, maxRank, byRank, &sizes, g, pl)
+		plan = placeLR(ranks, maxRank, byRank, &sizes, g, pl, branches)
 	}
 	canvasW, canvasH := plan.canvasW, plan.canvasH
 
-	if maxWidth > 0 && canvasW > maxWidth {
-		return nil, oversizeWidth
-	}
 	// Overflow-free equivalent of saturating_mul(w, h) > maxCanvasCells.
 	if canvasH > 0 && canvasW > maxCanvasCells/canvasH {
-		return nil, oversizeCells
+		return nil, oversize{reason: FallbackOversize}
+	}
+	if maxWidth > 0 && canvasW > maxWidth {
+		return nil, oversize{reason: FallbackTooWide, width: canvasW}
 	}
 
 	c := newCanvas(canvasW, canvasH)
@@ -242,22 +272,26 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		}
 		from, to := &pl[e.from], &pl[e.to]
 		adjacent := to.rank == from.rank+1
-		bus := plan.bandEnd[from.rank] + plan.edgeBus[i]
+		bus := plan.bandEnd[from.rank] + branches.reserve[from.rank] + plan.edgeBus[i]
+		labelAt := 0
+		if branches.source[i] {
+			labelAt = plan.bandEnd[from.rank]
+		}
 		lane := plan.laneBase + plan.edgeLane[i]
 		switch {
 		case vertical && adjacent:
-			routeForward(c, from, to, e, bus)
+			routeForward(c, from, to, e, bus, labelAt)
 		case vertical:
 			routeBack(c, from, to, e, lane)
 		case adjacent:
-			routeForwardLR(c, from, to, e, bus)
+			routeForwardLR(c, from, to, e, bus, labelAt)
 		default:
 			routeBackLR(c, from, to, e, lane)
 		}
 	}
 
 	c.finalizeMask()
-	return c, oversizeNone
+	return c, oversize{}
 }
 
 // busSpansTD collects forward-adjacent edges out of rank r that jog
@@ -308,10 +342,65 @@ func laneSpans(g *graph, ranks []int, pl []placed, vertical bool) []trackSpan {
 	return out
 }
 
+// Incoming edges share the last segment. Label them on their separate
+// source branches, reserving room between the rank and the first bus.
+type branchPlan struct {
+	source  []bool // indexed by edge
+	reserve []int  // rows (TD) or columns (LR) per rank
+}
+
+func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, vertical bool) (branchPlan, bool) {
+	p := branchPlan{make([]bool, len(g.edges)), make([]int, len(byRank))}
+	incoming := make([]int, len(ranks))
+	outgoing := make([]int, len(ranks))
+	for _, e := range g.edges {
+		if ranks[e.to] == ranks[e.from]+1 {
+			incoming[e.to]++
+			outgoing[e.from]++
+		}
+	}
+	widths := make([]int, len(ranks))
+	for i, e := range g.edges {
+		r := ranks[e.from]
+		if ranks[e.to] != r+1 || e.label == "" {
+			continue
+		}
+		w := min(e.labelWidth(), maxLabel)
+		if incoming[e.to] < 2 {
+			// A fan-out labels the destination stems instead.
+			widths[e.to] = max(widths[e.to], w)
+			continue
+		}
+		// Neither end identifies this edge uniquely. Keep the source
+		// instead of attaching its label to a shared segment.
+		if outgoing[e.from] > 1 {
+			return branchPlan{}, false
+		}
+		p.source[i] = true
+		if vertical {
+			p.reserve[r] = 1
+			widths[e.from] = max(widths[e.from], w)
+		} else {
+			p.reserve[r] = max(p.reserve[r], w+1)
+		}
+	}
+	// Leave enough space between neighboring stems for the left label,
+	// allowing for a one-cell snap at each end of the gap.
+	if vertical {
+		for _, row := range byRank {
+			for j := 1; j < len(row); j++ {
+				left, right := row[j-1], row[j]
+				sizes.layW[left] = max(sizes.layW[left], 2*(widths[left]+3-gapX)-sizes.layW[right])
+			}
+		}
+	}
+	return p, true
+}
+
 // placeTD places nodes for Down/Up graphs: x-centers from assign_positions,
 // bus tracks between adjacent ranks, rank bands stacked vertically, and
 // lanes appended to the right for non-adjacent edges (mermaid.rs:2194).
-func placeTD(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *graph, pl []placed) routePlan {
+func placeTD(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *graph, pl []placed, branches branchPlan) routePlan {
 	centers := assignPositions(byRank, sizes.layW, gapX, g.edges, ranks)
 
 	edgeBus := make([]int, len(g.edges))
@@ -341,7 +430,7 @@ func placeTD(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 	}
 	rankY := make([]int, maxRank+1)
 	for r := 1; r <= maxRank; r++ {
-		gap := max(gapY, busTracks[r-1]+1)
+		gap := max(gapY, busTracks[r-1]+1) + branches.reserve[r-1]
 		rankY[r] = rankY[r-1] + rankH[r-1] + gap
 	}
 	canvasH := rankY[maxRank] + rankH[maxRank]
@@ -366,13 +455,17 @@ func placeTD(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 	}
 
 	contentW := diagramW
-	for _, e := range g.edges {
+	for i, e := range g.edges {
 		if e.from == e.to || e.label == "" {
 			continue
 		}
 		lw := min(e.labelWidth(), maxLabel)
 		if ranks[e.to] == ranks[e.from]+1 {
-			contentW = max(contentW, pl[e.to].cx+2+lw)
+			anchor := e.to
+			if branches.source[i] {
+				anchor = e.from
+			}
+			contentW = max(contentW, pl[anchor].cx+2+lw)
 		} else {
 			contentW = max(contentW, diagramW+lw+1)
 		}
@@ -404,7 +497,7 @@ func placeTD(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 // assign_positions with one-row separation, rank columns stacked
 // horizontally with label-aware gaps, and lanes appended below
 // (mermaid.rs:2295).
-func placeLR(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *graph, pl []placed) routePlan {
+func placeLR(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *graph, pl []placed, branches branchPlan) routePlan {
 	colW := make([]int, len(byRank))
 	for r, row := range byRank {
 		w := 0
@@ -438,9 +531,17 @@ func placeLR(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 		busTracks[r] = count
 	}
 
+	// A rank may also contain labels that still follow the bus.
+	after := make([]int, len(byRank))
+	for i, e := range g.edges {
+		r := ranks[e.from]
+		if branches.reserve[r] > 0 && !branches.source[i] && ranks[e.to] == r+1 && e.label != "" {
+			after[r] = max(after[r], edgeBus[i]+1+min(e.labelWidth(), maxLabel))
+		}
+	}
 	rankX := make([]int, maxRank+1)
 	for r := 1; r <= maxRank; r++ {
-		gap := max(baseGap, busTracks[r-1]+1)
+		gap := max(baseGap, branches.reserve[r-1]+max(busTracks[r-1], after[r-1])+1)
 		rankX[r] = rankX[r-1] + colW[r-1] + gap
 	}
 	lastSelf := 0

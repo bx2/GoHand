@@ -55,20 +55,12 @@ type classInfo struct {
 // renderClassDiagram parses and renders a classDiagram source through the
 // shared compartment renderer (mermaid.rs:80). It declines (matched=false)
 // when parseClass fails and maps layout errors to fallback reasons.
-func renderClassDiagram(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool) {
+func renderClassDiagram(statements sourceStatements, options Options) (Art, FallbackReason, bool) {
 	g, infos, ok := parseClass(statements)
 	if !ok {
 		return Art{}, FallbackNone, false
 	}
-	art, ov := renderClass(g, infos, maxWidth)
-	switch ov {
-	case oversizeWidth:
-		return Art{}, FallbackTooWide, true
-	case oversizeCells:
-		return Art{}, FallbackOversize, true
-	}
-	art.DiagramType = "classDiagram"
-	return art, FallbackNone, true
+	return renderGraph(g, "classDiagram", options, func(g *graph, width int) (Art, oversize) { return renderClass(g, infos, width) })
 }
 
 // parseClass parses a classDiagram source (mermaid.rs:951). The header's

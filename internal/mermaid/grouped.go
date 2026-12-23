@@ -104,7 +104,7 @@ func renderGrouped(g *graph, maxWidth int) (Art, oversize) {
 	}
 
 	c, ov := buildScope(g, -1, scopeEdges, directNodes, keep, maxWidth)
-	if ov != oversizeNone {
+	if ov.reason != FallbackNone {
 		return Art{}, ov
 	}
 	switch g.dir {
@@ -113,7 +113,7 @@ func renderGrouped(g *graph, maxWidth int) (Art, oversize) {
 	case dirLeft:
 		c.flipHorizontal()
 	}
-	return canvasArt(c), oversizeNone
+	return canvasArt(c), oversize{}
 }
 
 // buildScope lays out one scope's direct nodes plus its kept child groups as
@@ -132,7 +132,7 @@ func buildScope(g *graph, scope int, scopeEdges map[int][]scopedEdge, directNode
 	}
 
 	if len(items) == 0 {
-		return newCanvas(1, 1), oversizeNone
+		return newCanvas(1, 1), oversize{}
 	}
 
 	indexOf := make(map[item]int)
@@ -142,7 +142,7 @@ func buildScope(g *graph, scope int, scopeEdges map[int][]scopedEdge, directNode
 		indexOf[it] = len(nodes)
 		if it.group {
 			sub, ov := buildScope(g, it.idx, scopeEdges, directNodes, keep, 0)
-			if ov != oversizeNone {
+			if ov.reason != FallbackNone {
 				return nil, ov
 			}
 			nodes = append(nodes, node{label: g.groups[it.idx].label, shape: shapeRect})

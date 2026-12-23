@@ -27,37 +27,36 @@ func (p replyFenceParser) Continue(node ast.Node, reader gmtext.Reader, ctx pars
 // The reply cache owns settled rows. Keep just the last layout while a
 // closing fence moves from the streaming tail into the settled reply.
 type mermaidCache struct {
-	source string
-	width  int
-	grid   string
+	source   string
+	width    int
+	grid     string
+	required int
 }
 
-func (c *mermaidCache) render(block *ast.FencedCodeBlock, src []byte, width int) string {
+func (c *mermaidCache) render(block *ast.FencedCodeBlock, src []byte, width int) (string, int) {
 	body := string(block.Lines().Value(src))
 	if body != c.source || width != c.width {
-		*c = mermaidCache{body, width, renderMermaid(body, width)}
+		c.source, c.width = body, width
+		c.grid, c.required = renderMermaid(body, width)
 	}
-	return c.grid
+	return c.grid, c.required
 }
 
-func renderMermaid(body string, width int) (grid string) {
+func renderMermaid(body string, width int) (grid string, required int) {
 	// A malformed model response must not take down the interactive session.
 	defer func() {
 		if recover() != nil {
-			grid = ""
+			grid, required = "", 0
 		}
 	}()
-	art, ok := mermaid.Render(body, mermaid.Options{MaxWidth: width})
+	art, ok := mermaid.Render(body, mermaid.Options{MaxWidth: width, TryAlternate: true,
+		// Terminal cell widths can differ from the renderer (e.g. U+3164).
+		LineWidth: func(line string) int { return ansi.StringWidth(strings.TrimRight(text(line), " ")) },
+	})
 	if !ok {
-		return ""
+		return "", art.RequiredWidth
 	}
 	// Drop empty routing rows without shifting the diagram horizontally.
 	grid = strings.Trim(text(strings.Join(art.PlainLines, "\n")), "\n")
-	// Terminal cell widths can differ from the renderer (e.g. U+3164).
-	for line := range strings.SplitSeq(grid, "\n") {
-		if ansi.StringWidth(strings.TrimRight(line, " ")) > width {
-			return ""
-		}
-	}
-	return grid
+	return grid, 0
 }

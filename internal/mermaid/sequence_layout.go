@@ -32,9 +32,8 @@ func noteGeometry(xs []int, anchor noteAnchor, textW int) (int, int) {
 }
 
 // layoutSequence renders a parsed sequence to art (mermaid.rs:3259). It
-// returns FallbackTooWide when the canvas exceeds maxWidth (checked first;
-// maxWidth <= 0 is unbounded) and FallbackOversize when the cell count
-// exceeds maxCanvasCells.
+// returns FallbackTooWide when the canvas exceeds maxWidth, unless the cell
+// count also exceeds maxCanvasCells. Widening cannot fix a cell overflow.
 func layoutSequence(seq *sequence, maxWidth int) (Art, FallbackReason) {
 	n := len(seq.labels)
 	labels := make([]string, n)
@@ -146,12 +145,12 @@ func layoutSequence(seq *sequence, maxWidth int) (Art, FallbackReason) {
 	bottomTop := y
 	canvasH := bottomTop + boxH
 
-	if maxWidth > 0 && canvasW > maxWidth {
-		return Art{}, FallbackTooWide
-	}
 	// Overflow-free equivalent of canvasW*canvasH > maxCanvasCells.
 	if canvasW > maxCanvasCells/canvasH {
 		return Art{}, FallbackOversize
+	}
+	if maxWidth > 0 && canvasW > maxWidth {
+		return Art{RequiredWidth: canvasW}, FallbackTooWide
 	}
 
 	c := newCanvas(canvasW, canvasH)
@@ -270,6 +269,7 @@ func layoutSequence(seq *sequence, maxWidth int) (Art, FallbackReason) {
 		}
 	}
 	return Art{
+		canvasWidth: canvasW,
 		Lines:       styled,
 		PlainLines:  plainLines,
 		DiagramType: "sequenceDiagram",

@@ -16,20 +16,12 @@ import (
 // layout (mermaid.rs:78). It declines (matched=false) whenever parseState
 // fails, so the source falls through to the source fallback (mermaid.rs:70-92),
 // and maps layout errors to fallback reasons.
-func renderState(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool) {
+func renderState(statements sourceStatements, options Options) (Art, FallbackReason, bool) {
 	g, ok := parseState(statements)
 	if !ok {
 		return Art{}, FallbackNone, false
 	}
-	art, ov := layoutFlowchart(g, maxWidth)
-	switch ov {
-	case oversizeWidth:
-		return Art{}, FallbackTooWide, true
-	case oversizeCells:
-		return Art{}, FallbackOversize, true
-	}
-	art.DiagramType = "stateDiagram"
-	return art, FallbackNone, true
+	return renderGraph(g, "stateDiagram", options, layoutFlowchart)
 }
 
 // dirFromToken maps a direction token to a flow direction; anything but

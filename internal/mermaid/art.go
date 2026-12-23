@@ -50,16 +50,45 @@ const (
 // equals the corresponding PlainLines entry. DiagramType is the recognized
 // diagram family on success.
 type Art struct {
+	canvasWidth    int
 	Lines          []Line
 	PlainLines     []string
 	DiagramType    string
 	FallbackReason FallbackReason
+	RequiredWidth  int // Minimum canvas width on FallbackTooWide.
 }
 
 // Options controls rendering.
 type Options struct {
 	// MaxWidth is the terminal display-column limit. A value <= 0 is unbounded.
 	MaxWidth int
+	// TryAlternate retries graphs on the other axis only if the authored layout is too wide.
+	TryAlternate bool
+	// LineWidth optionally checks the final rows with the caller's terminal metrics.
+	LineWidth func(string) int
+}
+
+// A terminal may count more columns than the canvas. In that case even a
+// rejected layout needs its rows measured to give a usable resize hint.
+func (o Options) layoutLimit() int {
+	if o.LineWidth != nil {
+		return 0
+	}
+	return o.MaxWidth
+}
+
+func (o Options) checkRows(art Art) int {
+	if o.LineWidth == nil || o.MaxWidth <= 0 {
+		return 0
+	}
+	required := art.canvasWidth
+	for _, line := range art.PlainLines {
+		required = max(required, o.LineWidth(line))
+	}
+	if required > o.MaxWidth {
+		return required
+	}
+	return 0
 }
 
 // Render returns no lines and ok=false when the caller should keep the source.
@@ -74,17 +103,16 @@ func Render(source string, options Options) (Art, bool) {
 	if !utf8.ValidString(source) {
 		source = strings.ToValidUTF8(source, "�")
 	}
-	maxWidth := max(options.MaxWidth, 0)
 	statements := splitSource(source)
 	for _, parse := range diagramParsers {
-		art, reason, matched := parse(statements, maxWidth)
+		art, reason, matched := parse(statements, options)
 		if !matched {
 			continue
 		}
 		if reason == FallbackNone {
 			return art, true
 		}
-		return Art{FallbackReason: reason}, false
+		return Art{FallbackReason: reason, RequiredWidth: art.RequiredWidth}, false
 	}
 	return Art{FallbackReason: FallbackUnsupported}, false
 }
@@ -95,7 +123,7 @@ func Render(source string, options Options) (Art, bool) {
 // letting the next parser try. A matched parser returns rendered art with
 // FallbackNone, or a reason (FallbackInvalid, FallbackTooWide,
 // FallbackOversize) that leaves the source to the caller.
-var diagramParsers = []func(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool){
+var diagramParsers = []func(statements sourceStatements, options Options) (Art, FallbackReason, bool){
 	renderFlowchart,
 	renderState,
 	renderClassDiagram,

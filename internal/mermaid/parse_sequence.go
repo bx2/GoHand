@@ -237,16 +237,16 @@ func parseSequence(statements sourceStatements) (*sequence, bool) {
 // (mermaid.rs:82-91). A parse failure declines (matched=false) so the source
 // falls through the chain; a matched parse that overflows the width or cell
 // caps reports the reason for the source fallback.
-func renderSequence(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool) {
+func renderSequence(statements sourceStatements, options Options) (Art, FallbackReason, bool) {
 	seq, ok := parseSequence(statements)
 	if !ok {
 		return Art{}, FallbackNone, false
 	}
-	art, reason := layoutSequence(seq, maxWidth)
-	if reason != FallbackNone {
-		return Art{}, reason, true
+	art, reason := layoutSequence(seq, options.layoutLimit())
+	if w := options.checkRows(art); w > 0 {
+		return Art{RequiredWidth: w}, FallbackTooWide, true
 	}
-	return art, FallbackNone, true
+	return art, reason, true
 }
 
 // parseNoteAnchor parses the remainder of a note statement into its text and

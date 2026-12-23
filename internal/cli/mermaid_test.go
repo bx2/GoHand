@@ -61,10 +61,14 @@ func TestMermaidRendererContract(t *testing.T) {
 		var m markdownCache
 		body := "```mermaid\n" + source + "\n```"
 		for _, width := range []int{80, 20, 80} {
-			art, ok := mermaid.Render(source, mermaid.Options{MaxWidth: width})
+			art, ok := mermaid.Render(source, mermaid.Options{MaxWidth: width, TryAlternate: true})
 			want := strings.Trim(strings.Join(art.PlainLines, "\n"), "\n")
 			if !ok {
 				want = visibleLines(m.lines(1, strings.Replace(body, "mermaid", "text", 1), width).rows)
+				if art.RequiredWidth > 0 {
+					note := fmt.Sprintf("Diagram too wide (%d columns required, %d available)", art.RequiredWidth, width)
+					want += "\n" + visibleLines(m.lines(2, note, width).rows)
+				}
 			}
 			reply := m.lines(0, body, width)
 			if got := visibleLines(reply.rows); got != want || reply.source != body {
@@ -90,6 +94,9 @@ func TestMermaidSourceFallback(t *testing.T) {
 	} {
 		got := visibleLines(m.lines(0, body, 40).rows)
 		want := visibleLines(m.lines(1, strings.Replace(body, "mermaid", "text", 1), 40).rows)
+		if strings.Contains(body, "sequenceDiagram") {
+			want += "\nDiagram too wide (85 columns required,\n40 available)"
+		}
 		if got != want || strings.Contains(got, "┌") {
 			t.Fatalf("got %q, want source %q", got, want)
 		}
@@ -124,8 +131,20 @@ func TestMermaidTableClipboard(t *testing.T) {
 }
 
 func TestMermaidTerminalWidth(t *testing.T) {
-	if got := renderMermaid("graph TD\nA[\u3164]", 6); got != "" {
-		t.Fatalf("grid exceeds terminal width: %q", got)
+	const source = "flowchart LR; A[\u3164\u3164\u3164] --> B"
+	for _, width := range []int{13, 14, 16} {
+		grid, required := renderMermaid(source, width)
+		if required != 0 || !strings.Contains(grid, "▼") {
+			t.Fatalf("width %d: required %d, grid %q", width, required, grid)
+		}
+		for _, row := range strings.Split(grid, "\n") {
+			if ansi.StringWidth(row) > width {
+				t.Fatal(row)
+			}
+		}
+	}
+	if grid, required := renderMermaid(source, 8); grid != "" || required != 9 {
+		t.Fatalf("got %q, required %d", grid, required)
 	}
 }
 
@@ -135,10 +154,27 @@ func BenchmarkMermaidFallback(b *testing.B) {
 			body := strings.Repeat("z", n) + strings.Repeat("\n", n)
 			b.ReportAllocs()
 			for b.Loop() {
-				if renderMermaid(body, 80) != "" {
+				if grid, _ := renderMermaid(body, 80); grid != "" {
 					b.Fatal("expected source fallback")
 				}
 			}
 		})
+	}
+}
+
+func TestMermaidResizeHint(t *testing.T) {
+	for _, tc := range []struct {
+		source   string
+		required int
+	}{
+		{"flowchart TD\nA[x\u3164\u3164x]", 8},
+		{"flowchart LR; A[abc" + strings.Repeat("\u3164", 5) + "] --> B[longname]", 16},
+	} {
+		for w := 1; w <= tc.required; w++ {
+			grid, hint := renderMermaid(tc.source, w)
+			if w < tc.required && (grid != "" || hint != tc.required) || w == tc.required && grid == "" {
+				t.Fatalf("width %d: hint %d want %d grid %q", w, hint, tc.required, grid)
+			}
+		}
 	}
 }
