@@ -131,7 +131,7 @@ Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `contex
 
 ## Manage long conversations
 
-Set these keys inside `compaction`. GoHand can still summarize at the model window limit, on overflow, or when you enter `/compact`, even when `use_custom_threshold` is `false`. Summaries use model tokens.
+Set these keys inside `compaction`. GoHand can still compact at the model window limit, on overflow, or when you enter `/compact` or `/trim`, even when `use_custom_threshold` is `false`. Automatic recovery first trims long older tool results locally, which costs no model tokens, and summarizes only when trimming cannot make enough room.
 
 | Key | Default | How to use it |
 | --- | --- | --- |

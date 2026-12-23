@@ -25,6 +25,7 @@ var builtins = []choice{
 	{Label: "/fork", Hint: "copy this conversation into a new session and go on there (also /branch)"},
 	{Label: "/context", Hint: "open the model's editable transcript in $EDITOR"},
 	{Label: "/compact", Hint: "summarize older messages now and keep recent context (uses model tokens)"},
+	{Label: "/trim", Hint: "shorten long older tool results now and keep recent context (no model tokens)"},
 	{Label: "/thinking", Hint: "show the model's reasoning summaries (full) or leave them out"},
 	{Label: "/export", Hint: "save this session as a web page (or Markdown: /export notes.md)"},
 	{Label: "/new", Hint: "start a new session in this directory"},
@@ -74,7 +75,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 9: "Session", 14: "Model", 19: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 10: "Session", 15: "Model", 20: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
@@ -234,6 +235,12 @@ func (u *app) slash(cmd, arg string) bool {
 		a := u.a
 		u.work("Summarizing earlier messages", func(ctx context.Context) completion {
 			err := a.Compact(ctx)
+			return func() queueAction { return u.commandResult(err) }
+		})
+	case "/trim":
+		a := u.a
+		u.work("Trimming older tool results", func(ctx context.Context) completion {
+			err := a.Trim(ctx)
 			return func() queueAction { return u.commandResult(err) }
 		})
 	case "/copy":

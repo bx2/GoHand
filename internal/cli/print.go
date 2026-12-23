@@ -227,10 +227,21 @@ func plainActivity() func(string, Item) {
 			line = " ◆ The model edited its own context · " + editNote(d)
 		case "compaction_start":
 			line = "Summarizing earlier messages…"
+			if d.String("method") == "trim" {
+				line = "Trimming older tool results…"
+			}
 		case "compaction_failed":
-			line = "Could not summarize: " + d.String("error")
+			verb := "summarize"
+			if d.String("method") == "trim" {
+				verb = "trim"
+			}
+			line = "Could not " + verb + ": " + d.String("error")
 		case "compaction":
-			line = "Summarized earlier messages · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens"
+			label := "Summarized earlier messages"
+			if d.String("method") == "trim" {
+				label = "Trimmed older tool results"
+			}
+			line = label + " · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens"
 		}
 		if line != "" {
 			if kind != "tool_end" && printed {
