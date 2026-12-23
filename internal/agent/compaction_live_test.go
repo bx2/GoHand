@@ -323,3 +323,91 @@ func TestLiveCompaction(t *testing.T) {
 		}
 	}
 }
+
+func runDropTrial(t *testing.T, c config.Config, m migration, items []Item, p *plan, arm, boundary string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	a := &Agent{
+		Config: c, Client: model.NewClient(),
+		Session: session.Session{Path: t.TempDir(), CacheID: files.UUIDHex(), State: session.State{Known: true}},
+		prompt:  "You are a coding agent resuming work. Complete the pending migration with one write_json call. All required files have already been read.",
+		tools:   []Item{writeJSON},
+	}
+	defer a.Client.Close()
+	a.Client.Listen = a.listen
+	a.items = slices.Clone(items)
+	if err := a.save("idle"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	switch arm {
+	case "total":
+		a.items = dropOlder(a.items, len(a.items))
+	case "old":
+		a.items = dropOlder(a.items, len(a.items)-len(p.kept))
+	case "compact":
+		// Mirror manual /compact: summarize only what lies before the
+		// retained suffix, then keep the suffix verbatim.
+		var parts []string
+		for i, region := range [][]Item{p.history, p.prefix} {
+			previous := ""
+			if i == 0 {
+				previous = p.previous
+			}
+			if len(region) == 0 && previous == "" {
+				continue
+			}
+			part, err := a.summarize(ctx, region, previous, i == 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts = append(parts, part)
+		}
+		a.items = append([]Item{studyUser(summaryPrefix + strings.Join(parts, "\n\n") + summarySuffix)}, p.kept...)
+	default:
+		t.Fatal(arm)
+	}
+	prepMS := time.Since(start).Milliseconds()
+	a.items = append(a.items, studyUser("Resume and make the edit now."))
+	r, err := a.call(ctx)
+	totalMS := time.Since(start).Milliseconds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.account(r.Usage, "")
+	if a.issue != nil {
+		t.Fatal(a.issue)
+	}
+	row := m.score(r).With(Item{
+		"case": m.name, "boundary": boundary, "arm": arm,
+		"prep_ms": prepMS, "total_ms": totalMS, "usage": a.Session.State.UsageFields(),
+	})
+	t.Log("trial", obj.Compact(row))
+}
+
+func TestLiveDropArms(t *testing.T) {
+	if os.Getenv("GOHAND_LIVE_COMPACTION") != "chatgpt" {
+		t.Skip("opt in with GOHAND_LIVE_COMPACTION=chatgpt; uses plan quota")
+	}
+	c, err := config.New(t.TempDir(), false, nil, Item{"model": config.PersistentModel, "auth": "chatgpt", "reasoning_effort": "medium", "service_tier": "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Pricing = Item{"input": 8e-6, "cached_input": 0.4e-6, "cache_write": 10e-6, "output": 40e-6}
+	_, _, _, keep := c.Budgets()
+	arms := []string{"total", "old", "compact"}
+	for block, boundary := range []string{"turn", "split"} {
+		for i, m := range migrations {
+			items, p := m.history(t, keep, block == 1)
+			for _, offset := range []int{0, 2, 1} {
+				arm := arms[(i+block+offset)%len(arms)]
+				if !t.Run(boundary+"/"+m.name+"/"+arm, func(t *testing.T) {
+					runDropTrial(t, c, m, items, p, arm, boundary)
+				}) {
+					return
+				}
+			}
+		}
+	}
+}

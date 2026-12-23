@@ -49,3 +49,19 @@ jq -s '
     cost:(if all(.[]; .usage.cost_usd | type == "number") then map(.usage.cost_usd)|add else null end)}
 ' internal/agent/testdata/compaction/pilot.jsonl
 ```
+
+## Would simply dropping old context work better?
+
+A follow-up experiment dropped information instead of rewriting it, over the same four migrations, two cut points and ordering scheme (December 23, same model and settings). Three strategies, eight attempts each, recorded in [drop-pilot.jsonl](drop-pilot.jsonl):
+
+| Strategy | Correct edits | Median total | Median resumed input | Est. cost | Model calls |
+|---|---:|---:|---:|---:|---:|
+| Drop everything (all tool outputs + images, any age) | 0/8 | 3.6 s | 397 tokens | $0.05 | 8 |
+| Drop by age (everything outside the retained suffix) | 0/8 | 3.8 s | 14,015 tokens | $0.93 | 8 |
+| Compact (`/compact`: summarize older messages, keep suffix) | 4/8 | 14.1 s | 14,288 tokens | $1.11 | 20 |
+
+Both drop strategies failed every attempt: with the needed values absent from context, the model answered with text instead of proposing the required edit. Age-based dropping kept the fast path and cheap suffix-sized requests, yet still lost tasks whose only copy of a value sat in an older result — the `export` fix survived in the suffix, but its legacy inputs did not. Compaction reproduced the earlier pilot's 4/8, losing `indexer` and `reader` exactly where the summarizer's head-only clip removed the values. Compare the shipped `/trim` arm from the first pilot: 6/8 correct, no summary cost, and comparable resume latency.
+
+Dropping replaced each old result's text with a fixed marker rather than deleting items, so call/result pairs stayed valid and the provider accepted the history. Images never appeared in these fixtures; their removal is verified only by the offline `TestDropSemantics`. These tasks deliberately depend on scattered historical details, which is the harshest realistic case for removal; tasks that tolerate forgetting would fair better, and nothing here measures recovery by rereading archived outputs.
+
+Reproduce with `GOHAND_LIVE_COMPACTION=chatgpt go test ./internal/agent -run '^TestLiveDropArms$' -v -count=1 -timeout=20m` (skips without the opt-in).

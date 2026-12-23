@@ -209,3 +209,79 @@ func TestManualCompactStillSummarizes(t *testing.T) {
 		t.Fatal("manual compaction no longer replaces history with one summary")
 	}
 }
+
+// ---- Drop-semantics experiment ----
+
+const droppedNote = "[tool output removed]"
+const imageNote = "[image removed]"
+
+var imagePartTypes = map[string]bool{"image": true, "input_image": true, "image_url": true}
+
+// dropOlder replaces tool results strictly before keepStart with a fixed
+// marker and swaps every image part for a textual marker anywhere. Calls
+// keep their arguments so results stay paired; non-strings are untouched.
+func dropOlder(items []Item, keepStart int) []Item {
+	out := slices.Clone(items)
+	for i := range out {
+		if i < keepStart && out[i].String("type") == "function_call_output" {
+			if _, ok := out[i]["output"].(string); ok {
+				out[i] = out[i].With(Item{"output": droppedNote})
+			}
+		}
+		parts := out[i].Objects("content")
+		if parts == nil {
+			continue
+		}
+		changed := false
+		next := make([]Item, 0, len(parts))
+		for _, p := range parts {
+			if imagePartTypes[p.String("type")] {
+				next = append(next, model.Input(imageNote))
+				changed = true
+				continue
+			}
+			next = append(next, p)
+		}
+		if changed {
+			out[i] = out[i].With(Item{"content": next})
+		}
+	}
+	return out
+}
+
+func TestDropSemantics(t *testing.T) {
+	image := Item{"role": "user", "content": []Item{model.Input("look"), Item{"type": "input_image", "image_url": Item{"url": "data:image/png;base64,AAAA"}}}}
+	items := []Item{
+		studyUser("first request"),
+		Item{"type": "function_call", "name": "read_file", "call_id": "c1", "arguments": `{"path":"a.txt"}`},
+		model.ToolResult(config.Responses, "c1", strings.Repeat("legacy ", 300)),
+		image,
+		say("interim"),
+		studyUser("approved"),
+		Item{"type": "function_call", "name": "read_file", "call_id": "c2", "arguments": `{"path":"b.txt"}`},
+		model.ToolResult(config.Responses, "c2", "build marker"),
+	}
+	suffix := fingerprint(items[6:])
+	old := dropOlder(items, 6)
+	if fingerprint(old[6:]) != suffix || len(model.Open(old)) != 0 || model.Text(old[2]["output"]) != droppedNote {
+		t.Fatal("age drop touched the recent suffix or broke pairing")
+	}
+	total := dropOlder(items, len(items))
+	body := obj.Compact(total)
+	if strings.Contains(body, "legacy ") || strings.Contains(body, "build marker") || strings.Contains(body, "data:image") || len(model.Open(total)) != 0 {
+		t.Fatal("total drop kept droppable content")
+	}
+	if !strings.Contains(body, imageNote) || strings.Count(body, droppedNote) != 2 || !strings.Contains(obj.Compact(total[1]), "a.txt") {
+		t.Fatalf("markers or call arguments missing: %s", body[:200])
+	}
+	if fingerprint(old[6:]) != suffix {
+		t.Fatal("age drop touched the recent suffix")
+	}
+	if fingerprint(dropOlder(total, len(total))) != fingerprint(total) {
+		t.Fatal("second drop pass changed anything")
+	}
+	kept := dropOlder(items[:1], 1)
+	if fingerprint(kept) != fingerprint(items[:1]) {
+		t.Fatal("empty range mutated items")
+	}
+}
