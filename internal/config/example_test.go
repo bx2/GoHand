@@ -81,9 +81,8 @@ func TestGroupedDefaults(t *testing.T) {
 	if s["provider"] != "openrouter" || s["model"] != "new" || s["reasoning_effort"] != "medium" || s["service_tier"] != "default" {
 		t.Fatal(s)
 	}
-	c := config.Config{Provider: config.Chat, Base: config.OpenRouter, Model: "changed"}
-	if ok, err := c.SaveDefaultModel(); !ok || err != nil {
-		t.Fatal(ok, err)
+	if err := config.Save(obj.Object{"model": "changed"}); err != nil {
+		t.Fatal(err)
 	}
 	raw, err := files.Object(path)
 	if err != nil {

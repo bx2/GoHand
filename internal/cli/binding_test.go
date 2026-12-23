@@ -70,15 +70,14 @@ func TestLoginAndSecondWriterKeepSessionProvider(t *testing.T) {
 	}
 }
 
-func TestModelPreferenceStaysWithEndpoint(t *testing.T) {
+func TestModelSwitchIsSessionOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name, provider, base, model string
-		save                        bool
 	}{
-		{"provider override", config.Chat, config.OpenRouter, "vendor/other", false},
-		{"endpoint override", config.Responses, "http://127.0.0.1:1/v1", "custom-only", false},
-		{"same endpoint", config.Responses, config.OpenAI + "/", config.PersistentModel, true},
-		{"other terminal changed default", config.Responses, config.OpenAI, config.PersistentModel, false},
+		{"provider override", config.Chat, config.OpenRouter, "vendor/other"},
+		{"endpoint override", config.Responses, "http://127.0.0.1:1/v1", "custom-only"},
+		{"same endpoint", config.Responses, config.OpenAI + "/", config.PersistentModel},
+		{"other terminal changed default", config.Responses, config.OpenAI, config.PersistentModel},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u := sessionApp(t, tc.base)
@@ -92,9 +91,6 @@ func TestModelPreferenceStaysWithEndpoint(t *testing.T) {
 				t.Fatal("wrong active endpoint", u.c.Base, u.c.Provider)
 			}
 			want := config.DefaultModel
-			if tc.save {
-				want = tc.model
-			}
 			if tc.name == "other terminal changed default" {
 				if err := services[2].defaults(); err != nil {
 					t.Fatal(err)
@@ -114,10 +110,24 @@ func TestModelPreferenceStaysWithEndpoint(t *testing.T) {
 			if err != nil || fresh.Model != want {
 				t.Errorf("next startup: %s %s %s, expected %s: %v", fresh.Provider, fresh.Base, fresh.Model, want, err)
 			}
-			if !tc.save && (u.opts.flags["model"] == tc.model || u.opts.settings["model"] == tc.model) {
+			if u.opts.settings["model"] != config.DefaultModel {
 				t.Error("model leaked into /new")
 			}
 		})
+	}
+}
+
+func TestNewAfterModelSwitchKeepsStartupOverride(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.opts.flags["model"] = "startup-model"
+	u.open(session.Session{}, false, true)
+	u.submit("/model " + config.PersistentModel)
+	if u.c.Model != config.PersistentModel {
+		t.Fatal(u.c.Model)
+	}
+	u.submit("/new")
+	if u.c.Model != "startup-model" {
+		t.Fatal(u.c.Model)
 	}
 }
 
