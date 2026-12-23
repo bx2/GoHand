@@ -301,3 +301,42 @@ func TestLivePrivateLine(t *testing.T) {
 	}
 	t.Logf("%d exact public fields; the caller received the exact private answer", len(keys))
 }
+
+func TestPrivateLineChildCanMessageParent(t *testing.T) {
+	root, _ := conversation(t, nil)
+	defer root.Close()
+	enableLines(t, root, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := root.prepareStandbys(ctx); err != nil {
+		t.Fatal(err)
+	}
+	root.publishView()
+	teamProvider(t, root, func(ctx context.Context, req Item, task string, results map[string]string) []Item {
+		if task == "child" {
+			if results["send"] == "" {
+				return []Item{agentCall("send_message", "send", Item{"id": "parent", "message": "clarification"})}
+			}
+			if !strings.HasPrefix(results["send"], "Message queued") {
+				t.Error(results["send"])
+			}
+			return []Item{say("finished")}
+		}
+		if results["spawn"] == "" {
+			return []Item{agentCall("spawn_agent", "spawn", Item{"task": "child"}), agentCall("wait_agent", "wait", Item{})}
+		}
+		if !strings.Contains(obj.Compact(req["input"]), "clarification") {
+			t.Error("parent missed child message")
+		}
+		return []Item{say("answered")}
+	})
+	id := spawnedID(t, root.team.children[0].worker.askAgent(ctx, Item{"id": "root", "message": "question"}))
+	root.Drain(ctx)
+	if ctx.Err() != nil || len(root.team.children) != 3 {
+		t.Fatal(ctx.Err(), root.Workers())
+	}
+	child := root.team.children[2].worker
+	if _, err := child.waitAgents(ctx, []any{id}); err == nil {
+		t.Fatal("child gained access to private answer")
+	}
+}

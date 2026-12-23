@@ -96,7 +96,10 @@ func (a *Agent) send(ctx context.Context, from, id, message string) string {
 		return "Message queued for root"
 	}
 	j := g.find(id)
-	if j == nil || from != "user" && !j.visibleTo(a) {
+	// A child can ask its parent for clarification, even on a private
+	// line. This exception grants no access to the parent's report.
+	toParent := a.self != nil && id == a.self.parent.agentID()
+	if j == nil || from != "user" && !toParent && !j.visibleTo(a) {
 		return "send_message: unknown agent"
 	}
 	if g.stopping || ctx.Err() != nil || j.run.report == nil && j.run.ctx.Err() != nil {
