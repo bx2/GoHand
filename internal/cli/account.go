@@ -264,8 +264,7 @@ func credentialStatus(o options) int {
 	return 1
 }
 
-// Credentials may be saved at any point, but native transcript items cannot
-// be moved from the Responses API to Chat Completions or vice versa.
+// Saving credentials is not consent to send existing context to a new endpoint.
 func (u *app) connected(s service, msg string, err error) queueAction {
 	if err != nil {
 		u.error(err)

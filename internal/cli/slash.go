@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -321,6 +322,18 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 	if err != nil {
 		return c, err
 	}
+	// Save only official endpoint bindings. A custom endpoint's key must
+	// never be reused at the official endpoint of the same API format.
+	if current := modelProvider(c); current != "custom" {
+		c.ProviderAuth = maps.Clone(c.ProviderAuth)
+		if c.ProviderAuth == nil {
+			c.ProviderAuth = make(map[string]config.EndpointAuth)
+		}
+		c.ProviderAuth[current] = config.EndpointAuth{Auth: c.Auth, KeyEnv: c.KeyEnv}
+	}
+	if binding, ok := c.ProviderAuth[provider]; ok {
+		dst.Auth, dst.KeyEnv = binding.Auth, binding.KeyEnv
+	}
 	c.Provider, c.Base, c.KeyEnv, c.Auth = dst.Provider, dst.Base, dst.KeyEnv, dst.Auth
 	c.Model, c.Effort, c.Window, c.Tier = dst.Model, dst.Effort, dst.Window, dst.Tier
 	c.MaxOutput, c.ImageLimit, c.Extra = dst.MaxOutput, dst.ImageLimit, dst.Extra
@@ -365,6 +378,7 @@ func (u *app) setModel(value string) {
 		return
 	}
 	u.useModel(c)
+	u.signIn = signInLabel(c)
 	saved, err := c.SaveDefaultModel()
 	if err != nil {
 		u.error(err)
@@ -401,10 +415,11 @@ func (u *app) modelPicker() {
 	}
 	u.work("Reading models", func(ctx context.Context) completion {
 		var values, warnings []string
-		for _, dst := range endpoints {
+		for i, dst := range endpoints {
 			prefix := modelProvider(dst) + ":"
 			var ids []string
-			if store.Kind(dst) != "none" || dst.Auth == "none" {
+			// The current Chat endpoint may expose a public catalog, even without a key.
+			if (i == 0 && dst.Provider == config.Chat) || store.Kind(dst) != "none" || dst.Auth == "none" {
 				rows, err := model.Models(ctx, dst)
 				if ctx.Err() != nil {
 					return func() queueAction { return restoreDraft }

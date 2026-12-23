@@ -98,7 +98,15 @@ type ShellPolicy struct {
 	Set           map[string]any `json:"set"`
 }
 
+// EndpointAuth remembers a session's auth choice, never the credential itself.
+type EndpointAuth struct {
+	Auth   string `json:"auth"`
+	KeyEnv string `json:"api_key_env"`
+}
+
 type Config struct {
+	ProviderAuth map[string]EndpointAuth `json:"provider_auth,omitempty"`
+
 	Model          string       `json:"model"`
 	Provider       string       `json:"provider"`
 	Base           string       `json:"api_base"`

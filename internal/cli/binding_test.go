@@ -179,6 +179,9 @@ func TestModelPickerSwitchesStartedConversation(t *testing.T) {
 		}
 	}
 	check(config.OpenRouter, "vendor/model:free")
+	if !strings.Contains(u.signIn, "OPENROUTER_API_KEY") {
+		t.Fatal(u.signIn)
+	}
 	if err := stale.AddContext("stale"); err == nil {
 		t.Fatal("stale terminal wrote to switched conversation")
 	}
@@ -189,4 +192,50 @@ func TestModelPickerSwitchesStartedConversation(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "")
 	u.submit("/model openrouter:vendor/model")
 	check(config.OpenAI, "gpt-6.1-sol")
+}
+
+func TestModelSwitchRestoresSessionKeyAfterResume(t *testing.T) {
+	t.Setenv("WORK_KEY", "work")
+	t.Setenv("OPENAI_API_KEY", "personal")
+	t.Setenv("OPENROUTER_API_KEY", "router")
+	u := sessionApp(t, config.OpenAI)
+	c := u.c
+	c.Auth, c.KeyEnv = "api_key", "WORK_KEY"
+	if err := u.a.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	u.useModel(c)
+	u.submit("/model openrouter:vendor/model")
+	if u.c.KeyEnv != "OPENROUTER_API_KEY" {
+		t.Fatalf("wrong router binding: %s", u.c.KeyEnv)
+	}
+	u.open(u.a.Session, false, false)
+	u.submit("/model openai:gpt-6.1-sol")
+	if u.c.KeyEnv != "WORK_KEY" || u.c.Auth != "api_key" {
+		t.Fatalf("lost auth override: %s %s", u.c.KeyEnv, u.c.Auth)
+	}
+}
+
+func TestModelPickerAnonymousCustomChat(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" || r.Header.Get("Authorization") != "" {
+			t.Errorf("unexpected discovery request: %s", r.URL.Path)
+		}
+		fmt.Fprint(w, `{"data":[{"id":"local-only"}]}`)
+	}))
+	defer server.Close()
+	u := sessionApp(t, server.URL)
+	c := u.c
+	c.Provider, c.Auth, c.KeyEnv = config.Chat, "auto", ""
+	if err := u.a.Update(c); err != nil {
+		t.Fatal(err)
+	}
+	u.useModel(c)
+	u.submit("/model")
+	finishImageTurn(t, u)
+	if u.panel == nil || u.panel.Choices[0].Label != "custom:local-only" {
+		t.Fatalf("missing custom model: %+v", u.panel)
+	}
 }
