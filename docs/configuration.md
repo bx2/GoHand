@@ -146,6 +146,14 @@ Set these keys inside `compaction`. GoHand can still summarize at the model wind
 | `terminal.notifications` | `"bell"` | For turns lasting at least 30 seconds, use `bell`, `system` (macOS), or `off`. |
 | `sessions.auto_titles` | `"auto"` | Set to `off` to skip automatic title generation, which can use a separate model request. |
 
+## Configure subagents
+
+These settings apply to new and resumed CLI sessions, including `-p`. Command-line flags override them for that run.
+
+Set `subagents.actors` to an integer from 0 to 64. The default (`0`) starts workers on demand. A positive value prepares that many idle workers without limiting how many more can start. Use `--actors 0` to skip idle workers.
+
+Set `subagents.private_lines` to `true` to allow [private calls](guide.md#try-a-follow-up-during-a-slow-command). Each call uses a separately metered conversation. The default is `false`. Use `--private-lines` to enable calls or `--private-lines=false` to disable them.
+
 ## Configure shell commands, hooks, and folder trust
 
 **GoHand runs commands with your permissions.** Environment filtering isn't a sandbox. By default Bash tools inherit your environment, which can include credentials. `shell.environment` controls what the tools inherit. It doesn't filter commands you enter yourself with `!` or `!!`.

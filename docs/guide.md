@@ -91,7 +91,7 @@ With `gohand --actors 3`, three fresh worker conversations are available when yo
 
 To allow private calls as well, use `gohand --actors 3 --private-lines`. An agent can use `ask_agent` to ask a question in a **new, separately metered conversation** based on an active agent’s latest model input. The caller gets the answer. The original conversation keeps running and doesn’t receive a copy. Use `send_message` instead to update that conversation. Private describes routing, not confidentiality: the branch has the same tools, permissions and files, and its transcript is saved locally.
 
-**Jobs can keep editing files after a reply.** The model can cancel its own jobs or wait for an event. A result alone doesn’t start another model turn. Closing the session stops work, and `-p` waits for it to finish before a successful exit. With `-p`, check stderr for job output, or use `--json` and read the `result` field of each `job_end` event. Private calls are off by default.
+**Jobs can keep editing files after a reply.** The model can cancel its own jobs or wait for an event. A result alone doesn’t start another model turn. Closing the session stops work, and `-p` waits for it to finish before a successful exit. With `-p`, check stderr for job output, or use `--json` and read the `result` field of each `job_end` event. Private calls are off by default. You can [save both subagent preferences](configuration.md#configure-subagents).
 
 ## Choose a model and effort
 

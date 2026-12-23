@@ -118,11 +118,27 @@ func TestSubagentViewDuringIdleParent(t *testing.T) {
 }
 
 func TestActorModeAndJobReceipts(t *testing.T) {
-	if o, err := parse([]string{"--private-lines"}); err != nil || !o.privateLines || o.actors != 0 {
-		t.Fatal("private line opt in", err)
-	}
-	if o, err := parse(nil); err != nil || o.actors != 0 || o.privateLines {
-		t.Fatal(o.actors, o.privateLines, err)
+	configured := Item{"actors": 3, "private_lines": true}
+	for _, tc := range []struct {
+		args     []string
+		settings Item
+		actors   int
+		private  bool
+	}{
+		{nil, nil, 0, false},
+		{nil, configured, 3, true},
+		{[]string{"--private-lines"}, nil, 0, true},
+		{[]string{"--actors", "0", "-p", "task"}, configured, 0, true},
+		{[]string{"--resume", "id", "--private-lines=false"}, configured, 3, false},
+	} {
+		o, err := parse(tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.settings = tc.settings
+		if n, private := o.subagentSettings(); n != tc.actors || private != tc.private {
+			t.Fatalf("%v: got %d, %t", tc.args, n, private)
+		}
 	}
 	for _, n := range []int{-1, 0, 3, 65} {
 		o, err := parse([]string{"--actors", fmt.Sprint(n), "-p", "test"})
@@ -132,7 +148,7 @@ func TestActorModeAndJobReceipts(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || o.actors != n || o.task != "test" {
+		if err != nil || o.actors == nil || *o.actors != n || o.task != "test" {
 			t.Fatal(o.actors, o.task, err)
 		}
 	}

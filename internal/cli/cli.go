@@ -66,8 +66,8 @@ Commands run with your permissions, without a sandbox or approval prompts.`
 
 type options struct {
 	dir, task, first, id, command    string
-	actors                           int
-	privateLines                     bool
+	actors                           *int
+	privateLines                     *bool
 	args                             []string
 	print, json, fork, version, help bool
 	flags, settings                  Item
@@ -133,8 +133,8 @@ scan:
 	})
 	f.BoolVarP(&o.help, "help", "h", false, "")
 	f.BoolVar(&o.version, "version", false, "")
-	f.IntVar(&o.actors, "actors", 0, "")
-	f.BoolVar(&o.privateLines, "private-lines", false, "")
+	actors := f.Int("actors", 0, "")
+	privateLines := f.Bool("private-lines", false, "")
 	persistent := f.Bool("persistent", false, "")
 	names := map[string]string{"provider": "provider", "api-base": "api_base", "api-key-env": "api_key_env", "model": "model", "effort": "reasoning_effort", "speed": "speed", "window": "window"}
 	for name := range names {
@@ -143,8 +143,14 @@ scan:
 	if err = f.Parse(top); err != nil {
 		return
 	}
-	if o.actors < 0 || o.actors > 64 {
-		return o, fmt.Errorf("--actors expects 0 to 64 idle workers")
+	if f.Changed("actors") {
+		if *actors < 0 || *actors > config.MaxActors {
+			return o, fmt.Errorf("--actors expects 0 to %d idle workers", config.MaxActors)
+		}
+		o.actors = actors
+	}
+	if f.Changed("private-lines") {
+		o.privateLines = privateLines
 	}
 	o.print = f.Changed("print")
 	o.first = f.Arg(0)
@@ -290,6 +296,17 @@ func (o options) resolved(s session.Session) (config.Config, error) {
 	return c, c.Check()
 }
 
+func (o options) subagentSettings() (int, bool) {
+	actors, private := o.settings.Int("actors"), o.settings.Bool("private_lines")
+	if o.actors != nil {
+		actors = *o.actors
+	}
+	if o.privateLines != nil {
+		private = *o.privateLines
+	}
+	return actors, private
+}
+
 func (o options) start(s session.Session, c config.Config) (*agent.Agent, error) {
 	resuming := s.ID != ""
 	var err error
@@ -319,8 +336,9 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 		a.EnableTracing()
 	}
 	a.Terminal = !o.print
-	err = a.EnableActors(o.actors)
-	if err == nil && o.privateLines {
+	actors, private := o.subagentSettings()
+	err = a.EnableActors(actors)
+	if err == nil && private {
 		err = a.EnablePrivateLines()
 	}
 	if err != nil {
