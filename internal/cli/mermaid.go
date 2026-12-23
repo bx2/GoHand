@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/AlexanderGrooff/mermaid-ascii/pkg/diagram"
@@ -54,15 +55,22 @@ func renderMermaid(body string, width int) (grid string) {
 			grid = ""
 		}
 	}()
-	if !supportedMermaid(body) {
+	// The library tracks brackets before discarding comment lines. An
+	// unmatched '[' in a comment can otherwise swallow the next edge.
+	if strings.Contains(body, "%%") {
+		lines := slices.DeleteFunc(strings.Split(body, "\n"), func(line string) bool {
+			return strings.HasPrefix(strings.TrimSpace(line), "%%")
+		})
+		body = strings.Join(lines, "\n")
+	}
+	flow, ok := inspectMermaid(body)
+	if !ok {
 		return ""
 	}
-	cfg := diagram.DefaultConfig()
-	// Keep natural spacing. The library's width fitter can collapse both
-	// arrowheads of a bidirectional edge onto the same cell.
-	cfg.PaddingBetweenY = 2
-	out, err := render.RenderDiagram(body, cfg)
-	if err != nil || strings.TrimSpace(out) == "" {
+	// Keep natural spacing: tighter layouts can detach return edges or
+	// collapse both arrowheads of a bidirectional edge onto the same cell.
+	out, err := render.RenderDiagram(body, diagram.DefaultConfig())
+	if err != nil || strings.TrimSpace(out) == "" || (flow != nil && !flow.intact(out)) {
 		return ""
 	}
 	grid = strings.TrimRight(text(out), " \n")
@@ -84,60 +92,88 @@ var (
 	flowNode   = regexp.MustCompile(`^[\pL\pN_]+(-[\pL\pN_]+)*(\[[^\[\]]+\]|\([^()]+\)|\{[^{}]+\})?$`)
 )
 
-func supportedMermaid(body string) bool {
-	input, _ := diagram.StripFrontmatter(body)
-	if strings.Contains(input, `\n`) {
+// Crossing or parallel edges can overwrite one another without a render
+// error. Check for missing arrowheads and labels before showing the grid.
+type flowCheck struct {
+	heads  int
+	labels []string
+}
+
+func (f *flowCheck) intact(grid string) bool {
+	heads := 0
+	for _, r := range grid {
+		if strings.ContainsRune("▲▼◄►◥◤◢◣●✕", r) {
+			heads++
+		}
+	}
+	if heads != f.heads {
 		return false
 	}
-	header := false
+	for _, label := range f.labels {
+		if !strings.Contains(grid, label) {
+			return false
+		}
+	}
+	return true
+}
+
+func inspectMermaid(body string) (*flowCheck, bool) {
+	input, _ := diagram.StripFrontmatter(body)
+	if strings.Contains(input, `\n`) {
+		return nil, false
+	}
+	var flow *flowCheck
 	edges, nodes := 0, 0
 	for line := range strings.SplitSeq(input, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "%%") {
+		if line == "" {
 			continue
 		}
-		if !header {
+		if flow == nil {
 			// A semicolon can start another statement. The sequence parser
 			// would silently absorb it into the preceding message.
 			if strings.EqualFold(line, "sequenceDiagram") || strings.EqualFold(line, "erDiagram") {
-				return !strings.Contains(input, ";")
+				return nil, !strings.Contains(input, ";")
 			}
 			if !flowHeader.MatchString(line) {
-				return false
+				return nil, false
 			}
-			header = true
+			flow = &flowCheck{}
 			continue
 		}
 		if strings.ContainsAny(line, `;\`) || strings.Contains(line, "%%") || strings.Contains(strings.ToLower(line), "<br") {
-			return false
+			return nil, false
 		}
 		parts := flowEdge.Split(line, -1)
 		// The graph parser matches labeled and bidirectional edges before
 		// ordinary arrows, so chaining them can silently change endpoints.
 		if len(parts) > 2 && strings.Contains(line, "<-->") {
-			return false
+			return nil, false
 		}
+		// Each edge has one head, except open (---) and two-way edges.
+		flow.heads += len(parts) - 1 - strings.Count(line, "---") + strings.Count(line, "<-->")
 		edges += len(parts) - 1
 		nodes += len(parts)
 		// The library retains five full canvases per edge. Cap the edge
 		// count more aggressively for long inputs (wide labels) before
 		// layout, even when the result would be too wide to display.
 		if edges > 12 || nodes > 24 || len(line) > 160 || len(input) > 512 || edges*len(input) > 2500 {
-			return false
+			return nil, false
 		}
 		for i, part := range parts {
 			part = strings.TrimSpace(part)
 			if i == 1 && len(parts) == 2 && strings.HasPrefix(part, "|") {
 				label, rest, ok := strings.Cut(part[1:], "|")
 				if !ok || label == "" {
-					return false
+					return nil, false
 				}
+				flow.labels = append(flow.labels, label)
 				part = strings.TrimSpace(rest)
 			}
 			if part == "end" || strings.Contains(part, "|") || !flowNode.MatchString(part) {
-				return false
+				return nil, false
 			}
 		}
 	}
-	return nodes > 0
+	return flow, nodes > 0
 }

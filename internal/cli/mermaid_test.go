@@ -131,7 +131,7 @@ func TestMermaidGraphFallback(t *testing.T) {
 		"graph TD\n" + strings.Repeat("A --- ", 65) + "B",
 		"graph TD\nA & B & C & D & E --> F & G & H & I & J",
 	} {
-		if supportedMermaid(graph) {
+		if _, ok := inspectMermaid(graph); ok {
 			t.Errorf("%q should be rejected before layout", graph)
 		}
 	}
@@ -150,6 +150,30 @@ func TestMermaidResizeKeepsArrows(t *testing.T) {
 			}
 		} else if !strings.Contains(got, "<-->") {
 			t.Errorf("%d: %s", width, got)
+		}
+	}
+}
+
+func TestMermaidEdgeIntegrity(t *testing.T) {
+	screenApp(t)
+	for _, tc := range []struct {
+		graph string
+		want  []string
+	}{
+		{"graph LR\nA-->B\nB-->A", []string{"└─┬─┘", "▲", "►"}},
+		{"graph TD\nA-->B\n  %% process [0,1)\nB-->C", []string{"│ C │", "▼"}},
+		{"graph TD\nA -->|retry| A\nA -->|done| B", []string{"retry", "done"}},
+		{"graph TD\nA -->|read| B\nA -->|write| B\nA -->|delete| B", []string{"read", "write", "delete"}},
+		{"graph LR\nA -->|read| B\nA -->|write| B\nA -->|delete| B", []string{"read", "write", "delete"}},
+	} {
+		body := "```mermaid\n" + tc.graph + "\n```"
+		var m markdownCache
+		reply := checkPreview(t, &m, body, body, 80)
+		sel := selection{runs: reply.runs, tip: cell{len(reply.rows), 0}}
+		for _, want := range tc.want {
+			if !strings.Contains(visibleLines(reply.rows), want) || !strings.Contains(sel.selected(), want) {
+				t.Errorf("lost %q rendering %q:\n%s", want, tc.graph, visibleLines(reply.rows))
+			}
 		}
 	}
 }
