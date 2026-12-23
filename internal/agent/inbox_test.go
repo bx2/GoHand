@@ -386,3 +386,49 @@ func TestInputAfterShrinkValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestShrinkChecksLiveContextAtDrain(t *testing.T) {
+	for _, scenario := range []string{"shell", "compacted", "expanded"} {
+		t.Run(scenario, func(t *testing.T) {
+			a, _ := conversation(t, Item{"model": config.PersistentModel, "context_window": 872000})
+			a.Session.State.Context = 253000
+			a.Session.State.Request = a.signature(a.Config)
+			a.Session.State.Prefix = fingerprint(a.items)
+			a.Session.State.Count = len(a.items)
+			preset := func(name string) {
+				if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: name}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			preset("default")
+			if err := a.withWriter(func() error { a.applyPendingSettings(); return nil }); err != nil || a.Config.Window != 272000 {
+				t.Fatal("shrink failed", err)
+			}
+			large := strings.Repeat("word ", 8000)
+			if scenario == "shell" {
+				a.QueueShell(ShellOutput{Command: "cmd", Output: large})
+				if a.addPendingInput(t.Context()) {
+					t.Fatal("late shared output exceeded the new window")
+				}
+				if pending := a.TakePending(); len(pending) != 1 || pending[0].Shell == nil || !pending[0].OverBudget {
+					t.Fatal("lost the held output")
+				}
+				return
+			}
+			a.Queue(Message{Text: large})
+			if scenario == "expanded" {
+				preset("maximum")
+				if r := a.FinishSettings(); r.Err != nil {
+					t.Fatal(r.Err)
+				}
+			} else {
+				// Successful compaction invalidates the measured prefix.
+				a.Session.State.Prefix = ""
+				a.Session.State.Pending = true
+			}
+			if pending := a.TakePending(); len(pending) != 1 || pending[0].Restore {
+				t.Fatal("held a prompt despite the new headroom")
+			}
+		})
+	}
+}

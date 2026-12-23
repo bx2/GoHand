@@ -43,6 +43,12 @@ type promptBindings struct {
 	images, pastes map[string]string
 }
 
+// A literal marker in one draft must never acquire a binding from another.
+type editorDraft struct {
+	text     string
+	bindings promptBindings
+}
+
 type app struct {
 	topicUI
 	blurred                   bool
@@ -96,7 +102,7 @@ type app struct {
 	flash                                   string
 	history                                 []string
 	historyBindings                         map[int]promptBindings
-	savedDraft                              string
+	savedDraft                              editorDraft
 	historyAt                               int
 	pastes, images                          map[string]string
 	nextPaste, nextImage                    int
@@ -105,7 +111,7 @@ type app struct {
 	menuAt, replace                         int
 	queued                                  []queuedMessage
 	reviewingDraft                          bool
-	recovered                               []string // additional drafts awaiting individual confirmation
+	recovered                               []editorDraft // additional drafts awaiting individual confirmation
 	files                                   []string
 	rows                                    []string
 	selection                               selection
@@ -387,7 +393,7 @@ func (u *app) reloadHistory() {
 		index++
 	}
 	u.historyAt = len(u.history)
-	u.savedDraft = ""
+	u.savedDraft = editorDraft{}
 	u.sentImages = nil
 	u.layoutCache = layoutCache{}
 	u.markdown = markdownCache{}

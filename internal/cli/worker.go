@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"cmp"
 	"context"
+	"maps"
 	"strings"
 	"time"
 
@@ -101,16 +101,17 @@ func (u *app) settleQueue(action queueAction) {
 	for _, q := range queued {
 		original[q.ID] = q
 	}
-	var lines, drafts []string
+	var lines []string
+	var drafts []editorDraft
 	var messages []queuedMessage
 	recalled, overBudget := false, false
 	images, separate := false, u.reviewingDraft
 	for _, m := range pending {
+		if m.Restore {
+			overBudget = overBudget || m.OverBudget
+			action = restoreDraft
+		}
 		if m.Shell == nil {
-			if m.Restore {
-				overBudget = overBudget || m.OverBudget
-				action = restoreDraft
-			}
 			q := original[m.ID]
 			q.QueuedInput = m
 			if q.History == u.historyAt+1 && u.editor.Text == q.Draft {
@@ -118,7 +119,11 @@ func (u *app) settleQueue(action queueAction) {
 			}
 			separate = separate || m.Restore || q.Recovered || strings.HasPrefix(q.Draft, "/")
 			lines = append(lines, m.Text)
-			drafts = append(drafts, cmp.Or(q.Draft, m.Text))
+			d := u.queuedDraft(q)
+			if d.text == "" {
+				d.text = m.Text
+			}
+			drafts = append(drafts, d)
 			messages = append(messages, q)
 			images = images || len(m.Images) > 0
 			continue
@@ -131,33 +136,49 @@ func (u *app) settleQueue(action queueAction) {
 		}
 		u.s = u.a.Session
 	}
+	if overBudget {
+		u.say("Queued input won't fit the new window. Run /compact or choose a larger window before sending.")
+	}
 	if len(lines) == 0 {
 		return
 	}
 	if action != sendQueued {
-		if overBudget {
-			u.say("Queued input won't fit the new window. Run /compact or choose a larger window before resending.")
-		}
 		// History navigation parks the unfinished draft outside the editor.
 		// Don't duplicate a recalled prompt or lose the parked text on reset.
 		browsing := u.historyAt < len(u.history)
 		if u.editor.Text != "" && !recalled {
-			drafts = append(drafts, u.editor.Text)
+			drafts = append(drafts, u.currentDraft())
 		}
-		if browsing && u.savedDraft != "" {
+		if browsing && u.savedDraft.text != "" {
 			drafts = append(drafts, u.savedDraft)
 			separate = true
 		}
 		// One Enter confirms one rejected prompt. In particular, never turn
 		// the next prompt or unfinished input into arguments to a slash command.
 		u.menu = nil
-		u.historyAt, u.savedDraft = len(u.history), ""
-		if separate || strings.HasPrefix(u.editor.Text, "/") {
+		u.historyAt, u.savedDraft = len(u.history), editorDraft{}
+		// Keep the usual combined interrupted draft only when its markers
+		// are unambiguous. Never bind a literal in another prompt.
+		for _, d := range drafts {
+			for _, key := range draftMarker.FindAllString(d.text, -1) {
+				if d.bindings.images[key] == "" && d.bindings.pastes[key] == "" {
+					separate = true
+				}
+			}
+		}
+		separate = separate || strings.HasPrefix(u.editor.Text, "/")
+		u.setDraft(drafts[0])
+		if separate {
 			u.reviewingDraft = true
 			u.recovered = append(drafts[1:], u.recovered...)
-			u.editor.Set(drafts[0])
-		} else {
-			u.editor.Set(strings.Join(drafts, "\n\n"))
+		} else if len(drafts) > 1 {
+			parts := []string{drafts[0].text}
+			for _, d := range drafts[1:] {
+				parts = append(parts, d.text)
+				maps.Copy(u.images, d.bindings.images)
+				maps.Copy(u.pastes, d.bindings.pastes)
+			}
+			u.editor.Set(strings.Join(parts, "\n\n"))
 		}
 		return
 	}

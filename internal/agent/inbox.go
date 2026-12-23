@@ -115,18 +115,17 @@ func queuedTokens(provider string, pending []QueuedInput) int {
 // Check precisely the batch about to be drained, with inboxMu held. A late
 // Enter cannot trigger a paid summary under the just-reduced window.
 func (a *Agent) guardInput() {
-	if a.inputBudget == nil || len(a.inbox) == 0 || a.inputHeld() {
+	if !a.guardShrink || a.Config.Window <= 0 || len(a.inbox) == 0 || a.inputHeld() {
 		return
 	}
-	n := queuedTokens(a.Config.Provider, a.inbox)
-	if n <= *a.inputBudget {
-		*a.inputBudget -= n
+	used := a.contextTokens(a.items, a.Config, !a.Session.State.Pending)
+	if used+queuedTokens(a.Config.Provider, a.inbox) <= inputLimit(a.Config) {
 		return
 	}
+	// Shell results are also input. Hold them for persistence between turns,
+	// never let them force a summary or release a later follow-up.
 	for i := range a.inbox {
-		if a.inbox[i].Shell == nil {
-			a.inbox[i].Restore, a.inbox[i].OverBudget = true, true
-		}
+		a.inbox[i].Restore, a.inbox[i].OverBudget = true, true
 	}
 }
 
@@ -160,7 +159,7 @@ func (a *Agent) TakePending() []QueuedInput {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	a.guardInput()
-	a.inputBudget = nil
+	a.guardShrink = false
 	return a.drainInput()
 }
 

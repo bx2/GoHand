@@ -846,7 +846,7 @@ func TestProviderChangeRestoresQueuedPrompt(t *testing.T) {
 	}
 	u.foreground = foreground{}
 	u.finishWork(func() queueAction { return u.connected(services[2], "connected", nil) }, false)
-	if u.c.Provider != config.Chat || u.busy() || u.editor.Text != "for original provider only" || len(u.recovered) != 1 || u.recovered[0] != "second draft" {
+	if u.c.Provider != config.Chat || u.busy() || u.editor.Text != "for original provider only" || len(u.recovered) != 1 || u.recovered[0].text != "second draft" {
 		t.Fatal("login did not preserve both drafts", u.c.Provider, u.busy(), u.editor.Text, u.recovered)
 	}
 }
@@ -909,7 +909,7 @@ func TestInterruptPreservesRecoveredDraftBoundaries(t *testing.T) {
 	u.key(termui.Esc)
 	reply(model.Assistant(config.Responses, "stopped"), 490100)
 	finishImageTurn(t, u)
-	if u.editor.Text != "two" || len(u.recovered) != 1 || u.recovered[0] != "three" {
+	if u.editor.Text != "two" || len(u.recovered) != 1 || u.recovered[0].text != "three" {
 		t.Fatal("interruption merged recovered drafts", u.editor.Text, u.recovered)
 	}
 }
@@ -993,14 +993,14 @@ func TestInterruptAfterRequeuingAllRecoveredDrafts(t *testing.T) {
 	u.cancel = func() {}
 	u.reviewingDraft = true
 	u.editor.Set("one")
-	u.recovered = []string{"two"}
+	u.recovered = []editorDraft{{text: "two"}}
 	u.key(termui.Enter)
 	u.key(termui.Enter)
 	if u.editor.Text != "" || len(u.queued) != 2 || u.reviewingDraft {
 		t.Fatal("expected two requeued drafts")
 	}
 	u.finishWork(nil, true)
-	if u.editor.Text != "one" || len(u.recovered) != 1 || u.recovered[0] != "two" {
+	if u.editor.Text != "one" || len(u.recovered) != 1 || u.recovered[0].text != "two" {
 		t.Fatal("interruption merged submitted drafts", u.editor.Text, u.recovered)
 	}
 }
@@ -1075,7 +1075,7 @@ func TestInterruptAfterRecallingRejectedDraft(t *testing.T) {
 	u.key(termui.Esc)
 	reply(model.Assistant(config.Responses, "stopped"), 260100)
 	finishImageTurn(t, u)
-	if u.editor.Text != "follow-up" || len(u.recovered) != 1 || u.recovered[0] != "unfinished" {
+	if u.editor.Text != "follow-up" || len(u.recovered) != 1 || u.recovered[0].text != "unfinished" {
 		t.Fatal("merged unfinished input into recalled prompt", u.editor.Text, u.recovered)
 	}
 }
@@ -1149,7 +1149,7 @@ func TestOneRecoveredDraftPerTerminalRead(t *testing.T) {
 	u.cancel = func() {}
 	u.reviewingDraft = true
 	u.editor.Set("visible")
-	u.recovered = []string{"unseen", "!pwd"}
+	u.recovered = []editorDraft{{text: "unseen"}, {text: "!pwd"}}
 	u.handleKeys([]string{termui.Enter, termui.Enter})
 	if len(u.queued) != 1 || u.editor.Text != "unseen" {
 		t.Fatal("submitted an unseen draft", len(u.queued), u.editor.Text)
@@ -1194,7 +1194,7 @@ func TestRecoveredDraftHistoryNeedsConfirmation(t *testing.T) {
 	u.historyAt = len(u.history)
 	u.reviewingDraft = true
 	u.editor.Set("first")
-	u.recovered = []string{"second"}
+	u.recovered = []editorDraft{{text: "second"}}
 	u.handleKeys([]string{termui.Up, termui.Enter})
 	if len(u.queued) != 0 || u.editor.Text != "second" || len(u.recovered) != 1 {
 		t.Fatal("submitted an unseen history item", len(u.queued), u.editor.Text, u.recovered)
@@ -1215,7 +1215,7 @@ func TestRecoveredDraftNeedsVisibleCompletion(t *testing.T) {
 	u.historyAt = len(u.history)
 	u.reviewingDraft = true
 	u.editor.Set("first")
-	u.recovered = []string{"/qui"}
+	u.recovered = []editorDraft{{text: "/qui"}}
 	u.handleKeys([]string{"\x03"})
 	u.handleKeys([]string{termui.Up, termui.Down, termui.Enter})
 	if u.quitting || u.editor.Text != "/qui" || len(u.menu) == 0 {
@@ -1236,7 +1236,7 @@ func TestHistoryPickerCannotOverwriteNewlyRecoveredDraft(t *testing.T) {
 	u.a.AcknowledgeSettings(true)
 	u.settleQueue(restoreDraft)
 	u.handleKeys([]string{termui.Enter, termui.Enter})
-	if u.panel != nil || u.editor.Text != "first" || len(u.recovered) != 1 || u.recovered[0] != "second" {
+	if u.panel != nil || u.editor.Text != "first" || len(u.recovered) != 1 || u.recovered[0].text != "second" {
 		t.Fatal("history overwrote an unseen draft", u.editor.Text, u.recovered)
 	}
 	u.handleKeys([]string{termui.Enter})
@@ -1254,7 +1254,7 @@ func TestRejectionWhileBrowsingHistoryPreservesParkedDraft(t *testing.T) {
 	u.handleKeys([]string{termui.Up})
 	u.a.AcknowledgeSettings(true)
 	u.settleQueue(restoreDraft)
-	if u.editor.Text != "first" || len(u.recovered) != 2 || u.recovered[0] != "second" || u.recovered[1] != "unfinished" {
+	if u.editor.Text != "first" || len(u.recovered) != 2 || u.recovered[0].text != "second" || u.recovered[1].text != "unfinished" {
 		t.Fatal("lost the parked draft or duplicated a history entry", u.editor.Text, u.recovered)
 	}
 }
@@ -1276,7 +1276,7 @@ func TestRecoveredRecallUsesQueuedHistoryEntry(t *testing.T) {
 			}
 			u.a.AcknowledgeSettings(true)
 			u.settleQueue(restoreDraft)
-			if u.editor.Text != "first" || len(u.recovered) != 2 || u.recovered[0] != marker || u.recovered[1] != "unfinished" {
+			if u.editor.Text != "first" || len(u.recovered) != 2 || u.recovered[0].text != marker || u.recovered[1].text != "unfinished" {
 				t.Fatal("recalled paste became another draft", u.editor.Text, u.recovered)
 			}
 			u.key(termui.Enter)
@@ -1358,7 +1358,7 @@ func TestRecallingQueuedScreenshotDoesNotDuplicateDraft(t *testing.T) {
 	u.key(termui.Up)
 	u.a.AcknowledgeSettings(true)
 	u.settleQueue(restoreDraft)
-	if u.editor.Text != draft || len(u.recovered) != 1 || u.recovered[0] != "unfinished" {
+	if u.editor.Text != draft || len(u.recovered) != 1 || u.recovered[0].text != "unfinished" {
 		t.Fatal("duplicate or missing screenshot prompt", u.editor.Text, u.recovered)
 	}
 }
@@ -1497,5 +1497,65 @@ func TestBusyModelChoiceStaysOnEndpoint(t *testing.T) {
 	u.finishWork(nil, false)
 	if saved, err := u.s.Config(); err != nil || saved.Model != "gpt-6.2-sol" || saved.Effort != "low" || saved.Base != config.OpenAI {
 		t.Fatal("wrong endpoint after queued switch", err, saved.Base, saved.Model, saved.Effort)
+	}
+}
+
+func TestHistoryCannotBindParkedMarkers(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.addImage(shotA)
+	u.key(termui.Paste + strings.Repeat("hidden\n", 20))
+	literal := "example " + u.editor.Text
+	u.key(termui.Enter)
+	u.cancel = nil
+	u.finishWork(nil, true)
+	u.key("\x03")
+	u.editor.Set(literal)
+	u.key(termui.Up)
+	if msg := u.compose(u.editor.Text); len(msg.Images) != 1 || !strings.Contains(msg.Text, "hidden") {
+		t.Fatal("explicit recall lost its own attachments")
+	}
+	u.key(termui.Down)
+	u.cancel = func() {}
+	u.key(termui.Enter)
+	if len(u.queued) != 1 || len(u.queued[0].Images) != 0 || u.queued[0].Text != literal {
+		t.Fatal("parked prompt acquired a recalled image or paste")
+	}
+}
+
+func TestForegroundShellCountsTowardShrink(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/window maximum")
+	u.submit("first")
+	request()
+	reply(model.Assistant(config.Responses, "finished"), 254000)
+	finishImageTurn(t, u)
+	u.userShell("!printf '%32000s' x")
+	done := nextShellEvent(t, u)
+	u.submit("/window default")
+	u.submit("follow-up")
+	done.done()
+	if u.busy() || u.editor.Text != "follow-up" || u.c.Window != 872000 {
+		u.interrupt()
+		t.Fatal("shell output did not protect the queued prompt", u.c.Window, u.editor.Text)
+	}
+}
+
+func TestRecoveredDraftKeepsBindingsPrivate(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.addImage(shotA)
+	u.key(termui.Paste + strings.Repeat("hidden\n", 20))
+	literal := "example " + u.editor.Text
+	u.key(termui.Enter)
+	u.editor.Set(literal)
+	u.key("\x10")
+	u.a.AcknowledgeSettings(true)
+	u.settleQueue(restoreDraft)
+	u.key(termui.Enter)
+	u.key(termui.Enter)
+	if len(u.queued) != 2 || len(u.queued[0].Images) != 1 || !strings.Contains(u.queued[0].Text, "hidden") || len(u.queued[1].Images) != 0 || u.queued[1].Text != literal {
+		t.Fatal("draft bindings crossed a recovery boundary")
 	}
 }

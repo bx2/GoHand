@@ -319,7 +319,7 @@ func (u *app) key(k string) {
 		}
 		draft := ed.Text
 		ed.Set("")
-		u.savedDraft = ""
+		u.savedDraft = editorDraft{}
 		u.menu = nil
 		u.historyAt = len(u.history)
 		u.scroll = 0
@@ -330,7 +330,7 @@ func (u *app) key(k string) {
 		if ed.Text == "" && u.busy() && len(u.queued) > 0 {
 			n := len(u.queued) - 1
 			if m, ok := u.a.Unqueue(u.queued[n].ID); ok {
-				ed.Set(u.queued[n].Draft)
+				u.setDraft(u.queuedDraft(u.queued[n]))
 				u.reviewingDraft = m.Restore || u.queued[n].Recovered
 				u.queued = u.queued[:n]
 			} else {
@@ -351,8 +351,8 @@ func (u *app) key(k string) {
 			if u.historyAt < len(u.history) {
 				if u.historyAt+1 == len(u.history) {
 					u.historyAt++
-					ed.Set(u.savedDraft)
-					u.savedDraft = ""
+					u.setDraft(u.savedDraft)
+					u.savedDraft = editorDraft{}
 				} else {
 					u.recall(u.historyAt + 1)
 				}
@@ -367,10 +367,13 @@ func (u *app) nextRecovered() {
 	if u.editor.Text != "" {
 		return
 	}
+	// Enter or discard ends this draft even if the editor retains a cut buffer.
+	clear(u.images)
+	clear(u.pastes)
 	u.reviewingDraft = len(u.recovered) != 0
 	if u.reviewingDraft {
-		u.historyAt, u.savedDraft = len(u.history), ""
-		u.editor.Set(u.recovered[0])
+		u.historyAt, u.savedDraft = len(u.history), editorDraft{}
+		u.setDraft(u.recovered[0])
 		u.recovered = u.recovered[1:]
 		u.menu = nil
 	}
@@ -518,25 +521,18 @@ func (u *app) rememberDraft(raw string, msg agent.Message) string {
 	// Local history and recovered drafts can retain the original bindings.
 	// Don't reinterpret a literal marker as a future screenshot, or try to
 	// reconstruct known bindings from an ambiguous mix of paths and images.
-	var bindings promptBindings
+	bindings := u.bindingsFor(raw)
 	draft := draftMarker.ReplaceAllStringFunc(raw, func(key string) string {
 		if strings.HasPrefix(key, "[Pasted text #") {
-			if body, ok := u.pastes[key]; ok {
-				if bindings.pastes == nil {
-					bindings.pastes = make(map[string]string)
-				}
-				bindings.pastes[key] = body
+			if _, ok := bindings.pastes[key]; ok {
 				return key
 			}
 			return "[paste again]"
 		}
-		if url := u.images[key]; url != "" && slices.ContainsFunc(msg.Images, func(img Item) bool { return img.String("image_url") == url }) {
-			if bindings.images == nil {
-				bindings.images = make(map[string]string)
-			}
-			bindings.images[key] = url
+		if url := bindings.images[key]; url != "" && slices.ContainsFunc(msg.Images, func(img Item) bool { return img.String("image_url") == url }) {
 			return key
 		}
+		delete(bindings.images, key)
 		return "[reattach image]"
 	})
 	if bindings.images != nil || bindings.pastes != nil {
@@ -564,11 +560,18 @@ func (u *app) userShell(s string) {
 	}
 	c := u.c
 	c.Shell = nil
-	origin := u.s
+	origin, a, background := u.s, u.a, u.busy()
 	file := origin.File(".shell-" + files.ID(4))
 	run := func(ctx context.Context) completion {
 		r, err := shell.Run(ctx, c, "", command, file, 86400)
 		os.Remove(file)
+		out := obj.Truncate(r.Output, c.OutputLimit, "\n…[output truncated]…\n")
+		result := agent.ShellOutput{Command: command, Output: out, Exit: r.Code}
+		// A foreground command finishes before the terminal settles settings.
+		// Include its output in the same budget check as typed follow-ups.
+		if !background && share && err == nil {
+			a.QueueShell(result)
+		}
 		return func() queueAction {
 			// A background command may outlive its turn and the selected session.
 			active := u.s.ID == origin.ID
@@ -578,8 +581,6 @@ func (u *app) userShell(s string) {
 				}
 				return restoreDraft
 			}
-			out := obj.Truncate(r.Output, c.OutputLimit, "\n…[output truncated]…\n")
-			result := agent.ShellOutput{Command: command, Output: out, Exit: r.Code}
 			if active {
 				u.log = append(u.log, result.Event().With(Item{"type": "shell"}))
 			}
@@ -599,10 +600,10 @@ func (u *app) userShell(s string) {
 				return restoreDraft
 			}
 			later := "with your next message"
-			if u.busy() {
+			if background && u.busy() {
 				u.a.QueueShell(result)
 				later = "at its next step"
-			} else {
+			} else if background {
 				// A delayed shell event may arrive before the idle save's next paint.
 				u.finishLevelSave()
 				if err := u.a.ShareShell(result); err != nil {
@@ -615,7 +616,7 @@ func (u *app) userShell(s string) {
 			return sendQueued
 		}
 	}
-	if u.busy() {
+	if background {
 		// A background result may update its session, never settle the
 		// foreground worker's queued input.
 		go func() {
@@ -643,10 +644,9 @@ func expandPastes(draft string, pastes map[string]string) string {
 }
 
 // Collect only at editor eviction boundaries, not on every keystroke.
-// A restored prompt can still name live bindings; unresolved history
-// entries have their own authoritative attachment references instead.
+// Parked drafts and history keep their own bindings, outside the editor.
 func (u *app) pruneDrafts() {
-	if len(u.pastes)+len(u.images) == 0 {
+	if len(u.pastes)+len(u.images)+len(u.thumbnails) == 0 {
 		return
 	}
 	var keep map[string]bool
@@ -661,21 +661,15 @@ func (u *app) pruneDrafts() {
 	if !u.editor.VisitRetained(mark) {
 		return
 	}
-	mark(u.savedDraft)
-	for _, d := range u.recovered {
-		mark(d)
-	}
-	for _, m := range u.queued {
-		mark(m.Draft)
-	}
-	for i, h := range u.history {
-		if _, scoped := u.historyBindings[i]; !scoped && strings.Contains(h, "[Image #") {
-			mark(h)
-		}
-	}
 	for k := range u.images {
 		if !keep[k] {
 			delete(u.images, k)
+		}
+	}
+	// Prepared thumbnails can move to a delivered prompt without making
+	// the queued images available to the active editor.
+	for k := range u.thumbnails {
+		if !keep[k] && !slices.ContainsFunc(u.queued, func(q queuedMessage) bool { return strings.Contains(q.Draft, k) }) {
 			delete(u.thumbnails, k)
 		}
 	}
@@ -725,22 +719,54 @@ func (u *app) bindImage(url string) string {
 	return key
 }
 
-func (u *app) recall(index int) {
-	if u.historyAt == len(u.history) {
-		u.savedDraft = u.editor.Text
-	}
-	u.historyAt = index
-	if bindings, ok := u.historyBindings[index]; ok {
-		if bindings.images != nil || bindings.pastes != nil {
-			maps.Copy(u.images, bindings.images)
-			maps.Copy(u.pastes, bindings.pastes)
-		} else {
-			// Resolve persisted attachments only on first recall.
-			u.history[index] = u.restorePrompt(u.history[index], bindings.saved)
-			delete(u.historyBindings, index)
+func (u *app) currentDraft() editorDraft {
+	return editorDraft{text: u.editor.Text, bindings: u.bindingsFor(u.editor.Text)}
+}
+
+func (u *app) bindingsFor(text string) promptBindings {
+	var bindings promptBindings
+	for _, key := range draftMarker.FindAllString(text, -1) {
+		if url, ok := u.images[key]; ok {
+			if bindings.images == nil {
+				bindings.images = make(map[string]string)
+			}
+			bindings.images[key] = url
+		}
+		if body, ok := u.pastes[key]; ok {
+			if bindings.pastes == nil {
+				bindings.pastes = make(map[string]string)
+			}
+			bindings.pastes[key] = body
 		}
 	}
-	u.editor.Set(u.history[index])
+	return bindings
+}
+
+func (u *app) queuedDraft(q queuedMessage) editorDraft {
+	return editorDraft{text: q.Draft, bindings: u.historyBindings[q.History-1]}
+}
+
+func (u *app) setDraft(d editorDraft) {
+	u.editor.Set(d.text)
+	u.images, u.pastes = map[string]string{}, map[string]string{}
+	maps.Copy(u.images, d.bindings.images)
+	maps.Copy(u.pastes, d.bindings.pastes)
+}
+
+func (u *app) recall(index int) {
+	if u.historyAt == len(u.history) {
+		u.savedDraft = u.currentDraft()
+	}
+	u.historyAt = index
+	bindings, ok := u.historyBindings[index]
+	u.setDraft(editorDraft{text: u.history[index], bindings: bindings})
+	if ok && bindings.images == nil && bindings.pastes == nil {
+		// Resolve persisted attachments only on first recall. Keep their
+		// bindings in history, not in the parked or next draft.
+		u.history[index] = u.restorePrompt(u.history[index], bindings.saved)
+		u.editor.Set(u.history[index])
+		u.historyBindings[index] = u.currentDraft().bindings
+	}
 }
 
 // Marker numbers belong to a draft, not to the session. compose saves

@@ -232,7 +232,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if ctx.Err() != nil {
 			return failed(ctx.Err())
 		}
-		a.inputBudget = nil // The next request now owns the reduced window.
+		a.guardShrink = false // The next request now owns the reduced window.
 		a.notify("model_call", Item{"turn": m.Turn})
 		count, prefix, request := len(a.items), a.inputFingerprint(), a.signature(a.Config)
 		a.partial.Reset()

@@ -302,12 +302,9 @@ func (a *Agent) applyPendingSettings() {
 	for s := a.takeSettings(); s != nil; s = a.takeSettings() {
 		before := a.Config
 		r := a.applySettings(s)
-		// Input may arrive after validation or while saving. Bound all drains
-		// until the next request, including the handoff to a queued turn.
-		if shrinks(before, a.Config) || a.inputBudget != nil && (before.Model != a.Config.Model || before.Window != a.Config.Window) {
-			remaining := inputLimit(a.Config) - a.contextTokens(a.items, a.Config, !a.Session.State.Pending)
-			a.inputBudget = &remaining
-		}
+		// Input may arrive during validation, a save or a summary. Recheck
+		// against the live transcript at each drain until the next request.
+		a.guardShrink = a.guardShrink || shrinks(before, a.Config)
 		a.inboxMu.Lock()
 		a.latestResult = &r
 		a.rejected = a.rejected || r.Err != nil

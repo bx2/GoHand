@@ -77,7 +77,7 @@ type Agent struct {
 	issue              error
 	inboxMu            sync.Mutex
 	inbox              []QueuedInput
-	inputBudget        *int // worker-owned headroom after a shrink, until the next request
+	guardShrink        bool // recheck late input until the first request with the smaller window
 	rejected           bool // terminal must reconcile pending previews before delivery
 	settings           *PendingSettings
 	latestResult       *SettingsResult // committed settings not yet acknowledged by the UI

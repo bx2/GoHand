@@ -34,7 +34,7 @@ func TestDraftRestoredAndThenDiscarded(t *testing.T) {
 	u.historyAt = 1
 	u.addImage(shotA)
 	u.key("\x1b[A")
-	if u.editor.Text != "old" || len(u.images) != 1 {
+	if u.editor.Text != "old" || len(u.images) != 0 || len(u.savedDraft.bindings.images) != 1 {
 		t.Fatal("draft lost during recall")
 	}
 	u.key("\x1b[B")
