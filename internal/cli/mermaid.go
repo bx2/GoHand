@@ -5,10 +5,11 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/spacedock-dev/mermaidtext"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
 	gmtext "github.com/yuin/goldmark/text"
+
+	"gohand/internal/mermaid"
 )
 
 // Only Continue sees an explicit closing fence. Close also runs at EOF
@@ -46,16 +47,13 @@ func renderMermaid(body string, width int) (grid string) {
 			grid = ""
 		}
 	}()
-	// mermaidtext pads every fallback row to the first word's width, even
-	// though we discard that frame. Give it a fixed title to avoid quadratic
-	// allocation on malformed input. All diagram parsers ignore the comment.
-	art, ok := mermaidtext.Render("%%\n"+body, mermaidtext.Options{MaxWidth: width})
-	if !ok || art.Fallback {
+	art, ok := mermaid.Render(body, mermaid.Options{MaxWidth: width})
+	if !ok {
 		return ""
 	}
 	// Drop empty routing rows without shifting the diagram horizontally.
 	grid = strings.Trim(text(strings.Join(art.PlainLines, "\n")), "\n")
-	// Terminal cell widths can differ from mermaidtext (e.g. U+3164).
+	// Terminal cell widths can differ from the renderer (e.g. U+3164).
 	for line := range strings.SplitSeq(grid, "\n") {
 		if ansi.StringWidth(strings.TrimRight(line, " ")) > width {
 			return ""

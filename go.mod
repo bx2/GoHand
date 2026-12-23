@@ -9,7 +9,6 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/gorilla/websocket v1.5.3
 	github.com/rivo/uniseg v0.4.7
-	github.com/spacedock-dev/mermaidtext v0.1.2-0.20260803031718-a6b0c7657b94
 	github.com/spf13/pflag v1.0.10
 	github.com/yuin/goldmark v1.8.5
 	golang.org/x/image v0.45.0

@@ -6,7 +6,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/spacedock-dev/mermaidtext"
+
+	"gohand/internal/mermaid"
 )
 
 const readyFlow = "```mermaid\nflowchart LR\nA[Ready] --> B[Review]\n```"
@@ -60,9 +61,9 @@ func TestMermaidRendererContract(t *testing.T) {
 		var m markdownCache
 		body := "```mermaid\n" + source + "\n```"
 		for _, width := range []int{80, 20, 80} {
-			art, ok := mermaidtext.Render(source, mermaidtext.Options{MaxWidth: width})
+			art, ok := mermaid.Render(source, mermaid.Options{MaxWidth: width})
 			want := strings.Trim(strings.Join(art.PlainLines, "\n"), "\n")
-			if !ok || art.Fallback {
+			if !ok {
 				want = visibleLines(m.lines(1, strings.Replace(body, "mermaid", "text", 1), width).rows)
 			}
 			reply := m.lines(0, body, width)
