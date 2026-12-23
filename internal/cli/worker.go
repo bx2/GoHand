@@ -206,5 +206,5 @@ func (u *app) settleQueue(action queueAction) {
 		turn.Text = strings.Join(lines, "\n\n")
 		u.push("user", turn.Text)
 	}
-	u.startPreparedTurn(turn, nil)
+	u.startPreparedTurn(turn)
 }

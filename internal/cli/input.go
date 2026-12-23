@@ -524,7 +524,7 @@ func (u *app) rememberDraft(raw string, msg agent.Message) string {
 	bindings := u.bindingsFor(raw)
 	// Preserve literal examples. Only replace markers for real screenshots
 	// left out by the attachment limit.
-	draft := imageMarker.ReplaceAllStringFunc(raw, func(key string) string {
+	draft := replaceUnquoted(raw, imageMarker, func(key string) string {
 		if url := bindings.images[key]; url != "" && !slices.ContainsFunc(msg.Images, func(img Item) bool { return img.String("image_url") == url }) {
 			delete(bindings.images, key)
 			return "[reattach image]"
@@ -633,13 +633,38 @@ func (u *app) userShell(s string) {
 	}
 }
 
+// Markdown quote lines are literal, even if they mention a live draft
+// marker or a local image path. Keep the original text for the model.
+var quoteLine = regexp.MustCompile(`(?m)^> [^\n]*`)
+
+func unquoted(text string) string {
+	if !strings.Contains(text, "> ") {
+		return text
+	}
+	return quoteLine.ReplaceAllString(text, "")
+}
+
+func replaceUnquoted(text string, pattern *regexp.Regexp, replace func(string) string) string {
+	if !strings.Contains(text, "> ") {
+		return pattern.ReplaceAllStringFunc(text, replace)
+	}
+	var out strings.Builder
+	for line := range strings.SplitAfterSeq(text, "\n") {
+		if !strings.HasPrefix(line, "> ") {
+			line = pattern.ReplaceAllStringFunc(line, replace)
+		}
+		out.WriteString(line)
+	}
+	return out.String()
+}
+
 var draftMarker = regexp.MustCompile(`\[(?:Image #\d+|Pasted text #\d+ \+\d+ lines)\]`)
 
 func expandPastes(draft string, pastes map[string]string) string {
 	if len(pastes) == 0 {
 		return draft
 	}
-	return draftMarker.ReplaceAllStringFunc(draft, func(key string) string {
+	return replaceUnquoted(draft, draftMarker, func(key string) string {
 		if body, ok := pastes[key]; ok {
 			return body
 		}
@@ -674,8 +699,17 @@ func (u *app) pruneDrafts() {
 	}
 }
 
+func (u *app) inQuote() bool {
+	before := u.editor.Before()
+	return strings.HasPrefix(before[strings.LastIndexByte(before, '\n')+1:], "> ")
+}
+
 func (u *app) paste(data string) {
 	data = strings.ReplaceAll(strings.ReplaceAll(data, "\r\n", "\n"), "\r", "\n")
+	if u.inQuote() {
+		u.editor.Insert(strings.ReplaceAll(text(data), "\n", "\n> "))
+		return
+	}
 	if !strings.Contains(data, "\n") && imageName.MatchString(strings.TrimSpace(data)) {
 		if path := u.imagePath(data); path != "" {
 			if b, err := model.ReadImage(path, model.ImageMax); err == nil {
@@ -716,6 +750,10 @@ func (u *app) Yank() string {
 }
 
 func (u *app) addImage(data []byte) {
+	if u.inQuote() {
+		u.show("Move outside the quote to attach an image")
+		return
+	}
 	b, err := model.Prepare(data, u.c.ImageLimit)
 	if err != nil {
 		u.show(err.Error())
@@ -730,7 +768,7 @@ func (u *app) currentDraft() editorDraft {
 
 func (u *app) bindingsFor(text string) promptBindings {
 	var bindings promptBindings
-	for _, key := range draftMarker.FindAllString(text, -1) {
+	for _, key := range draftMarker.FindAllString(unquoted(text), -1) {
 		if url, ok := u.editor.Images[key]; ok {
 			if bindings.images == nil {
 				bindings.images = make(map[string]string)
@@ -779,7 +817,8 @@ func (u *app) recall(index int) {
 func (u *app) restorePrompt(text string, attachments []Item) string {
 	bindings := map[string]string{}
 	var keys []string
-	for _, key := range imageMarker.FindAllString(text, -1) {
+	body := unquoted(text)
+	for _, key := range imageMarker.FindAllString(body, -1) {
 		if _, ok := bindings[key]; !ok {
 			keys = append(keys, key)
 			bindings[key] = "[reattach image]"
@@ -790,7 +829,7 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 	}
 	// Never guess when a marker was literal or the saved list also
 	// includes images from paths. Never open an arbitrary URL or path.
-	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(text) {
+	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(body) {
 		for i, key := range keys {
 			ref := attachments[i].String("image_url")
 			if ref != "" && u.editor.Images[key] == ref {
@@ -800,7 +839,7 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 			}
 		}
 	}
-	return imageMarker.ReplaceAllStringFunc(text, func(key string) string { return bindings[key] })
+	return replaceUnquoted(text, imageMarker, func(key string) string { return bindings[key] })
 }
 
 const maxAttachments = 8
@@ -846,13 +885,13 @@ func (u *app) composePrompt(draft, prompt string) agent.Message {
 		}
 		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
 	}
-	for _, marker := range imageMarker.FindAllString(draft, -1) {
+	for _, marker := range imageMarker.FindAllString(unquoted(draft), -1) {
 		if url := u.editor.Images[marker]; url != "" && !seen[marker] {
 			add(url)
 			seen[marker] = true
 		}
 	}
-	for _, raw := range imageName.FindAllString(m.Text, -1) {
+	for _, raw := range imageName.FindAllString(unquoted(m.Text), -1) {
 		path := u.imagePath(raw)
 		if path == "" || seen[path] {
 			continue

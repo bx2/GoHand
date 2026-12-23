@@ -206,7 +206,8 @@ func TestPendingEffortPreviewOnNarrowTerminal(t *testing.T) {
 	u.cancel = func() {}
 	u.key(termui.Lower)
 	for width, marker := range map[int]string{40: "…", 50: "pending"} {
-		line := ansi.Strip(u.footerWidth(width))
+		u.screen.Width = width
+		line := ansi.Strip(u.footer())
 		if !strings.Contains(line, marker) || !strings.Contains(line, "◑") || ansi.StringWidth(line) > width {
 			t.Errorf("missing pending medium effort at %d: %q", width, line)
 		}
@@ -764,37 +765,6 @@ func TestEmptyReplyDefersFreshInputWithoutSettings(t *testing.T) {
 	}
 	reply(model.Assistant(config.Responses, "finished"), 200)
 	finishImageTurn(t, u)
-}
-
-func TestResolveDoesNotReplacePicker(t *testing.T) {
-	u, request, reply := settingsApp(t)
-	u.submit("first")
-	request()
-	reply(model.Assistant(config.Responses, "topic"), 100)
-	finishImageTurn(t, u)
-	root := u.s.ID
-	u.startTopic(paragraph{focus: "topic"})
-	if u.topic.Root != root {
-		t.Fatal("could not branch")
-	}
-	u.editor.Set("")
-	u.submit("/resolve")
-	request()
-	u.submit("/speed")
-	u.key(termui.Faster)
-	reply(model.Assistant(config.Responses, "proposed decision"), 120)
-	finishImageTurn(t, u)
-	if u.panel == nil || !u.panel.Speed {
-		t.Fatal("decision displaced the speed picker")
-	}
-	u.handleKeys([]string{termui.Enter, termui.Enter})
-	if u.s.ID == root || u.c.Speed() != "fast" || u.panel == nil || !u.panel.Prompt || u.panel.Input.Text != "proposed decision" {
-		t.Fatal("Enter should confirm only speed", u.s.ID, u.c.Speed(), u.panel)
-	}
-	u.handleKeys([]string{termui.Enter})
-	if u.s.ID != root || len(u.pendingTopics()) != 1 {
-		t.Fatal("decision did not receive its own confirmation")
-	}
 }
 
 func TestModelPickerCannotCrossProviders(t *testing.T) {
@@ -1688,7 +1658,8 @@ func TestBusyProviderNoticeWithPendingSpeed(t *testing.T) {
 	u.submit("/speed fast")
 	u.submit("/model openrouter:vendor/other")
 	for _, width := range []int{50, 60, 80} {
-		line := ansi.Strip(u.footerWidth(width))
+		u.screen.Width = width
+		line := ansi.Strip(u.footer())
 		if !strings.Contains(line, "between turns") || !strings.Contains(line, "pending") || !strings.Contains(line, "⚡") || ansi.StringWidth(line) > width {
 			t.Error("missing warning or pending setting", line)
 		}

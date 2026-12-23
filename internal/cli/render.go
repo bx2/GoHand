@@ -163,9 +163,8 @@ func windowLabel(tokens int) string {
 	}
 }
 
-func (u *app) footer() string { return u.footerWidth(u.screen.Width) }
-
-func (u *app) footerWidth(w int) string {
+func (u *app) footer() string {
+	w := u.screen.Width
 	model := "  " + text(u.c.Model)
 	effort := ""
 	if icon := u.effortIcon(u.c.Effort); icon != "" {
@@ -398,7 +397,6 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 
 func (u *app) bottom() (rows []string, x, y int) {
 	u.activityRow = -1
-	u.counterWidth = 0
 	u.placements = nil
 	w, h := u.screen.Width, u.screen.Height
 	if p := u.panel; p != nil {
@@ -416,9 +414,6 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = append(rows, u.progress(time.Now())...)
 	}
 	color := rule
-	if u.topic.Root != "" {
-		color = accent
-	}
 	if strings.HasPrefix(u.editor.Text, "!") {
 		color = shellColor
 	}
@@ -446,15 +441,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 	case u.shortcuts:
 		rows = append(rows, u.shortcutRows()...)
 	default:
-		prefix := ""
-		if n := len(u.pendingTopics()); n > 0 {
-			counter := fmt.Sprintf("[%d]", n)
-			u.counterWidth = len(counter)
-			prefix = accent + counter + reset
-		} else if u.topic.Root != "" {
-			prefix = accent + "↳ /resolve" + reset + " or " + accent + "/root" + reset
-		}
-		rows = append(rows, prefix+u.footerWidth(max(4, w-ansi.StringWidth(prefix))))
+		rows = append(rows, u.footer())
 	}
 	// Keep room for the draft, activity and conversation even on short
 	// screens. The thumbnails occupy blank rows, never part of a text row.
@@ -509,7 +496,7 @@ func (u *app) frame() ([]string, int, int) {
 		rows[n-1] = dim + fmt.Sprintf("  ↓ %d newer lines · scroll down, PgDn or End", u.scroll)
 	}
 	u.selection.paint(rows[:visible], t.runs, start, w)
-	u.paintTopics(rows[:visible], t, start)
+	u.paintHover(rows[:visible], t, start)
 	u.placeImages(t.strips, start, start+visible)
 	copy(rows[n:], bottom)
 	for i, row := range rows {

@@ -132,6 +132,13 @@ func (e *Editor) edit(start, end int, s string) {
 	}
 }
 
+// Prepend keeps the cursor in place relative to the original draft.
+func (e *Editor) Prepend(s string) {
+	at := e.At
+	e.edit(0, 0, s)
+	e.At += at
+}
+
 func (e *Editor) Insert(s string)         { e.edit(e.At, e.At, s) }
 func (e *Editor) Replace(n int, s string) { e.edit(e.At-n, e.At, s) }
 
