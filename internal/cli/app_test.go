@@ -11,7 +11,7 @@ import (
 	"gohand/internal/termui"
 )
 
-func TestProviderChangeIsForNewSessions(t *testing.T) {
+func TestFirstWalletDoesNotSelectProvider(t *testing.T) {
 	t.Setenv("GOHAND_HOME", t.TempDir())
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("OPENROUTER_API_KEY", "")
@@ -28,18 +28,23 @@ func TestProviderChangeIsForNewSessions(t *testing.T) {
 	u.s = u.a.Session
 	u.s.State.Turn = 1
 	router := services[2]
-	msg, err := router.save("unit-test-key", true)
-	if err != nil {
-		t.Fatal(err)
+	u.addWallet(2)
+	u.panel.Complete(0, "unit-test-key")
+	if u.panel == nil || u.panel.Choices[u.panel.Index].Hint != "/model" {
+		t.Fatal("no route to model selection", u.panel)
 	}
-	u.connected(router, msg, nil)
 	if u.c.Provider != config.Responses || u.a.Config.Provider != config.Responses {
 		t.Fatal("changed an active conversation")
 	}
-	fresh, err := config.New(o.dir, true, u.opts.settings, nil)
-	if err != nil || fresh.Base != config.OpenRouter {
+	settings, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := config.New(o.dir, true, settings, nil)
+	if err != nil || fresh.Base != config.OpenAI {
 		t.Fatal(fresh, err)
 	}
+	t.Setenv("OPENAI_API_KEY", "from-env")
 	u.auth()
 	if u.panel == nil || u.panel.Choices[u.panel.Index].Label != "Keep everything" {
 		t.Fatal(u.panel)

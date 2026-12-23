@@ -19,7 +19,7 @@ Use Git, Go 1.27.5 or later, Bash or `sh`, and a Unix terminal.
 
    Alternatively, [install with Fish](#install-and-update-with-fish) and use `gohand` instead of `./gohand` in the following steps.
 
-2. Add **one** wallet. The first opens a browser. The others read a key without displaying it. Run `./gohand auth` any time to add or remove wallets; `./gohand auth forget <service>` removes one again.
+2. Run one of these commands to add a wallet and set the default for new sessions. ChatGPT opens a browser. OpenAI and OpenRouter read an API key without displaying it. To add another wallet without setting a default, omit `--default`.
 
    ```sh
    ./gohand auth chatgpt --default

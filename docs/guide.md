@@ -95,13 +95,16 @@ To allow private calls as well, use `gohand --actors 3 --private-lines`. An agen
 
 ## Choose a model and effort
 
-- Run `gohand status` to see which credentials are available. `gohand models` asks the selected service for its model list. `gohand models --sync` updates the local pricing and limits catalog from models.dev instead.
+Use `/auth` to add or remove credentials. In the shell, `gohand auth` lists them, `gohand auth openai` saves an OpenAI key, and `gohand auth forget openai` removes the saved key. Replace `openai` with `chatgpt` or `openrouter` for those services. Credentials are shared across sessions.
+
+- Run `gohand status` to check your sign-in. `gohand models` asks the selected service for its model list. `gohand models --sync` updates the local pricing and limits catalog from models.dev instead.
 - To use an environment key, set `OPENAI_API_KEY` for GPT or `OPENROUTER_API_KEY` for OpenRouter. Run `gohand --provider openrouter` to select OpenRouter for a new session. Keys in the environment take precedence over saved keys of the same name.
-- Use `/model` to choose a provider and model, or enter `/model openrouter:anthropic/claude-opus-5.5` or `/model openai:gpt-6.1-sol`. A model ID without a prefix stays on the current provider. Switching providers sends the conversation context to the new provider on your next request. Provider-specific reasoning doesn’t carry over.
+- Use `/model` to choose a wallet and model. `/model codex:gpt-6.1-sol` uses your ChatGPT subscription. `/model openai:gpt-6.1-sol` uses your OpenAI API key. `/model openrouter:anthropic/claude-opus-5.5` uses OpenRouter. A bare model ID keeps the current wallet.
+- Your choice takes effect immediately, without confirmation. Switching providers sends the conversation context to the new provider on your next request. Provider-specific reasoning doesn’t carry over.
 - Use `/effort` to change reasoning effort. **Alt+<** and **Alt+>** step through the model's available effort levels.
 - For a persistent GPT task, start a new OpenAI session with `gohand --persistent`. This selects `gpt-6.3-astra`. Each task has up to 24 hours and can finish earlier. API keys use the hosted clock. ChatGPT uses GoHand's local clock and deadline. Keep the process running. Persistent mode isn't an OpenRouter option.
 
-Changing effort or speed in the terminal saves your choice for this session only. Starting a new session, including with `/new`, uses the [defaults in your personal settings](configuration.md).
+Changes to wallet, model, effort, and speed apply only to this session, including when you resume it. Starting a new session, including with `/new`, uses the [defaults in your personal settings](configuration.md).
 
 If you use ChatGPT sign-in, GoHand keeps the tool definitions and message labels stable after a successful persistent response. This helps OpenAI reuse cached input when you switch out of persistent mode and back. The clock stays unavailable at other effort levels. The first switch into persistent mode can still miss the cache.
 

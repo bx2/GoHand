@@ -221,14 +221,14 @@ func Login(ctx context.Context, port int, newAccount bool, open func(string)) (*
 	}
 	token, err := exchange(ctx, url.Values{"grant_type": {"authorization_code"}, "client_id": {issued}, "code": {q.Get("code")}, "code_verifier": {verifier}, "redirect_uri": {redirect}, "resource": {config.OpenAI}})
 	if err != nil {
-		return nil, fmt.Errorf("code exchange failed (%w); run `gohand login` again", err)
+		return nil, fmt.Errorf("code exchange failed (%w); run `gohand auth chatgpt` again", err)
 	}
 	c, err := claims(token.IDToken, issued, nonce)
 	if err != nil {
 		return nil, err
 	}
 	if reauth && prev.Subject != "" && c.String("sub") != prev.Subject {
-		return nil, errors.New("signed in as a different account; use `gohand login --new-account` to add it")
+		return nil, errors.New("signed in as a different account; use `gohand auth chatgpt --new-account` to add it")
 	}
 	a := &Account{Subject: c.String("sub"), Email: c.String("email"), Issuer: base(), ClientID: issued, HostID: host}
 	if err = a.apply(token); err != nil {

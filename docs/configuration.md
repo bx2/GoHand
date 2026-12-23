@@ -72,13 +72,13 @@ To wait until you submit before connecting, set `network.preconnect` to `false` 
 
 ## Choose a provider and model
 
-Use [the wallet commands](../README.md#build-and-start) to switch providers. Changing just `defaults.provider` in the full example can leave the old endpoint and model in place. Never put an API key in `config.json`.
+Use [`gohand auth SERVICE --default`](../README.md#build-and-start) to set the default for new sessions. Use `/model` to [switch wallets in the current session](guide.md#choose-a-model-and-effort). Changing just `defaults.provider` in the full example can leave the old endpoint and model in place. Never put an API key in `config.json`.
 
 | Setting | Default | How to use it |
 | --- | --- | --- |
 | `defaults.provider` | `"openai-responses"` | `openai` also selects Responses. `openrouter` or `openai-chat` selects Chat Completions. |
 | `api.base_url` | `"https://api.openai.com/v1"` | Provider base URL, without `/responses` or `/chat/completions`. OpenRouter defaults to `https://openrouter.ai/api/v1`. |
-| `api.auth` | `"auto"` | Subscription first: use the ChatGPT plan when signed in, otherwise an API key. Choose `chatgpt` for the plan only, `api_key` for a key only, or `none` for a service that doesn't require credentials. `/model` can pick the wallet per session. |
+| `api.auth` | `"auto"` | At the OpenAI endpoint, prefer a ChatGPT sign-in with plan access over `OPENAI_API_KEY`. A configured nonstandard key takes precedence when available. Choose `chatgpt` for the plan only, `api_key` for a key only, or `none` for a service that doesn't require credentials. `/model` can pick the wallet per session. |
 | `api.key_env` | `""` | Name of the variable, not its value. Automatic names are `OPENAI_API_KEY` and `OPENROUTER_API_KEY` at their respective official endpoints. Set a name explicitly for a custom endpoint. |
 | `defaults.model` | `"gpt-6.1-sol"` | Model ID for new sessions. OpenRouter defaults to `anthropic/claude-opus-5.5`. Run `gohand models` to list choices. |
 | `defaults.reasoning_effort` | `"high"` | Supported levels vary by model. Use `/effort` to see the choices. |
@@ -110,7 +110,7 @@ For example, keep a smaller context budget for a Codex subscription without limi
 }
 ```
 
-In `/model`, `codex:` marks ChatGPT-plan models and `openai:` marks the same models billed to API credits; both appear when you hold both credentials. Settings scopes work the same way: use `codex:gpt-6.3-astra` for a ChatGPT subscription, `openai:gpt-6.3-astra` for direct API access, or `openrouter:openai/gpt-6.3-astra` for OpenRouter. A bare model ID still works. If both entries match, the scoped entry wins for each field it sets. To restrict an existing override to one access method, rename its key rather than copying it.
+In `/model`, `codex:` marks ChatGPT-plan models and `openai:` marks models billed to an OpenAI API key; both appear when you hold both credentials. Settings scopes work the same way: use `codex:gpt-6.3-astra` for a ChatGPT subscription, `openai:gpt-6.3-astra` for direct API access, or `openrouter:openai/gpt-6.3-astra` for OpenRouter. A bare model ID still works. If both entries match, the scoped entry wins for each field it sets. To restrict an existing override to one access method, rename its key rather than copying it.
 
 Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `context_presets`, `max_output_tokens`, `max_image_bytes`, and `extra_params`. Set `context_window` to choose the starting budget. `context_presets` only supplies choices for `/window`. Use positive token counts in increasing order. The first is `default`, the last is `maximum`, and the first intermediate size is `extended`. You can always enter an exact token count.
 

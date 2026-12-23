@@ -25,22 +25,25 @@ type service struct{ label, provider, env string }
 var services = []service{{"ChatGPT", config.Responses, ""}, {"OpenAI", config.Responses, "OPENAI_API_KEY"}, {"OpenRouter", config.Chat, "OPENROUTER_API_KEY"}}
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func target(name, env string) (service, error) {
-	if env != "" {
-		if !envName.MatchString(env) {
+func target(names, env []string) (service, error) {
+	if len(names) > 1 {
+		return service{}, errors.New("API keys are read privately, never as an argument")
+	}
+	if len(names)+len(env) != 1 {
+		return service{}, errors.New("specify exactly one service or --key-env NAME")
+	}
+	if len(env) == 1 {
+		if !envName.MatchString(env[0]) {
 			return service{}, errors.New("expected an environment variable name")
 		}
-		return service{env, "", env}, nil
-	}
-	if name == "" {
-		return services[0], nil
+		return service{label: env[0], env: env[0]}, nil
 	}
 	for _, s := range services {
-		if strings.EqualFold(name, s.label) {
+		if strings.EqualFold(names[0], s.label) {
 			return s, nil
 		}
 	}
-	return service{}, fmt.Errorf("unknown service %q (choose chatgpt, openai or openrouter)", name)
+	return service{}, errors.New("choose chatgpt, openai or openrouter")
 }
 
 func (s service) defaults() error {
@@ -75,8 +78,7 @@ func (s service) defaults() error {
 			o["auth"] = "api_key"
 			delete(o, "api_key_env") // Use the provider default, not a previous custom key.
 		} else {
-			delete(o, "auth")
-			delete(o, "api_key_env")
+			o["auth"] = "chatgpt" // Keep this endpoint's key name for /model.
 		}
 		return nil
 	})
@@ -90,20 +92,15 @@ func (s service) save(key string, makeDefault bool) (string, error) {
 	if strings.ContainsAny(key, "\n\r") {
 		return "", errors.New("expected a single line")
 	}
-	store, err := auth.Read()
-	if err != nil {
-		return "", err
-	}
-	others := store.HasPlan() || store.Key(services[1].env) != "" || store.Key(services[2].env) != ""
-	if err = auth.SetKey(s.env, key); err != nil {
+	if err := auth.SetKey(s.env, key); err != nil {
 		return "", err
 	}
 	msg := fmt.Sprintf("Saved in %s (only your account can read it). It is used when %s is not set in the environment.", config.Path("auth.json"), s.env)
 	if s.provider == "" {
 		return msg + fmt.Sprintf("\nName it in the settings that use it: \"key_env\": %q under \"api\".", s.env), nil
 	}
-	if makeDefault || !others {
-		if err = s.defaults(); err != nil {
+	if makeDefault {
+		if err := s.defaults(); err != nil {
 			return "", err
 		}
 		msg += "\nNew sessions use " + s.label + "."
@@ -164,7 +161,7 @@ func signIn(ctx context.Context, port int, other, makeDefault bool, open func(st
 	if makeDefault {
 		err = services[0].defaults()
 	}
-	return fmt.Sprintf("Signed in with ChatGPT as %s.\nYou're using your ChatGPT plan. Check your usage at %s", identity(a), auth.UsageURL), err
+	return fmt.Sprintf("Signed in with ChatGPT as %s.\nChatGPT plan available. Check your usage at %s", identity(a), auth.UsageURL), err
 }
 
 func accountCommand(ctx context.Context, o options) int {
@@ -173,25 +170,27 @@ func accountCommand(ctx context.Context, o options) int {
 	other := f.Bool("new-account", false, "add a different account")
 	no := f.Bool("no-browser", false, "print the link without opening it")
 	def := f.Bool("default", false, "use for new sessions")
-	env := f.String("key-env", "", "key variable")
+	env := f.StringArray("key-env", nil, "key variable")
 	if err := f.Parse(o.args); err != nil {
 		return problem(err)
+	}
+	if len(o.args) == 0 {
+		return credentialStatus(o)
 	}
 	names := f.Args()
 	forget := false
 	if len(names) > 0 && strings.EqualFold(names[0], "forget") {
 		names, forget = names[1:], true
 	}
-	if len(names) > 1 {
-		return problem(errors.New("API keys are read privately, never as an argument"))
-	}
-	arg := ""
-	if len(names) == 1 {
-		arg = names[0]
-	}
-	s, err := target(arg, *env)
+	s, err := target(names, *env)
 	if err != nil {
 		return problem(err)
+	}
+	if f.Changed("default") && (forget || s.provider == "") {
+		return problem(errors.New("--default requires adding a service"))
+	}
+	if (forget || s.env != "") && (f.Changed("port") || f.Changed("new-account") || f.Changed("no-browser")) {
+		return problem(errors.New("--port, --new-account and --no-browser require signing in with ChatGPT"))
 	}
 	var msg string
 	switch {
@@ -209,9 +208,9 @@ func accountCommand(ctx context.Context, o options) int {
 		})
 	default:
 		var key string
-		if term.IsTerminal(0) {
+		if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
 			fmt.Fprintf(os.Stderr, "%s API key (not shown): ", s.label)
-			b, e := term.ReadPassword(0)
+			b, e := term.ReadPassword(fd)
 			fmt.Fprintln(os.Stderr)
 			if e != nil {
 				return failure(e)
@@ -252,95 +251,95 @@ func credentialStatus(o options) int {
 	} else {
 		fmt.Println("Not signed in with ChatGPT (`gohand auth chatgpt`).")
 	}
-	keys := slices.Collect(maps.Keys(store.Keys))
-	keys = append(keys, services[1].env, services[2].env)
-	slices.Sort(keys)
-	found := false
-	for _, k := range slices.Compact(keys) {
-		if store.Key(k) == "" {
-			continue
-		}
-		where := "saved"
-		if os.Getenv(k) != "" {
-			where = "environment"
-		}
-		fmt.Printf("API key %s: %s\n", safe(k), where)
-		found = true
+	keys := walletKeys(store, o.settings.String("api_key_env"), o.flags.String("api_key_env"))
+	for _, k := range keys {
+		fmt.Printf("API key %s: %s\n", k, keySource(store, k))
 	}
-	if !found {
+	if len(keys) == 0 {
 		fmt.Println("No API keys (`gohand auth openai`, `gohand auth openrouter`, or the environment).")
 	}
 	fmt.Println("Provider of new sessions: " + safe(config.Provider(o.settings.String("provider"))))
-	fmt.Println("Credentials: " + config.Path("auth.json"))
-	if signed || found {
+	fmt.Println("Credentials: " + safe(config.Path("auth.json")))
+	if signed || len(keys) > 0 || o.command == "auth" {
 		return 0
 	}
 	return 1
 }
 
-// Saving credentials is not consent to send existing context to a new endpoint.
-func (u *app) connected(s service, msg string, err error) queueAction {
-	if err != nil {
-		u.error(err)
-		return restoreDraft
-	}
-	u.a.Client.Close() // Credentials can change without changing the configured auth mode.
-	u.say(msg)
-	settings, err := config.Load()
-	if err != nil {
-		u.error(err)
-		return restoreDraft
-	}
-	u.opts.settings = settings
-	c, err := config.New(u.c.Dir, true, settings, nil)
-	if err != nil {
-		u.error(err)
-		return restoreDraft
-	}
-	if !u.s.Empty() && (u.c.Provider != c.Provider || u.c.Base != c.Base) {
-		// An explicit login replaces an earlier key override for this endpoint,
-		// but must not move the conversation or change its active credentials.
-		provider := modelProvider(c)
-		if _, remembered := u.c.ProviderAuth[provider]; remembered {
-			current := u.c
-			current.ProviderAuth = maps.Clone(current.ProviderAuth)
-			current.ProviderAuth[provider] = config.EndpointAuth{Auth: c.Auth, KeyEnv: c.KeyEnv}
-			if err := u.a.Update(current); err != nil {
-				u.error(err)
-				return restoreDraft
-			}
-			u.useModel(current)
-		}
-		u.say("New sessions use " + s.label + ". This session stays on " + u.c.Model + ". Switch with /model or start a new session with /new.")
-		return restoreDraft
-	}
-	c.Project = u.c.Project
-	if u.c.Base == c.Base && u.c.Provider == c.Provider {
-		// Keep an explicitly selected model and effort when only the auth changes.
-		current := u.c
-		current.Auth, current.KeyEnv = c.Auth, c.KeyEnv
-		if current.OptionScope != c.OptionScope {
-			if err := current.SetModel(current.Model); err != nil {
-				u.error(err)
-				return restoreDraft
-			}
-		}
-		c = current
-	}
-	if err = u.a.Update(c); err != nil {
-		u.error(err)
-		return restoreDraft
-	}
-	u.useModel(c)
-	u.signIn = signInLabel(c)
-	u.a.RefreshModels(u.ctx)
-	u.opts.flags = Item{}
-	return sendQueued
+// Only inspect known credential names, never enumerate the process environment.
+func walletKeys(store auth.Store, names ...string) []string {
+	keys := slices.Collect(maps.Keys(store.Keys))
+	keys = append(keys, services[1].env, services[2].env)
+	keys = append(keys, names...)
+	slices.Sort(keys)
+	return slices.DeleteFunc(slices.Compact(keys), func(k string) bool {
+		return !envName.MatchString(k) || store.Key(k) == ""
+	})
 }
 
-// /auth manages the wallets GoHand can use: ChatGPT sign-ins and saved API
-// keys. Adding replaces what this harness uses; removal never touches keys
-// that live only in the environment.
+func keySource(store auth.Store, name string) string {
+	if os.Getenv(name) != "" {
+		if store.Keys[name] != "" {
+			return "environment overrides saved key"
+		}
+		return "environment"
+	}
+	return "saved"
+}
+
+// Before changing credentials, pin the current payer only if auto could
+// otherwise select a different one. Keep key names and session pins intact.
+func (u *app) pinWallet(s service, adding bool) error {
+	c := u.c
+	if modelProvider(c) != "openai" || c.Auth != "auto" && c.Auth != "" {
+		return nil
+	}
+	if s.env != "" && (s.env != c.APIKeyEnv() || os.Getenv(s.env) != "") {
+		return nil
+	}
+	store, err := auth.Read()
+	if err != nil {
+		return err
+	}
+	kind := store.Kind(c)
+	if kind == "none" {
+		return nil // No active wallet on first run.
+	}
+	plan, key := store.HasPlan(), store.Key(c.APIKeyEnv()) != ""
+	if s.env == "" {
+		plan = adding
+	} else {
+		key = adding
+	}
+	if c.UsesChatGPT(plan, key) == (kind == "chatgpt") {
+		return nil
+	}
+	// Never adopt a different payer selected by another process.
+	if err := c.CheckScope(); err != nil {
+		return err
+	}
+	c.Auth = kind
+	if err := u.a.Update(c); err != nil {
+		return err
+	}
+	u.useModel(c)
+	return nil
+}
+
+func (u *app) walletChanged(msg string, err error) queueAction {
+	if err != nil {
+		u.error(err)
+		return restoreDraft
+	}
+	u.a.Client.Close()
+	u.signIn = signInLabel(u.c)
+	u.say(safe(msg) + "\nChoose a wallet and model with /model.")
+	if auth.Problem(u.c) != nil || u.c.CheckScope() != nil {
+		u.auth()
+	}
+	return restoreDraft
+}
+
 func (u *app) auth() {
 	store, err := auth.Read()
 	if err != nil {
@@ -349,74 +348,78 @@ func (u *app) auth() {
 	}
 	var rows []choice
 	var act []func()
-	hints := [...]string{"uses your ChatGPT plan", "billed per token to your credits", "billed per token to your credits"}
-	labels := [...]string{"Continue with ChatGPT", "Save an OpenAI API key", "Save an OpenRouter API key"}
-	for i := range services {
-		idx := i
-		rows = append(rows, choice{Label: labels[idx], Hint: hints[idx]})
-		act = append(act, func() { u.addWallet(idx) })
-		svc := services[idx]
-		if svc.env == "" {
-			if a := store.Account(); a != nil && a.Refresh != "" {
-				rows = append(rows, choice{Label: "Sign out of ChatGPT", Hint: identity(a)})
-				act = append(act, func() { u.removeWallet(svc) })
-			}
+	add := func(label, hint string, run func()) {
+		rows = append(rows, choice{Label: label, Hint: hint})
+		act = append(act, run)
+	}
+	add("Continue with ChatGPT", "uses your ChatGPT plan", func() { u.addWallet(0) })
+	if a := store.Account(); a != nil && a.Refresh != "" {
+		hint := "plan not enabled"
+		if store.HasPlan() {
+			hint = "plan available"
+		}
+		add("Sign out of ChatGPT", safe(identity(a))+" · "+hint, func() { u.removeWallet(services[0]) })
+	}
+	for i := 1; i < len(services); i++ {
+		add("Save an "+services[i].label+" API key", "billed per token to your credits", func() { u.addWallet(i) })
+	}
+	names := []string{u.c.APIKeyEnv(), u.opts.settings.String("api_key_env")}
+	for _, binding := range u.c.ProviderAuth {
+		names = append(names, binding.KeyEnv)
+	}
+	keys := walletKeys(store, names...)
+	for _, k := range keys {
+		if store.Keys[k] == "" {
+			add(k, "environment · unset in your shell", func() { u.say("Unset " + k + " in your shell to remove it.") })
 			continue
 		}
-		if store.Keys[svc.env] != "" {
-			rows = append(rows, choice{Label: "Forget the saved " + svc.label + " API key"})
-			act = append(act, func() { u.removeWallet(svc) })
+		svc := service{label: k, env: k}
+		add("Forget the saved "+k, keySource(store, k), func() { u.removeWallet(svc) })
+	}
+	index := len(rows)
+	if store.HasPlan() || len(keys) != 0 {
+		add("Choose a wallet and model", "/model", u.modelPicker)
+		if auth.Problem(u.c) == nil && u.c.CheckScope() == nil {
+			index++
 		}
 	}
-	rows = append(rows, choice{Label: "Keep everything"})
-	act = append(act, func() {})
-	u.choose("Manage wallets", "Changes apply to all sessions. Keys in the environment are yours to unset.", rows, len(rows)-1, func(i int, _ string) {
-		if i < 0 || i >= len(act) {
-			return
+	add("Keep everything", "", func() {})
+	u.choose("Manage wallets", "Credentials are shared. Use /model to select a wallet for this session.", rows, index, func(i int, _ string) {
+		if i >= 0 && i < len(act) {
+			act[i]()
 		}
-		act[i]()
 	})
 }
 
 func (u *app) addWallet(i int) {
 	svc := services[i]
-	connect := func(msg string, err error) queueAction { return u.connected(svc, msg, err) }
 	if i > 0 {
-		u.ask(svc.label+" API key", "Saved privately in "+config.Path("auth.json"), "", true, func(key string) { connect(svc.save(key, true)) })
+		u.ask(svc.label+" API key", "Saved privately in "+config.Path("auth.json"), "", true, func(key string) {
+			if err := u.pinWallet(svc, true); err != nil {
+				u.error(err)
+				return
+			}
+			u.walletChanged(svc.save(key, false))
+		})
+		return
+	}
+	if err := u.pinWallet(svc, true); err != nil {
+		u.error(err)
 		return
 	}
 	u.work("Waiting for ChatGPT", func(ctx context.Context) completion {
-		msg, err := signIn(ctx, 1455, false, true, func(url string) { u.events <- event{kind: "login_url", data: Item{"url": url}}; browser(url) })
-		return func() queueAction { return connect(msg, err) }
+		msg, err := signIn(ctx, 1455, false, false, func(url string) { u.events <- event{kind: "login_url", data: Item{"url": url}}; browser(url) })
+		return func() queueAction { return u.walletChanged(msg, err) }
 	})
 }
 
 func (u *app) removeWallet(svc service) {
+	if err := u.pinWallet(svc, false); err != nil {
+		u.error(err)
+		return
+	}
 	u.work("Removing", func(ctx context.Context) completion {
 		msg, err := svc.logout(ctx)
-		return func() queueAction {
-			if err != nil {
-				u.error(err)
-				return restoreDraft
-			}
-			u.a.Client.Close()
-			// Auto auth can fall back to an API key after the plan goes away.
-			c := u.c
-			if c.Auth == "auto" || c.Auth == "" {
-				if err := c.SetModel(c.Model); err != nil {
-					u.error(err)
-					return restoreDraft
-				}
-				if c.OptionScope != u.c.OptionScope {
-					if err := u.a.Update(c); err != nil {
-						u.error(err)
-						return restoreDraft
-					}
-					u.useModel(c)
-				}
-			}
-			u.say(msg)
-			return restoreDraft
-		}
+		return func() queueAction { return u.walletChanged(msg, err) }
 	})
 }
