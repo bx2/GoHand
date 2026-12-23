@@ -15,6 +15,7 @@ import (
 	gmtext "github.com/yuin/goldmark/text"
 )
 
+var rowTags = strings.NewReplacer(gridRow, "", stackedRow, "", diagramRow, "")
 var replyStyles = &md.StyleConfig{}
 var replySGR = regexp.MustCompile(`^\x1b\[(?:[01349];)*(?:[01349]|38;5;[0-9]{1,3}(?:;[1349])*)?m$`)
 
@@ -63,7 +64,7 @@ type renderedReply struct {
 	source string
 	rows   []string
 	runs   textRuns
-	breaks []int // blank logical lines, before soft wrapping
+	breaks []int // rows excluded from paragraphs: separators and tables
 }
 
 type markdownCache struct {
@@ -114,15 +115,17 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 		return reply
 	}
 	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
-		tableRow := strings.Contains(line, "\x00")
-		if tableRow {
-			line = strings.ReplaceAll(line, "\x00", "")
+		grid := strings.Contains(line, gridRow)
+		table := grid || strings.Contains(line, stackedRow)
+		diagram := strings.Contains(line, diagramRow)
+		if table || diagram {
+			line = rowTags.Replace(line)
 		}
 		line = m.renderer.markdownLine(strings.TrimRight(line, " "))
 		if line == "" && len(reply.rows) == 0 {
 			continue
 		}
-		if line == "" {
+		if !diagram && (line == "" || table) {
 			reply.breaks = append(reply.breaks, len(reply.rows))
 		}
 		prefix := ""
@@ -131,7 +134,7 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 			line = strings.TrimPrefix(line, "▌ ")
 		}
 		row, col := len(reply.rows), ansi.StringWidth(prefix)
-		if tableRow && len(grids) > 0 && grids[0].consume(&reply.runs, row, col, line) {
+		if grid && len(grids) > 0 && grids[0].consume(&reply.runs, row, col, line) {
 			if len(grids[0].lines) == 0 {
 				grids = grids[1:]
 			}
@@ -143,7 +146,10 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 			lines = strings.Split(lipgloss.Wrap(line, room, ""), "\n")
 		}
 		reply.runs.wrapped(row, col, line, lines)
-		for _, part := range lines {
+		for i, part := range lines {
+			if table && i > 0 {
+				reply.breaks = append(reply.breaks, len(reply.rows))
+			}
 			reply.rows = append(reply.rows, prefix+m.renderer.terminalLinks(part))
 		}
 	}

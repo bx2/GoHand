@@ -28,7 +28,7 @@ func (t *timeline) indexParagraphs(reply renderedReply, number int, stamp string
 		start := first
 		first = end + 1
 		runs := reply.runs.between(start, end)
-		if len(runs) == 0 || runs[0].field != 0 {
+		if len(runs) == 0 {
 			continue
 		}
 		var b strings.Builder

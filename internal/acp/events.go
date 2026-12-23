@@ -136,7 +136,10 @@ func (c *conversation) event(kind string, d item) {
 	case "assistant":
 		// Some providers send one JSON reply or finish a partial stream
 		// with the complete message. Only forward the missing text.
-		c.text("agent_message_chunk", strings.TrimPrefix(d.String("text"), c.streamed.String()))
+		// A saved interruption is just a trimmed copy of deltas already sent.
+		if !d.Bool("partial") {
+			c.text("agent_message_chunk", strings.TrimPrefix(d.String("text"), c.streamed.String()))
+		}
 		c.streamed.Reset()
 	case "reasoning":
 		c.text("agent_thought_chunk", d.String("delta"))

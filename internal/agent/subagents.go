@@ -376,10 +376,11 @@ func (a *Agent) FoldWorkers() bool {
 	return true
 }
 
-// A rewind or endpoint change in another terminal invalidates workers just
-// like a local one. Otherwise, refresh the same session and its inbox.
+// A parked team keeps the original project permissions and endpoint. Only
+// restore it if the freshly resolved session still permits both.
 func (a *Agent) UnfoldWorkers(s session.Session, c config.Config) bool {
 	return s.ID == a.Session.ID && s.State.RewindID == a.Session.State.RewindID &&
+		a.Config.Dir == c.Dir && a.Config.Project == c.Project && a.Config.OptionScope == c.OptionScope &&
 		a.Config.KeepsWorkers(c) && a.checkBinding(s) == nil && a.refresh(s) == nil
 }
 

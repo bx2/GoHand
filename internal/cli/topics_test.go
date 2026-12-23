@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"gohand/internal/agent"
+	"gohand/internal/config"
 	"gohand/internal/model"
 	"gohand/internal/session"
 	"gohand/internal/termui"
@@ -533,5 +534,70 @@ func TestTopicDiagramReflow(t *testing.T) {
 	doubleClickTopic(t, u, 0)
 	if u.s.ID != child || len(u.tree) != 3 {
 		t.Fatal("duplicated diagram topic")
+	}
+}
+
+func TestUnfoldRechecksProjectTrust(t *testing.T) {
+	u := topicApp(t)
+	defer u.closeAgent()
+	if err := config.SetTrust(u.c.Dir, true); err != nil {
+		t.Fatal(err)
+	}
+	u.opts.actors = new(1)
+	u.submit("/new")
+	u.submit("New trusted session")
+	finishImageTurn(t, u)
+	root, parked := u.s, u.a
+	if !parked.Config.Project || len(parked.Workers()) == 0 {
+		t.Fatal("trusted session missing its worker")
+	}
+	doubleClickTopic(t, u, 0)
+	if u.views[root.ID].workers != parked {
+		t.Fatal("team not parked")
+	}
+	if err := config.SetTrust(u.c.Dir, false); err != nil {
+		t.Fatal(err)
+	}
+	u.focusTopic(0, nil)
+	if u.s.ID != root.ID || u.c.Project || u.a.Config.Project || u.a == parked {
+		t.Fatal("restored revoked trust")
+	}
+}
+
+func TestTopicAfterResizedBlock(t *testing.T) {
+	for _, tc := range []struct {
+		name, block, fallback string
+		width, index          int
+	}{
+		{"diagram", "```mermaid\nflowchart LR\nA[Start] --> B[End]\n\nB --> C[Later]\n```", "flowchart LR", 37, 1},
+		{"table", "| a | b | c | d | e |\n|---|---|---|---|---|\n| 1 | 2 | 3 | 4 | 5 |\n| 6 | 7 | 8 | 9 | 0 |", "a: 1", 30, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := topicApp(t)
+			defer u.closeAgent()
+			u.screen.Width = tc.width
+			const label = "Discussion after block."
+			if err := u.s.Append("assistant", Item{"text": tc.block + "\n\n" + label}); err != nil {
+				t.Fatal(err)
+			}
+			u.reloadHistory()
+			rows, _, _ := u.frame()
+			if strings.Contains(visibleLines(rows), tc.fallback) {
+				t.Fatal("expected wide layout", visibleLines(rows))
+			}
+			index := 2 + tc.index
+			doubleClickTopic(t, u, index)
+			child := u.s.ID
+			u.focusTopic(0, nil)
+			rows, _, _ = u.frame()
+			ps := u.layoutCache.frame.paragraphs
+			if !strings.Contains(visibleLines(rows), tc.fallback) || len(ps) != index+1 || ps[index].focus != label || !ps[index].matches(u.tree[1].Link) || len(u.folds.dots) != 1 {
+				t.Fatalf("%+v\n%s", ps, visibleLines(rows))
+			}
+			doubleClickTopic(t, u, index)
+			if u.s.ID != child {
+				t.Fatal("duplicated topic")
+			}
+		})
 	}
 }
