@@ -111,7 +111,7 @@ func (a *Agent) checkWindow(previous, next config.Config) error {
 		}
 	}
 	// Don't impose a stale floor after an edit, rewind or manual compaction.
-	used := a.contextTokens(items, !edited && !a.Session.State.Pending)
+	used := a.contextTokens(items, !edited && !a.Session.State.Pending) + a.pendingTokens(next.Provider)
 	if used > next.Window-reserve {
 		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))
 	}

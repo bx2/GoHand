@@ -289,14 +289,14 @@ func (u *app) connected(s service, msg string, err error) queueAction {
 		u.say("New sessions use " + s.label + ". This session stays on " + u.c.Model + ". Start a new one with /new.")
 		return restoreDraft
 	}
-	c.Project = u.c.Project
-	if !changed {
-		// Keep an explicitly selected model and effort when only the auth changes.
-		current := u.c
-		current.Auth, current.KeyEnv = c.Auth, c.KeyEnv
-		c = current
+	if changed {
+		c.Project = u.c.Project
+		err = u.a.Update(c)
+	} else {
+		err = u.a.UpdateAuth(c.Auth, c.KeyEnv)
+		c = u.a.Config
 	}
-	if err = u.a.Update(c); err != nil {
+	if err != nil {
 		u.error(err)
 		return restoreDraft
 	}

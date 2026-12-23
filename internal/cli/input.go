@@ -499,16 +499,16 @@ func (u *app) submit(raw string) {
 		u.login()
 		return
 	}
-	draft := raw
-	modelText = u.expandPastes(modelText)
-	raw = u.expandPastes(raw)
 	msg := u.compose(modelText)
-	if imageMarker.MatchString(raw) {
-		if u.historyImages == nil {
-			u.historyImages = make(map[int][]Item)
+	// Local history and recovered drafts can retain the original bindings.
+	// Don't reinterpret a literal marker as a future screenshot, or try to
+	// reconstruct known bindings from an ambiguous mix of paths and images.
+	draft := imageMarker.ReplaceAllStringFunc(raw, func(key string) string {
+		if url := u.images[key]; url != "" && slices.ContainsFunc(msg.Images, func(img Item) bool { return img.String("image_url") == url }) {
+			return key
 		}
-		u.historyImages[len(u.history)] = msg.Images
-	}
+		return "[reattach image]"
+	})
 	// Keep the typed form for recall. Expanding a pasted ! or / here would
 	// turn literal model input into an executable command on the next Enter.
 	u.history = append(u.history, draft)
@@ -517,7 +517,7 @@ func (u *app) submit(raw string) {
 		u.queue(draft, msg)
 		return
 	}
-	u.addUser(Item{"text": strings.TrimSpace(raw), "attachments": msg.Images})
+	u.addUser(Item{"text": strings.TrimSpace(u.expandPastes(raw)), "attachments": msg.Images})
 	u.startTurn(msg)
 }
 
@@ -765,7 +765,9 @@ func (u *app) imagePath(raw string) string {
 }
 
 func (u *app) compose(v string) agent.Message {
-	m := agent.Message{Text: v}
+	// Only visible draft markers bind screenshots. A collapsed paste may
+	// contain literal examples such as [Image #1], even across recalls.
+	m := agent.Message{Text: u.expandPastes(v)}
 	seen := map[string]bool{}
 	add := func(url string) {
 		if len(m.Images) == maxAttachments {
@@ -780,7 +782,7 @@ func (u *app) compose(v string) agent.Message {
 			seen[marker] = true
 		}
 	}
-	for _, raw := range imageName.FindAllString(v, -1) {
+	for _, raw := range imageName.FindAllString(m.Text, -1) {
 		path := u.imagePath(raw)
 		if path == "" || seen[path] {
 			continue

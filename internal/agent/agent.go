@@ -372,6 +372,26 @@ func (a *Agent) Update(c config.Config) error {
 	})
 }
 
+// UpdateAuth rotates credentials on the current endpoint. A full Update
+// would promote temporary resume flags and overwrite other writers' choices.
+func (a *Agent) UpdateAuth(auth, keyEnv string) error {
+	return a.withWriter(func() error {
+		saved, err := a.Session.Config()
+		if err != nil {
+			return err
+		}
+		saved.Auth, saved.KeyEnv = auth, keyEnv
+		if err := saved.Check(); err != nil {
+			return err
+		}
+		if err := a.Session.SaveConfig(saved); err != nil {
+			return err
+		}
+		a.Config.Auth, a.Config.KeyEnv = auth, keyEnv
+		return nil
+	})
+}
+
 // ResumeWindow checks a startup model/window change against fresh session
 // state. An explicit preset belongs to this session on the next restart too.
 // Don't save unrelated startup overrides such as --speed or --effort.

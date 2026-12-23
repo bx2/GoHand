@@ -89,6 +89,24 @@ func (a *Agent) AcknowledgeSettings(failed bool) {
 	}
 }
 
+// A smaller window must also fit the follow-ups waiting at this boundary.
+// Estimate the same user items as addPendingInput without draining the queue,
+// snapshotting images to disk or blocking new edits during the estimate.
+func (a *Agent) pendingTokens(provider string) int {
+	a.inboxMu.Lock()
+	var pending []QueuedInput
+	if !a.inputHeld() {
+		pending = slices.Clone(a.inbox)
+	}
+	a.inboxMu.Unlock()
+	n := 0
+	for _, m := range pending {
+		parts := append([]Item{model.Input(m.Text)}, m.Images...)
+		n += estimate(model.User(provider, parts))
+	}
+	return n
+}
+
 // Settle settings and take eligible input at the same boundary. A second
 // edit can arrive during a save; don't let it overtake an earlier follow-up.
 func (a *Agent) addPendingInput(ctx context.Context) bool {

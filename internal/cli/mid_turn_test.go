@@ -1318,3 +1318,91 @@ func TestSwitchRejectsOtherWritersUnseenPaidTier(t *testing.T) {
 		t.Fatal("could not resolve conflict explicitly", saved.Model, saved.Tier, err)
 	}
 }
+
+func TestCollapsedPasteCannotCaptureDraftImage(t *testing.T) {
+	for _, key := range []string{termui.Up, "\x12"} {
+		t.Run(key, func(t *testing.T) {
+			u := sessionApp(t, config.OpenAI)
+			u.cancel = func() {}
+			paste := "example [Image #1]" + strings.Repeat("\nline", 20)
+			u.key(termui.Paste + paste)
+			u.key(termui.Enter)
+			u.addImage(shotA)
+			u.key(key)
+			if key == "\x12" {
+				u.key(termui.Enter)
+			}
+			u.key(termui.Enter)
+			if len(u.queued) != 2 || u.queued[1].Text != paste+" " || len(u.queued[1].Images) != 0 {
+				t.Fatal("recalled paste changed or attached an unsent image")
+			}
+			// A real screenshot next to the paste still belongs to the prompt.
+			u.key(termui.Up)
+			u.addImage(shotB)
+			u.key(termui.Enter)
+			if images := u.queued[1].Images; len(images) != 1 || images[0].String("image_url") != model.DataURL(shotB) {
+				t.Fatal("did not attach exactly the visible screenshot")
+			}
+		})
+	}
+}
+
+func TestRecallingQueuedScreenshotDoesNotDuplicateDraft(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.addImage(shotA)
+	u.editor.Insert("compare with missing.png")
+	draft := u.editor.Text
+	u.key(termui.Enter)
+	u.editor.Set("unfinished")
+	u.key(termui.Up)
+	u.a.AcknowledgeSettings(true)
+	u.settleQueue(restoreDraft)
+	if u.editor.Text != draft || len(u.recovered) != 1 || u.recovered[0] != "unfinished" {
+		t.Fatal("duplicate or missing screenshot prompt", u.editor.Text, u.recovered)
+	}
+}
+
+func TestWindowShrinkCountsQueuedPrompt(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/window maximum")
+	u.submit("first")
+	request()
+	u.key(termui.Paste + strings.Repeat("word ", 20000))
+	draft := u.editor.Text
+	u.key(termui.Enter)
+	u.submit("/window default")
+	reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 240000)
+	next := request()
+	if len(next.Objects("tools")) == 0 || strings.Contains(obj.Compact(next["input"]), "word word") {
+		t.Fatal("shrink triggered a paid summary or sent an unconfirmed prompt")
+	}
+	reply(model.Assistant(config.Responses, "finished"), 240100)
+	finishImageTurn(t, u)
+	if saved, err := u.s.Config(); err != nil || saved.Window != 872000 || u.c.Window != saved.Window || u.editor.Text != draft || !strings.Contains(visibleLines(u.conversation()), "/compact") {
+		t.Fatal("shrink not rejected with the draft intact", err, saved.Window, u.c.Window, u.editor.Text)
+	}
+}
+
+func TestLoginPreservesTemporarySpeed(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.submit("/model gpt-6.1-sol")
+	u.submit("/speed standard")
+	u.finishLevelSave()
+	u.opts.flags = Item{"speed": "fast", "reasoning_effort": "low"}
+	u.open(u.s, false, true)
+	if err := services[1].defaults(); err != nil {
+		t.Fatal(err)
+	}
+	if action := u.connected(services[1], "connected", nil); action != sendQueued || u.c.Auth != "api_key" {
+		t.Fatal("login did not update credentials")
+	}
+	u.submit("/model gpt-6.2-sol")
+	if u.c.Model != "gpt-6.2-sol" || u.c.Speed() != "fast" {
+		t.Fatal("login interfered with the switch", u.c.Model, u.c.Speed())
+	}
+	if saved, err := u.s.Config(); err != nil || saved.Model != u.c.Model || saved.Auth != "api_key" || saved.Tier != "default" || saved.Effort != "high" {
+		t.Fatal("login persisted temporary settings", err, saved.Model, saved.Auth, saved.Tier, saved.Effort)
+	}
+}
