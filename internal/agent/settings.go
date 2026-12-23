@@ -292,6 +292,9 @@ func (a *Agent) applyEdit(s Settings, resolved config.Config, shownTier string) 
 		if c.Model != a.Config.Model {
 			a.Client.Close()
 		}
+		// Guard from the first accepted reduction, not just the end of
+		// the batch: its next edit can change the model and token estimate.
+		a.guardShrink = a.guardShrink || shrinks(a.Config, c)
 		a.Config = c
 	}
 	return nil
@@ -300,11 +303,7 @@ func (a *Agent) applyEdit(s Settings, resolved config.Config, shownTier string) 
 // A save can overlap another selection, including before a summary request.
 func (a *Agent) applyPendingSettings() {
 	for s := a.takeSettings(); s != nil; s = a.takeSettings() {
-		before := a.Config
 		r := a.applySettings(s)
-		// Input may arrive during validation, a save or a summary. Recheck
-		// against the live transcript at each drain until the next request.
-		a.guardShrink = a.guardShrink || shrinks(before, a.Config)
 		a.inboxMu.Lock()
 		a.latestResult = &r
 		a.rejected = a.rejected || r.Err != nil

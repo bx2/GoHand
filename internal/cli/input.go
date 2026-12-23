@@ -697,7 +697,7 @@ func (u *app) paste(data string) {
 // A yank allocates bindings before inserting the cut text. Literal examples
 // in either part of the resulting draft must stay literal.
 func (u *app) markerReserved(key string) bool {
-	return strings.Contains(u.editor.Text, key) || strings.Contains(u.cutDraft.text, key)
+	return strings.Contains(u.cutDraft.text, key) || u.editor.Retains(key)
 }
 
 func (u *app) bindPaste(data string, lines int) string {

@@ -106,7 +106,9 @@ func (e *windowError) Unwrap() error { return e.error }
 // Check the active transcript under the writer lock. Do not silently run a
 // paid summary, accept an offline edit or truncate history on a shortcut.
 func (a *Agent) checkWindow(previous, next config.Config) error {
-	if shrinks(previous, next) {
+	// A model switch after an accepted shrink invalidates the measured
+	// prefix, even if the destination has the same number of tokens.
+	if shrinks(previous, next) || a.guardShrink && next.Window > 0 && previous.Model != next.Model {
 		if err := a.windowFits(next); err != nil {
 			return &windowError{err}
 		}

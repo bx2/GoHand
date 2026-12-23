@@ -477,3 +477,44 @@ func TestWindowRecheckKeepsDowngrade(t *testing.T) {
 		t.Fatal("late window failure lost Standard", err, r.Err, saved.Window, saved.Tier, a.Config.Tier)
 	}
 }
+
+func TestSwitchAfterShrinkChecksDestinationEstimate(t *testing.T) {
+	for _, when := range []string{"same batch", "during save"} {
+		t.Run(when, func(t *testing.T) {
+			settings := Item{
+				"model":         config.PersistentModel,
+				"model_options": Item{config.PersistentModel: Item{"context_window": 872000}},
+				"compaction":    Item{"reserve_tokens": 240000, "keep_recent_tokens": 1},
+			}
+			a, requests := conversation(t, settings, []Item{call("c1", "printf done")}, []Item{say("finished")}, []Item{say("unexpected")})
+			if err := a.AddContext(strings.Repeat("older ", 24000)); err != nil {
+				t.Fatal(err)
+			}
+			queueSwitch := func() {
+				if _, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: "gpt-5.4-mini"}); err != nil {
+					t.Fatal(err)
+				}
+				a.Queue(Message{Text: "only for Mini"})
+			}
+			a.Notify = func(kind string, d Item) {
+				switch kind {
+				case "tool_start":
+					if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "default"}); err != nil {
+						t.Fatal(err)
+					}
+					if when == "same batch" {
+						queueSwitch()
+					}
+				case "settings":
+					if when == "during save" && len(d["result"].(SettingsResult).Windows) > 0 {
+						queueSwitch()
+					}
+				}
+			}
+			submit(t, a, "first")
+			if len(*requests) != 2 || (*requests)[1]["model"] != config.PersistentModel || len((*requests)[1].Objects("tools")) == 0 || a.Config.Window != 272000 || !a.InputHeld() {
+				t.Fatal("expected accepted shrink, rejected switch and no summary", len(*requests), a.Config.Model, a.Config.Window, a.InputHeld())
+			}
+		})
+	}
+}

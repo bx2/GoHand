@@ -1668,3 +1668,31 @@ func TestBusyPickerStaysScopedAfterTurn(t *testing.T) {
 		t.Fatal("delayed picker authorized a different endpoint", u.c.Base, u.flash)
 	}
 }
+
+func TestYankReservesUndoMarkers(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.addImage(shotA)
+	u.key(termui.Paste + strings.Repeat("private\n", 20))
+	u.key("\x15")
+	u.key(termui.Paste + "/speed standard")
+	u.key(termui.Enter)
+	literal := "example [Image #2][Pasted text #2 +21 lines]"
+	u.key(termui.Paste + literal)
+	u.key("\x7f")
+	u.key("\x7f")
+	u.key("\x19")
+	if msg := u.compose(u.editor.Text); len(msg.Images) != 1 || !strings.Contains(msg.Text, "private") {
+		t.Fatal("missing deliberate attachments")
+	}
+	for range 3 {
+		u.key("\x1f")
+	}
+	if u.editor.Text != literal {
+		t.Fatal("undo did not restore the literal markers", u.editor.Text)
+	}
+	u.key(termui.Enter)
+	if len(u.queued) != 1 || len(u.queued[0].Images) != 0 || u.queued[0].Text != literal {
+		t.Fatal("undo bound literal markers to cut attachments")
+	}
+}

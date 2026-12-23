@@ -288,6 +288,13 @@ func (e *Editor) KeyWithClipboard(k string, clipboard Clipboard) bool {
 	return true
 }
 
+// Retains reports whether a string can reappear through undo or redo.
+// A new attachment marker must not give an old literal a new meaning.
+func (e *Editor) Retains(s string) bool {
+	contains := func(d draft) bool { return strings.Contains(d.text, s) }
+	return strings.Contains(e.Text, s) || slices.ContainsFunc(e.undo, contains) || slices.ContainsFunc(e.redo, contains)
+}
+
 // VisitRetained lets the caller release external data when the editor
 // discards drafts. A cut can still be yanked after clearing the editor.
 func (e *Editor) VisitRetained(visit func(string)) bool {
