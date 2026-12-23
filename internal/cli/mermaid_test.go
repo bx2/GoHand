@@ -1,0 +1,98 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+const readyFlow = "```mermaid\nflowchart LR\nA[Ready] --> B[Review]\n```"
+
+func TestMermaidReply(t *testing.T) {
+	u := screenApp(t)
+	for _, tc := range []struct{ source, label string }{
+		{readyFlow, "Ready"},
+		{"~~~Mermaid\ngraph TD\nA --> B\n~~~", "A"},
+		{"```mermaid\nsequenceDiagram\nAgent->>Dev: Ready?\n```", "Ready?"},
+		{"```mermaid\nerDiagram\nTICKET ||--o{ CHANGE : has\n```", "TICKET"},
+	} {
+		body := "Before\n\n" + tc.source + "\n\nAfter"
+		var m markdownCache
+		reply := m.lines(0, body, 54)
+		got := visibleLines(reply.rows)
+		if !strings.HasPrefix(got, "Before\n\n┌") || !strings.Contains(got, tc.label) || !strings.HasSuffix(got, "\n\nAfter") || reply.source != body {
+			t.Fatalf("%q rendered as:\n%s", tc.source, got)
+		}
+	}
+	u.observe("assistant", Item{"text": readyFlow})
+	if got := visibleLines(u.conversation()); !strings.Contains(got, "Ready ├") || !strings.Contains(got, "Review │") || u.log[0].String("text") != readyFlow {
+		t.Fatal(got)
+	}
+}
+
+func TestMermaidStream(t *testing.T) {
+	screenApp(t)
+	var m markdownCache
+	body := "Intro\n\n```mermaid\ngraph TD\nA --> B\nB --> C\nC --> D\nD --> E\n"
+	for _, suffix := range []string{"", "`", "``", "```", "```\n", "```\n\nTail"} {
+		reply := checkPreview(t, &m, body+suffix, body+suffix, 40)
+		got := visibleLines(reply.rows)
+		if strings.Contains(got, "┌") != strings.HasPrefix(suffix, "```") {
+			t.Fatalf("suffix %q: %s", suffix, got)
+		}
+	}
+}
+
+func TestMermaidWidth(t *testing.T) {
+	screenApp(t)
+	var m markdownCache
+	for _, width := range []int{50, 20, 16, 50} {
+		reply := m.lines(0, readyFlow, width)
+		got := visibleLines(reply.rows)
+		if strings.Contains(got, "┌") != (width >= 20) || (width < 20 && !strings.Contains(got, "flowchart")) {
+			t.Fatalf("width %d: %s", width, got)
+		}
+		for _, row := range reply.rows {
+			if ansi.StringWidth(row) > width {
+				t.Fatalf("%d: %q", width, row)
+			}
+		}
+	}
+}
+
+func TestMermaidSourceFallback(t *testing.T) {
+	screenApp(t)
+	var m markdownCache
+	for _, body := range []string{
+		"```mermaid\ngantt\ntitle Example\n```",
+		"```mermaid\ngraph BAD\nA --> B\n```",
+		"```mermaid\ngraph TD\n```",
+		"```mermaid\ngraph LR\nA --> B\n",
+		"```mermaid\nsequenceDiagram\nDev->>Agent: " + strings.Repeat("long ", 15) + "\n```",
+		"```mermaid\ngraph TD\n" + strings.Repeat("A --> B\n", 65) + "```",
+		"```mermaid\ngraph LR\n" + strings.Repeat("A --> ", 65) + "B\n```",
+	} {
+		got := visibleLines(m.lines(0, body, 40).rows)
+		want := visibleLines(m.lines(1, strings.Replace(body, "mermaid", "text", 1), 40).rows)
+		if got != want || strings.Contains(got, "┌") {
+			t.Fatalf("got %q, want source %q", got, want)
+		}
+	}
+}
+
+func TestMermaidMixedMarkdown(t *testing.T) {
+	screenApp(t)
+	const body = "> ```mermaid\n> graph LR\n> A --> B\n> ```\n\n" +
+		"| Key | Value |\n|---|---|\n| one | 1 |\n\n" + readyFlow + "\n\n**Done**"
+	var m markdownCache
+	reply := checkPreview(t, &m, body, body, 50)
+	got := visibleLines(reply.rows)
+	if !strings.Contains(got, "▌ ┌") || !strings.Contains(got, "Ready ├") || !strings.HasSuffix(got, "Done") {
+		t.Fatal(got)
+	}
+	sel := selection{runs: reply.runs, tip: cell{len(reply.rows), 0}}
+	if s := sel.selected(); !strings.Contains(s, "Key\tValue\none\t1") || !strings.Contains(s, "Ready ├") {
+		t.Fatal(s)
+	}
+}
