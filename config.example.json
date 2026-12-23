@@ -85,6 +85,13 @@
       "codex:gpt-6.2-sol": {
         "context_window": 500000,
         "context_presets": [500000, 872000]
+      },
+      "openrouter:anthropic/*": {
+        "extra_params": {
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
       }
     }
   },
