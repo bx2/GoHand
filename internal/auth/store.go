@@ -72,15 +72,19 @@ func (s Store) Kind(c config.Config) string {
 	}
 	env := c.APIKeyEnv()
 	key := s.Key(env)
-	if c.Provider == config.Responses && strings.TrimRight(c.Base, "/") == config.OpenAI {
-		if c.Auth == "chatgpt" || c.Auth != "api_key" && s.HasPlan() && (env == "OPENAI_API_KEY" || key == "") {
-			return "chatgpt"
-		}
+	if c.UsesChatGPT(s.HasPlan(), key != "") {
+		return "chatgpt"
 	}
 	if key != "" && c.Auth != "chatgpt" {
 		return "api_key"
 	}
 	return "none"
+}
+
+// An automatic sign-in can change in another process after the session
+// resolved its model options. Never send those options under different billing.
+func scopeChanged(c config.Config, kind string) bool {
+	return c.OptionScope == "codex" && kind == "api_key" || c.OptionScope == "openai" && kind == "chatgpt"
 }
 
 func Problem(c config.Config) error {
@@ -169,6 +173,9 @@ func CachedToken(c config.Config) (token, kind string, ok bool) {
 		return "", "", false
 	}
 	kind = s.Kind(c)
+	if scopeChanged(c, kind) {
+		return "", "", false
+	}
 	switch kind {
 	case "chatgpt":
 		if s.HasPlan() && s.Account().fresh() {
@@ -194,6 +201,9 @@ func Token(ctx context.Context, c config.Config, rejected string) (token, kind s
 		return
 	}
 	kind = s.Kind(c)
+	if scopeChanged(c, kind) {
+		return "", "", errors.New("OpenAI sign-in changed; reopen the session to reload model settings before sending")
+	}
 	switch kind {
 	case "api_key":
 		return s.Key(c.APIKeyEnv()), kind, nil

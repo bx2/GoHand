@@ -155,8 +155,12 @@ func cachePlanModels(models []Model) error {
 			m = Item{}
 			o["models"] = m
 		}
+		windows := config.PlanWindows(o)
 		for _, r := range models {
-			m[r.ID] = m.Get(r.ID).With(r.Meta)
+			if n := r.Meta.Int("context_window"); n > 0 {
+				windows[r.ID] = n
+			}
+			m[r.ID] = m.Get(r.ID).With(r.Meta.Without("context_window"))
 		}
 		o["plan_fetched"] = time.Now().Unix()
 		return nil

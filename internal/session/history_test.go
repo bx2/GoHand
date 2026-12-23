@@ -134,3 +134,28 @@ func TestForkKeepsNumericEventFields(t *testing.T) {
 		t.Fatal("changed event")
 	}
 }
+
+func TestSaveLevelAfterScopeChange(t *testing.T) {
+	s := newSession(t)
+	c, err := s.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.OptionScope = "codex"
+	c.ModelOptions = Event{"openai:" + c.Model: Event{"reasoning_effort": "high", "context_window": 500000}}
+	if err := s.SaveConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	c, err = s.Config()
+	if err != nil || c.OptionScope != "openai" {
+		t.Fatal(err, c.OptionScope)
+	}
+	c.Effort = "low"
+	if err = s.SaveLevel(c, "reasoning_effort"); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.Config()
+	if err != nil || again.Effort != "low" || again.Window != 500000 {
+		t.Fatal(err, again.Effort, again.Window)
+	}
+}

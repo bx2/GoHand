@@ -17,7 +17,7 @@ func TestWindowPresetCompaction(t *testing.T) {
 		compact bool
 	}{{"default", true}, {"extended", false}, {"maximum", false}} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, requests := conversation(t, Item{"model": config.PersistentModel, "compaction": Item{"reserve_tokens": 262000, "keep_recent_tokens": 1}}, []Item{say("ok")}, []Item{say("answer")})
+			a, requests := conversation(t, Item{"model": config.PersistentModel, "model_options": Item{config.PersistentModel: Item{"context_presets": []int{272000, 500000, 872000}}}, "compaction": Item{"reserve_tokens": 262000, "keep_recent_tokens": 1}}, []Item{say("ok")}, []Item{say("answer")})
 			c := a.Config
 			if err := c.SetWindow(tc.name); err != nil {
 				t.Fatal(err)
@@ -45,7 +45,7 @@ func TestWindowPresetCompaction(t *testing.T) {
 }
 
 func TestWindowShrinkAfterCompaction(t *testing.T) {
-	a, req := conversation(t, Item{"model": config.PersistentModel, "compaction": Item{"keep_recent_tokens": 1}},
+	a, req := conversation(t, Item{"model": config.PersistentModel, "model_options": Item{config.PersistentModel: Item{"context_presets": []int{272000, 500000, 872000}}}, "compaction": Item{"keep_recent_tokens": 1}},
 		[]Item{say(strings.Repeat("earlier ", 1500))}, []Item{say("recent")}, []Item{say("short summary")}, []Item{say("prefix summary")})
 	c := a.Config
 	if err := c.SetWindow("maximum"); err != nil {
@@ -103,7 +103,7 @@ func TestWindowShrinkAfterCompaction(t *testing.T) {
 }
 
 func TestWindowGuardIncludesOfflineEdit(t *testing.T) {
-	a, req := conversation(t, Item{"model": config.PersistentModel, "context_window": 500000, "compaction": Item{"reserve_tokens": 262000}})
+	a, req := conversation(t, Item{"model": config.PersistentModel, "model_options": Item{config.PersistentModel: Item{"context_presets": []int{272000, 500000, 872000}}}, "context_window": 500000, "compaction": Item{"reserve_tokens": 262000}})
 	if err := a.AddContext("small"); err != nil {
 		t.Fatal(err)
 	}

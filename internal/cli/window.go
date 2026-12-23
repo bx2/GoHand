@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"fmt"
 	"slices"
+	"strings"
 
 	"gohand/internal/config"
 )
@@ -10,19 +10,19 @@ import (
 func (u *app) windowPicker() {
 	levels := u.c.Windows()
 	if len(levels) == 0 {
-		u.show("Context window presets are unavailable for " + u.c.Model)
+		u.show("Context window presets are unavailable for " + u.c.Model + ". Use /window TOKENS.")
 		return
 	}
 	rows := make([]choice, len(levels))
 	at := 0
 	for i, p := range levels {
-		rows[i] = choice{Label: p.Name, Hint: fmt.Sprintf("%dK tokens", p.Tokens/1000)}
+		rows[i] = choice{Label: p.Name, Hint: strings.ToUpper(windowLabel(p.Tokens)) + " tokens"}
 		if p.Tokens == u.c.Window {
 			at = i
 			rows[i].Hint += " · current"
 		}
 	}
-	subtitle := "Longer context can cost more. Account limits still apply."
+	subtitle := "Local budget. Account limits still apply."
 	if u.c.WindowName() == "custom" && u.c.Window > 0 {
 		subtitle = "Current: " + count(u.c.Window) + ". " + subtitle
 	}
@@ -41,7 +41,7 @@ func (u *app) window(step int) {
 	}
 	levels := u.c.Windows()
 	if len(levels) == 0 {
-		u.show("Context window presets are unavailable for " + u.c.Model)
+		u.show("Context window presets are unavailable for " + u.c.Model + ". Use /window TOKENS.")
 		return
 	}
 	// Navigate from the default while discovery is pending, without
@@ -57,9 +57,9 @@ func (u *app) window(step int) {
 	}
 	switch {
 	case at < 0:
-		u.show("Already at minimum context window for this model")
+		u.show("Already at smallest configured preset")
 	case at >= len(levels):
-		u.show("Already at maximum context window for this model")
+		u.show("Already at largest configured preset")
 	default:
 		u.setWindow(levels[at].Name)
 	}

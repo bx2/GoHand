@@ -70,6 +70,9 @@ func TestCachedTokenNeverRefreshes(t *testing.T) {
 		if err := files.WriteJSON(config.Path("auth.json"), s); err != nil {
 			t.Fatal(err)
 		}
+		if err := c.SetModel(c.Model); err != nil {
+			t.Fatal(err)
+		}
 		before := files.Text(config.Path("auth.json"))
 		token, kind, ok := CachedToken(c)
 		if ok != fresh || fresh && (kind != "chatgpt" || token != "cached") || !fresh && token != "" {
@@ -78,5 +81,39 @@ func TestCachedTokenNeverRefreshes(t *testing.T) {
 		if files.Exists(config.Path("auth.lock")) || before != files.Text(config.Path("auth.json")) {
 			t.Fatal("modified the credential store")
 		}
+	}
+}
+
+func TestAutoScopeChangeRequiresReload(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "key")
+	load := func() config.Config {
+		c, err := config.New(t.TempDir(), false, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	api := load()
+	if err := files.WriteJSON(config.Path("auth.json"), obj.Object{"active": "test", "accounts": obj.Object{"test": obj.Object{"refresh_token": "test", "plan_usage": true, "access_token": "plan", "expires_at": time.Now().Unix() + 3600}}}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(c config.Config) {
+		t.Helper()
+		if _, _, ok := CachedToken(c); ok {
+			t.Fatal("preconnected with stale options")
+		}
+		if tok, _, err := Token(t.Context(), c, ""); err == nil || tok != "" {
+			t.Fatal("sent with stale options")
+		}
+	}
+	check(api)
+	plan := load()
+	if err := os.Remove(config.Path("auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	check(plan)
+	if tok, _, err := Token(t.Context(), load(), ""); tok != "key" || err != nil {
+		t.Fatal(err)
 	}
 }

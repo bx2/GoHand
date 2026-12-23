@@ -23,14 +23,43 @@ func (s Session) SaveLevel(c config.Config, field string) error {
 	if config.Provider(saved.String("provider")) != c.Provider || saved.String("api_base") != c.Base || saved.String("model") != c.Model {
 		return errors.New("the saved model or provider differs; reopen the session before changing levels")
 	}
+	// Re-resolve the saved snapshot (not temporary CLI overrides) once when
+	// automatic authentication has changed since the last session write.
+	if err := c.CheckScope(); err != nil {
+		return err
+	}
+	if saved.String("auth") != c.Auth || saved.String("api_key_env") != c.KeyEnv {
+		return errors.New("the saved login differs; reopen the session before changing levels")
+	}
+	if old := saved.String("model_option_scope"); old != "" && old != c.OptionScope {
+		resolved, err := s.Config()
+		if err != nil {
+			return err
+		}
+		if resolved.OptionScope != c.OptionScope {
+			return errors.New("the saved login differs; reopen the session before changing levels")
+		}
+		switch field {
+		case "reasoning_effort":
+			resolved.Effort = c.Effort
+		case "service_tier":
+			if err := resolved.SetSpeed(c.Speed()); err != nil {
+				return err
+			}
+		default:
+			return errors.New("unknown session setting")
+		}
+		return s.SaveConfig(resolved)
+	}
 	switch field {
 	case "reasoning_effort":
 		saved[field] = c.Effort
 	case "service_tier":
 		saved[field] = c.Tier
 		// Mirror SetSpeed so switching away and back keeps the session's tier.
-		if opt := saved.Get("model_options").Get(c.Model); opt[field] != nil {
-			opt[field] = c.Tier
+		models, key := saved.Get("model_options"), c.OptionKey()
+		if opt := models.Get(key); opt[field] != nil || models.Get(c.Model)[field] != nil {
+			models[key] = opt.With(Event{field: c.Tier})
 		} else if defaults := saved.Get("model_defaults"); defaults != nil {
 			defaults[field] = c.Tier
 		}

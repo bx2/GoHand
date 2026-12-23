@@ -54,7 +54,12 @@ func (s service) defaults() error {
 		}
 		// Rotating credentials on the same endpoint must not reset model preferences.
 		if !endpoint.MatchesEndpoint(o) {
-			for _, k := range []string{"model", "api_base", "api_key_env", "request_extra", "max_output_tokens", "model_options", "context_window", "service_tier", "send_reasoning", "auth"} {
+			if scoped := config.ScopedOptions(o.Get("model_options")); len(scoped) > 0 {
+				o["model_options"] = scoped
+			} else {
+				delete(o, "model_options")
+			}
+			for _, k := range []string{"model", "api_base", "api_key_env", "request_extra", "max_output_tokens", "context_window", "service_tier", "send_reasoning", "auth"} {
 				delete(o, k)
 			}
 		}
@@ -305,6 +310,12 @@ func (u *app) connected(s service, msg string, err error) queueAction {
 		// Keep an explicitly selected model and effort when only the auth changes.
 		current := u.c
 		current.Auth, current.KeyEnv = c.Auth, c.KeyEnv
+		if current.OptionScope != c.OptionScope {
+			if err := current.SetModel(current.Model); err != nil {
+				u.error(err)
+				return restoreDraft
+			}
+		}
 		c = current
 	}
 	if err = u.a.Update(c); err != nil {
@@ -373,6 +384,21 @@ func (u *app) logout() {
 					u.error(err)
 				} else {
 					u.a.Client.Close()
+					// Auto auth can fall back to an API key after plan logout.
+					c := u.c
+					if c.Auth == "auto" || c.Auth == "" {
+						if err := c.SetModel(c.Model); err != nil {
+							u.error(err)
+							return restoreDraft
+						}
+						if c.OptionScope != u.c.OptionScope {
+							if err := u.a.Update(c); err != nil {
+								u.error(err)
+								return restoreDraft
+							}
+							u.useModel(c)
+						}
+					}
 					u.say(msg)
 				}
 				return restoreDraft
