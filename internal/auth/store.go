@@ -72,10 +72,8 @@ func (s Store) Kind(c config.Config) string {
 	}
 	env := c.APIKeyEnv()
 	key := s.Key(env)
-	if c.Provider == config.Responses && strings.TrimRight(c.Base, "/") == config.OpenAI {
-		if c.Auth == "chatgpt" || c.Auth != "api_key" && s.HasPlan() && (env == "OPENAI_API_KEY" || key == "") {
-			return "chatgpt"
-		}
+	if c.UsesChatGPT(s.HasPlan(), key != "") {
+		return "chatgpt"
 	}
 	if key != "" && c.Auth != "chatgpt" {
 		return "api_key"

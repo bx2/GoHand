@@ -112,6 +112,11 @@ func flattenSettings(o obj.Object) error {
 		delete(o, name)
 	}
 	renameFields(o, true)
+	for key, entry := range o.Get("model_options") {
+		if _, err := windowPresets(obj.As(entry)["context_presets"]); err != nil {
+			return fmt.Errorf("models.overrides.%s.context_presets: %w", key, err)
+		}
+	}
 	return nil
 }
 

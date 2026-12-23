@@ -15,9 +15,12 @@ import (
 var catalogData []byte
 
 type Catalog struct {
-	PlanFetched int64                        `json:"plan_fetched,omitempty"`
-	Models      map[string]obj.Object        `json:"models"`
-	Efforts     map[string]map[string]string `json:"efforts"`
+	ProviderWindows map[string]int               `json:"provider_windows,omitempty"`
+	CatalogSynced   int64                        `json:"catalog_synced,omitempty"`
+	PlanWindows     map[string]int               `json:"plan_windows,omitempty"`
+	PlanFetched     int64                        `json:"plan_fetched,omitempty"`
+	Models          map[string]obj.Object        `json:"models"`
+	Efforts         map[string]map[string]string `json:"efforts"`
 }
 
 var catalog Catalog
@@ -54,7 +57,29 @@ func BaseModel(name string) string {
 }
 
 func Window(name string) int {
-	if n := Cached().Models[name].Int("context_window"); n > 0 {
+	c := defaults()
+	c.Model = name
+	return c.catalogWindow()
+}
+
+func (c Config) catalogWindow() int {
+	name := c.Model
+	cache := Cached()
+	plan := c.optionScope() == "codex"
+	if n := cache.PlanWindows[name]; plan && n > 0 {
+		return n
+	}
+	if n := cache.ProviderWindows[c.OptionKey()]; n > 0 {
+		return n
+	}
+	if plan {
+		if n := cache.ProviderWindows["openai:"+name]; n > 0 {
+			return n
+		}
+	}
+	// Older caches merged plan limits into public entries without provenance.
+	legacy := cache.PlanWindows == nil && cache.PlanFetched > 0 && cache.CatalogSynced <= cache.PlanFetched && strings.HasPrefix(name, "gpt-")
+	if n := cache.Models[name].Int("context_window"); n > 0 && (plan || !legacy) {
 		return n
 	}
 	base := BaseModel(name)
@@ -74,14 +99,14 @@ func (c *Config) RefreshWindow() {
 			return
 		}
 		limit := c.Defaults.Int("context_window")
-		if opts := c.ModelOptions.Get(c.Model); opts["context_window"] != nil {
+		if opts := c.Options(); opts["context_window"] != nil {
 			limit = opts.Int("context_window")
 		}
 		if limit > 0 {
 			return
 		}
 	}
-	if window := Window(c.Model); window > 0 {
+	if window := c.catalogWindow(); window > 0 {
 		c.Window = window
 	}
 }

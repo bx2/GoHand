@@ -29,8 +29,9 @@ func (s Session) SaveLevel(c config.Config, field string) error {
 	case "service_tier":
 		saved[field] = c.Tier
 		// Mirror SetSpeed so switching away and back keeps the session's tier.
-		if opt := saved.Get("model_options").Get(c.Model); opt[field] != nil {
-			opt[field] = c.Tier
+		models, key := saved.Get("model_options"), c.OptionKey()
+		if opt := models.Get(key); opt[field] != nil || models.Get(c.Model)[field] != nil {
+			models[key] = opt.With(Event{field: c.Tier})
 		} else if defaults := saved.Get("model_defaults"); defaults != nil {
 			defaults[field] = c.Tier
 		}

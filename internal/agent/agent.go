@@ -371,7 +371,7 @@ func (a *Agent) update(c config.Config, explicitModel bool) error {
 	if !explicitModel && !a.Session.Empty() && switching {
 		return errors.New("this conversation stays on its current provider; switch with /model or start a new one with /new")
 	}
-	if switching || len(old.Windows()) > 0 || len(c.Windows()) > 0 {
+	if switching || old.Window != c.Window {
 		if err := a.checkWindow(old.Window, c); err != nil {
 			return err
 		}

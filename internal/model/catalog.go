@@ -155,8 +155,25 @@ func cachePlanModels(models []Model) error {
 			m = Item{}
 			o["models"] = m
 		}
+		windows := o.Get("plan_windows")
+		legacy := windows == nil && o.Int("plan_fetched") > 0 && o.Int("catalog_synced") <= o.Int("plan_fetched")
+		if windows == nil {
+			windows = Item{}
+			o["plan_windows"] = windows
+		}
 		for _, r := range models {
-			m[r.ID] = m.Get(r.ID).With(r.Meta)
+			// Only entries also listed by the plan may have been overwritten by
+			// legacy discovery. Keep newer public syncs and unrelated IDs intact.
+			if legacy {
+				if n := m.Get(r.ID).Int("context_window"); n > 0 {
+					windows[r.ID] = n
+					delete(m.Get(r.ID), "context_window")
+				}
+			}
+			if n := r.Meta.Int("context_window"); n > 0 {
+				windows[r.ID] = n
+			}
+			m[r.ID] = m.Get(r.ID).With(r.Meta.Without("context_window"))
 		}
 		o["plan_fetched"] = time.Now().Unix()
 		return nil

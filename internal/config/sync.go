@@ -49,10 +49,24 @@ func SyncCatalog(ctx context.Context, address string) (int, error) {
 		if all == nil {
 			all = obj.Object{}
 		}
+		// Before the first public sync replaces legacy plan windows, keep
+		// those values available to subscription sessions until rediscovery.
+		legacy := cache.Get("plan_windows") == nil && cache.Int("plan_fetched") > 0 && cache.Int("catalog_synced") <= cache.Int("plan_fetched")
+		if legacy {
+			windows := obj.Object{}
+			for id := range all {
+				if n := all.Get(id).Int("context_window"); n > 0 && strings.HasPrefix(id, "gpt-") {
+					windows[id] = n
+					delete(all.Get(id), "context_window")
+				}
+			}
+			cache["plan_windows"] = windows
+		}
 		for id, entry := range updates.Models {
 			all[id] = all.Get(id).With(entry)
 		}
 		cache["models"] = all
+		cache["provider_windows"] = updates.ProviderWindows
 		if len(updates.Efforts) > 0 || cache["efforts"] == nil {
 			cache["efforts"] = updates.Efforts
 		}
@@ -66,7 +80,7 @@ func SyncCatalog(ctx context.Context, address string) (int, error) {
 // Where several hosts publish the same ID, use the limits, input types
 // and reasoning options they all support. Exact IDs win over bare aliases.
 func parseCatalog(data obj.Object) Catalog {
-	result := Catalog{Models: map[string]obj.Object{}, Efforts: map[string]map[string]string{}}
+	result := Catalog{ProviderWindows: map[string]int{}, Models: map[string]obj.Object{}, Efforts: map[string]map[string]string{}}
 	aliases := map[string]obj.Object{}
 	details := map[string]obj.Object{}
 	for _, name := range slices.Sorted(maps.Keys(data)) {
@@ -83,6 +97,12 @@ func parseCatalog(data obj.Object) Catalog {
 			}
 			bare := id[strings.LastIndexByte(id, '/')+1:]
 			mergeCapabilities(result.Models, id, info)
+			// Keep exact provider windows alongside conservative cross-host defaults.
+			if name == "openai" || name == "openrouter" {
+				if n := info.Get("limit").Number("context"); n > 0 && n <= 100000000 && n == float64(int(n)) {
+					result.ProviderWindows[name+":"+id] = int(n)
+				}
+			}
 			if bare != "" && bare != id {
 				mergeCapabilities(aliases, bare, info)
 			}

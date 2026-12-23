@@ -38,7 +38,7 @@ var builtins = []choice{
 	{Label: "/model", Hint: "switch model or provider"},
 	{Label: "/effort", Hint: "reasoning effort, among those the model takes"},
 	{Label: "/speed", Hint: "choose a supported OpenAI speed: standard, fast, or ultrafast"},
-	{Label: "/window", Hint: "choose a context window: default, extended, or maximum"},
+	{Label: "/window", Hint: "set a local context budget in tokens or choose a preset"},
 	{Label: "/usage", Hint: "tokens, cost, cache reuse and response timing"},
 	{Label: "/login", Hint: "sign in with ChatGPT, or save an OpenAI or OpenRouter API key"},
 	{Label: "/logout", Hint: "remove the ChatGPT sign-in or a saved API key"},
@@ -313,7 +313,7 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 	if provider == modelProvider(c) {
 		return c, nil
 	}
-	var settings Item
+	settings := Item{"model_options": config.ScopedOptions(u.opts.settings.Get("model_options"))}
 	endpoint := config.Config{Provider: config.Provider(provider), Base: config.OpenAI}
 	if provider == "openrouter" {
 		endpoint.Base = config.OpenRouter
@@ -321,7 +321,11 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 	if endpoint.MatchesEndpoint(u.opts.settings) {
 		settings = u.opts.settings
 	}
-	dst, err := config.New(c.Dir, true, settings, Item{"provider": provider})
+	flags := Item{"provider": provider}
+	if binding, ok := c.ProviderAuth[provider]; ok {
+		flags["auth"], flags["api_key_env"] = binding.Auth, binding.KeyEnv
+	}
+	dst, err := config.New(c.Dir, true, settings, flags)
 	if err != nil {
 		return c, err
 	}
@@ -334,9 +338,7 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 		}
 		c.ProviderAuth[current] = config.EndpointAuth{Auth: c.Auth, KeyEnv: c.KeyEnv}
 	}
-	if binding, ok := c.ProviderAuth[provider]; ok {
-		dst.Auth, dst.KeyEnv = binding.Auth, binding.KeyEnv
-	}
+	c.OptionScope = dst.OptionScope
 	c.Provider, c.Base, c.KeyEnv, c.Auth = dst.Provider, dst.Base, dst.KeyEnv, dst.Auth
 	c.Model, c.Effort, c.Window, c.Tier = dst.Model, dst.Effort, dst.Window, dst.Tier
 	c.MaxOutput, c.ImageLimit, c.Extra = dst.MaxOutput, dst.ImageLimit, dst.Extra
