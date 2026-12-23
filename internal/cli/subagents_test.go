@@ -118,15 +118,11 @@ func TestSubagentViewDuringIdleParent(t *testing.T) {
 }
 
 func TestActorModeAndJobReceipts(t *testing.T) {
-	if _, err := parse([]string{"--private-lines"}); err == nil {
-		t.Fatal("lines without actors")
+	if o, err := parse([]string{"--private-lines"}); err != nil || !o.privateLines || o.actors != 0 {
+		t.Fatal("private line opt in", err)
 	}
-	if o, err := parse([]string{"--actors", "0", "--private-lines"}); err != nil || !o.privateLines || o.actors == nil {
-		t.Fatal("private line opt in")
-	}
-
-	if o, err := parse(nil); err != nil || o.actors != nil {
-		t.Fatal(o.actors, err)
+	if o, err := parse(nil); err != nil || o.actors != 0 || o.privateLines {
+		t.Fatal(o.actors, o.privateLines, err)
 	}
 	for _, n := range []int{-1, 0, 3, 65} {
 		o, err := parse([]string{"--actors", fmt.Sprint(n), "-p", "test"})
@@ -136,7 +132,7 @@ func TestActorModeAndJobReceipts(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || o.actors == nil || *o.actors != n || o.task != "test" {
+		if err != nil || o.actors != n || o.task != "test" {
 			t.Fatal(o.actors, o.task, err)
 		}
 	}

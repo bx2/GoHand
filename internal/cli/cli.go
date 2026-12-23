@@ -38,8 +38,8 @@ Usage: gohand [options] ["first message"]
       --effort LEVEL     none, low, medium, high, xhigh, max, persistent
       --window PRESET    default, extended, maximum (supported OpenAI models)
       --speed MODE       standard, fast, ultrafast (supported OpenAI models)
-      --actors N         experiment: asynchronous shell and N idle workers (0 for on-demand only)
-      --private-lines    with --actors: allow paid private branches of active agents
+      --actors N         start N idle workers (0–64; default 0, on-demand only)
+      --private-lines    allow paid private branches of active agents
       --persistent       use GPT-6.3 Astra for up to 24 hours per task
       --provider NAME    openai-responses (default), openrouter or openai-chat
       --api-base URL     override the provider's API base
@@ -66,7 +66,7 @@ Commands run with your permissions, without a sandbox or approval prompts.`
 
 type options struct {
 	dir, task, first, id, command    string
-	actors                           *int
+	actors                           int
 	privateLines                     bool
 	args                             []string
 	print, json, fork, version, help bool
@@ -133,7 +133,7 @@ scan:
 	})
 	f.BoolVarP(&o.help, "help", "h", false, "")
 	f.BoolVar(&o.version, "version", false, "")
-	actors := f.Int("actors", 0, "")
+	f.IntVar(&o.actors, "actors", 0, "")
 	f.BoolVar(&o.privateLines, "private-lines", false, "")
 	persistent := f.Bool("persistent", false, "")
 	names := map[string]string{"provider": "provider", "api-base": "api_base", "api-key-env": "api_key_env", "model": "model", "effort": "reasoning_effort", "speed": "speed", "window": "window"}
@@ -143,14 +143,8 @@ scan:
 	if err = f.Parse(top); err != nil {
 		return
 	}
-	if f.Changed("actors") {
-		if *actors < 0 || *actors > 64 {
-			return o, fmt.Errorf("--actors expects 0 to 64 idle workers")
-		}
-		o.actors = actors
-	}
-	if o.privateLines && o.actors == nil {
-		return o, fmt.Errorf("--private-lines requires --actors N")
+	if o.actors < 0 || o.actors > 64 {
+		return o, fmt.Errorf("--actors expects 0 to 64 idle workers")
 	}
 	o.print = f.Changed("print")
 	o.first = f.Arg(0)
@@ -325,15 +319,13 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 		a.EnableTracing()
 	}
 	a.Terminal = !o.print
-	if o.actors != nil {
-		err = a.EnableActors(*o.actors)
-		if err == nil && o.privateLines {
-			err = a.EnablePrivateLines()
-		}
-		if err != nil {
-			a.Close()
-			return nil, err
-		}
+	err = a.EnableActors(o.actors)
+	if err == nil && o.privateLines {
+		err = a.EnablePrivateLines()
+	}
+	if err != nil {
+		a.Close()
+		return nil, err
 	}
 	return a, nil
 }
