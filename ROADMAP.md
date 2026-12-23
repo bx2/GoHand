@@ -1,4 +1,4 @@
 # GoHand roadmap
 
 - [ ] **Better context compaction.** Test whether compacting older messages while keeping recent ones intact lets agents resume tasks faster without losing key details.
-- [ ] **Cheaper conversation forks.** Check whether providers let subagents reuse the parent’s context without resending the full conversation.
+- [x] **Cheaper conversation forks.** Keep replaying the parent’s context. In [two synthetic comparisons](internal/model/fork_live_test.go) with `gpt-6.1-sol` and an OpenAI API key, [forking on one WebSocket](https://developers.openai.com/api/docs/guides/websocket-mode/#fork-a-conversation-onto-a-new-stream) cut the worker’s request from 26,032 to 5,409 bytes. Both methods used 29 uncached input tokens per request. ChatGPT sign-in rejected named streams. With `store: false`, neither sign-in method could reuse a response on another connection. [OpenRouter Chat Completions](https://openrouter.ai/docs/api/reference/overview) requires the message history.
