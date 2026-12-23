@@ -176,12 +176,12 @@ func queuedTokens(provider string, pending []QueuedInput, match func(QueuedInput
 
 // Check the batch about to be drained with inboxMu held. Late input cannot
 // force a summary under the just-reduced window or turn mail into a draft.
-func (a *Agent) guardInput(prefix int) func(QueuedInput) bool {
+func (a *Agent) guardInput(used int) func(QueuedInput) bool {
 	if !a.guardShrink || a.Config.Window <= 0 || len(a.inbox) == 0 {
 		return a.eligibleInputs()
 	}
-	remaining := inputLimit(a.Config) - a.contextTokens(a.items, a.Config, !a.Session.State.Pending)
-	if n := queuedTokens(a.Config.Provider, a.inbox, a.budgetedInputs()); n == 0 || n+prefix <= remaining {
+	remaining := inputLimit(a.Config) - used
+	if n := queuedTokens(a.Config.Provider, a.inbox, a.budgetedInputs()); n == 0 || n <= remaining {
 		return a.eligibleInputs()
 	}
 	// Hold terminal prompts and shell output for review or persistence.
@@ -206,7 +206,11 @@ func (a *Agent) addPendingInput(ctx context.Context) bool {
 		a.applyPendingSettings()
 		a.inboxMu.Lock()
 	}
-	match := a.guardInput(0)
+	var used int
+	if a.guardShrink && len(a.inbox) > 0 {
+		used = a.contextTokens(a.items, a.Config, !a.Session.State.Pending)
+	}
+	match := a.guardInput(used)
 	if ctx.Err() != nil || match == nil {
 		a.inboxMu.Unlock()
 		return false
@@ -227,14 +231,17 @@ func (a *Agent) addPendingInput(ctx context.Context) bool {
 func (a *Agent) TakePending() []QueuedInput {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	var prefix int
-	if a.guardShrink && a.First() && !a.inputHeld() {
-		pending := slices.Clone(a.inbox)
+	if a.guardShrink && len(a.inbox) > 0 {
+		pending, match := slices.Clone(a.inbox), a.budgetedInputs()
 		a.inboxMu.Unlock()
-		prefix = a.firstPromptTokens(pending, allInputs)
+		used, err := a.windowUsage(a.Config)
+		if err != nil {
+			used = a.Config.Window // don't release prompts on an unreadable edit
+		}
+		used += a.firstPromptTokens(pending, match)
 		a.inboxMu.Lock()
+		a.guardInput(used)
 	}
-	a.guardInput(prefix)
 	a.guardShrink = false
 	return a.takeInputsLocked(func(q QueuedInput) bool { return q.mail == nil })
 }

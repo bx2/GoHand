@@ -47,17 +47,20 @@ func (c *Config) SetWindow(name string) error {
 	var names []string
 	for _, p := range levels {
 		if p.Name == name {
-			c.Window = p.Tokens
-			// Use the existing per-model override so catalog refreshes and
-			// model changes cannot replace a chosen window. Do not mutate
-			// the original config if a session update later fails.
-			opts := c.ModelOptions.Get(c.Model).With(obj.Object{"context_window": p.Tokens})
-			c.ModelOptions = c.ModelOptions.With(obj.Object{c.Model: opts})
+			c.SetWindowTokens(p.Tokens)
 			return nil
 		}
 		names = append(names, p.Name)
 	}
 	return fmt.Errorf("invalid window %q for %s: choose %s", name, c.Model, strings.Join(names, " or "))
+}
+
+// SetWindowTokens keeps a selected budget (including a custom one) on
+// this model across switches. Don't mutate the original config on failure.
+func (c *Config) SetWindowTokens(tokens int) {
+	c.Window = tokens
+	opts := c.ModelOptions.Get(c.Model).With(obj.Object{"context_window": tokens})
+	c.ModelOptions = c.ModelOptions.With(obj.Object{c.Model: opts})
 }
 
 // Save only this model's window, preserving edits made outside this session.

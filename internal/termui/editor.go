@@ -1,6 +1,7 @@
 package termui
 
 import (
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -24,8 +25,9 @@ type Editor struct {
 	dropped     bool
 	// A marker is live only in the draft where it was inserted. Share the
 	// maps with undo snapshots until a binding changes, not on every key.
-	Images, Pastes map[string]string
-	Revision       uint64 // identifies edits that can change the meaning of identical text
+	Images, Pastes       map[string]string
+	LastImage, lastPaste int
+	Revision             uint64 // identifies edits that can change the meaning of identical text
 }
 type draft struct {
 	text           string
@@ -53,14 +55,30 @@ func (e *Editor) PruneBindings() {
 	e.Pastes = visibleBindings(e.Text, e.Pastes)
 }
 
-func (e *Editor) BindImage(key, url string)  { e.Images = withBinding(e.Images, key, url) }
-func (e *Editor) BindPaste(key, body string) { e.Pastes = withBinding(e.Pastes, key, body) }
+// Reserve literal examples in the draft and in any clipboard text being
+// inserted. Keep numbering monotonic across history and parked drafts.
+func (e *Editor) BindImage(url, reserved string) string {
+	return e.bind(&e.Images, &e.LastImage, "[Image #%d]", url, reserved)
+}
 
-func withBinding(bindings map[string]string, key, value string) map[string]string {
-	next := make(map[string]string, len(bindings)+1)
-	maps.Copy(next, bindings)
-	next[key] = value
-	return next
+func (e *Editor) BindPaste(body, reserved string) string {
+	format := fmt.Sprintf("[Pasted text #%%d +%d lines]", strings.Count(body, "\n")+1)
+	return e.bind(&e.Pastes, &e.lastPaste, format, body, reserved)
+}
+
+func (e *Editor) bind(bindings *map[string]string, id *int, format, value, reserved string) string {
+	for {
+		*id++
+		key := fmt.Sprintf(format, *id)
+		if strings.Contains(reserved, key) || e.Retains(key) {
+			continue
+		}
+		next := make(map[string]string, len(*bindings)+1)
+		maps.Copy(next, *bindings)
+		next[key] = value
+		*bindings = next
+		return key
+	}
 }
 
 func (e *Editor) Before() string { return e.Text[:e.At] }
@@ -86,8 +104,29 @@ func (e *Editor) edit(start, end int, s string) {
 	}
 	e.dropped = e.dropped || len(e.redo) != 0
 	e.redo = nil
-	e.Text = e.Text[:start] + s + e.Text[end:]
-	e.At = start + len(s)
+	left, right := e.Text[:start], e.Text[end:]
+	next := left + s + right
+	// Only occurrences outside the edited range retain their attachment.
+	// If this edit also creates an identical literal (even across a join),
+	// renumber the surviving attachments, never the newly typed text.
+	rebind := func(bindings *map[string]string, bind func(string, string) string) {
+		for key, value := range *bindings {
+			// Search only the insertion and markers straddling its edges.
+			start := max(0, len(left)-len(key)+1)
+			end := min(len(next), len(left)+len(s)+len(key)-1)
+			if !strings.Contains(next[start:end], key) || !strings.Contains(e.Text, key) {
+				continue
+			}
+			replacement := bind(value, next)
+			left = strings.ReplaceAll(left, key, replacement)
+			right = strings.ReplaceAll(right, key, replacement)
+			next = left + s + right
+			delete(*bindings, key) // bind has already cloned this map
+		}
+	}
+	rebind(&e.Images, e.BindImage)
+	rebind(&e.Pastes, e.BindPaste)
+	e.Text, e.At = next, len(left)+len(s)
 	if end > start {
 		e.PruneBindings()
 	}

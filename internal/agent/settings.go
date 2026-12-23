@@ -137,7 +137,8 @@ func (a *Agent) takeSettings() *PendingSettings {
 func (a *Agent) TemporaryModel() bool { return a.resumeFrom != "" }
 
 func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...string) error {
-	if !selectModel && a.resumeFrom == "" {
+	patch := !selectModel && a.resumeFrom == ""
+	if patch && !slices.Contains(fields, "context_window") {
 		return a.Session.SaveLevelsLocked(c, fields...)
 	}
 	// Rebuild the selection on disk defaults. Runtime defaults may include
@@ -146,7 +147,7 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 	if err != nil {
 		return err
 	}
-	if saved.Provider != c.Provider || saved.Base != c.Base || !selectModel && saved.Model != a.resumeFrom {
+	if saved.Provider != c.Provider || saved.Base != c.Base || !selectModel && saved.Model != cmp.Or(a.resumeFrom, c.Model) {
 		return errors.New("the saved model or provider differs; reopen the session before changing levels")
 	}
 	previous := saved
@@ -154,6 +155,11 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 		if err := saved.SetModel(c.Model); err != nil {
 			return err
 		}
+	}
+	// Another terminal may already have selected this model with a
+	// different window. Save the destination we actually previewed.
+	if c.Model != a.Config.Model && saved.Window != c.Window {
+		saved.SetWindowTokens(c.Window)
 	}
 	// Fitting the saved effort to a temporary model can change the next
 	// selection's inherited effort, even on a switch back to the disk model.
@@ -177,15 +183,21 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 	}
 	// Another terminal can change the session's default tier without
 	// changing its model. Never transfer an unseen price to a new model.
-	if saved.Tier != c.SessionTier() {
+	if !patch && saved.Tier != c.SessionTier() {
 		return errors.New("the saved speed differs; reopen the session or explicitly select a speed before switching models")
 	}
 	if err := a.checkWindow(previous, saved); err != nil {
 		return err
 	}
-	if err := a.Session.SaveConfig(saved); err != nil {
+	if patch {
+		err = a.Session.SaveLevelsLocked(c, fields...)
+	} else {
+		err = a.Session.SaveConfig(saved)
+	}
+	if err != nil {
 		return err
 	}
+	a.guardShrink = a.guardShrink || shrinks(previous, saved)
 	a.resumeFrom = ""
 	return nil
 }

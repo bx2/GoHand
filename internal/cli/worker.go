@@ -134,6 +134,8 @@ func (u *app) settleQueue(action queueAction) {
 		if err := u.a.ShareShell(*m.Shell); err != nil {
 			u.error(err)
 			action = restoreDraft
+		} else {
+			u.say(shellShared)
 		}
 		u.s = u.a.Session
 	}

@@ -117,27 +117,38 @@ func (a *Agent) checkWindow(previous, next config.Config) error {
 }
 
 func (a *Agent) windowFits(next config.Config) error {
+	used, err := a.windowUsage(next)
+	if err != nil {
+		return err
+	}
+	used += a.pendingTokens(next.Provider)
+	_, _, reserve, _ := next.Budgets()
+	if used > next.Window-reserve {
+		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))
+	}
+	return nil
+}
+
+// Use the same editable prefix and unsaved suffix as reloadEdit, without
+// accepting the edit while validating a selection or settling a draft.
+func (a *Agent) windowUsage(next config.Config) (int, error) {
 	items := a.items
 	raw, err := os.ReadFile(a.Session.File(session.TranscriptFile))
 	if err != nil && !(errors.Is(err, os.ErrNotExist) && a.Session.State.Hash == "") {
-		return err
+		return 0, err
 	}
 	edited := err == nil && sum(raw) != a.hash
 	if edited {
 		items, err = parse(raw)
 		if err != nil {
-			return fmt.Errorf("transcript.json: %w", err)
+			return 0, fmt.Errorf("transcript.json: %w", err)
 		}
+		items = append(items, a.items[min(a.saved, len(a.items)):]...)
 	}
 	// Don't impose a stale floor after an edit, rewind or manual compaction.
 	// Use the destination signature: switching models invalidates the
 	// measured prefix, so compaction will use the transcript estimate too.
-	_, _, reserve, _ := next.Budgets()
-	used := a.contextTokens(items, next, !edited && !a.Session.State.Pending) + a.pendingTokens(next.Provider)
-	if used > next.Window-reserve {
-		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))
-	}
-	return nil
+	return a.contextTokens(items, next, !edited && !a.Session.State.Pending), nil
 }
 
 func userStart(it Item) bool {

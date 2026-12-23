@@ -149,7 +149,7 @@ func TestRepeatedRecallDoesNotDuplicateImages(t *testing.T) {
 		u.key(termui.Up)
 		u.key(termui.Down)
 	}
-	if len(u.editor.Images) != 1 || len(u.historyBindings[0].images) != 1 || u.nextImage != 2 {
-		t.Fatalf("allocated %d image entries for two images", u.nextImage)
+	if len(u.editor.Images) != 1 || len(u.historyBindings[0].images) != 1 || u.editor.LastImage != 2 {
+		t.Fatalf("allocated %d image entries for two images", u.editor.LastImage)
 	}
 }

@@ -552,6 +552,8 @@ func (u *app) queue(draft string, msg agent.Message) {
 	u.queued = append(u.queued, queuedMessage{Draft: draft, History: len(u.history), Recovered: u.reviewingDraft, QueuedInput: u.a.QueueTurn(cliTurn(u.c, msg))})
 }
 
+const shellShared = "The model will see this output with your next message (!! runs without sharing)."
+
 func (u *app) userShell(s string) {
 	share := !strings.HasPrefix(s, "!!")
 	command := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(s, "!"), "!"))
@@ -603,11 +605,13 @@ func (u *app) userShell(s string) {
 				u.say("Provider changed. This shell output was not shared.")
 				return restoreDraft
 			}
-			later := "with your next message"
-			if background && u.busy() {
+			if !background {
+				return sendQueued // settlement reports whether the save succeeded
+			}
+			if u.busy() {
 				u.a.QueueShell(result)
-				later = "at its next step"
-			} else if background {
+				u.say("Shell output queued for the model (!! runs without sharing).")
+			} else {
 				// A delayed shell event may arrive before the idle save's next paint.
 				u.finishLevelSave()
 				if err := u.a.ShareShell(result); err != nil {
@@ -615,8 +619,8 @@ func (u *app) userShell(s string) {
 					return restoreDraft
 				}
 				u.s = u.a.Session
+				u.say(shellShared)
 			}
-			u.say("The model will see this output " + later + " (!! runs without sharing).")
 			return sendQueued
 		}
 	}
@@ -686,26 +690,9 @@ func (u *app) paste(data string) {
 	}
 	lines := strings.Count(data, "\n") + 1
 	if len(data) > 1500 && utf8.RuneCountInString(data) > 1500 || lines > 20 {
-		data = u.bindPaste(data, lines) + " "
+		data = u.editor.BindPaste(data, "") + " "
 	}
 	u.editor.Insert(text(data))
-}
-
-// A yank allocates bindings before inserting the cut text. Literal examples
-// in either part of the resulting draft must stay literal.
-func (u *app) markerReserved(key string) bool {
-	return strings.Contains(u.cutDraft.text, key) || u.editor.Retains(key)
-}
-
-func (u *app) bindPaste(data string, lines int) string {
-	for {
-		u.nextPaste = max(u.nextPaste, len(u.editor.Pastes)) + 1
-		key := fmt.Sprintf("[Pasted text #%d +%d lines]", u.nextPaste, lines)
-		if !u.markerReserved(key) {
-			u.editor.BindPaste(key, data)
-			return key
-		}
-	}
 }
 
 // A cut buffer outlives Enter and history navigation, but its markers are
@@ -722,10 +709,10 @@ func (u *app) Yank() string {
 			return k
 		}
 		k := key
-		if url, ok := bindings.images[key]; ok && u.editor.Images[key] != url {
-			k = u.bindImage(url)
-		} else if body, ok := bindings.pastes[key]; ok && u.editor.Pastes[key] != body {
-			k = u.bindPaste(body, strings.Count(body, "\n")+1)
+		if url, ok := bindings.images[key]; ok {
+			k = u.editor.BindImage(url, u.cutDraft.text)
+		} else if body, ok := bindings.pastes[key]; ok {
+			k = u.editor.BindPaste(body, u.cutDraft.text)
 		}
 		rebound[key] = k
 		return k
@@ -738,18 +725,7 @@ func (u *app) addImage(data []byte) {
 		u.show(err.Error())
 		return
 	}
-	u.editor.Insert(u.bindImage(model.DataURL(b)) + " ")
-}
-
-func (u *app) bindImage(url string) string {
-	for {
-		u.nextImage = max(u.nextImage, len(u.editor.Images)) + 1
-		key := fmt.Sprintf("[Image #%d]", u.nextImage)
-		if !u.markerReserved(key) {
-			u.editor.BindImage(key, url)
-			return key
-		}
-	}
+	u.editor.Insert(u.editor.BindImage(model.DataURL(b), "") + " ")
 }
 
 func (u *app) currentDraft() editorDraft {
@@ -824,7 +800,7 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 			if ref != "" && u.editor.Images[key] == ref {
 				bindings[key] = key
 			} else if data, _, err := model.Attachment(u.s.Path, ref); err == nil {
-				bindings[key] = u.bindImage(model.DataURL(data))
+				bindings[key] = u.editor.BindImage(model.DataURL(data), text)
 			}
 		}
 	}

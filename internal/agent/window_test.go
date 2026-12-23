@@ -123,3 +123,68 @@ func TestWindowGuardIncludesOfflineEdit(t *testing.T) {
 		t.Fatal("window check changed the offline edit")
 	}
 }
+
+func TestWindowChangeChecksSavedLimit(t *testing.T) {
+	a, _ := conversation(t, Item{"model": config.PersistentModel, "context_window": 272000})
+	other := a.Config
+	if err := other.SetWindow("maximum"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Session.SaveConfig(other); err != nil {
+		t.Fatal(err)
+	}
+	a.Session.State.Context = 490000
+	a.Queue(Message{Text: "wait for approval"})
+	if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "extended", Speed: "standard"}); err != nil {
+		t.Fatal(err)
+	}
+	r := a.FinishSettings()
+	saved, err := a.Session.Config()
+	if err != nil || r.Err == nil || !strings.Contains(r.Err.Error(), "/compact") || saved.Window != 872000 || saved.Tier != "default" {
+		t.Fatal("saved reduction not validated independently", err, r.Err, saved.Window, saved.Tier)
+	}
+}
+
+func TestSwitchSavesThePreviewedWindow(t *testing.T) {
+	a, _ := conversation(t, Item{"model": "gpt-6.2-sol", "model_options": Item{config.PersistentModel: Item{"context_window": 872000}}})
+	other := a.Config
+	if err := other.SetModel(config.PersistentModel); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.SetWindow("default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Session.SaveConfig(other); err != nil {
+		t.Fatal(err)
+	}
+	a.Session.State.Context = 300000
+	p, err := a.QueueSettings(a.Config, Settings{Model: config.PersistentModel, Switch: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := a.FinishSettings()
+	saved, err := a.Session.Config()
+	if err != nil || r.Err != nil || saved.Window != p.Preview.Window || saved.Window != 872000 || r.Config.Window != saved.Window {
+		t.Fatal("switch saved a different window", err, r.Err, p.Preview.Window, saved.Window, r.Config.Window)
+	}
+}
+
+func TestEditedContextFitsBothWindowChecks(t *testing.T) {
+	a, _ := conversation(t, Item{"model": config.PersistentModel, "context_window": 500000, "compaction": Item{"reserve_tokens": 262000}})
+	if err := a.AddContext(strings.Repeat("old ", 16000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.WriteJSON(a.Session.File(session.TranscriptFile), Item{"items": []Item{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := a.FinishSettings(); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	a.Queue(Message{Text: "short"})
+	if q := a.TakePending(); len(q) != 1 || q[0].Restore {
+		t.Fatal("rechecked against the old transcript", q)
+	}
+}

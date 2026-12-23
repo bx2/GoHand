@@ -1932,3 +1932,71 @@ func TestFirstQueuedPromptIncludesInstructionsInWindowCheck(t *testing.T) {
 		t.Fatal("queued first turn was released without counting instructions", u.c.Window, len(u.editor.Text))
 	}
 }
+
+func TestLiteralMarkerDoesNotAcquireRecalledAttachments(t *testing.T) {
+	for _, how := range []string{"paste", "yank", "typed", "after", "join"} {
+		t.Run(how, func(t *testing.T) {
+			u := sessionApp(t, config.OpenAI)
+			u.cancel = func() {}
+			u.addImage(shotA)
+			u.paste(strings.Repeat("private\n", 22))
+			literal := "Explain " + u.editor.Text
+			u.key(termui.Enter)
+			u.key(termui.Up) // withdraw the queue entry, leaving its history entry
+			u.key("\x15")
+			if how == "yank" {
+				u.key(termui.Paste + literal)
+				u.key("\x15")
+			}
+			u.key(termui.Up)
+			if how != "after" {
+				u.key("\x01")
+			}
+			switch how {
+			case "yank":
+				u.key("\x19")
+			case "join":
+				u.key(termui.Paste + strings.Replace(literal, "Image", "Ixmage", 1))
+				u.editor.At = strings.Index(u.editor.Text, "xmage")
+				u.key("\x04")
+				u.editor.At = len(literal)
+			case "typed":
+				for _, r := range literal {
+					u.key(string(r))
+				}
+			default:
+				u.key(termui.Paste + literal)
+			}
+			if m := u.compose(u.editor.Text); len(m.Images) != 1 || strings.Count(m.Text, "private") != 22 || !strings.Contains(m.Text, literal) {
+				t.Fatal("literal changed or attachment lost", u.editor.Text)
+			}
+			if how == "after" {
+				u.editor.At = len(u.editor.Text) - len(literal)
+				u.key("\x15")
+			} else {
+				u.key("\x0b")
+			}
+			u.key("\x1f")
+			u.key("\x1b_")
+			u.key(termui.Enter)
+			if len(u.queued) != 1 || u.queued[0].Text != literal || len(u.queued[0].Images) != 0 {
+				t.Fatal("literal marker acquired deleted contents")
+			}
+		})
+	}
+}
+
+func TestFailedForegroundShellShareDoesNotPromiseDelivery(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.screen.Width, u.screen.Height = 120, 30
+	lock, err := u.s.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	u.userShell("!printf hello")
+	nextShellEvent(t, u).done()
+	if log := visibleLines(u.conversation()); strings.Contains(log, "will see this output") || len(u.a.Items()) != 0 {
+		t.Fatal(log)
+	}
+}
