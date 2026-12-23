@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"gohand/internal/auth"
 	"gohand/internal/config"
 	"gohand/internal/files"
 )
@@ -36,5 +37,52 @@ func TestDoctorInstructions(t *testing.T) {
 	})
 	if failures != 2 {
 		t.Fatal(failures)
+	}
+}
+
+func TestDoctorWallets(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "private-api")
+	t.Setenv("OPENROUTER_API_KEY", "")
+	t.Setenv("WORK_KEY", "private-work")
+	seedWalletPlan(t, true)
+	if err := auth.SetKey("OPENROUTER_API_KEY", "private-router"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(settings Item) map[string]string {
+		t.Helper()
+		c, err := config.New(t.TempDir(), true, settings, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		doctorWallets(c, func(mark, label, detail string) {
+			if strings.Contains(detail, "private") {
+				t.Fatal("credential leaked")
+			}
+			got[label] = mark + " " + detail
+		})
+		return got
+	}
+	got := check(nil)
+	if len(got) != 3 || got["Codex subscription"] != "✓ configured · default" || got["OpenAI API"] != "✓ configured · environment" || got["OpenRouter"] != "✓ configured · saved" {
+		t.Fatal(got)
+	}
+	t.Setenv("OPENAI_API_KEY", "")
+	got = check(Item{"api_key_env": "WORK_KEY"})
+	if got["OpenAI API"] != "✓ configured · environment · default" || got["Codex subscription"] != "✓ configured" {
+		t.Fatal(got)
+	}
+	got = check(Item{"provider": "openrouter"})
+	if got["OpenRouter"] != "✓ configured · saved · default" || got["OpenAI API"] != "– not configured" || got["credentials"] != "" {
+		t.Fatal(got)
+	}
+	got = check(Item{"auth": "api_key"})
+	if !strings.HasPrefix(got["OpenAI API"], "✗") || !strings.Contains(got["OpenAI API"], "gohand auth openai") {
+		t.Fatal(got)
+	}
+	got = check(Item{"api_base": "https://example.test/v1", "api_key_env": "WORK_KEY"})
+	if got["credentials"] != "✓ custom endpoint · environment" || got["OpenAI API"] != "– not configured" {
+		t.Fatal(got)
 	}
 }
