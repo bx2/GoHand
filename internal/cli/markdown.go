@@ -63,6 +63,7 @@ type renderedReply struct {
 	source string
 	rows   []string
 	runs   textRuns
+	breaks []int // blank logical lines, before soft wrapping
 }
 
 type markdownCache struct {
@@ -120,6 +121,9 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 		line = m.renderer.markdownLine(strings.TrimRight(line, " "))
 		if line == "" && len(reply.rows) == 0 {
 			continue
+		}
+		if line == "" {
+			reply.breaks = append(reply.breaks, len(reply.rows))
 		}
 		prefix := ""
 		for strings.HasPrefix(line, "▌ ") {

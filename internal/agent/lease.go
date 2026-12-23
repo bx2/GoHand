@@ -66,15 +66,34 @@ func (g *agentTeam) acquireWriter() (session.Session, error) {
 	return fresh, nil
 }
 
-// Called under the team lock after publishing a completion.
-func (g *agentTeam) releaseIdle() {
-	if g.lease == nil || g.writing || len(g.jobs) != 0 {
-		return
+// HasBackgroundWork lets the terminal avoid closing a session while its
+// workers still own the writer, even before a progress update is painted.
+func (a *Agent) HasBackgroundWork() bool {
+	g := a.team
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.backgroundWork()
+}
+
+func (g *agentTeam) backgroundWork() bool {
+	if len(g.jobs) != 0 {
+		return true
 	}
 	for _, j := range g.children {
 		if j.running() {
-			return
+			return true
 		}
+	}
+	return false
+}
+
+// Called under the team lock after publishing a completion.
+func (g *agentTeam) releaseIdle() {
+	if g.lease == nil || g.writing || g.backgroundWork() {
+		return
 	}
 	g.lease.Close()
 	g.lease = nil

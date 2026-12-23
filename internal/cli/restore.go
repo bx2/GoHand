@@ -14,7 +14,7 @@ func (u *app) rewind() {
 	}
 	turns := preview.Turns()
 	start := 0
-	if u.active != 0 {
+	if u.inTopic() {
 		start = preview.ForkTurn()
 		turns = turns[start:]
 	}

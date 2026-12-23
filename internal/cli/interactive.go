@@ -227,6 +227,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.resetWorkers()
 	u.panel = nil
 	u.searching, u.shortcuts = false, false
+	u.lastEsc = time.Time{}
 	u.find.Set("")
 	u.editor = termui.Editor{Vim: u.opts.settings["editor_mode"] == "vim"}
 	u.nextPaste, u.nextImage = 0, 0
@@ -399,7 +400,7 @@ func (u *app) error(err error) {
 
 func (u *app) reloadHistory() {
 	u.selection = selection{}
-	if u.active != 0 {
+	if u.inTopic() {
 		u.log, u.history, u.inheritedReplies = u.s.TopicHistory()
 	} else {
 		u.log, u.history = u.s.VisibleWithPrompts()
@@ -450,14 +451,8 @@ func (u *app) ask(title, sub, initial string, secret bool, done func(string)) {
 
 func (u *app) startTurn(m agent.Message) {
 	a, c := u.a, u.c
-	turn := cliTurn(c, m)
-	// The topic label supplies the focus for the first local prompt. Keep
-	// it out of the editor, attachment detection and saved user messages.
-	if u.active != 0 && len(u.history) == 1 {
-		turn.ResumeContext = fmt.Sprintf("[Topic from an earlier assistant reply: %q]\n\n", u.tree[u.active].Link.Focus)
-	}
 	u.work("Thinking", func(ctx context.Context) completion {
-		result := a.RunTurn(ctx, turn)
+		result := a.RunTurn(ctx, cliTurn(c, m))
 		shell.Hook(ctx, "post_turn", c.Dir, a.Session.ID, Item{"status": result.Status, "summary": result.Summary})
 		return func() queueAction {
 			took := time.Since(u.started)

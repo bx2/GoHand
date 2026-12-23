@@ -36,8 +36,25 @@ type topicPosition struct {
 	link            session.Topic
 }
 
+func (u *app) inTopic() bool {
+	return len(u.tree) != 0 && u.tree[u.active].Link.Branch != ""
+}
+
 func (p paragraph) matches(t session.Topic) bool {
-	return t.Reply == p.reply && t.Paragraph == p.index && t.Focus == p.focus
+	return t.Reply == p.reply && t.Paragraph == p.index && t.Focus == p.focus &&
+		(t.ReplyTime == "" || t.ReplyTime == p.replyTime)
+}
+
+func (u *app) canSwitchTopic() bool {
+	if u.busy() {
+		u.show("Switch topics when the model finishes · esc to stop")
+		return false
+	}
+	if u.a.HasBackgroundWork() {
+		u.show("Wait for background agents and jobs to finish before switching topics")
+		return false
+	}
+	return true
 }
 
 func (u *app) startTopic(p paragraph) {
@@ -47,7 +64,10 @@ func (u *app) startTopic(p paragraph) {
 			return
 		}
 	}
-	b, err := u.s.NewTopic(session.Topic{Reply: p.reply, Paragraph: p.index, Focus: p.focus})
+	if !u.canSwitchTopic() {
+		return
+	}
+	b, err := u.s.NewTopic(session.Topic{Reply: p.reply, Paragraph: p.index, Focus: p.focus, ReplyTime: p.replyTime})
 	if err != nil {
 		u.error(err)
 		return
@@ -59,8 +79,7 @@ func (u *app) focusTopic(i int, jump *topicPosition) {
 	if i < 0 || i >= len(u.tree) || i == u.active {
 		return
 	}
-	if u.busy() {
-		u.show("Switch topics when the model finishes · esc to stop")
+	if !u.canSwitchTopic() {
 		return
 	}
 	node := u.tree[i]
@@ -81,7 +100,7 @@ func (u *app) saveView() *topicView {
 	editor := u.editor
 	v := &topicView{editor: &editor, pastes: u.pastes, images: u.images,
 		nextPaste: u.nextPaste, nextImage: u.nextImage, savedDraft: u.savedDraft,
-		historyAt: u.historyAt}
+		historyAt: u.historyAt, position: u.jumpTo}
 	if u.scroll > 0 {
 		rows := u.layoutCache.frame.messages
 		top := u.selection.top
@@ -111,7 +130,7 @@ func (p topicPosition) row(t timeline) int {
 // Called only after the new agent opened successfully, before resetting the
 // old editor. /new and /fork leave this tree and its drafts behind.
 func (u *app) switchTree(tree []session.TopicNode, next session.Session) {
-	if len(tree) < 2 {
+	if len(tree) == 0 || len(tree) == 1 && tree[0].Link.Branch == "" {
 		u.topicUI = topicUI{}
 		return
 	}
@@ -145,6 +164,9 @@ func (u *app) restoreTopic() {
 		u.refreshMenu()
 	}
 	delete(u.views, u.s.ID)
+	if len(u.tree) == 1 {
+		return
+	}
 	id := u.s.ID
 	if u.active == 0 {
 		id = ""

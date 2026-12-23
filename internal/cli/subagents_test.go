@@ -89,6 +89,9 @@ func TestSubagentViewDuringIdleParent(t *testing.T) {
 	if !strings.Contains(visibleLines(rows), "Background agents") || u.activityRow >= 0 {
 		t.Fatal(visibleLines(rows))
 	}
+	if u.canSwitchTopic() || !strings.Contains(u.flash, "background") {
+		t.Fatal("topic switch would cancel the active worker")
+	}
 	u.editor.Set("saved parent draft")
 	u.slash("/subagents", "")
 	if u.panel == nil {

@@ -402,7 +402,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = append(rows, u.progress(time.Now())...)
 	}
 	color := rule
-	if u.active != 0 {
+	if u.inTopic() {
 		color = accent
 	}
 	if strings.HasPrefix(u.editor.Text, "!") {

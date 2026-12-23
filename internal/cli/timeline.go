@@ -340,7 +340,7 @@ func (u *app) layoutHistory() timeline {
 			reply := u.markdown.lines(pos, body, w-4)
 			t.reply(reply)
 			t.messages = append(t.messages, len(t.rows)-len(reply.rows))
-			t.indexParagraphs(reply, replyIndex)
+			t.indexParagraphs(reply, replyIndex, e.String("timestamp"))
 		case "tool_call":
 			t.gap("tool")
 			switch e.String("name") {

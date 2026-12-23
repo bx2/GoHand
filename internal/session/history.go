@@ -276,7 +276,10 @@ type metadata struct {
 	Timestamp                          time.Time `json:"timestamp"`
 	Interactive                        bool
 	ContextOnly                        bool `json:"context_only"`
-	Bash                               int  `json:"bash_calls"`
+	Queued                             bool
+	Users                              int
+	Parent                             string
+	Bash                               int `json:"bash_calls"`
 	State                              *State
 }
 

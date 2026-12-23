@@ -140,6 +140,9 @@ func TestResumeActiveTopic(t *testing.T) {
 	if err := root.Rename("Saved root"); err != nil {
 		t.Fatal(err)
 	}
+	if err := root.Append("assistant", Item{"text": "First"}); err != nil {
+		t.Fatal(err)
+	}
 	u.startTopic(paragraph{reply: 1, index: 1, focus: "First"})
 	branch := u.s
 	if branch.ID == root.ID {
@@ -302,5 +305,175 @@ func TestTopicLocalHistoryAndModelFocus(t *testing.T) {
 	u.key(termui.Enter)
 	if len(u.history) != 0 || u.editor.Text != "Discuss this option" || len(branch.Prompts()) != 1 || len(root.Prompts()) != 1 {
 		t.Fatal(u.history, u.editor.Text, branch.Prompts())
+	}
+}
+
+func TestTopicFocusOnCommittedPrompt(t *testing.T) {
+	for _, how := range []string{"queue", "withdraw", "locked", "orphan", "rewound"} {
+		t.Run(how, func(t *testing.T) {
+			u := topicApp(t)
+			defer u.closeAgent()
+			root := u.s
+			doubleClickTopic(t, u, 1)
+			switch how {
+			case "queue":
+				u.submit("!!echo hello")
+				u.submit("Why?")
+			case "withdraw":
+				u.submit("!!echo hello")
+				u.submit("Withdraw this")
+				u.key(termui.Up)
+				finishImageTurn(t, u)
+			case "locked":
+				lock, err := u.s.Lock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				u.submit("Blocked")
+				finishImageTurn(t, u)
+				lock.Close()
+			case "orphan":
+				if err := root.Remove(false); err != nil {
+					t.Fatal(err)
+				}
+				u.open(u.s, false, true)
+				u.rewind()
+				if u.panel != nil || len(u.history) != 0 || len(u.log) != 0 {
+					t.Fatal("exposed parent history", u.history, u.log)
+				}
+			case "rewound":
+				u.submit("First try")
+				finishImageTurn(t, u)
+				u.rewind()
+				u.key(termui.Enter)
+				u.key(termui.Enter)
+			}
+			u.submit("Explain please")
+			finishImageTurn(t, u)
+			var inputs []string
+			for _, item := range u.a.Items() {
+				if item.String("role") == "user" {
+					inputs = append(inputs, model.Text(item["content"]))
+				}
+			}
+			if len(inputs) != 2 || !strings.Contains(inputs[1], "F2 Second topic.") || !strings.HasSuffix(inputs[1], "Explain please") {
+				t.Fatal(inputs)
+			}
+			if got := u.s.Prompts(); len(got) != 2 || strings.Contains(got[1], "F2 Second topic.") {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestTopicSwitchClearsEscapeAndKeepsPendingScroll(t *testing.T) {
+	u := topicApp(t)
+	defer u.closeAgent()
+	u.editor.Set("keep this draft")
+	doubleClickTopic(t, u, 0)
+	for range 5 {
+		u.submit("follow up")
+		finishImageTurn(t, u)
+	}
+	u.screen.Height = 23
+	u.scroll = 8
+	u.frame()
+	top := u.selection.top
+	u.startTopic(u.layoutCache.frame.paragraphs[0])
+	u.frame()
+	u.key(termui.Esc)
+	u.handleKeys([]string{"\x1b[1;2D", "\x1b[1;2D"})
+	u.key(termui.Esc)
+	if u.active != 0 || u.editor.Text != "keep this draft" {
+		t.Fatalf("escape carried over: %q", u.editor.Text)
+	}
+	u.frame()
+	u.key("\x1b[1;2C")
+	u.frame()
+	if u.selection.top != top || u.scroll != 8 {
+		t.Fatalf("lost position: top=%d, want %d; scroll=%d", u.selection.top, top, u.scroll)
+	}
+}
+
+func TestTopicAnchorAfterRewind(t *testing.T) {
+	u := topicApp(t)
+	defer u.closeAgent()
+	doubleClickTopic(t, u, 0)
+	old := u.s.ID
+	u.editor.Set("old context")
+	u.focusTopic(0, nil)
+	u.rewind()
+	u.key(termui.Enter)
+	u.key(termui.Enter)
+	u.editor.Set("Unrelated question")
+	u.key(termui.Enter)
+	finishImageTurn(t, u)
+	// The fixture returns identical text and paragraph numbers for both questions.
+	u.frame()
+	if len(u.folds.dots) != 0 {
+		t.Fatal("old topic rebound to a different turn")
+	}
+	doubleClickTopic(t, u, 0)
+	if u.s.ID == old || len(u.tree) != 3 || u.editor.Text != "" {
+		t.Fatal("reused a stale topic")
+	}
+	u.focusTopic(0, nil)
+	u.frame()
+	if len(u.folds.dots) != 1 {
+		t.Fatal("replacement should have just one dot", u.folds.dots)
+	}
+	u.focusTopic(2, nil)
+	if u.s.ID != old || u.editor.Text != "old context" {
+		t.Fatal("lost the original branch")
+	}
+}
+
+func TestTopicAnchorSurvivesWrappedCode(t *testing.T) {
+	u := topicApp(t)
+	defer u.closeAgent()
+	u.screen.Width = 80
+	code := "```go\nfunc hello () {\n    " + strings.Repeat("a", 67) + "()\n}\n```\n\nSecond paragraph."
+	if err := u.s.Append("assistant", Item{"text": code}); err != nil {
+		t.Fatal(err)
+	}
+	u.reloadHistory()
+	u.frame()
+	index := len(u.layoutCache.frame.paragraphs) - 1
+	doubleClickTopic(t, u, index)
+	branch := u.s.ID
+	u.editor.Set("keep this")
+	u.focusTopic(0, nil)
+	for _, width := range []int{80, 52, 94} {
+		u.screen.Width = width
+		u.frame()
+		if len(u.folds.dots) != 1 || u.layoutCache.frame.paragraphs[index].focus != "Second paragraph." {
+			t.Fatalf("width %d: %+v", width, u.layoutCache.frame.paragraphs)
+		}
+	}
+	doubleClickTopic(t, u, index)
+	if u.s.ID != branch || u.editor.Text != "keep this" {
+		t.Fatal("duplicate topic after a reflow")
+	}
+}
+
+func TestTopicResumeWhileRootBusy(t *testing.T) {
+	u := topicApp(t)
+	defer u.closeAgent()
+	root := u.s
+	doubleClickTopic(t, u, 0)
+	branch := u.s.ID
+	u.focusTopic(0, nil)
+	lock, err := root.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	u.focusTopic(1, nil)
+	if u.s.ID != branch || root.InteractiveResume(root.TopicTree()).ID != branch || u.resumeID() != root.ID {
+		t.Fatal("wrong resume destination")
+	}
+	u.focusTopic(0, nil)
+	if root.InteractiveResume(root.TopicTree()).ID != root.ID {
+		t.Fatal("did not reset saved focus")
 	}
 }

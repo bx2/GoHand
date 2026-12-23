@@ -148,7 +148,7 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 ## Explore conversations side by side
 
-When the model finishes, double-click a paragraph in its reply. A topic opens on the right with an empty input. Type your question and press Enter. The model sees the earlier conversation and the selected paragraph, but the new column shows only messages written in this topic. All topics share project files.
+When the model and any background agents or jobs finish, double-click a paragraph in the reply. A topic opens on the right with an empty input. Type your question and press Enter. The model sees the earlier conversation and the selected paragraph, but the new column shows only messages written in this topic. All topics share project files.
 
 Click a folded column to expand it, or press Shift+Left or Shift+Right to move between columns. GoHand keeps your draft and scroll position in each column while the app is open. Each dot marks one topic. Hover over a column or dot to preview its title. Click a dot in a folded column to jump to the paragraph where the topic started. Click the dot beside a paragraph in the open column to enter that topic.
 

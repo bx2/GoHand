@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -92,6 +93,13 @@ func (a *Agent) beginTurn(t Turn) error {
 	} else if t.InitialContext != nil {
 		p.input = initial + t.Text
 		p.Text = strings.TrimSuffix(t.Text, "\n")
+	}
+	// Keep the focus out of the editor, attachment parsing and prompt log.
+	// Interactive, queued and headless submissions all pass this boundary.
+	if !t.mailOnly {
+		if focus := a.Session.PendingTopic(); focus != "" {
+			p.input = fmt.Sprintf("[Topic from an earlier assistant reply: %q]\n\n", focus) + p.input
+		}
 	}
 	// Parent mail accumulated between turns predates the new prompt. A
 	// worker, however, can receive mail as soon as its ID is published:

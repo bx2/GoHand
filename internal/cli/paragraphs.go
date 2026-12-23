@@ -8,27 +8,26 @@ import (
 )
 
 type paragraph struct {
-	first, end   int
-	reply, index int
-	focus        string
+	first, end       int
+	reply, index     int
+	focus, replyTime string
 }
 
 // Use the same rendered text as drag-copy, including spaces lost to soft
 // wrapping. Keep coordinates in the cached timeline, not screen space.
-func (t *timeline) indexParagraphs(reply renderedReply, number int) {
+func (t *timeline) indexParagraphs(reply renderedReply, number int, stamp string) {
 	offset := len(t.rows) - len(reply.rows)
-	n := 0
-
-	for row := 0; row < len(reply.rows); {
-		if reply.rows[row] == "" {
-			row++
-			continue
+	n, first := 0, 0
+	// A soft wrap can render as an empty row (notably in indented code).
+	// Only logical breaks divide paragraphs or advance their numbers.
+	for i := 0; first < len(reply.rows); i++ {
+		end := len(reply.rows)
+		if i < len(reply.breaks) {
+			end = min(end, reply.breaks[i])
 		}
-		first := row
-		for row < len(reply.rows) && reply.rows[row] != "" {
-			row++
-		}
-		runs := reply.runs.between(first, row)
+		start := first
+		first = end + 1
+		runs := reply.runs.between(start, end)
 		if len(runs) == 0 || runs[0].field != 0 {
 			continue
 		}
@@ -45,7 +44,7 @@ func (t *timeline) indexParagraphs(reply renderedReply, number int) {
 		}
 
 		n++
-		t.paragraphs = append(t.paragraphs, paragraph{offset + first, offset + row, number, n, text})
+		t.paragraphs = append(t.paragraphs, paragraph{offset + start, offset + end, number, n, text, stamp})
 	}
 }
 

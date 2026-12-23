@@ -15,6 +15,7 @@ type Topic struct {
 	Root, Branch     string
 	Reply, Paragraph int
 	Focus            string
+	ReplyTime        string `json:",omitempty"`
 	// Preserve old decision metadata when appending to an existing tree.
 	Decision   string `json:",omitempty"`
 	Reconciled bool   `json:",omitempty"`
@@ -33,10 +34,22 @@ func (s Session) Topic() (Topic, error) {
 	if err != nil {
 		return Topic{}, err
 	}
-	if t.Branch != s.ID || t.Root == "" || t.Root == s.ID {
+	if t.Branch != s.ID || t.Root == "" || t.Root == s.ID || s.index != nil && t.Root != s.index.ForkParent {
 		return Topic{}, errors.New("invalid topic link")
 	}
 	return t, nil
+}
+
+// PendingTopic is checked on the refreshed session under the turn writer
+// lock. Recalled, withdrawn and queued drafts aren't committed turns. Use
+// the branch's copy of the link even if its parent has been deleted.
+func (s Session) PendingTopic() string {
+	x := s.index
+	if x == nil || x.ForkParent == "" || x.Turns != x.ForkTurn {
+		return ""
+	}
+	t, _ := s.Topic()
+	return t.Focus
 }
 
 func (s Session) Topics() ([]Topic, error) {
@@ -55,11 +68,27 @@ func (s Session) NewTopic(t Topic) (Session, error) {
 		if err != nil {
 			return err
 		}
+		// Live turns have no timestamp in the UI until the next reload. Bind
+		// to the persisted event while holding the same lock as the snapshot.
+		if t.Reply > 0 {
+			if s.State.RewindID != parent.State.RewindID {
+				return errors.New("conversation rewound; reload before creating a topic")
+			}
+			stamp, err := parent.replyTime(t.Reply)
+			if err != nil {
+				return err
+			}
+			if t.ReplyTime != "" && stamp != t.ReplyTime {
+				return errors.New("reply changed; reload before creating a topic")
+			}
+			t.ReplyTime = stamp
+		}
 		for _, old := range list {
-			if old.sameAnchor(t) {
-				if _, err := old.OpenBranch(parent); err == nil {
-					return errors.New("topic already exists; reload the conversation")
-				}
+			if old.Reply != t.Reply || old.Paragraph != t.Paragraph {
+				continue
+			}
+			if child, err := old.OpenBranch(parent); err == nil && old.withReplyTime(child).sameAnchor(t) {
+				return errors.New("topic already exists; reload the conversation")
 			}
 		}
 		branch, err = parent.fork()
@@ -81,8 +110,33 @@ func (s Session) NewTopic(t Topic) (Session, error) {
 	return branch, nil
 }
 
+func (s Session) replyTime(number int) (string, error) {
+	t, err := s.Timeline()
+	if err != nil {
+		return "", err
+	}
+	for _, key := range t.keys {
+		if key.Type == "assistant" {
+			number--
+			if number == 0 {
+				return key.Timestamp, nil
+			}
+		}
+	}
+	return "", errors.New("reply no longer exists; reload the conversation")
+}
+
+// Legacy links only stored ordinals. Recover their original identity from
+// the child's snapshot, never from a potentially rewritten parent.
+func (t Topic) withReplyTime(child Session) Topic {
+	if t.ReplyTime == "" && t.Reply > 0 {
+		t.ReplyTime, _ = child.replyTime(t.Reply)
+	}
+	return t
+}
+
 func (t Topic) sameAnchor(other Topic) bool {
-	return t.Reply == other.Reply && t.Paragraph == other.Paragraph && t.Focus == other.Focus
+	return t.Reply == other.Reply && t.Paragraph == other.Paragraph && t.Focus == other.Focus && t.ReplyTime == other.ReplyTime
 }
 
 // Topic links contain exact IDs, not user-supplied session prefixes.
@@ -153,29 +207,32 @@ func (s Session) TopicTree() []TopicNode {
 		for _, t := range slices.Backward(children) {
 			if !seen[t.Branch] {
 				if child, err := t.OpenBranch(node); err == nil {
-					visit(child, t, i)
+					visit(child, t.withReplyTime(child), i)
 				}
 			}
 		}
 	}
-	visit(root, Topic{}, -1)
+	// A disconnected branch still owns its fork boundary and local history.
+	rootLink, _ := root.Topic()
+	visit(root, rootLink, -1)
 	if !seen[s.ID] {
-		return []TopicNode{{Session: s, Parent: -1}}
+		link, _ := s.Topic()
+		return []TopicNode{{Session: s, Link: link, Parent: -1}}
 	}
 	return tree
 }
 
+// Focus is independent of the conversation writer. Atomic replace/remove
+// lets a second terminal navigate while the root is answering elsewhere.
 func (s Session) SetActiveTopic(branch string) error {
-	return s.WithWriter(func(root Session) error {
-		if branch == "" {
-			err := os.Remove(root.File(activeTopicFile))
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		return files.WriteJSON(root.File(activeTopicFile), branch)
-	})
+	if branch != "" {
+		return files.WriteJSON(s.File(activeTopicFile), branch)
+	}
+	err := os.Remove(s.File(activeTopicFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // Only a root resume follows the saved focus. An explicit branch ID always

@@ -171,7 +171,14 @@ func terminalResume(t *testing.T, s *sandbox) {
 }
 
 func terminalTopics(t *testing.T, s *sandbox) {
-	s.provider(t, nil, reply(answer("First idea.\n\nSecond idea.")))
+	s.provider(t, nil, reply(answer("First idea.\n\nSecond idea.")), func(w http.ResponseWriter, req message) {
+		inputs := req.Objects("input")
+		last := model.Text(inputs[len(inputs)-1]["content"])
+		if !strings.Contains(last, "First idea.") || !strings.HasSuffix(last, "Explain it") {
+			t.Errorf("headless resume lost topic focus: %q", last)
+		}
+		reply(answer("Here is how."))(w, req)
+	})
 	term := s.launch(t)
 	term.send("Ideas?\r")
 	term.wait("Worked for")
@@ -188,6 +195,11 @@ func terminalTopics(t *testing.T, s *sandbox) {
 	term.send("\x03")
 	term.wait("Ask anything")
 	id := term.quit()
+	var branch string
+	if err := files.ReadJSON(filepath.Join(s.home, "sessions", id, "active-topic.json"), &branch); err != nil {
+		t.Fatal(err)
+	}
+	s.output(t, "--resume", branch, "-p", "Explain it")
 	term = s.launch(t, "--resume", id)
 	term.send("\x1b[1;2D")
 	term.wait("1/2")
