@@ -54,22 +54,15 @@ func (u *app) queueSettings(change agent.Settings) {
 
 func (u *app) settingsApplied(r agent.SettingsResult) {
 	change, c := r.Change, r.Config
-	// Keep newer edits, but refresh their inherited model defaults before
-	// releasing queued input. A success can follow an unseen rejection.
+	// Notifications report a completed selection, never rewrite a newer one.
 	if u.pendingSettings == change {
 		u.pendingSettings = nil
-	} else if u.pendingSettings != nil {
-		u.pendingSettings = u.a.RebasePending(r, u.pendingSettings)
-	}
-	if u.pendingSettings == nil {
 		if u.c.Model == c.Model {
 			u.c = c
 		} else {
 			u.useModel(c)
 		}
 		u.a.AcknowledgeSettings(r.Err != nil)
-	} else {
-		u.useModel(u.pendingSettings.Preview)
 	}
 	for _, window := range r.Windows {
 		u.error(window.SaveWindow(u.opts.settings))

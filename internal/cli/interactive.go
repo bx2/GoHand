@@ -469,9 +469,13 @@ func (u *app) startTurn(m agent.Message) {
 }
 
 func (u *app) startTurnWithResult(m agent.Message, after func(string)) {
+	u.startPreparedTurn(cliTurn(u.c, m), after)
+}
+
+func (u *app) startPreparedTurn(turn agent.Turn, after func(string)) {
 	a, c := u.a, u.c
 	u.work("Thinking", func(ctx context.Context) completion {
-		result := a.RunTurn(ctx, cliTurn(c, m))
+		result := a.RunTurn(ctx, turn)
 		shell.Hook(ctx, "post_turn", c.Dir, a.Session.ID, Item{"status": result.Status, "summary": result.Summary})
 		return func() queueAction {
 			took := time.Since(u.started)

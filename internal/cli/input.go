@@ -549,7 +549,7 @@ func (u *app) rememberDraft(raw string, msg agent.Message) string {
 }
 
 func (u *app) queue(draft string, msg agent.Message) {
-	u.queued = append(u.queued, queuedMessage{Draft: draft, History: len(u.history), Recovered: u.reviewingDraft, QueuedInput: u.a.Queue(msg)})
+	u.queued = append(u.queued, queuedMessage{Draft: draft, History: len(u.history), Recovered: u.reviewingDraft, QueuedInput: u.a.QueueTurn(cliTurn(u.c, msg))})
 }
 
 func (u *app) userShell(s string) {

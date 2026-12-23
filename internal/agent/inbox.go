@@ -28,16 +28,21 @@ type QueuedInput struct {
 	mail     *agentMail
 	incoming *transfer
 	Message
-	Shell      *ShellOutput
-	ID         int
-	Forwarded  bool
-	Restore    bool // submitted under a rejected preview; return to the editor
-	OverBudget bool // arrived after validation and no longer fits the new window
+	InitialContext func() (string, error) // lazy first-prompt prefix, shared with the eventual turn
+	Shell          *ShellOutput
+	ID             int
+	Forwarded      bool
+	Restore        bool // submitted under a rejected preview; return to the editor
+	OverBudget     bool // arrived after validation and no longer fits the new window
 }
 
 func (m QueuedInput) isPrompt() bool { return m.Shell == nil && m.mail == nil }
 
 func (a *Agent) Queue(m Message) QueuedInput { return a.enqueue(QueuedInput{Message: m}) }
+
+func (a *Agent) QueueTurn(t Turn) QueuedInput {
+	return a.enqueue(QueuedInput{Message: t.Message, InitialContext: t.InitialContext})
+}
 
 func (a *Agent) QueueShell(result ShellOutput) QueuedInput {
 	return a.enqueue(QueuedInput{Message: Message{Text: result.text()}, Shell: &result})
@@ -94,7 +99,7 @@ func (a *Agent) InputHeld() bool {
 func (a *Agent) AcknowledgeSettings(failed bool) {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	a.latestResult = nil
+	a.committed = nil
 	if !failed && !a.rejected {
 		return
 	}
@@ -123,7 +128,29 @@ func (a *Agent) pendingTokens(provider string) int {
 	a.inboxMu.Lock()
 	match, pending := a.budgetedInputs(), slices.Clone(a.inbox)
 	a.inboxMu.Unlock()
-	return queuedTokens(provider, pending, match)
+	return queuedTokens(provider, pending, match) + a.firstPromptTokens(pending, match)
+}
+
+// A prompt queued behind a foreground command may start the session. Count
+// its environment and instructions once, never for a tool continuation.
+// Resolve the CLI's memoized context outside the inbox lock.
+func (a *Agent) firstPromptTokens(pending []QueuedInput, match func(QueuedInput) bool) int {
+	if !a.First() {
+		return 0
+	}
+	for _, q := range pending {
+		if !q.isPrompt() || !match(q) {
+			continue
+		}
+		if q.InitialContext != nil {
+			initial, err := q.InitialContext()
+			if err == nil {
+				return estimate(initial)
+			}
+		}
+		break
+	}
+	return 0
 }
 
 // A held prompt returns to the editor, but shared shell results are saved
@@ -149,12 +176,12 @@ func queuedTokens(provider string, pending []QueuedInput, match func(QueuedInput
 
 // Check the batch about to be drained with inboxMu held. Late input cannot
 // force a summary under the just-reduced window or turn mail into a draft.
-func (a *Agent) guardInput() func(QueuedInput) bool {
+func (a *Agent) guardInput(prefix int) func(QueuedInput) bool {
 	if !a.guardShrink || a.Config.Window <= 0 || len(a.inbox) == 0 {
 		return a.eligibleInputs()
 	}
 	remaining := inputLimit(a.Config) - a.contextTokens(a.items, a.Config, !a.Session.State.Pending)
-	if n := queuedTokens(a.Config.Provider, a.inbox, a.budgetedInputs()); n == 0 || n <= remaining {
+	if n := queuedTokens(a.Config.Provider, a.inbox, a.budgetedInputs()); n == 0 || n+prefix <= remaining {
 		return a.eligibleInputs()
 	}
 	// Hold terminal prompts and shell output for review or persistence.
@@ -179,7 +206,7 @@ func (a *Agent) addPendingInput(ctx context.Context) bool {
 		a.applyPendingSettings()
 		a.inboxMu.Lock()
 	}
-	match := a.guardInput()
+	match := a.guardInput(0)
 	if ctx.Err() != nil || match == nil {
 		a.inboxMu.Unlock()
 		return false
@@ -200,7 +227,14 @@ func (a *Agent) addPendingInput(ctx context.Context) bool {
 func (a *Agent) TakePending() []QueuedInput {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	a.guardInput()
+	var prefix int
+	if a.guardShrink && a.First() && !a.inputHeld() {
+		pending := slices.Clone(a.inbox)
+		a.inboxMu.Unlock()
+		prefix = a.firstPromptTokens(pending, allInputs)
+		a.inboxMu.Lock()
+	}
+	a.guardInput(prefix)
 	a.guardShrink = false
 	return a.takeInputsLocked(func(q QueuedInput) bool { return q.mail == nil })
 }

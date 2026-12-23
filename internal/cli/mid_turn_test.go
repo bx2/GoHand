@@ -1882,3 +1882,53 @@ func TestRecoveredUndoNeedsPaint(t *testing.T) {
 		t.Fatal("confirmation lost the screenshot")
 	}
 }
+
+func TestRecalledLiteralIsNotTheAttachedDraft(t *testing.T) {
+	for _, kind := range []string{"image", "paste"} {
+		t.Run(kind, func(t *testing.T) {
+			u := sessionApp(t, config.OpenAI)
+			u.cancel = func() {}
+			if kind == "image" {
+				u.addImage(shotA)
+			} else {
+				u.paste(strings.Repeat("private", 300))
+			}
+			literal := u.editor.Text
+			u.key(termui.Enter)
+			u.key("\x10")
+			u.key("\x15")
+			u.key(termui.Paste + literal)
+			u.a.AcknowledgeSettings(true)
+			u.settleQueue(restoreDraft)
+			if u.editor.Text != literal || len(u.editor.Images)+len(u.editor.Pastes) != 1 || len(u.recovered) != 1 {
+				t.Fatal("recovery discarded a distinct literal draft", u.editor.Text, len(u.recovered))
+			}
+			u.editor.Set("")
+			u.nextRecovered()
+			if m := u.compose(u.editor.Text); m.Text != literal || len(m.Images) != 0 {
+				t.Fatal("recovered literal acquired private contents")
+			}
+		})
+	}
+}
+
+func TestFirstQueuedPromptIncludesInstructionsInWindowCheck(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Width, u.screen.Height = 100, 30
+	u.submit("/model " + config.PersistentModel)
+	u.submit("/window extended")
+	if err := os.WriteFile(config.Path("AGENTS.md"), []byte(strings.Repeat("i", 39000)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	u.userShell("!printf ready")
+	done := nextShellEvent(t, u)
+	u.submit("/window default")
+	u.key(termui.Paste + strings.Repeat("a", 990000))
+	draft := u.editor.Text
+	u.key(termui.Enter)
+	done.done()
+	if u.busy() || u.c.Window != 500000 || u.editor.Text != draft || !strings.Contains(visibleLines(u.conversation()), "/compact") {
+		u.interrupt()
+		t.Fatal("queued first turn was released without counting instructions", u.c.Window, len(u.editor.Text))
+	}
+}

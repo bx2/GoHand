@@ -518,3 +518,43 @@ func TestSwitchAfterShrinkChecksDestinationEstimate(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectionCannotRepricePendingSwitch(t *testing.T) {
+	for _, order := range []string{"switch", "another edit"} {
+		t.Run(order, func(t *testing.T) {
+			a, _ := conversation(t, Item{"model": "gpt-6.2-sol", "service_tier": "fast"})
+			a.Session.State.Context = 300000
+			lock, err := a.Session.Lock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			first, err := a.QueueSettings(a.Config, Settings{Model: config.PersistentModel, Switch: true, Speed: "standard", Window: "default"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.takeSettings()
+			// The next selection inherits provisional Standard during validation.
+			next, err := a.QueueSettings(first.Preview, Settings{Model: "gpt-6.1-sol", Switch: true})
+			if err != nil || next.Preview.Tier != "default" {
+				t.Fatal("expected Standard preview", err)
+			}
+			r := a.applySettings(first)
+			if r.Err == nil || !strings.Contains(r.Err.Error(), "/compact") {
+				t.Fatal("expected a rejected shrink", r.Err)
+			}
+			a.committed = &r.Config
+			if order == "another edit" {
+				next, err = a.QueueSettings(next.Preview, Settings{Model: next.Model, Effort: "high"})
+				if err != nil || next.Preview.Tier != "default" {
+					t.Fatal("an unrelated edit changed the price", err)
+				}
+			}
+			result := a.applySettings(a.takeSettings())
+			saved, err := a.Session.Config()
+			if err != nil || result.Err == nil || result.ModelSelected || a.Config.Model != "gpt-6.2-sol" || saved.Model != a.Config.Model {
+				t.Fatal("switched at an unconfirmed price", a.Config.Model, a.Config.Tier, result.Err, err)
+			}
+		})
+	}
+}

@@ -5,8 +5,6 @@ import (
 	"maps"
 	"strings"
 	"time"
-
-	"gohand/internal/agent"
 )
 
 // Only the foreground worker owns the agent. Its lifecycle ends on the UI
@@ -115,12 +113,14 @@ func (u *app) settleQueue(action queueAction) {
 		if m.Shell == nil {
 			q := original[m.ID]
 			q.QueuedInput = m
-			if q.History == u.historyAt+1 && u.editor.Text == q.Draft {
+			d := u.queuedDraft(q)
+			// A recalled marker can have been deleted and retyped literally.
+			if q.History == u.historyAt+1 && u.editor.Text == d.text &&
+				maps.Equal(u.editor.Images, d.bindings.images) && maps.Equal(u.editor.Pastes, d.bindings.pastes) {
 				recalled = true
 			}
 			separate = separate || m.Restore || q.Recovered || strings.HasPrefix(q.Draft, "/")
 			lines = append(lines, m.Text)
-			d := u.queuedDraft(q)
 			if d.text == "" {
 				d.text = m.Text
 			}
@@ -187,6 +187,10 @@ func (u *app) settleQueue(action queueAction) {
 		}
 		return
 	}
+	turn := cliTurn(u.c, messages[0].Message)
+	if initial := messages[0].InitialContext; initial != nil {
+		turn.InitialContext = initial
+	}
 	if images {
 		// Keep each caption and its captured bytes together. Queue the rest
 		// before starting the worker so the first call includes every message.
@@ -196,10 +200,9 @@ func (u *app) settleQueue(action queueAction) {
 			u.queued = append(u.queued, q)
 		}
 		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
-		u.startTurn(messages[0].Message)
-		return
+	} else {
+		turn.Text = strings.Join(lines, "\n\n")
+		u.push("user", turn.Text)
 	}
-	text := strings.Join(lines, "\n\n")
-	u.push("user", text)
-	u.startTurn(agent.Message{Text: text})
+	u.startPreparedTurn(turn, nil)
 }

@@ -34,6 +34,10 @@ func (a *Agent) QueueSettings(base config.Config, next Settings) (*PendingSettin
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	origin := base.Model
+	// Keep one immutable selection until the worker takes it. A new model
+	// or speed can use the latest committed defaults; unrelated edits must
+	// not reprice a selection that was made while a save was in flight.
+	useCommitted := a.settings == nil || next.Switch || next.Speed != ""
 	changes := make(map[string]Settings)
 	if prev := a.settings; prev != nil {
 		base, origin = prev.base, prev.origin
@@ -44,8 +48,8 @@ func (a *Agent) QueueSettings(base config.Config, next Settings) (*PendingSettin
 		next.Speed = cmp.Or(next.Speed, prior.Speed)
 		next.Window = cmp.Or(next.Window, prior.Window)
 	}
-	if r := a.latestResult; r != nil {
-		base = r.Config
+	if useCommitted && a.committed != nil {
+		base = *a.committed
 	}
 	changes[next.Model] = next
 	batch := PendingSettings{Settings: next, origin: origin, byModel: changes}
@@ -100,19 +104,6 @@ func (p PendingSettings) previewFrom(base config.Config) (*PendingSettings, erro
 	return &p, nil
 }
 
-// Rebuild from the most recent worker result, even a success: it can carry
-// corrected defaults from an earlier rejection. An older result must never
-// rebase across another switch. Check both identities under the inbox lock.
-func (a *Agent) RebasePending(result SettingsResult, pending *PendingSettings) *PendingSettings {
-	a.inboxMu.Lock()
-	defer a.inboxMu.Unlock()
-	if a.latestResult == nil || a.latestResult.Change != result.Change || a.settings != pending {
-		return pending
-	}
-	a.settings, _ = pending.previewFrom(result.Config) // discard edits for a rejected model
-	return a.settings
-}
-
 func (s Settings) configure(c *config.Config) error {
 	if s.Effort != "" {
 		if err := c.SetEffort(s.Effort); err != nil {
@@ -135,7 +126,7 @@ func (a *Agent) takeSettings() *PendingSettings {
 	defer a.inboxMu.Unlock()
 	s := a.settings
 	if s != nil {
-		a.latestResult = nil
+		a.committed = nil
 		a.settings = nil
 	}
 	return s
@@ -310,7 +301,7 @@ func (a *Agent) applyPendingSettings() {
 	for s := a.takeSettings(); s != nil; s = a.takeSettings() {
 		r := a.applySettings(s)
 		a.inboxMu.Lock()
-		a.latestResult = &r
+		a.committed = &r.Config
 		a.rejected = a.rejected || r.Err != nil
 		a.inboxMu.Unlock()
 		a.notify("settings", Item{"result": r})

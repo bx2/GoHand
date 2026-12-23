@@ -88,8 +88,8 @@ type Agent struct {
 	guardShrink        bool // recheck late input until the first request with the smaller window
 	rejected           bool // terminal must reconcile pending previews before delivery
 	settings           *PendingSettings
-	latestResult       *SettingsResult // committed settings not yet acknowledged by the UI
-	resumeFrom         string          // saved model behind an explicit --model override
+	committed          *config.Config // worker selection not yet acknowledged by the UI
+	resumeFrom         string         // saved model behind an explicit --model override
 	nextInputID        int
 	wake               chan struct{}
 	reasoning, partial strings.Builder
