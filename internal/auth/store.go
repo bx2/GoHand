@@ -81,6 +81,12 @@ func (s Store) Kind(c config.Config) string {
 	return "none"
 }
 
+// An automatic sign-in can change in another process after the session
+// resolved its model options. Never send those options under different billing.
+func scopeChanged(c config.Config, kind string) bool {
+	return c.OptionScope == "codex" && kind == "api_key" || c.OptionScope == "openai" && kind == "chatgpt"
+}
+
 func Problem(c config.Config) error {
 	if err := c.Check(); err != nil {
 		return err
@@ -167,6 +173,9 @@ func CachedToken(c config.Config) (token, kind string, ok bool) {
 		return "", "", false
 	}
 	kind = s.Kind(c)
+	if scopeChanged(c, kind) {
+		return "", "", false
+	}
 	switch kind {
 	case "chatgpt":
 		if s.HasPlan() && s.Account().fresh() {
@@ -192,6 +201,9 @@ func Token(ctx context.Context, c config.Config, rejected string) (token, kind s
 		return
 	}
 	kind = s.Kind(c)
+	if scopeChanged(c, kind) {
+		return "", "", errors.New("OpenAI sign-in changed; reopen the session to reload model settings before sending")
+	}
 	switch kind {
 	case "api_key":
 		return s.Key(c.APIKeyEnv()), kind, nil

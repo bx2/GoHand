@@ -231,6 +231,16 @@ func (c Config) optionScope() string {
 	return "openai"
 }
 
+// CheckScope protects writes from an auto-auth change in another terminal.
+func (c Config) CheckScope() error {
+	previous := c.OptionScope
+	c.OptionScope = ""
+	if previous != "" && previous != c.optionScope() {
+		return errors.New("the session login changed; reopen the session before continuing")
+	}
+	return nil
+}
+
 func (c Config) OptionKey() string {
 	if scope := c.optionScope(); scope != "" {
 		return scope + ":" + c.Model

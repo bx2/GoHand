@@ -362,6 +362,9 @@ func (a *Agent) request() model.Request {
 }
 
 func (a *Agent) update(c config.Config, explicitModel bool) error {
+	if err := c.CheckScope(); err != nil {
+		return err
+	}
 	if err := c.Check(); err != nil {
 		return err
 	}

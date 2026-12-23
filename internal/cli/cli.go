@@ -329,7 +329,7 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 	if err != nil {
 		return nil, err
 	}
-	if resuming && (o.flags["window"] != nil || o.flags["model"] != nil && len(c.Windows()) > 0) {
+	if resuming && (o.flags["window"] != nil || o.flags["model"] != nil) {
 		if err := a.ResumeWindow(o.flags.String("window")); err != nil {
 			a.Client.Close()
 			return nil, err

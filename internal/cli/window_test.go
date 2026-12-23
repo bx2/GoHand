@@ -187,6 +187,8 @@ func TestWindowRestartAndDowngrade(t *testing.T) {
 	u := windowApp(t, srv.URL)
 	// This test exercises a personal preference, not an endpoint override.
 	u.opts.settings["api_base"] = srv.URL
+	u.opts.settings.Get("model_options")["small-no-presets"] = Item{"context_window": 272000}
+	u.c.ModelOptions = u.opts.settings.Get("model_options")
 	if err := config.Save(u.opts.settings); err != nil {
 		t.Fatal(err)
 	}
@@ -242,6 +244,9 @@ func TestWindowRestartAndDowngrade(t *testing.T) {
 	}
 	if _, err := restart("--window", "extended"); err == nil || !strings.Contains(err.Error(), "/compact") {
 		t.Fatal(err)
+	}
+	if _, err := restart("--model", "small-no-presets"); err == nil || !strings.Contains(err.Error(), "/compact") {
+		t.Fatal("missing window guard without presets", err)
 	}
 	resumed, err := restart()
 	if err != nil {

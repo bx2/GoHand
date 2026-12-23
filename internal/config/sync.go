@@ -49,19 +49,7 @@ func SyncCatalog(ctx context.Context, address string) (int, error) {
 		if all == nil {
 			all = obj.Object{}
 		}
-		// Before the first public sync replaces legacy plan windows, keep
-		// those values available to subscription sessions until rediscovery.
-		legacy := cache.Get("plan_windows") == nil && cache.Int("plan_fetched") > 0 && cache.Int("catalog_synced") <= cache.Int("plan_fetched")
-		if legacy {
-			windows := obj.Object{}
-			for id := range all {
-				if n := all.Get(id).Int("context_window"); n > 0 && strings.HasPrefix(id, "gpt-") {
-					windows[id] = n
-					delete(all.Get(id), "context_window")
-				}
-			}
-			cache["plan_windows"] = windows
-		}
+		PlanWindows(cache)
 		for id, entry := range updates.Models {
 			all[id] = all.Get(id).With(entry)
 		}
@@ -232,4 +220,24 @@ func effortOptions(raw any) ([]string, bool) {
 	}
 	levels := slices.DeleteFunc(slices.Clone(Levels), func(v string) bool { return !allowed[v] })
 	return levels, known
+}
+
+// PlanWindows migrates the whole legacy cache before either discovery path
+// updates it. A partial plan response must not expose omitted GPT windows to API users.
+func PlanWindows(cache obj.Object) obj.Object {
+	if windows := cache.Get("plan_windows"); windows != nil {
+		return windows
+	}
+	windows := obj.Object{}
+	if cache.Int("plan_fetched") > 0 && cache.Int("catalog_synced") <= cache.Int("plan_fetched") {
+		all := cache.Get("models")
+		for id := range all {
+			if n := all.Get(id).Int("context_window"); n > 0 && strings.HasPrefix(id, "gpt-") {
+				windows[id] = n
+				delete(all.Get(id), "context_window")
+			}
+		}
+	}
+	cache["plan_windows"] = windows
+	return windows
 }

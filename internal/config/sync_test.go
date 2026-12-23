@@ -40,3 +40,12 @@ func TestSyncAfterPlanDiscovery(t *testing.T) {
 		}
 	}
 }
+
+func TestPartialPlanMigration(t *testing.T) {
+	all := obj.Object{"gpt-one": obj.Object{"context_window": 123}, "gpt-two": obj.Object{"context_window": 456}, "example/model": obj.Object{"context_window": 789}}
+	cache := obj.Object{"models": all, "plan_fetched": 1}
+	PlanWindows(cache)["gpt-one"] = 987
+	if PlanWindows(cache).Int("gpt-two") != 456 || all.Get("gpt-two")["context_window"] != nil || all.Get("example/model").Int("context_window") != 789 {
+		t.Fatal(cache)
+	}
+}
