@@ -26,10 +26,11 @@ func (r ShellOutput) text() string {
 
 type QueuedInput struct {
 	Message
-	Shell     *ShellOutput
-	ID        int
-	Forwarded bool
-	Restore   bool // submitted under a rejected preview; return to the editor
+	Shell      *ShellOutput
+	ID         int
+	Forwarded  bool
+	Restore    bool // submitted under a rejected preview; return to the editor
+	OverBudget bool // arrived after validation and no longer fits the new window
 }
 
 func (a *Agent) Queue(m Message) QueuedInput { return a.enqueue(QueuedInput{Message: m}) }
@@ -99,12 +100,34 @@ func (a *Agent) pendingTokens(provider string) int {
 		pending = slices.Clone(a.inbox)
 	}
 	a.inboxMu.Unlock()
+	return queuedTokens(provider, pending)
+}
+
+func queuedTokens(provider string, pending []QueuedInput) int {
 	n := 0
 	for _, m := range pending {
 		parts := append([]Item{model.Input(m.Text)}, m.Images...)
 		n += estimate(model.User(provider, parts))
 	}
 	return n
+}
+
+// Check precisely the batch about to be drained, with inboxMu held. A late
+// Enter cannot trigger a paid summary under the just-reduced window.
+func (a *Agent) guardInput() {
+	if a.inputBudget == nil || len(a.inbox) == 0 || a.inputHeld() {
+		return
+	}
+	n := queuedTokens(a.Config.Provider, a.inbox)
+	if n <= *a.inputBudget {
+		*a.inputBudget -= n
+		return
+	}
+	for i := range a.inbox {
+		if a.inbox[i].Shell == nil {
+			a.inbox[i].Restore, a.inbox[i].OverBudget = true, true
+		}
+	}
 }
 
 // Settle settings and take eligible input at the same boundary. A second
@@ -116,6 +139,7 @@ func (a *Agent) addPendingInput(ctx context.Context) bool {
 		a.applyPendingSettings()
 		a.inboxMu.Lock()
 	}
+	a.guardInput()
 	if ctx.Err() != nil || a.inputHeld() {
 		a.inboxMu.Unlock()
 		return false
@@ -135,6 +159,8 @@ func (a *Agent) addPendingInput(ctx context.Context) bool {
 func (a *Agent) TakePending() []QueuedInput {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
+	a.guardInput()
+	a.inputBudget = nil
 	return a.drainInput()
 }
 

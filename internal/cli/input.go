@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -242,7 +243,7 @@ func (u *app) key(k string) {
 	case "\x12":
 		var values []choice
 		for i := len(u.history) - 1; i >= 0; i-- {
-			values = append(values, choice{Label: strings.ReplaceAll(u.expandPastes(u.history[i]), "\n", " ")})
+			values = append(values, choice{Label: strings.ReplaceAll(expandPastes(u.history[i], u.historyBindings[i].pastes), "\n", " ")})
 		}
 		draft := u.draftView()
 		u.choose("Message history", "", values, 0, func(i int, _ string) {
@@ -486,7 +487,7 @@ func (u *app) submit(raw string) {
 		if u.slash(cmd, rest) {
 			return
 		}
-		if expanded, ok := config.Expand(u.c, v); ok {
+		if expanded, ok := config.Expand(u.c, expandPastes(v, u.pastes)); ok {
 			modelText = expanded
 		} else if !strings.Contains(cmd[1:], "/") && !files.Exists(cmd) {
 			u.say("No command " + cmd + ". /help lists them; a space first sends it to the model.")
@@ -499,26 +500,56 @@ func (u *app) submit(raw string) {
 		u.login()
 		return
 	}
-	msg := u.compose(modelText)
-	// Local history and recovered drafts can retain the original bindings.
-	// Don't reinterpret a literal marker as a future screenshot, or try to
-	// reconstruct known bindings from an ambiguous mix of paths and images.
-	draft := imageMarker.ReplaceAllStringFunc(raw, func(key string) string {
-		if url := u.images[key]; url != "" && slices.ContainsFunc(msg.Images, func(img Item) bool { return img.String("image_url") == url }) {
-			return key
-		}
-		return "[reattach image]"
-	})
-	// Keep the typed form for recall. Expanding a pasted ! or / here would
-	// turn literal model input into an executable command on the next Enter.
-	u.history = append(u.history, draft)
-	u.historyAt = len(u.history)
+	// Resolve attachments from the draft, never from a command template.
+	msg := u.compose(raw)
+	if modelText != raw {
+		msg.Text = modelText
+	}
+	draft := u.rememberDraft(raw, msg)
 	if u.busy() {
 		u.queue(draft, msg)
 		return
 	}
-	u.addUser(Item{"text": strings.TrimSpace(u.expandPastes(raw)), "attachments": msg.Images})
+	u.addUser(Item{"text": strings.TrimSpace(expandPastes(raw, u.pastes)), "attachments": msg.Images})
 	u.startTurn(msg)
+}
+
+func (u *app) rememberDraft(raw string, msg agent.Message) string {
+	// Local history and recovered drafts can retain the original bindings.
+	// Don't reinterpret a literal marker as a future screenshot, or try to
+	// reconstruct known bindings from an ambiguous mix of paths and images.
+	var bindings promptBindings
+	draft := draftMarker.ReplaceAllStringFunc(raw, func(key string) string {
+		if strings.HasPrefix(key, "[Pasted text #") {
+			if body, ok := u.pastes[key]; ok {
+				if bindings.pastes == nil {
+					bindings.pastes = make(map[string]string)
+				}
+				bindings.pastes[key] = body
+				return key
+			}
+			return "[paste again]"
+		}
+		if url := u.images[key]; url != "" && slices.ContainsFunc(msg.Images, func(img Item) bool { return img.String("image_url") == url }) {
+			if bindings.images == nil {
+				bindings.images = make(map[string]string)
+			}
+			bindings.images[key] = url
+			return key
+		}
+		return "[reattach image]"
+	})
+	if bindings.images != nil || bindings.pastes != nil {
+		if u.historyBindings == nil {
+			u.historyBindings = make(map[int]promptBindings)
+		}
+		u.historyBindings[len(u.history)] = bindings
+	}
+	// Keep the typed form for recall. Expanding a pasted ! or / here would
+	// turn literal model input into an executable command on the next Enter.
+	u.history = append(u.history, draft)
+	u.historyAt = len(u.history)
+	return draft
 }
 
 func (u *app) queue(draft string, msg agent.Message) {
@@ -599,12 +630,12 @@ func (u *app) userShell(s string) {
 
 var draftMarker = regexp.MustCompile(`\[(?:Image #\d+|Pasted text #\d+ \+\d+ lines)\]`)
 
-func (u *app) expandPastes(draft string) string {
-	if len(u.pastes) == 0 {
+func expandPastes(draft string, pastes map[string]string) string {
+	if len(pastes) == 0 {
 		return draft
 	}
 	return draftMarker.ReplaceAllStringFunc(draft, func(key string) string {
-		if body, ok := u.pastes[key]; ok {
+		if body, ok := pastes[key]; ok {
 			return body
 		}
 		return key
@@ -638,7 +669,7 @@ func (u *app) pruneDrafts() {
 		mark(m.Draft)
 	}
 	for i, h := range u.history {
-		if _, unresolved := u.historyImages[i]; strings.Contains(h, "[Pasted text #") || !unresolved && strings.Contains(h, "[Image #") {
+		if _, scoped := u.historyBindings[i]; !scoped && strings.Contains(h, "[Image #") {
 			mark(h)
 		}
 	}
@@ -699,11 +730,15 @@ func (u *app) recall(index int) {
 		u.savedDraft = u.editor.Text
 	}
 	u.historyAt = index
-	if attachments, ok := u.historyImages[index]; ok {
-		// Draft bindings live until the session switches. Resolve only on
-		// first recall, without modifying the visible conversation.
-		u.history[index] = u.restorePrompt(u.history[index], attachments)
-		delete(u.historyImages, index)
+	if bindings, ok := u.historyBindings[index]; ok {
+		if bindings.images != nil || bindings.pastes != nil {
+			maps.Copy(u.images, bindings.images)
+			maps.Copy(u.pastes, bindings.pastes)
+		} else {
+			// Resolve persisted attachments only on first recall.
+			u.history[index] = u.restorePrompt(u.history[index], bindings.saved)
+			delete(u.historyBindings, index)
+		}
 	}
 	u.editor.Set(u.history[index])
 }
@@ -767,7 +802,7 @@ func (u *app) imagePath(raw string) string {
 func (u *app) compose(v string) agent.Message {
 	// Only visible draft markers bind screenshots. A collapsed paste may
 	// contain literal examples such as [Image #1], even across recalls.
-	m := agent.Message{Text: u.expandPastes(v)}
+	m := agent.Message{Text: expandPastes(v, u.pastes)}
 	seen := map[string]bool{}
 	add := func(url string) {
 		if len(m.Images) == maxAttachments {
@@ -875,7 +910,7 @@ func (u *app) editDraft() {
 		return
 	}
 	defer os.Remove(f.Name())
-	expanded := u.expandPastes(u.editor.Text)
+	expanded := expandPastes(u.editor.Text, u.pastes)
 	_, err = f.WriteString(expanded)
 	if err := errors.Join(err, f.Close()); err != nil {
 		u.error(err)

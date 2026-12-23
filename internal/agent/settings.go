@@ -300,7 +300,14 @@ func (a *Agent) applyEdit(s Settings, resolved config.Config, shownTier string) 
 // A save can overlap another selection, including before a summary request.
 func (a *Agent) applyPendingSettings() {
 	for s := a.takeSettings(); s != nil; s = a.takeSettings() {
+		before := a.Config
 		r := a.applySettings(s)
+		// Input may arrive after validation or while saving. Bound all drains
+		// until the next request, including the handoff to a queued turn.
+		if shrinks(before, a.Config) || a.inputBudget != nil && (before.Model != a.Config.Model || before.Window != a.Config.Window) {
+			remaining := inputLimit(a.Config) - a.contextTokens(a.items, a.Config, !a.Session.State.Pending)
+			a.inputBudget = &remaining
+		}
 		a.inboxMu.Lock()
 		a.latestResult = &r
 		a.rejected = a.rejected || r.Err != nil

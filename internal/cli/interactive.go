@@ -36,6 +36,13 @@ type queuedMessage struct {
 	agent.QueuedInput
 }
 
+// Disk history uses saved attachment references. Locally submitted drafts
+// already know which markers (not paths) belonged to this particular prompt.
+type promptBindings struct {
+	saved          []Item
+	images, pastes map[string]string
+}
+
 type app struct {
 	topicUI
 	blurred                   bool
@@ -88,7 +95,7 @@ type app struct {
 	find                                    termui.Editor
 	flash                                   string
 	history                                 []string
-	historyImages                           map[int][]Item
+	historyBindings                         map[int]promptBindings
 	savedDraft                              string
 	historyAt                               int
 	pastes, images                          map[string]string
@@ -368,14 +375,14 @@ func (u *app) error(err error) {
 func (u *app) reloadHistory() {
 	u.selection = selection{}
 	u.log, u.history = u.s.VisibleWithPrompts()
-	u.historyImages = make(map[int][]Item)
+	u.historyBindings = make(map[int]promptBindings)
 	index := 0
 	for _, e := range u.log {
 		if e["type"] != "user" || e.Bool("context_only") {
 			continue
 		}
 		if imageMarker.MatchString(e.String("text")) {
-			u.historyImages[index] = e.Objects("attachments")
+			u.historyBindings[index] = promptBindings{saved: e.Objects("attachments")}
 		}
 		index++
 	}

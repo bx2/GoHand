@@ -1406,3 +1406,81 @@ func TestLoginPreservesTemporarySpeed(t *testing.T) {
 		t.Fatal("login persisted temporary settings", err, saved.Model, saved.Auth, saved.Tier, saved.Effort)
 	}
 }
+
+func TestDiscardedHistoryImagesStayPrivate(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.addImage(shotA)
+	u.key(termui.Enter)
+	u.cancel = nil
+	u.finishWork(nil, true)
+	u.key("\x03")
+	if len(u.images) != 0 {
+		t.Error("discarded screenshot is still active")
+	}
+	u.cancel = func() {}
+	u.key(termui.Paste + "example [Image #1]")
+	u.key(termui.Enter)
+	if len(u.queued) != 1 || len(u.queued[0].Images) != 0 {
+		t.Fatal("unrelated literal text sent a discarded image")
+	}
+	u.key("\x10")
+	u.key("\x10")
+	if img := u.compose(u.editor.Text).Images; len(img) != 1 || img[0].String("image_url") != model.DataURL(shotA) {
+		t.Fatal("deliberate recall lost the original screenshot")
+	}
+	u.key("\x0e")
+	if len(u.images) != 0 {
+		t.Fatal("leaving history kept a discarded binding live")
+	}
+}
+
+func TestDiscardedHistoryPasteStaysPrivate(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	secret := "private" + strings.Repeat("\nline", 20)
+	u.key(termui.Paste + secret)
+	marker := u.editor.Text
+	u.addImage(shotA)
+	u.key(termui.Enter)
+	u.cancel = nil
+	u.finishWork(nil, true)
+	u.key("\x03")
+	if len(u.images)+len(u.pastes) != 0 {
+		t.Error("discarded draft bindings are still live")
+	}
+	u.cancel = func() {}
+	u.submit("example " + marker)
+	if len(u.queued) != 1 || strings.Contains(u.queued[0].Text, "private") {
+		t.Fatal("an unrelated marker expanded a discarded draft")
+	}
+	u.key("\x12")
+	if len(u.panel.Choices) != 2 || !strings.Contains(u.panel.Choices[1].Label, "private") {
+		t.Fatal("history no longer searches the original paste")
+	}
+	u.key(termui.Down)
+	u.key(termui.Enter)
+	msg := u.compose(u.editor.Text)
+	if !strings.Contains(msg.Text, secret) || len(msg.Images) != 1 {
+		t.Fatal("intentional history recall lost the paste or screenshot")
+	}
+}
+
+func TestHiddenCommandMarkersNeverCaptureDrafts(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.addImage(shotA)
+	u.key(termui.Paste + strings.Repeat("secret\n", 20))
+	literal := strings.TrimSpace(u.editor.Text)
+	u.key(termui.Enter)
+	if err := os.MkdirAll(config.Path("commands"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.Path("commands", "example.md"), []byte(literal), 0600); err != nil {
+		t.Fatal(err)
+	}
+	u.submit("/example")
+	if len(u.queued) != 2 || u.queued[1].Text != literal || len(u.queued[1].Images) != 0 {
+		t.Fatal("command template captured an unrelated paste or image")
+	}
+}

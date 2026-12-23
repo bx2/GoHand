@@ -103,11 +103,12 @@ func (u *app) settleQueue(action queueAction) {
 	}
 	var lines, drafts []string
 	var messages []queuedMessage
-	recalled := false
+	recalled, overBudget := false, false
 	images, separate := false, u.reviewingDraft
 	for _, m := range pending {
 		if m.Shell == nil {
 			if m.Restore {
+				overBudget = overBudget || m.OverBudget
 				action = restoreDraft
 			}
 			q := original[m.ID]
@@ -134,6 +135,9 @@ func (u *app) settleQueue(action queueAction) {
 		return
 	}
 	if action != sendQueued {
+		if overBudget {
+			u.say("Queued input won't fit the new window. Run /compact or choose a larger window before resending.")
+		}
 		// History navigation parks the unfinished draft outside the editor.
 		// Don't duplicate a recalled prompt or lose the parked text on reset.
 		browsing := u.historyAt < len(u.history)

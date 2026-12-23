@@ -330,3 +330,59 @@ func TestWindowIncreaseBetweenSummaryParts(t *testing.T) {
 		t.Fatal("expected to keep original history after the window increased", len(*requests), a.Config.Window, len(a.items))
 	}
 }
+
+func TestShrinkChecksDestinationEstimate(t *testing.T) {
+	settings := Item{
+		"model":         config.PersistentModel,
+		"model_options": Item{config.PersistentModel: Item{"context_window": 872000}},
+		"compaction":    Item{"reserve_tokens": 240000, "keep_recent_tokens": 1},
+	}
+	a, requests := conversation(t, settings, []Item{call("c1", "printf done")}, []Item{say("finished")}, []Item{say("unexpected")})
+	if err := a.AddContext(strings.Repeat("older ", 17000)); err != nil {
+		t.Fatal(err)
+	}
+	a.Notify = func(kind string, d Item) {
+		if kind == "tool_start" {
+			if _, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: "gpt-5.4-mini"}); err != nil {
+				t.Fatal(err)
+			}
+			a.Queue(Message{Text: strings.Repeat("extra ", 7000)})
+		}
+	}
+	submit(t, a, "first")
+	if len(*requests) != 2 || (*requests)[1]["model"] != config.PersistentModel || len((*requests)[1].Objects("tools")) == 0 || !a.InputHeld() {
+		t.Fatal("switched into a budget that requires a paid summary", len(*requests), a.Config.Model)
+	}
+}
+
+func TestInputAfterShrinkValidation(t *testing.T) {
+	for _, next := range []bool{false, true} {
+		a, _ := conversation(t, Item{"model": config.PersistentModel, "context_window": 872000})
+		if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "default"}); err != nil {
+			t.Fatal(err)
+		}
+		a.Session.State.Context = 240000
+		a.Session.State.Request = a.signature(a.Config)
+		a.Session.State.Prefix = fingerprint(a.items)
+		a.Session.State.Count = len(a.items)
+		a.Notify = func(kind string, d Item) {
+			if kind == "settings" {
+				if err := d["result"].(SettingsResult).Err; err != nil {
+					t.Fatal(err)
+				}
+				// The save is complete, but neither notification nor queued input
+				// has been processed yet. Simulate an Enter in this interval.
+				a.Queue(Message{Text: strings.Repeat("word ", 20000)})
+			}
+		}
+		if err := a.withWriter(func() error { a.applyPendingSettings(); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if !next && a.addPendingInput(t.Context()) {
+			t.Fatal("delivered oversized input after the window check")
+		}
+		if pending := a.TakePending(); len(pending) != 1 || !pending[0].Restore {
+			t.Fatal("late prompt not returned for review", next)
+		}
+	}
+}

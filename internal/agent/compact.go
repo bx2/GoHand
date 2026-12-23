@@ -56,28 +56,28 @@ func chars(v any) int {
 }
 
 func estimate(v any) int { return (chars(v) + 3) / 4 }
-func (a *Agent) signature() string {
-	return fingerprint([]any{a.Config.Model, a.Config.Provider, a.prompt, a.tools})
+func (a *Agent) signature(c config.Config) string {
+	return fingerprint([]any{c.Model, c.Provider, a.prompt, a.tools})
 }
 
 func (a *Agent) tokens() int {
 	m := a.Session.State
 	// An external window check may supply a different slice. Only trust
 	// cached digests for the just-persisted transcript, never arbitrary input.
-	if len(a.items) == a.saved && m.Context > 0 && m.Prefix != "" && m.Count == a.encoded.count && m.Prefix == a.encoded.prefix && m.Request == a.signature() {
+	if len(a.items) == a.saved && m.Context > 0 && m.Prefix != "" && m.Count == a.encoded.count && m.Prefix == a.encoded.prefix && m.Request == a.signature(a.Config) {
 		return m.Context + estimate(a.items[m.Count:])
 	}
-	return a.contextTokens(a.items, false)
+	return a.contextTokens(a.items, a.Config, false)
 }
 
-func (a *Agent) contextTokens(items []Item, measuredFloor bool) int {
+func (a *Agent) contextTokens(items []Item, target config.Config, measuredFloor bool) int {
 	m := a.Session.State
 	measured := m.Context
 	if measured > 0 && m.Count >= 0 && m.Count <= len(items) && m.Prefix == fingerprint(items[:m.Count]) {
 		// Usage measures only the prefix sent to the provider. Keep the
 		// subsequent reply and tool results in the floor across model changes.
 		measured += estimate(items[m.Count:])
-		if m.Request == a.signature() {
+		if m.Request == a.signature(target) {
 			return measured
 		}
 	}
@@ -88,14 +88,19 @@ func (a *Agent) contextTokens(items []Item, measuredFloor bool) int {
 	return used
 }
 
+func inputLimit(c config.Config) int {
+	_, _, reserve, _ := c.Budgets()
+	return c.Window - reserve
+}
+
+func shrinks(previous, next config.Config) bool {
+	return next.Window > 0 && (previous.Window <= 0 || inputLimit(next) < inputLimit(previous))
+}
+
 // Check the active transcript under the writer lock. Do not silently run a
 // paid summary, accept an offline edit or truncate history on a shortcut.
 func (a *Agent) checkWindow(previous, next config.Config) error {
-	// Compare usable budgets, even on resume and on models with no presets.
-	// The new model may need more reserve at the same nominal window size.
-	_, _, before, _ := previous.Budgets()
-	_, _, reserve, _ := next.Budgets()
-	if next.Window <= 0 || previous.Window > 0 && next.Window-reserve >= previous.Window-before {
+	if !shrinks(previous, next) {
 		return nil
 	}
 	items := a.items
@@ -111,7 +116,10 @@ func (a *Agent) checkWindow(previous, next config.Config) error {
 		}
 	}
 	// Don't impose a stale floor after an edit, rewind or manual compaction.
-	used := a.contextTokens(items, !edited && !a.Session.State.Pending) + a.pendingTokens(next.Provider)
+	// Use the destination signature: switching models invalidates the
+	// measured prefix, so compaction will use the transcript estimate too.
+	_, _, reserve, _ := next.Budgets()
+	used := a.contextTokens(items, next, !edited && !a.Session.State.Pending) + a.pendingTokens(next.Provider)
 	if used > next.Window-reserve {
 		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))
 	}
