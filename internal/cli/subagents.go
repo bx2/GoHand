@@ -9,6 +9,29 @@ import (
 	"gohand/internal/termui"
 )
 
+func (u *app) flushWorkers() {
+	for _, v := range u.takeWorkerEvents() {
+		u.observe(v.kind, v.data)
+	}
+}
+
+func (u *app) takeWorkerEvents() []event {
+	u.workerMu.Lock()
+	defer u.workerMu.Unlock()
+	events := u.workerEvents
+	u.workerEvents = nil
+	return events
+}
+
+// The old workers have joined, including their final notifications.
+func (u *app) resetWorkers() {
+	u.takeWorkerEvents()
+	u.agents, u.view, u.jobs = nil, nil, nil
+	if u.a != nil {
+		u.s.State.IncludeWorkers(u.a.WorkerUsage())
+	}
+}
+
 func (u *app) closeAgent() {
 	// Workers may be publishing into a full event queue when the terminal
 	// stops reading or switches sessions. Release those senders before joining.

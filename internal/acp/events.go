@@ -226,6 +226,10 @@ func (c *conversation) turn(ctx context.Context, id any, msg agent.Message) {
 		turn.ResumeContext = "<context>\nMCP connections have been refreshed for this session. The current server list replaces the earlier list.\n" + note + "\n</context>\n\n"
 	}
 	outcome := c.agent.RunTurn(ctx, turn)
+	if !outcome.OK() {
+		c.agent.InterruptWorkers()
+	}
+	c.agent.Drain(ctx)
 	c.brokerActivity("root", false)
 	c.finishTool("failed", "")
 	reason := map[string]string{"replied": "end_turn", "done": "end_turn", "stopped_refusal": "refusal", "stopped_max_turns": "max_turn_requests", "context_full": "max_tokens"}[outcome.Status]

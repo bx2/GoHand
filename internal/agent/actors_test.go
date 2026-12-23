@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -158,6 +159,9 @@ func TestActorExit(t *testing.T) {
 			submit(t, a, "start")
 			if id == "" || !waitFile(ctx, filepath.Join(a.Config.Dir, "started")) {
 				t.Fatal("failed to start")
+			}
+			if err := a.Session.Remove(false); !errors.Is(err, files.ErrBusy) {
+				t.Fatalf("unprotected job: %v", err)
 			}
 			switch action {
 			case "cancel":
@@ -338,5 +342,40 @@ func TestWaitEventRespectsTaskDeadline(t *testing.T) {
 	defer cancel()
 	if got := a.waitEvent(ctx, Item{"timeout_s": 86400}); got != "timed out" {
 		t.Fatalf("wait continued past task deadline: %s", got)
+	}
+}
+
+func TestIdleStandbyRefreshesBudget(t *testing.T) {
+	a, req := conversation(t, Item{"max_cost_usd": 1}, []Item{say("idle")})
+	defer a.Close()
+	if err := a.EnableActors(1); err != nil {
+		t.Fatal(err)
+	}
+	submit(t, a, "root")
+	id := a.Workers()[0].String("id")
+	lock, err := a.Session.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a.MessageWorker(t.Context(), id, "busy"); !strings.Contains(got, files.ErrBusy.Error()) {
+		t.Error(got)
+	}
+	m := a.Session.State
+	m.Known = true
+	m.Cost = 1
+	err = a.Session.Append("checkpoint", Item{"state": m})
+	lock.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a.MessageWorker(t.Context(), id, "check budget"); got != "Started "+id {
+		t.Fatal(got)
+	}
+	a.Drain(t.Context())
+	if len(*req) != 1 || a.Workers()[0]["status"] != "stopped_max_cost" {
+		t.Fatal(a.Workers())
+	}
+	if err := a.Session.Remove(false); err != nil {
+		t.Fatal(err)
 	}
 }

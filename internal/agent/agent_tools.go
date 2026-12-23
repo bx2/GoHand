@@ -105,6 +105,12 @@ func (a *Agent) send(ctx context.Context, from, id, message string) string {
 	if g.stopping || ctx.Err() != nil || j.run.report == nil && j.run.ctx.Err() != nil {
 		return "send_message: agent stopping"
 	}
+	if g.lease == nil {
+		// The terminal can wake a worker without starting a root turn.
+		if _, err := g.acquireWriter(); err != nil {
+			return "send_message: " + err.Error()
+		}
+	}
 	if j.task == "" {
 		j.task = message
 		text := message
@@ -157,6 +163,23 @@ func (a *Agent) consumeReports(runs []*agentRun, via string) {
 	}
 }
 
+// Under the team lock, check whether any selected run already depends on caller.
+func waitCycle(caller *agentRun, runs []*agentRun) bool {
+	seen := make(map[*agentRun]bool)
+	var reachesCaller func(*agentRun) bool
+	reachesCaller = func(r *agentRun) bool {
+		if r == caller {
+			return true
+		}
+		if seen[r] {
+			return false
+		}
+		seen[r] = true
+		return slices.ContainsFunc(r.waiting, reachesCaller)
+	}
+	return slices.ContainsFunc(runs, reachesCaller)
+}
+
 // Snapshot the selected runs, not just worker IDs. A peer can wake an idle
 // worker without changing the report returned to an earlier waiter.
 func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
@@ -183,6 +206,20 @@ func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
 	var runs []*agentRun
 	for _, j := range selected {
 		runs = append(runs, j.run)
+	}
+	// Root cannot be a wait target. Check and publish worker waits atomically.
+	if a.self != nil {
+		caller := a.self.run
+		if waitCycle(caller, runs) {
+			g.mu.Unlock()
+			return nil, fmt.Errorf("waiting would create a cycle")
+		}
+		caller.waiting = runs
+		defer func() {
+			g.mu.Lock()
+			caller.waiting = nil
+			g.mu.Unlock()
+		}()
 	}
 	g.mu.Unlock()
 	for _, r := range runs {

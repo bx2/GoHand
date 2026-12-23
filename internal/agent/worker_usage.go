@@ -55,14 +55,6 @@ func (g *agentTeam) spent() (float64, bool) {
 	return g.cost, g.known
 }
 
-func (g *agentTeam) refresh(m session.State) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	// Another writer may have contributed charges between turns.
-	m.IncludeWorkers(g.workers)
-	g.workers, g.cost, g.known = m.Workers, m.Cost, m.Known
-}
-
 func (a *Agent) syncWorkers() {
 	if g := a.team; g != nil && a.self == nil {
 		g.mu.Lock()

@@ -24,6 +24,8 @@ type agentTeam struct {
 	owner            *Agent
 	notify           model.Listener
 	mu               sync.Mutex
+	lease            *os.File
+	writing          bool
 	active, stopping bool
 	lines            bool
 	events           teamActivity
@@ -51,6 +53,8 @@ type agentRun struct {
 	done   chan struct{}
 	report Item
 	id     string
+
+	waiting []*agentRun // selected generations, protected by the team lock
 }
 
 func (a *Agent) initTeam() {
@@ -283,6 +287,7 @@ func (j *subagent) execute(r *agentRun, turn Turn) {
 		j.progress(out.Status, "")
 		g.mu.Lock()
 		close(r.done)
+		g.releaseIdle()
 		g.mu.Unlock()
 		return
 	}

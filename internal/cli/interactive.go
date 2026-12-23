@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -38,6 +39,8 @@ type queuedMessage struct {
 type app struct {
 	topicUI
 	blurred                   bool
+	workerMu                  sync.Mutex
+	workerEvents              []event
 	view                      *workerView
 	retire                    context.CancelFunc
 	agents                    []Item
@@ -217,7 +220,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.resetStreams()
 	u.output, u.tail, u.flash = "", "", ""
 	u.queued = nil
-	u.agents, u.view, u.jobs = nil, nil, nil
+	u.resetWorkers()
 	u.panel = nil
 	u.searching = false
 	u.find.Set("")
@@ -232,6 +235,24 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	sessionCtx, retire := context.WithCancel(u.ctx)
 	u.retire = retire
 	a.Notify = func(k string, d Item) {
+		// The UI joins workers synchronously on rewind and endpoint changes.
+		// Never block their final notifications on the bounded UI queue.
+		switch k {
+		case "job_start", "job_end", "agent_progress":
+			if k == "job_end" {
+				d = d.Pick("job_id")
+			}
+			u.workerMu.Lock()
+			u.workerEvents = append(u.workerEvents, event{kind: k, data: d})
+			if len(u.workerEvents) == 1 {
+				select {
+				case u.events <- event{origin: a, done: u.flushWorkers}:
+				default: // A full queue is already waking the event loop.
+				}
+			}
+			u.workerMu.Unlock()
+			return
+		}
 		select {
 		case u.events <- event{origin: a, kind: k, data: d}:
 		case <-sessionCtx.Done():
@@ -298,6 +319,8 @@ func (u *app) run() {
 			}
 			dirty = true
 		}
+		// Also drain worker notifications that arrived with a full UI queue.
+		u.flushWorkers()
 		if u.quitting && !u.busy() {
 			break
 		}
@@ -653,6 +676,9 @@ func (u *app) save(key string, value any) {
 // Efforts reads the on-disk catalog. Resolve it when the model or provider
 // changes, not on every keystroke or animation frame.
 func (u *app) useModel(c config.Config) {
+	if u.c.Provider != c.Provider || u.c.Base != c.Base {
+		u.resetWorkers()
+	}
 	u.c, u.efforts = c, c.Efforts()
 }
 

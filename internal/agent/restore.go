@@ -83,5 +83,6 @@ func (a *Agent) restoreTurn(index int, point rewindPoint, hash string) error {
 	}
 	a.Session, a.transcript = s, t
 	a.notes, a.Estimate = nil, 0
+	a.retireWorkers()
 	return nil
 }

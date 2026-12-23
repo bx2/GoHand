@@ -62,15 +62,16 @@ func (o Outcome) OK() bool     { return o.Status == "replied" || o.Status == "do
 func failed(err error) Outcome { return Outcome{"error", err.Error()} }
 
 type Agent struct {
-	team        *agentTeam
-	standbys    int
-	standingIDs []string
-	view        *callView
-	self        *subagent
-	initial     func() (string, error)
-	notifyMu    sync.Mutex
-	trace       session.Recorder
-	timer       responseTimer
+	team         *agentTeam
+	standbys     int
+	standingIDs  []string
+	standbyTools []Item
+	view         *callView
+	self         *subagent
+	initial      func() (string, error)
+	notifyMu     sync.Mutex
+	trace        session.Recorder
+	timer        responseTimer
 	transcript
 	Session            session.Session
 	Config             config.Config
@@ -281,19 +282,20 @@ func (a *Agent) repair() {
 }
 
 func (a *Agent) withWriter(fn func() error) error {
-	return a.Session.WithWriter(func(fresh session.Session) error {
+	write := func(fresh session.Session) error {
 		if err := a.refresh(fresh); err != nil {
 			return err
 		}
 		a.issue = nil
-		if a.team != nil && a.self == nil {
-			a.team.refresh(a.Session.State)
-		}
 		return fn()
-	})
+	}
+	if a.self != nil || a.team == nil {
+		return a.Session.WithWriter(write)
+	}
+	return a.team.withWriter(write)
 }
 
-func (a *Agent) refresh(fresh session.Session) error {
+func (a *Agent) checkBinding(fresh session.Session) error {
 	// Model and effort can be overridden on resume. The endpoint and
 	// native transcript format, however, belong to the saved session.
 	saved, err := fresh.Config()
@@ -307,6 +309,15 @@ func (a *Agent) refresh(fresh session.Session) error {
 	// without moving this conversation. Never write back the stale binding.
 	if saved.Auth != a.Config.Auth || saved.KeyEnv != a.Config.KeyEnv || !maps.Equal(saved.ProviderAuth, a.Config.ProviderAuth) {
 		return errors.New("the session login changed; reopen the session before continuing")
+	}
+	return nil
+}
+
+func (a *Agent) refresh(fresh session.Session) error {
+	if a.self != nil || a.team == nil {
+		if err := a.checkBinding(fresh); err != nil {
+			return err
+		}
 	}
 	previous := a.Session
 	if fresh.State.Hash != previous.State.Hash || fresh.HasToolProgress() || previous.HasToolProgress() {
@@ -387,6 +398,9 @@ func (a *Agent) update(c config.Config, explicitModel bool) error {
 		a.Client.Close()
 	}
 	a.Config, a.Session, a.transcript = c, next.Session, next.transcript
+	if switching {
+		a.retireWorkers()
+	}
 	a.prompt, a.notes, a.Estimate = next.prompt, next.notes, next.Estimate
 	if edit != nil {
 		a.notify("context_edit", edit)

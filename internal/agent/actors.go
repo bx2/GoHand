@@ -61,6 +61,7 @@ func (a *Agent) prepareStandbys(ctx context.Context) error {
 	}
 	a.standbys = 0
 	a.standingIDs = ids
+	a.standbyTools = a.tools
 	a.tools = actorTools(a.tools, ids)
 	for _, j := range ready {
 		j.worker.tools = slices.Clip(a.tools)
@@ -198,6 +199,7 @@ func (a *Agent) handoff(ctx context.Context, cancel context.CancelFunc, batch *c
 		g.mu.Lock()
 		delete(g.jobs, id)
 		close(j.done)
+		g.releaseIdle()
 		g.mu.Unlock()
 	}()
 	return true

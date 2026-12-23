@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -313,6 +314,12 @@ func TestSubagentOutlivesParentTurn(t *testing.T) {
 	submit(t, a, "parent")
 	if a.Session.State.Calls != 2 {
 		t.Fatal(a.Session.State)
+	}
+	if err := a.Session.Remove(false); !errors.Is(err, files.ErrBusy) {
+		t.Fatalf("unprotected worker: %v", err)
+	}
+	if err := a.Session.WithWriter(func(session.Session) error { return nil }); !errors.Is(err, files.ErrBusy) {
+		t.Fatalf("concurrent writer: %v", err)
 	}
 	close(release)
 	select {
