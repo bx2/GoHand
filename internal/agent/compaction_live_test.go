@@ -2,7 +2,7 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"slices"
@@ -118,8 +118,13 @@ func (m migration) score(r model.Result) Item {
 	var got Item
 	var path string
 	if r.Status == "completed" && !r.Refused && len(r.Calls) == 1 && r.Calls[0].Name == "write_json" {
-		args, err := r.Calls[0].Arguments()
-		if err == nil && len(args) == 2 {
+		// Decode both JSON layers strictly. A last-wins decoder can grade
+		// conflicting paths or duplicate file fields as a correct edit.
+		args := obj.As(r.Calls[0].Args)
+		if raw, ok := r.Calls[0].Args.(string); ok && json.Unmarshal([]byte(raw), &args) != nil {
+			args = nil
+		}
+		if len(args) == 2 {
 			path = args.String("path")
 			if json.Unmarshal([]byte(args.String("content")), &got) != nil {
 				got = nil
@@ -205,6 +210,23 @@ func TestCompactionScore(t *testing.T) {
 	}
 }
 
+func TestCompactionScoreDuplicateKeys(t *testing.T) {
+	m := migration{name: "visibility", old: Item{"public": false}}
+	score := func(raw string) bool {
+		r := model.Result{Status: "completed", Calls: []model.Call{{Name: "write_json", Args: raw}}}
+		return m.score(r).Bool("pass")
+	}
+	if !score(`{"path":"deploy/visibility/v2.json","content":"{\"public\":false}"}`) {
+		t.Fatal("rejected valid wire arguments")
+	}
+	if score(`{"path":"other.json","path":"deploy/visibility/v2.json","content":"{\"public\":false}"}`) {
+		t.Error("accepted duplicate path")
+	}
+	if score(`{"path":"deploy/visibility/v2.json","content":"{\"public\":true,\"public\":false}"}`) {
+		t.Error("accepted duplicate field")
+	}
+}
+
 // A local alternative, only for the plain-text Responses results in this
 // pilot. Like serialize, budget 2,000 characters, but keep both ends.
 func trimOldResults(items []Item, p *plan) []Item {
@@ -282,6 +304,8 @@ func TestLiveCompaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Use the pilot rates for estimates even without a local pricing catalog.
+	c.Pricing = Item{"input": 8e-6, "cached_input": 0.4e-6, "cache_write": 10e-6, "output": 40e-6}
 	_, _, _, keep := c.Budgets()
 	// Balance position and immediate predecessor within each block.
 	arms := []string{"trim", "whole", "gohand", "intact"}
