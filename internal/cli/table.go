@@ -19,23 +19,25 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-// Use Glamour's parser and ANSI elements, but lay out GFM tables before
-// rendering the document: Glamour forces its tables to full width without edges.
+// Lay out tables and Mermaid diagrams at the available terminal width before
+// passing the rest of the document to Glamour's ANSI renderer.
 type replyRenderer struct {
-	parser parser.Parser
-	blocks renderer.Renderer
-	inline *md.ANSIRenderer
-	ctx    md.RenderContext
-	width  int
-	border lipgloss.Style
-	dir    string
-	links  map[string]string
-	native map[string]string
+	parser  parser.Parser
+	blocks  renderer.Renderer
+	inline  *md.ANSIRenderer
+	ctx     md.RenderContext
+	width   int
+	border  lipgloss.Style
+	dir     string
+	links   map[string]string
+	native  map[string]string
+	mermaid mermaidCache
 }
 
 func newReplyRenderer(width int, styles *md.StyleConfig) *replyRenderer {
 	markdown := goldmark.New(goldmark.WithExtensions(extension.GFM, extension.DefinitionList),
-		goldmark.WithParserOptions(parser.WithAutoHeadingID()))
+		goldmark.WithParserOptions(parser.WithAutoHeadingID(), parser.WithBlockParsers(
+			util.Prioritized(replyFenceParser{parser.NewFencedCodeBlockParser()}, 699))))
 	// Keep logical lines intact until the last layout step, so the clipboard
 	// can distinguish terminal wraps from newlines in code and lists.
 	opts := md.Options{Styles: *styles, InlineTableLinks: true}
@@ -55,10 +57,10 @@ func newReplyRenderer(width int, styles *md.StyleConfig) *replyRenderer {
 
 func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, error) {
 	var grids []*tableText
-	var tables []*gfm.Table
+	var blocks []ast.Node
 	r.links, r.native = nil, nil
 	allowLinks := !bytes.Contains(src, []byte("&#")) || !strings.Contains(html.UnescapeString(string(src)), "\x1b")
-	if bytes.ContainsAny(src, "|[:") || bytes.Contains(src, []byte("www.")) {
+	if bytes.ContainsAny(src, "|[:`~") || bytes.Contains(src, []byte("www.")) {
 		_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 			if !entering {
 				return ast.WalkContinue, nil
@@ -66,7 +68,11 @@ func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, 
 			var href []byte
 			switch node := n.(type) {
 			case *gfm.Table:
-				tables = append(tables, node)
+				blocks = append(blocks, node)
+			case *ast.FencedCodeBlock:
+				if _, closed := node.AttributeString("mermaid"); closed {
+					blocks = append(blocks, node)
+				}
 			case *ast.Link:
 				href = node.Destination
 			case *ast.Image:
@@ -80,22 +86,36 @@ func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, 
 			return ast.WalkContinue, nil
 		})
 	}
-	for _, t := range tables {
-		grid, layout, err := r.grid(t, src)
-		if err != nil {
-			return "", nil, err
-		}
-		if layout != nil {
-			grids = append(grids, layout)
+	for _, block := range blocks {
+		var grid string
+		switch b := block.(type) {
+		case *gfm.Table:
+			var layout *tableText
+			var err error
+			grid, layout, err = r.grid(b, src)
+			if err != nil {
+				return "", nil, err
+			}
+			if layout != nil {
+				grids = append(grids, layout)
+				// Reserve selection metadata for actual table rows, not lookalike
+				// borders in diagrams or code. text() strips NUL from the input.
+				grid = "\x00" + strings.ReplaceAll(grid, "\n", "\n\x00")
+			}
+		case *ast.FencedCodeBlock:
+			grid = r.mermaid.render(b, src, r.blockWidth(b))
+			if grid == "" {
+				continue
+			}
 		}
 		// Glamour decodes entities and backslash escapes in text nodes. The
-		// cells have already gone through that step, so keep them literal.
+		// rendered grids are already terminal text, so keep them literal.
 		start := len(src)
 		src = append(src, '\n')
 		src = append(src, literalGrid.Replace(grid)...)
 		src = append(src, '\n')
-		parent := t.Parent()
-		parent.ReplaceChild(parent, t, ast.NewTextSegment(gmtext.NewSegment(start, len(src))))
+		parent := block.Parent()
+		parent.ReplaceChild(parent, block, ast.NewTextSegment(gmtext.NewSegment(start, len(src))))
 	}
 	var out strings.Builder
 	out.Grow(len(src))
@@ -105,15 +125,19 @@ func (r *replyRenderer) render(src []byte, doc ast.Node) (string, []*tableText, 
 
 var literalGrid = strings.NewReplacer(`\`, `\\`, "&", "&amp;")
 
-func (r *replyRenderer) grid(t *gfm.Table, src []byte) (string, *tableText, error) {
+func (r *replyRenderer) blockWidth(block ast.Node) int {
 	width := r.width
-	for p := t.Parent(); p != nil; p = p.Parent() {
+	for p := block.Parent(); p != nil; p = p.Parent() {
 		switch p.Kind() {
 		case ast.KindBlockquote, ast.KindListItem:
 			width -= 2
 		}
 	}
-	width = max(1, width)
+	return max(1, width)
+}
+
+func (r *replyRenderer) grid(t *gfm.Table, src []byte) (string, *tableText, error) {
+	width := r.blockWidth(t)
 	var rows [][]string
 	for row := t.FirstChild(); row != nil; row = row.NextSibling() {
 		cells := make([]string, 0, len(t.Alignments))

@@ -113,6 +113,10 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 		return reply
 	}
 	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
+		tableRow := strings.Contains(line, "\x00")
+		if tableRow {
+			line = strings.ReplaceAll(line, "\x00", "")
+		}
 		line = m.renderer.markdownLine(strings.TrimRight(line, " "))
 		if line == "" && len(reply.rows) == 0 {
 			continue
@@ -123,7 +127,7 @@ func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tab
 			line = strings.TrimPrefix(line, "▌ ")
 		}
 		row, col := len(reply.rows), ansi.StringWidth(prefix)
-		if len(grids) > 0 && grids[0].consume(&reply.runs, row, col, line) {
+		if tableRow && len(grids) > 0 && grids[0].consume(&reply.runs, row, col, line) {
 			if len(grids[0].lines) == 0 {
 				grids = grids[1:]
 			}
