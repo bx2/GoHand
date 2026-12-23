@@ -82,6 +82,21 @@ func (p *PendingSettings) beforeSwitch(c config.Config) (Settings, bool) {
 	return Settings{}, false
 }
 
+var errSettingsLoginChanged = errors.New("the login changed; reopen the session before changing levels")
+
+// SetModel resolves automatic auth again. A switch must stay on the same
+// login each time it's rebuilt, from the preview through the disk write.
+func setSettingsModel(c *config.Config, model string) error {
+	scope := c.OptionScope
+	if err := c.SetModel(model); err != nil {
+		return err
+	}
+	if c.OptionScope != scope {
+		return errSettingsLoginChanged
+	}
+	return nil
+}
+
 func (p PendingSettings) previewFrom(base config.Config) (*PendingSettings, error) {
 	preview := base
 	if current, ok := p.beforeSwitch(base); ok {
@@ -93,7 +108,7 @@ func (p PendingSettings) previewFrom(base config.Config) (*PendingSettings, erro
 		if !p.Switch {
 			return nil, fmt.Errorf("cannot apply settings for %s to %s", p.Model, base.Model)
 		}
-		if err := preview.SetModel(p.Model); err != nil {
+		if err := setSettingsModel(&preview, p.Model); err != nil {
 			return nil, err
 		}
 	}
@@ -158,7 +173,7 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 	}
 	previous := saved
 	if saved.Model != c.Model {
-		if err := saved.SetModel(c.Model); err != nil {
+		if err := setSettingsModel(&saved, c.Model); err != nil {
 			return err
 		}
 	}
@@ -227,7 +242,7 @@ type SettingsResult struct {
 func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 	r := SettingsResult{Change: p}
 	if p.Preview.OptionScope != a.Config.OptionScope {
-		r.Config, r.Err = a.Config, errors.New("the login changed; reopen the session before changing levels")
+		r.Config, r.Err = a.Config, errSettingsLoginChanged
 		return r
 	}
 	// The UI may have queued this batch while its predecessor was still
@@ -271,7 +286,7 @@ func (a *Agent) applyEdit(s Settings, resolved config.Config, shownTier string) 
 		if !s.Switch {
 			return fmt.Errorf("cannot apply settings for %s to %s", s.Model, c.Model)
 		}
-		if err := c.SetModel(s.Model); err != nil {
+		if err := setSettingsModel(&c, s.Model); err != nil {
 			return err
 		}
 	}

@@ -2081,3 +2081,38 @@ func TestPastedCommandArgumentKeepsWhitespace(t *testing.T) {
 		t.Fatal("paste lost indentation or trailing newline", u.queued)
 	}
 }
+
+func TestTemplateQuoteDeterminesLiveArguments(t *testing.T) {
+	const markers = "[Image #1] [Pasted text #1 +22 lines]"
+	body := strings.Repeat("    private\n", 21)
+	for _, tc := range []struct {
+		name, template, prefix, want string
+		images                       int
+	}{
+		{"quoted", "> $ARGUMENTS", "", "> " + markers, 0},
+		{"inline", "Review $ARGUMENTS", "> ", "Review > [Image #1] " + body, 1},
+		{"literal", "Example " + markers + "\n> $ARGUMENTS", "", "Example " + markers + "\n> " + markers, 0},
+		{"both", "> $ARGUMENTS\n\n$ARGUMENTS", "", "> " + markers + "\n\n[Image #1] " + body, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := sessionApp(t, config.OpenAI)
+			u.cancel = func() {}
+			if err := os.MkdirAll(config.Path("commands"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(config.Path("commands", "check.md"), []byte(tc.template), 0600); err != nil {
+				t.Fatal(err)
+			}
+			u.editor.Insert("/check " + tc.prefix)
+			u.addImage(shotA)
+			u.paste(body)
+			u.key(termui.Enter)
+			if len(u.queued) != 1 {
+				t.Fatal("expected one prompt")
+			}
+			if got := u.queued[0]; got.Text != tc.want || len(got.Images) != tc.images {
+				t.Fatalf("got %q with %d images; want %q with %d", got.Text, len(got.Images), tc.want, tc.images)
+			}
+		})
+	}
+}

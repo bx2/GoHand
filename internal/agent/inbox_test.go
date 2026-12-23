@@ -519,6 +519,44 @@ func TestSwitchAfterShrinkChecksDestinationEstimate(t *testing.T) {
 	}
 }
 
+func TestSwitchAfterFinalResponseShrink(t *testing.T) {
+	const mini = "gpt-5.4-mini"
+	settings := Item{"context_window": 500000, "model_options": Item{mini: Item{"context_window": 272000}}}
+	a, requests := conversation(t, settings, []Item{say("finished")}, []Item{say("answer")}, []Item{say("unexpected")})
+	if err := a.AddContext(strings.Repeat("old ", 246000)); err != nil {
+		t.Fatal(err)
+	}
+	a.Notify = func(kind string, d Item) {
+		if kind == "assistant" {
+			// The measured prefix fits, but Mini must use the larger transcript estimate.
+			a.Session.State.Context = 182000
+			if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "272000"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	submit(t, a, strings.Repeat("now ", 25000))
+	a.Notify = nil
+	if a.Config.Window != 272000 {
+		t.Fatal("final-response shrink was not applied", a.Config.Window)
+	}
+	a.AcknowledgeSettings(false)
+	a.TakePending() // The terminal drains the inbox even without a follow-up.
+
+	if _, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: mini}); err != nil {
+		t.Fatal(err)
+	}
+	r := a.FinishSettings()
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "/compact") || r.ModelSelected {
+		t.Error("expected a /compact rejection", r.Config.Model, r.Err)
+	}
+	a.AcknowledgeSettings(r.Err != nil)
+	submit(t, a, "second")
+	if len(*requests) != 2 || (*requests)[1]["model"] != config.DefaultModel || len((*requests)[1].Objects("tools")) == 0 {
+		t.Fatal("expected the original model without a summary", len(*requests), a.Config.Model)
+	}
+}
+
 func TestRejectionCannotRepricePendingSwitch(t *testing.T) {
 	for _, order := range []string{"switch", "another edit"} {
 		t.Run(order, func(t *testing.T) {

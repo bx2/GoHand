@@ -94,6 +94,7 @@ type app struct {
 	c               config.Config
 	efforts         []string
 	levelSave       func() error
+	levelRollback   bool
 	pendingSettings *agent.PendingSettings
 	modelChoice     uint64
 	s               session.Session
@@ -359,7 +360,7 @@ func (u *app) run() {
 		}
 		if dirty {
 			u.screen.Paint(u.rows, x, y, u.cursorStyle(), u.placements)
-			dirty = u.finishLevelSave()
+			dirty = u.afterLevelPaint()
 		}
 		timeout := 25
 		if u.activityRow >= 0 && accent != "" {

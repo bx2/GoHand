@@ -105,6 +105,9 @@ func (e *Editor) edit(start, end int, s string) {
 	e.dropped = e.dropped || len(e.redo) != 0
 	e.redo = nil
 	left, right := e.Text[:start], e.Text[end:]
+	// Prepending a quote leaves the cursor in the untouched suffix. Count
+	// any bytes gained by renumbering markers before that cursor only.
+	offset := max(0, e.At-end)
 	next := left + s + right
 	// Only occurrences outside the edited range retain their attachment.
 	// If this edit also creates an identical literal (even across a join),
@@ -119,6 +122,7 @@ func (e *Editor) edit(start, end int, s string) {
 			}
 			replacement := bind(value, next)
 			left = strings.ReplaceAll(left, key, replacement)
+			offset += strings.Count(right[:offset], key) * (len(replacement) - len(key))
 			right = strings.ReplaceAll(right, key, replacement)
 			next = left + s + right
 			delete(*bindings, key) // bind has already cloned this map
@@ -126,18 +130,14 @@ func (e *Editor) edit(start, end int, s string) {
 	}
 	rebind(&e.Images, e.BindImage)
 	rebind(&e.Pastes, e.BindPaste)
-	e.Text, e.At = next, len(left)+len(s)
+	e.Text, e.At = next, len(left)+len(s)+offset
 	if end > start {
 		e.PruneBindings()
 	}
 }
 
 // Prepend keeps the cursor in place relative to the original draft.
-func (e *Editor) Prepend(s string) {
-	at := e.At
-	e.edit(0, 0, s)
-	e.At += at
-}
+func (e *Editor) Prepend(s string) { e.edit(0, 0, s) }
 
 func (e *Editor) Insert(s string)         { e.edit(e.At, e.At, s) }
 func (e *Editor) Replace(n int, s string) { e.edit(e.At-n, e.At, s) }

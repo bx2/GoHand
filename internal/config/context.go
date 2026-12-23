@@ -335,21 +335,30 @@ func Expand(c Config, text string) (string, bool) {
 	if !ok {
 		return text, false
 	}
-	return cmd.Expand(strings.TrimSpace(args)), true
+	expanded, _ := cmd.Expand(strings.TrimSpace(args))
+	return expanded, true
 }
 
-// Expand trims the template, never the supplied content. The terminal
-// strips command syntax before substituting a collapsed paste into args.
-func (cmd Command) Expand(args string) string {
+// Expand also reports where each copy of args starts. The terminal must
+// distinguish the user's attachment markers from examples in the template.
+func (cmd Command) Expand(args string) (string, []int) {
 	body := strings.TrimSpace(cmd.Body)
 	if args == "" {
-		return strings.TrimSpace(strings.ReplaceAll(body, "$ARGUMENTS", ""))
+		return strings.TrimSpace(strings.ReplaceAll(body, "$ARGUMENTS", "")), nil
 	}
-	if strings.Contains(body, "$ARGUMENTS") {
-		return strings.ReplaceAll(body, "$ARGUMENTS", args)
+	parts := strings.Split(body, "$ARGUMENTS")
+	if len(parts) == 1 {
+		if body != "" {
+			body += "\n\n"
+		}
+		return body + args, []int{len(body)}
 	}
-	if body == "" {
-		return args
+	var offsets []int
+	at := 0
+	for _, part := range parts[:len(parts)-1] {
+		at += len(part)
+		offsets = append(offsets, at)
+		at += len(args)
 	}
-	return body + "\n\n" + args
+	return strings.Join(parts, args), offsets
 }

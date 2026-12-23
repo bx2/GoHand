@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/obj"
 	"gohand/internal/session"
@@ -479,6 +480,16 @@ func (a *Agent) UpdateAuth(c config.Config) error {
 		if err != nil {
 			return err
 		}
+		previous := saved
+		if saved.OptionScope != a.Config.OptionScope {
+			// Config already applied the new automatic login. Compare against
+			// the saved budget before that lookup, not the temporary model's.
+			raw, err := files.Object(a.Session.File("config.json"))
+			if err != nil {
+				return err
+			}
+			previous.Window = raw.Int("context_window")
+		}
 		// Resolve both selections independently. The running session may be
 		// using a temporary model or speed which must not be written to disk.
 		next := a.Config
@@ -494,6 +505,9 @@ func (a *Agent) UpdateAuth(c config.Config) error {
 			return err
 		}
 		if err := saved.Check(); err != nil {
+			return err
+		}
+		if err := a.checkWindow(previous, saved); err != nil {
 			return err
 		}
 		if err := a.Session.SaveConfig(saved); err != nil {

@@ -100,6 +100,13 @@ func (u *app) changeLevel(next config.Config, field string) {
 	}
 }
 
+// Only clear a rollback that was just painted. Settling the preview can
+// cause another rollback before the next terminal read.
+func (u *app) afterLevelPaint() bool {
+	u.levelRollback = false
+	return u.finishLevelSave()
+}
+
 // Return true if a failed save needs another frame.
 func (u *app) finishLevelSave() bool {
 	if u.levelSave == nil {
@@ -108,6 +115,7 @@ func (u *app) finishLevelSave() bool {
 	save := u.levelSave
 	u.levelSave = nil
 	if err := save(); err != nil {
+		u.levelRollback = true
 		u.flash = ""
 		u.error(err)
 		return true

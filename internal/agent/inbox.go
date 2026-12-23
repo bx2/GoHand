@@ -242,7 +242,8 @@ func (a *Agent) TakePending() []QueuedInput {
 		a.inboxMu.Lock()
 		a.guardInput(used)
 	}
-	a.guardShrink = false
+	// A final response can leave the new window unused. Keep guarding
+	// model switches and late input until the loop starts the next request.
 	return a.takeInputsLocked(func(q QueuedInput) bool { return q.mail == nil })
 }
 

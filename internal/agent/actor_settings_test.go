@@ -70,7 +70,7 @@ func TestRejectedDraftDoesNotBlockActorMail(t *testing.T) {
 }
 
 func TestLateActorMailAfterWindowShrink(t *testing.T) {
-	a, _ := conversation(t, nil)
+	a, requests := conversation(t, nil, []Item{say("ok")})
 	defer a.Close()
 	a.guardShrink = true
 	a.Session.State.Context = inputLimit(a.Config) // validation succeeded with no headroom left
@@ -81,8 +81,14 @@ func TestLateActorMailAfterWindowShrink(t *testing.T) {
 	if a.addPendingInput(t.Context()) || a.InputHeld() || len(a.TakePending()) != 0 {
 		t.Fatal("oversized mail should neither force a summary nor become a draft")
 	}
-	if !a.addPendingInput(t.Context()) || a.hasPending() || strings.Count(obj.Compact(a.Items()), "late message") != 1 {
-		t.Fatal("mail was not preserved for the following step")
+	// Draining the terminal inbox isn't a new model step. Deliver the
+	// held mail when the user explicitly starts the next turn.
+	if a.addPendingInput(t.Context()) || !a.hasPending() {
+		t.Fatal("draining terminal input released or lost oversized mail")
+	}
+	submit(t, a, "continue")
+	if a.hasPending() || len(*requests) != 1 || strings.Count(obj.Compact((*requests)[0]["input"]), "late message") != 1 {
+		t.Fatal("mail was not delivered exactly once on the next turn")
 	}
 }
 

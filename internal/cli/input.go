@@ -90,6 +90,10 @@ func (u *app) key(k string) {
 	}
 	defer u.pruneDrafts()
 	u.finishLevelSave()
+	// This key may itself have rolled back the displayed speed or effort.
+	if k == termui.Enter && u.levelRollback && u.view == nil && u.panel == nil && !u.searching {
+		return
+	}
 	if strings.HasPrefix(k, "\x1b]") {
 		u.background(k)
 		return
@@ -489,13 +493,14 @@ func (u *app) submit(raw string) {
 		u.userShell(v)
 		return
 	}
-	modelText := expandPastes(raw, u.editor.Pastes)
+	args, prompt, offsets := raw, raw, []int{0}
 	if !literal && strings.HasPrefix(v, "/") {
 		if u.slash(cmd, rest) {
 			return
 		}
 		if template, ok := config.Commands(u.c)[cmd[1:]]; ok {
-			modelText = template.Expand(expandPastes(rest, u.editor.Pastes))
+			args = rest
+			prompt, offsets = template.Expand(args)
 		} else if !strings.Contains(cmd[1:], "/") && !files.Exists(cmd) {
 			u.say("No command " + cmd + ". /help lists them; a space first sends it to the model.")
 			u.editor.Set(raw)
@@ -507,7 +512,7 @@ func (u *app) submit(raw string) {
 		u.login()
 		return
 	}
-	msg := u.composePrompt(raw, modelText)
+	msg := u.composePrompt(args, prompt, offsets)
 	draft := u.rememberDraft(raw, msg)
 	if u.busy() {
 		u.queue(draft, msg)
@@ -870,12 +875,13 @@ func (u *app) imagePath(raw string) string {
 }
 
 func (u *app) compose(v string) agent.Message {
-	return u.composePrompt(v, expandPastes(v, u.editor.Pastes))
+	return u.composePrompt(v, v, []int{0})
 }
 
-// Only visible draft markers bind screenshots. File paths, on the other
-// hand, can come from the prompt itself, including a command template.
-func (u *app) composePrompt(draft, prompt string) agent.Message {
+// Use the final line layout for quotes, but only bind markers that came
+// from the draft. Neither template examples nor paste contents can attach
+// a screenshot. File paths can still come from the full expanded prompt.
+func (u *app) composePrompt(args, prompt string, offsets []int) agent.Message {
 	m := agent.Message{Text: prompt}
 	seen := map[string]bool{}
 	add := func(url string) {
@@ -885,11 +891,30 @@ func (u *app) composePrompt(draft, prompt string) agent.Message {
 		}
 		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
 	}
-	for _, marker := range imageMarker.FindAllString(unquoted(draft), -1) {
-		if url := u.editor.Images[marker]; url != "" && !seen[marker] {
-			add(url)
-			seen[marker] = true
+	markers := draftMarker.FindAllStringIndex(args, -1)
+	var text strings.Builder
+	last := 0
+	for _, at := range offsets {
+		for _, span := range markers {
+			start, end := at+span[0], at+span[1]
+			line := strings.LastIndexByte(prompt[:start], '\n') + 1
+			if strings.HasPrefix(prompt[line:], "> ") {
+				continue
+			}
+			key := prompt[start:end]
+			if body, ok := u.editor.Pastes[key]; ok {
+				text.WriteString(prompt[last:start])
+				text.WriteString(body)
+				last = end
+			} else if url := u.editor.Images[key]; url != "" && !seen[key] {
+				add(url)
+				seen[key] = true
+			}
 		}
+	}
+	if last != 0 {
+		text.WriteString(prompt[last:])
+		m.Text = text.String()
 	}
 	for _, raw := range imageName.FindAllString(unquoted(m.Text), -1) {
 		path := u.imagePath(raw)
