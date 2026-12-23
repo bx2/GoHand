@@ -163,9 +163,8 @@ func windowLabel(tokens int) string {
 	}
 }
 
-func (u *app) footer() string { return u.footerWidth(u.pane().width) }
-
-func (u *app) footerWidth(w int) string {
+func (u *app) footer() string {
+	w := u.pane().width
 	model := "  " + text(u.c.Model)
 	effort := ""
 	if icon := u.effortIcon(u.c.Effort); icon != "" {
@@ -220,7 +219,7 @@ func (u *app) footerWidth(w int) string {
 		}
 		size = windowLabel(window)
 		ratio := float64(max(0, min(used, window))) / float64(window)
-		right = fmt.Sprintf("◉ %.0f%%/%s", ratio*100, size)
+		right = fmt.Sprintf("▤ %.0f%%/%s", ratio*100, size)
 	}
 	if shortHint != "" && ansi.StringWidth(left+hint+right)+3 > w-4 {
 		hint = shortHint
@@ -398,7 +397,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 		}
 		return
 	}
-	if u.busy() {
+	if u.busy() || len(u.agents) > 0 || len(u.jobs) > 0 {
 		rows = append(rows, rule+" ┆")
 		rows = append(rows, u.progress(time.Now())...)
 	}
@@ -444,6 +443,9 @@ func (u *app) bottom() (rows []string, x, y int) {
 }
 
 func (u *app) frame() ([]string, int, int) {
+	if u.view != nil {
+		return u.workerFrame()
+	}
 	w, h := u.pane().width, u.pane().height
 	t := u.layout()
 	body := t.rows
@@ -478,7 +480,7 @@ func (u *app) frame() ([]string, int, int) {
 		rows[n-1] = dim + fmt.Sprintf("  ↓ %d newer lines · scroll down, PgDn or End", u.scroll)
 	}
 	u.selection.paint(rows[:visible], t.runs, start, w)
-	u.paintTopics(rows[:visible], t, start)
+	u.paintHover(rows[:visible], t, start)
 	u.placeImages(t.strips, start, start+visible)
 	copy(rows[n:], bottom)
 	for i, row := range rows {

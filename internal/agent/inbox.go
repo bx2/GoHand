@@ -25,6 +25,8 @@ func (r ShellOutput) text() string {
 }
 
 type QueuedInput struct {
+	mail     *agentMail
+	incoming *transfer
 	Message
 	Shell     *ShellOutput
 	ID        int
@@ -43,7 +45,7 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	a.nextInputID++
 	m.ID = a.nextInputID
 	// Never let a later message jump ahead of one waiting for the next call.
-	if !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
+	if (m.mail == nil || !m.mail.job && m.mail.completion == nil) && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
 		m.Forwarded = a.Client.Steering.Send(model.Steer{ID: m.ID, Text: m.Text, Images: m.Images})
 	}
 	a.inbox = append(a.inbox, m)
@@ -54,12 +56,14 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	return m
 }
 
-func (a *Agent) TakePending() []QueuedInput {
+func (a *Agent) hasPending() bool {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	in := a.inbox
-	a.inbox = nil
-	return in
+	return len(a.inbox) > 0
+}
+
+func (a *Agent) TakePending() []QueuedInput {
+	return a.takeInputs(func(q QueuedInput) bool { return q.mail == nil })
 }
 
 // A successor can be interrupted or retried after committing a steer. Its
@@ -98,7 +102,8 @@ func (a *Agent) steered(id int) {
 	m := a.inbox[i]
 	a.inbox = slices.Delete(a.inbox, i, i+1)
 	a.inboxMu.Unlock()
-	if m.Shell != nil {
+	a.received(m.incoming, "steer")
+	if m.Shell != nil || m.mail != nil {
 		a.recordContext(m.Text, m.Shell)
 	} else {
 		m.Images = model.SnapshotParts(a.Session.Path, m.Images)
@@ -115,7 +120,7 @@ func (a *Agent) requeue(id int) {
 	for i, m := range a.inbox {
 		if m.Forwarded && (id == 0 || m.ID == id) {
 			a.inbox[i].Forwarded = false
-			if m.Shell == nil {
+			if m.Shell == nil && m.mail == nil {
 				ids = append(ids, m.ID)
 			}
 		}
@@ -132,7 +137,7 @@ func (a *Agent) Unqueue(id int) bool {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	for i, m := range a.inbox {
-		if m.ID == id && m.Shell == nil && !m.Forwarded {
+		if m.ID == id && m.Shell == nil && m.mail == nil && !m.Forwarded {
 			a.inbox = slices.Delete(a.inbox, i, i+1)
 			return true
 		}

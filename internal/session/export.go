@@ -123,7 +123,11 @@ func (s Session) Report(web bool) string {
 		case "context_edit":
 			emit("Context", fmt.Sprintf("Edited context · %d → %d items", e.Int("before"), e.Int("after")))
 		case "compaction":
-			emit("Context", "Summarized earlier messages")
+			label := "Summarized earlier messages"
+			if e.String("method") == "trim" {
+				label = "Trimmed older tool results"
+			}
+			emit("Context", label)
 		case "interrupt":
 			emit("Interrupted", t)
 		}

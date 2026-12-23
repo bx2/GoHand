@@ -135,6 +135,7 @@ func (s *server) dispatch(method string, id any, p item) item {
 			if c.cancel != nil {
 				c.cancel()
 			}
+			c.agent.InterruptWorkers()
 			return success(item{})
 		}
 		msg, err := content(p["prompt"])
@@ -145,7 +146,7 @@ func (s *server) dispatch(method string, id any, p item) item {
 			return problem(-32000, "A prompt is already running in this session.")
 		}
 		if auth.Problem(c.agent.Config) != nil {
-			return problem(-32000, "Authentication required. Run `gohand login` in a terminal first.")
+			return problem(-32000, "Authentication required. Run `gohand auth chatgpt` or add an API key in a terminal first.")
 		}
 		ctx, cancel := context.WithCancel(s.ctx)
 		c.cancel = cancel

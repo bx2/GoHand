@@ -56,9 +56,34 @@ func TestMCPRefreshIsNotUserInput(t *testing.T) {
 	defer broker.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c := conversation{agent: a, broker: broker, s: &server{send: func(item) {}}, refresh: true, note: "editor-server", cancel: cancel}
+	c := conversation{agent: a, broker: broker, s: &server{ctx: t.Context(), send: func(item) {}}, refresh: true, note: "editor-server", cancel: cancel}
 	c.turn(ctx, 1, agent.Message{Text: "my actual prompt"})
 	if got := strings.Join(s.Prompts(), ","); got != "original,my actual prompt" {
 		t.Fatalf("history contains internal instructions: %q", got)
+	}
+}
+
+func TestEditorBrokerTracksRootAndWorkers(t *testing.T) {
+	b, err := mcp.Bind(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	c := conversation{s: &server{ctx: t.Context()}, broker: b}
+	c.brokerActivity("root", true)
+	c.event("agent_progress", item{"id": "child", "status": "running"})
+	c.brokerActivity("root", false)
+	c.event("agent_progress", item{"id": "child", "status": "running"})
+	if len(c.active) != 1 || !c.active["child"] {
+		t.Fatal(c.active)
+	}
+	c.brokerActivity("root", true)
+	c.event("agent_progress", item{"id": "child", "status": "done"})
+	if len(c.active) != 1 || !c.active["root"] {
+		t.Fatal(c.active)
+	}
+	c.brokerActivity("root", false)
+	if len(c.active) != 0 {
+		t.Fatal(c.active)
 	}
 }

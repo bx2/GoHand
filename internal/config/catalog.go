@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -14,17 +15,76 @@ import (
 //go:embed catalog.json
 var catalogData []byte
 
-type Catalog struct {
-	PlanFetched int64                        `json:"plan_fetched,omitempty"`
-	Models      map[string]obj.Object        `json:"models"`
-	Efforts     map[string]map[string]string `json:"efforts"`
+// Only the bundled catalog defines wire compatibility and paid tiers.
+// A public models sync updates the shared Catalog fields, never these rules.
+type bundledCatalog struct {
+	Catalog
+	Defaults struct {
+		OpenAI     string `json:"openai"`
+		OpenRouter string `json:"openrouter"`
+	} `json:"defaults"`
+	Picker struct {
+		ResponsesPrefix string        `json:"responses_prefix"`
+		ExcludeBundled  regexp.Regexp `json:"exclude_bundled"`
+	} `json:"picker"`
+	Families     []string `json:"families,omitempty"`
+	Capabilities struct {
+		Persistent           []string      `json:"persistent"`
+		Steering             regexp.Regexp `json:"mid_turn_steering"`
+		ResendReasoning      regexp.Regexp `json:"resend_reasoning"`
+		ToolReasoningContent regexp.Regexp `json:"tool_reasoning_content"`
+		MaxCompletionTokens  regexp.Regexp `json:"max_completion_tokens"`
+		ReasoningEffort      regexp.Regexp `json:"reasoning_effort"`
+	} `json:"capabilities"`
+	SpeedTiers map[string]speedTier `json:"speed_tiers,omitempty"`
 }
 
-var catalog Catalog
+type Catalog struct {
+	ProviderWindows map[string]int               `json:"provider_windows,omitempty"`
+	CatalogSynced   int64                        `json:"catalog_synced,omitempty"`
+	PlanWindows     map[string]int               `json:"plan_windows,omitempty"`
+	PlanFetched     int64                        `json:"plan_fetched,omitempty"`
+	Models          map[string]obj.Object        `json:"models"`
+	Efforts         map[string]map[string]string `json:"efforts"`
+}
 
-func init() {
+var (
+	catalog               = loadCatalog()
+	DefaultModel          = catalog.Defaults.OpenAI
+	RouterModel           = catalog.Defaults.OpenRouter
+	PersistentModel       = catalog.Capabilities.Persistent[0]
+	PersistentRequirement = "Persistent mode requires " + strings.Join(catalog.Capabilities.Persistent, " or ") + " on the OpenAI Responses API."
+)
+
+func loadCatalog() bundledCatalog {
+	var catalog bundledCatalog
 	if err := json.Unmarshal(catalogData, &catalog); err != nil {
 		panic(err)
+	}
+	return catalog
+}
+
+func (c Config) SupportsPersistent() bool {
+	return c.Provider == Responses && slices.Contains(catalog.Capabilities.Persistent, BaseModel(c.Model))
+}
+
+func (c Config) SupportsSteering() bool {
+	return catalog.Capabilities.Steering.MatchString(strings.ToLower(BaseModel(c.Model)))
+}
+
+// ChatCapabilities names wire fields supported or required by a model.
+type ChatCapabilities struct {
+	ResendReasoning, ToolReasoningContent, MaxCompletionTokens, ReasoningEffort bool
+}
+
+func (c Config) ChatCapabilities() ChatCapabilities {
+	slug := strings.ToLower(BaseModel(c.Model))
+	rules := &catalog.Capabilities
+	return ChatCapabilities{
+		ResendReasoning:      rules.ResendReasoning.MatchString(slug),
+		ToolReasoningContent: rules.ToolReasoningContent.MatchString(slug),
+		MaxCompletionTokens:  rules.MaxCompletionTokens.MatchString(slug),
+		ReasoningEffort:      rules.ReasoningEffort.MatchString(slug),
 	}
 }
 
@@ -36,7 +96,7 @@ func BaseModel(name string) string {
 	if catalog.Models[low].Get("pricing") != nil {
 		return low
 	}
-	for _, family := range []string{"claude-", "gemini-", "deepseek-", "kimi-", "qwen", "glm-", "minimax-", "grok-"} {
+	for _, family := range catalog.Families {
 		if i := strings.Index(low, family); i >= 0 {
 			return low[i:]
 		}
@@ -54,7 +114,29 @@ func BaseModel(name string) string {
 }
 
 func Window(name string) int {
-	if n := Cached().Models[name].Int("context_window"); n > 0 {
+	c := defaults()
+	c.Model = name
+	return c.catalogWindow()
+}
+
+func (c Config) catalogWindow() int {
+	name := c.Model
+	cache := Cached()
+	plan := c.optionScope() == "codex"
+	if n := cache.PlanWindows[name]; plan && n > 0 {
+		return n
+	}
+	if n := cache.ProviderWindows[c.OptionKey()]; n > 0 {
+		return n
+	}
+	if plan {
+		if n := cache.ProviderWindows["openai:"+name]; n > 0 {
+			return n
+		}
+	}
+	// Older caches merged plan limits into public entries without provenance.
+	legacy := cache.PlanWindows == nil && cache.PlanFetched > 0 && cache.CatalogSynced <= cache.PlanFetched && strings.HasPrefix(name, "gpt-")
+	if n := cache.Models[name].Int("context_window"); n > 0 && (plan || !legacy) {
 		return n
 	}
 	base := BaseModel(name)
@@ -74,14 +156,14 @@ func (c *Config) RefreshWindow() {
 			return
 		}
 		limit := c.Defaults.Int("context_window")
-		if opts := c.ModelOptions.Get(c.Model); opts["context_window"] != nil {
+		if opts := c.Options(); opts["context_window"] != nil {
 			limit = opts.Int("context_window")
 		}
 		if limit > 0 {
 			return
 		}
 	}
-	if window := Window(c.Model); window > 0 {
+	if window := c.catalogWindow(); window > 0 {
 		c.Window = window
 	}
 }
@@ -126,7 +208,7 @@ func (c Config) Efforts() []string {
 			services = []string{"openai", host}
 		}
 	outer:
-		for _, table := range []Catalog{Cached(), catalog} {
+		for _, table := range []Catalog{Cached(), catalog.Catalog} {
 			for _, service := range services {
 				for _, name := range []string{c.Model, plain, plain[strings.LastIndex(plain, "/")+1:], plain + "@default"} {
 					if s, ok := table.Efforts[service][name]; ok {
@@ -182,7 +264,7 @@ func ModelNames(c Config) []string {
 	}
 	var rest []string
 	for id := range catalog.Efforts["openai"] {
-		if strings.HasPrefix(id, "gpt-") && !strings.Contains(id, "healthcare") {
+		if strings.HasPrefix(id, catalog.Picker.ResponsesPrefix) && !catalog.Picker.ExcludeBundled.MatchString(id) {
 			if c.Provider == Chat {
 				id = "openai/" + id
 			}
@@ -190,7 +272,7 @@ func ModelNames(c Config) []string {
 		}
 	}
 	for id := range Cached().Models {
-		if c.Provider == Responses && strings.HasPrefix(id, "gpt-") || c.Provider == Chat && strings.Contains(id, "/") {
+		if c.Provider == Responses && strings.HasPrefix(id, catalog.Picker.ResponsesPrefix) || c.Provider == Chat && strings.Contains(id, "/") {
 			rest = append(rest, id)
 		}
 	}

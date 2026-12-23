@@ -52,6 +52,17 @@ func (u *app) activityLine(now time.Time) string {
 func (u *app) progress(now time.Time) []string {
 	w := u.pane().width
 	rows := []string{u.activityLine(now)}
+	if !u.busy() && len(u.agents) > 0 {
+		rows[0] = dim + "  Background agents · can edit files · /subagents"
+	}
+	if len(u.jobs) > 0 && !u.closing {
+		notice := ansi.Truncate(dim+fmt.Sprintf("  Background jobs · %d running · can edit files", len(u.jobs)), w, "…")
+		if u.busy() || len(u.agents) > 0 {
+			rows = append(rows, notice)
+		} else {
+			rows[0] = notice
+		}
+	}
 	if u.preview != nil && !u.closing {
 		// Show the latest descriptions, not the command text. Keep room
 		// for the prompt and queued messages on short terminals.
@@ -66,6 +77,15 @@ func (u *app) progress(now time.Time) []string {
 				label = fmt.Sprintf("%d. %s", i+1, label)
 			}
 			rows = append(rows, ansi.Truncate(rule+" │  "+dim+label, w, "…"))
+		}
+	}
+	if len(u.agents) > 0 && !u.closing {
+		limit := min(3, max(0, u.pane().height-7-len(u.queued)-len(rows)))
+		for _, agent := range u.agents[:min(limit, len(u.agents))] {
+			rows = append(rows, ansi.Truncate(rule+" │  "+dim+agentLine(agent), w, "…"))
+		}
+		if n := len(u.agents) - limit; n > 0 && limit > 0 {
+			rows = append(rows, ansi.Truncate(rule+" │  "+dim+fmt.Sprintf("+%d more running", n), w, "…"))
 		}
 	}
 	if u.running != "" {
@@ -320,6 +340,22 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 			if end == pos+1 {
 				used++
 			}
+		}
+		if id := result.String("job_id"); id != "" {
+			if n > 0 {
+				break
+			}
+			t.content(rule+branch+dim, rule+rest+dim, "Sent to background · job "+text(id))
+			if expanded {
+				commands := []Item{call.Get("args")}
+				if call["name"] == "parallel" {
+					commands = call.Get("args").Objects("commands")
+				}
+				for _, c := range commands {
+					t.expandedCommand(c, "", dim+"background", true)
+				}
+			}
+			return used
 		}
 		active, pending := links.pending[call.String("id")]
 		args := call.Get("args")

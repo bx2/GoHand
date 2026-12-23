@@ -40,7 +40,7 @@ func (u *app) draftImages(bottom, maxRows int) ([]termui.Placement, int) {
 	}
 	var images []*previewImage
 	seen := map[string]bool{}
-	for _, key := range imageMarker.FindAllString(u.editor.Text, -1) {
+	for _, key := range imageMarker.FindAllString(unquoted(u.editor.Text), -1) {
 		if len(images) == maxAttachments {
 			break
 		}
@@ -72,7 +72,7 @@ func (u *app) addUser(e Item) {
 	}
 	// Use markers only to transfer already prepared pixels. Never infer
 	// attachments from the caption, including after a session is reopened.
-	for _, key := range imageMarker.FindAllString(e.String("text"), -1) {
+	for _, key := range imageMarker.FindAllString(unquoted(e.String("text")), -1) {
 		draft := u.thumbnails[key]
 		if draft != nil && draft.url == images[0].url {
 			images[0] = draft

@@ -79,6 +79,55 @@ func doctorInstructions(c config.Config, row func(string, string, string)) {
 	check("global AGENTS.md", "globals.agents_path", c.GlobalAgentsPath, agents)
 }
 
+// Report local configuration, not provider availability or remaining quota.
+func doctorWallets(c config.Config, row func(string, string, string)) {
+	store, err := auth.Read()
+	if err != nil {
+		row("✗", "credentials", "cannot read auth.json")
+		return
+	}
+	provider := modelProvider(c)
+	selected := ""
+	if c.Auth != "none" {
+		selected = walletName(c)
+	}
+	wallet := func(id, label, env string) {
+		mark, detail := "–", "not configured"
+		if id == "codex" && store.HasPlan() {
+			mark, detail = "✓", "configured"
+		} else if store.Key(env) != "" {
+			mark, detail = "✓", "configured · "+keySource(store, env)
+		}
+		if id == selected {
+			detail += " · default"
+			if mark == "–" {
+				command := "gohand auth chatgpt"
+				if id != "codex" {
+					command = auth.KeyCommand(env)
+				}
+				mark, detail = "✗", detail+" — run `"+command+"`"
+			}
+		}
+		row(mark, label, detail)
+	}
+	openai, router := "OPENAI_API_KEY", "OPENROUTER_API_KEY"
+	switch provider {
+	case "openai":
+		openai = c.APIKeyEnv()
+	case "openrouter":
+		router = c.APIKeyEnv()
+	}
+	wallet("codex", "Codex subscription", "")
+	wallet("openai", "OpenAI API", openai)
+	wallet("openrouter", "OpenRouter", router)
+
+	if c.Auth == "none" || (provider == "custom" && store.Kind(c) == "none") {
+		row("✓", "credentials", "default endpoint uses no authentication")
+	} else if provider == "custom" {
+		row("✓", "credentials", "custom endpoint · "+keySource(store, c.APIKeyEnv()))
+	}
+}
+
 func doctor(ctx context.Context, o options) int {
 	if len(o.args) != 0 {
 		return problem(fmt.Errorf("usage: gohand doctor"))
@@ -88,7 +137,7 @@ func doctor(ctx context.Context, o options) int {
 		if mark == "✗" {
 			code = 1
 		}
-		fmt.Printf("  %s %-16s %s\n", mark, label, safe(detail))
+		fmt.Printf("  %s %-18s %s\n", mark, label, safe(detail))
 	}
 	fmt.Printf("GoHand %s doctor (%s, %s)\n", config.Version, runtime.GOOS, runtime.Version())
 	short, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -108,15 +157,11 @@ func doctor(ctx context.Context, o options) int {
 		row("✓", "shell", shell)
 	}
 	c, err := config.New(o.dir, true, o.settings, nil)
-	if err == nil {
-		doctorInstructions(c, row)
-	}
 	if err != nil {
 		row("✗", "settings", err.Error())
-	} else if auth.Problem(c) != nil {
-		row("✗", "credentials", "not configured — run `gohand login` or set an API key")
 	} else {
-		row("✓", "credentials", "configured")
+		doctorInstructions(c, row)
+		doctorWallets(c, row)
 	}
 	path := config.Path("auth.json")
 	if info, err := os.Lstat(path); err == nil {
@@ -154,11 +199,7 @@ func doctor(ctx context.Context, o options) int {
 			break
 		}
 	}
-	node := "no"
-	if _, err := exec.LookPath("node"); err == nil {
-		node = "yes"
-	}
-	row("✓", "tools", fmt.Sprintf("editor=%s, clipboard=%s, node=%s", editor, clip, node))
+	row("✓", "tools", fmt.Sprintf("editor=%s, clipboard=%s", editor, clip))
 	var total int64
 	var parts []string
 	for _, name := range []string{"sessions", "trash"} {

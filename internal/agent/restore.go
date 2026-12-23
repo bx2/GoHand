@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 
+	"gohand/internal/files"
 	"gohand/internal/session"
 )
 
@@ -65,6 +66,7 @@ func (a *Agent) rewind(shown *RewindPreview, index int) error {
 func (a *Agent) restoreTurn(index int, point rewindPoint, hash string) error {
 	s := a.Session
 	s.Status = "idle"
+	s.State.RewindID = files.ID(8)
 	s.State.Fresh = index == 0
 	s.State.Prefix = ""
 	s.State.Context = 0
@@ -73,7 +75,7 @@ func (a *Agent) restoreTurn(index int, point rewindPoint, hash string) error {
 	s.State.PersistentPrefix = point.PersistentPrefix
 	s.State.Pending = point.Recovery != nil
 	t := transcript{items: point.Items, hash: hash}
-	err := s.WithTranscriptBackup(func() error {
+	err := s.WithTranscriptBackup(false, func() error {
 		if err := t.persist(s, a.Config, point.Recovery); err != nil {
 			return err
 		}
@@ -85,5 +87,6 @@ func (a *Agent) restoreTurn(index int, point rewindPoint, hash string) error {
 	}
 	a.Session, a.transcript = s, t
 	a.notes, a.Estimate = nil, 0
+	a.retireWorkers()
 	return nil
 }

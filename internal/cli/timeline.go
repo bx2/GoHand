@@ -388,7 +388,11 @@ func (u *app) layoutHistory() timeline {
 		case "context_edit":
 			t.contextEdit(e)
 		case "compaction":
-			t.note("Summarized earlier messages", dim)
+			label := "Summarized earlier messages"
+			if e.String("method") == "trim" {
+				label = "Trimmed older tool results"
+			}
+			t.note(label, dim)
 		case "interrupt":
 			t.close(bad + "Interrupted" + dim + " · tell the model what to do instead")
 		case "error":

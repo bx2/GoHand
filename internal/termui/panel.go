@@ -9,6 +9,8 @@ import (
 
 type Choice struct{ Label, Hint string }
 type Panel struct {
+	WrapInput                                               bool
+	inputWidth                                              int
 	Title, Subtitle                                         string
 	Choices                                                 []Choice
 	Filter, AllowNew, Prompt, Secret, Effort, Speed, Window bool
@@ -35,6 +37,21 @@ func (p *Panel) filtered() []int {
 }
 
 func (p *Panel) Key(key string) bool {
+	if p.WrapInput && p.inputWidth > 0 && (key == Up || key == Down) {
+		lines, row, col := p.wrappedInput()
+		if key == Up {
+			row--
+		} else {
+			row++
+		}
+		if row >= 0 && row < len(lines) {
+			p.Input.At = lines[row].start + len(ansi.Truncate(lines[row].text, col, ""))
+			if row+1 < len(lines) && p.Input.At == lines[row+1].start {
+				p.Input.At = previous(p.Input.Before())
+			}
+		}
+		return false
+	}
 	list := p.filtered()
 	count := len(list)
 	at := -1
@@ -98,7 +115,20 @@ func (p *Panel) Rows(w, h int, accent, dim, band string) (rows []string, x, y in
 		}
 	}
 	rows = append(rows, "")
-	if p.Filter || p.Prompt {
+	if p.WrapInput && p.Prompt && !p.Secret {
+		p.inputWidth = max(1, w-3)
+		lines, row, col := p.wrappedInput()
+		room := max(1, h-len(rows)-2)
+		top := max(0, min(row-room/2, len(lines)-room))
+		x, y = 3+col, len(rows)+row-top
+		for i := top; i < min(len(lines), top+room); i++ {
+			prefix := "   "
+			if i == 0 {
+				prefix = accent + " › " + reset
+			}
+			rows = append(rows, prefix+lines[i].text)
+		}
+	} else if p.Filter || p.Prompt {
 		value, before := p.Input.Text, p.Input.Before()
 		if p.Secret {
 			value = strings.Repeat("•", len([]rune(value)))
@@ -191,4 +221,30 @@ func (p *Panel) Rows(w, h int, accent, dim, band string) (rows []string, x, y in
 		rows = rows[:h]
 	}
 	return
+}
+
+// Soft wraps are display-only. Byte offsets put the cursor back in the
+// original text when moving between terminal rows.
+type inputLine struct {
+	start int
+	text  string
+}
+
+func (p *Panel) wrappedInput() ([]inputLine, int, int) {
+	var lines []inputLine
+	offset, row := 0, 0
+	for source := range strings.SplitSeq(p.Input.Text, "\n") {
+		for part := range strings.SplitSeq(ansi.Hardwrap(source, p.inputWidth, true), "\n") {
+			lines = append(lines, inputLine{offset, part})
+			offset += len(part)
+		}
+		if ansi.StringWidth(lines[len(lines)-1].text) == p.inputWidth && offset == len(p.Input.Text) {
+			lines = append(lines, inputLine{offset, ""})
+		}
+		offset++
+	}
+	for row+1 < len(lines) && lines[row+1].start <= p.Input.At {
+		row++
+	}
+	return lines, row, ansi.StringWidth(p.Input.Text[lines[row].start:p.Input.At])
 }

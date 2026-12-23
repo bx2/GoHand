@@ -24,6 +24,8 @@ type conversation struct {
 	id       string
 	agent    *agent.Agent
 	broker   *mcp.Broker
+	brokerMu sync.Mutex
+	active   map[string]bool
 	note     string
 	refresh  bool
 	mu       sync.Mutex
@@ -41,7 +43,7 @@ func (c *conversation) close() {
 	}
 	c.mu.Unlock()
 	c.worker.Wait()
-	c.agent.Client.Close()
+	c.agent.Close()
 	c.broker.Close()
 }
 
@@ -99,8 +101,32 @@ func (c *conversation) follow(path, cmd string) {
 	}()
 }
 
+// The editor connection is available while any conversation is working,
+// including between foreground prompts. Idle sessions do not expose it.
+func (c *conversation) brokerActivity(id string, running bool) {
+	c.brokerMu.Lock()
+	defer c.brokerMu.Unlock()
+	if c.active[id] == running {
+		return
+	}
+	if running {
+		if len(c.active) == 0 {
+			c.active = map[string]bool{}
+			c.broker.Start(c.s.ctx)
+		}
+		c.active[id] = true
+	} else {
+		delete(c.active, id)
+		if len(c.active) == 0 {
+			c.broker.Stop()
+		}
+	}
+}
+
 func (c *conversation) event(kind string, d item) {
 	switch kind {
+	case "agent_progress":
+		c.brokerActivity(d.String("id"), d["status"] == "running")
 	case "model_call":
 		c.streamed.Reset()
 	case "text":
@@ -164,6 +190,9 @@ func (c *conversation) replay() {
 	for _, e := range c.agent.Session.Visible() {
 		switch kind := e.String("type"); kind {
 		case "user":
+			if e.Bool("context_only") {
+				continue
+			}
 			c.text("user_message_chunk", e.String("text"))
 			for _, image := range e.Objects("attachments") {
 				data, _, err := model.Attachment(c.agent.Session.Path, image.String("image_url"))
@@ -186,8 +215,9 @@ func (c *conversation) replay() {
 }
 
 func (c *conversation) turn(ctx context.Context, id any, msg agent.Message) {
-	c.broker.Start(ctx)
-	turn := agent.Turn{Message: msg, InitialContext: func() (string, error) { return config.ContextBlock(c.agent.Config, c.note) }}
+	c.brokerActivity("root", true)
+	cfg := c.agent.Config
+	turn := agent.Turn{Message: msg, InitialContext: func() (string, error) { return config.ContextBlock(cfg, c.note) }}
 	if c.refresh {
 		note := c.note
 		if note == "" {
@@ -196,7 +226,11 @@ func (c *conversation) turn(ctx context.Context, id any, msg agent.Message) {
 		turn.ResumeContext = "<context>\nMCP connections have been refreshed for this session. The current server list replaces the earlier list.\n" + note + "\n</context>\n\n"
 	}
 	outcome := c.agent.RunTurn(ctx, turn)
-	c.broker.Stop()
+	if !outcome.OK() {
+		c.agent.InterruptWorkers()
+	}
+	c.agent.Drain(ctx)
+	c.brokerActivity("root", false)
 	c.finishTool("failed", "")
 	reason := map[string]string{"replied": "end_turn", "done": "end_turn", "stopped_refusal": "refusal", "stopped_max_turns": "max_turn_requests", "context_full": "max_tokens"}[outcome.Status]
 	c.mu.Lock()

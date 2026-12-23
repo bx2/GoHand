@@ -95,6 +95,10 @@ func EditorServers(value any, dir string, global Servers) (Servers, error) {
 }
 
 func SessionServers(path string, servers Servers) error {
+	// Nested agents own their logs but borrow the same live editor connection.
+	for filepath.Base(filepath.Dir(path)) == "agents" {
+		path = filepath.Dir(filepath.Dir(path))
+	}
 	data, err := files.Object(filepath.Join(path, marker))
 	if err != nil {
 		return reconnect

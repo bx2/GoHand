@@ -23,7 +23,7 @@ func command(ctx context.Context, o options) int {
 	case "gc":
 		return cleanup(o)
 	case "update":
-		fmt.Printf("GoHand %s runs from source. Update the source checkout and run `go install ./cmd/gohand` from its root.\n", config.Version)
+		fmt.Printf("GoHand %s runs from source. Update the source checkout and run `./build.sh install` from its root.\n", config.Version)
 		return 0
 	case "models", "check":
 		return modelCommand(ctx, o)
@@ -31,7 +31,7 @@ func command(ctx context.Context, o options) int {
 		return trace(o)
 	case "mcp":
 		return mcpCommand(ctx, o)
-	case "login", "logout":
+	case "auth":
 		return accountCommand(ctx, o)
 	case "status":
 		return credentialStatus(o)

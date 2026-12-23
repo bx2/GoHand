@@ -40,6 +40,7 @@ func (u *app) rewind() {
 				return
 			}
 			u.s = u.a.Session
+			u.resetWorkers()
 			u.estimate = 0
 			u.reloadHistory()
 			u.editor.Set(u.restorePrompt(turns[index].Text, turns[index].Attachments))

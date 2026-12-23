@@ -167,7 +167,7 @@ func parallelTool(t *testing.T, s *sandbox, provider string) {
 			}
 			names = append(names, fn.String("name"))
 		}
-		if strings.Join(names, ",") != "bash,parallel" {
+		if strings.Join(names, ",") != "bash,parallel,spawn_agent,send_message,list_agents,wait_agent,stop_agent,wait_event,cancel_job" {
 			t.Error("unexpected tools", names)
 		}
 		if !chat {

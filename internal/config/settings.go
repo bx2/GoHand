@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"maps"
+	"strings"
 
 	"gohand/internal/files"
 	"gohand/internal/obj"
@@ -22,11 +23,13 @@ var settingGroups = map[string]map[string]string{
 		"agents_path":        "global_agents_path",
 	},
 	"api": {
-		"base_url":         "api_base",
-		"auth":             "auth",
-		"key_env":          "api_key_env",
-		"extra_params":     "request_extra",
-		"resend_reasoning": "send_reasoning",
+		"base_url":          "api_base",
+		"auth":              "auth",
+		"key_env":           "api_key_env",
+		"extra_params":      "request_extra",
+		"resend_reasoning":  "send_reasoning",
+		"mid_turn_steering": "mid_turn_steering",
+		"prompt_cache_key":  "prompt_cache_key",
 	},
 	"limits": {
 		"context_window":    "context_window",
@@ -53,6 +56,10 @@ var settingGroups = map[string]map[string]string{
 	"sessions": {
 		"auto_titles":      "session_titles",
 		"progress_updates": "progress_updates",
+	},
+	"subagents": {
+		"actors":        "actors",
+		"private_lines": "private_lines",
 	},
 	"shell": {
 		"timeout_s":   "bash_timeout_s",
@@ -82,6 +89,7 @@ func renameFields(o obj.Object, loading bool) {
 	for _, entry := range o.Get("model_options") {
 		rename(obj.As(entry), "max_image_bytes", "image_max_bytes")
 		rename(obj.As(entry), "extra_params", "request_extra")
+		rename(obj.As(entry), "resend_reasoning", "send_reasoning")
 	}
 }
 
@@ -108,6 +116,14 @@ func flattenSettings(o obj.Object) error {
 		delete(o, name)
 	}
 	renameFields(o, true)
+	for key, entry := range o.Get("model_options") {
+		if strings.Contains(strings.TrimSuffix(key, "*"), "*") {
+			return fmt.Errorf("models.overrides.%s: only a single trailing * is supported", key)
+		}
+		if _, err := windowPresets(obj.As(entry)["context_presets"]); err != nil {
+			return fmt.Errorf("models.overrides.%s.context_presets: %w", key, err)
+		}
+	}
 	return nil
 }
 
@@ -145,6 +161,8 @@ func groupSettings(o, original obj.Object) {
 	}
 }
 
+const MaxActors = 64
+
 func Load() (obj.Object, error) {
 	p := Path("config.json")
 	s, err := files.Object(p)
@@ -156,6 +174,17 @@ func Load() (obj.Object, error) {
 	}
 	if err = validateCompaction(s["compaction"]); err != nil {
 		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+	if v := s["actors"]; v != nil {
+		n, ok := v.(float64)
+		if !ok || n < 0 || n > MaxActors || n != float64(int(n)) {
+			return nil, fmt.Errorf("%s: subagents.actors must be an integer from 0 to %d", p, MaxActors)
+		}
+	}
+	if v := s["private_lines"]; v != nil {
+		if _, ok := v.(bool); !ok {
+			return nil, fmt.Errorf("%s: subagents.private_lines must be a boolean", p)
+		}
 	}
 	return s, nil
 }

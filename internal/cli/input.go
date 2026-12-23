@@ -67,6 +67,10 @@ func (u *app) key(k string) {
 		u.screen.Reset()
 		return
 	}
+	if u.view != nil {
+		u.workerKey(k)
+		return
+	}
 	if strings.HasPrefix(k, "\x1b[<") {
 		u.mouse(k)
 		return
@@ -460,7 +464,7 @@ func (u *app) submit(raw string) {
 	}
 	if !u.busy() && auth.Problem(u.c) != nil {
 		u.editor.Set(raw)
-		u.login()
+		u.auth()
 		return
 	}
 	modelText = u.expandPastes(modelText)
@@ -556,13 +560,38 @@ func (u *app) userShell(s string) {
 	}
 }
 
+// Markdown quote lines are literal, even if they mention a live draft
+// marker or a local image path. Keep the original text for the model.
+var quoteLine = regexp.MustCompile(`(?m)^> [^\n]*`)
+
+func unquoted(text string) string {
+	if !strings.Contains(text, "> ") {
+		return text
+	}
+	return quoteLine.ReplaceAllString(text, "")
+}
+
+func replaceUnquoted(text string, pattern *regexp.Regexp, replace func(string) string) string {
+	if !strings.Contains(text, "> ") {
+		return pattern.ReplaceAllStringFunc(text, replace)
+	}
+	var out strings.Builder
+	for line := range strings.SplitAfterSeq(text, "\n") {
+		if !strings.HasPrefix(line, "> ") {
+			line = pattern.ReplaceAllStringFunc(line, replace)
+		}
+		out.WriteString(line)
+	}
+	return out.String()
+}
+
 var draftMarker = regexp.MustCompile(`\[(?:Image #\d+|Pasted text #\d+ \+\d+ lines)\]`)
 
 func (u *app) expandPastes(draft string) string {
 	if len(u.pastes) == 0 {
 		return draft
 	}
-	return draftMarker.ReplaceAllStringFunc(draft, func(key string) string {
+	return replaceUnquoted(draft, draftMarker, func(key string) string {
 		if body, ok := u.pastes[key]; ok {
 			return body
 		}
@@ -611,8 +640,17 @@ func (u *app) pruneDrafts() {
 	}
 }
 
+func (u *app) inQuote() bool {
+	before := u.editor.Before()
+	return strings.HasPrefix(before[strings.LastIndexByte(before, '\n')+1:], "> ")
+}
+
 func (u *app) paste(data string) {
 	data = strings.ReplaceAll(strings.ReplaceAll(data, "\r\n", "\n"), "\r", "\n")
+	if u.inQuote() {
+		u.editor.Insert(strings.ReplaceAll(text(data), "\n", "\n> "))
+		return
+	}
 	if !strings.Contains(data, "\n") && imageName.MatchString(strings.TrimSpace(data)) {
 		if path := u.imagePath(data); path != "" {
 			if b, err := model.ReadImage(path, model.ImageMax); err == nil {
@@ -632,6 +670,10 @@ func (u *app) paste(data string) {
 }
 
 func (u *app) addImage(data []byte) {
+	if u.inQuote() {
+		u.show("Move outside the quote to attach an image")
+		return
+	}
 	b, err := model.Prepare(data, u.c.ImageLimit)
 	if err != nil {
 		u.show(err.Error())
@@ -665,7 +707,8 @@ func (u *app) recall(index int) {
 func (u *app) restorePrompt(text string, attachments []Item) string {
 	bindings := map[string]string{}
 	var keys []string
-	for _, key := range imageMarker.FindAllString(text, -1) {
+	body := unquoted(text)
+	for _, key := range imageMarker.FindAllString(body, -1) {
 		if _, ok := bindings[key]; !ok {
 			keys = append(keys, key)
 			bindings[key] = "[reattach image]"
@@ -676,7 +719,7 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 	}
 	// Never guess when a marker was literal or the saved list also
 	// includes images from paths. Never open an arbitrary URL or path.
-	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(text) {
+	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(body) {
 		for i, key := range keys {
 			ref := attachments[i].String("image_url")
 			if ref != "" && u.images[key] == ref {
@@ -686,7 +729,7 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 			}
 		}
 	}
-	return imageMarker.ReplaceAllStringFunc(text, func(key string) string { return bindings[key] })
+	return replaceUnquoted(text, imageMarker, func(key string) string { return bindings[key] })
 }
 
 const maxAttachments = 8
@@ -718,6 +761,7 @@ func (u *app) imagePath(raw string) string {
 
 func (u *app) compose(v string) agent.Message {
 	m := agent.Message{Text: v}
+	v = unquoted(v)
 	seen := map[string]bool{}
 	add := func(url string) {
 		if len(m.Images) == maxAttachments {

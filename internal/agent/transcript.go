@@ -217,6 +217,7 @@ func (a *Agent) save(status string) error {
 }
 
 func (a *Agent) saveStatus(status string) error {
+	a.syncWorkers()
 	a.Session.Status = status
 	return a.Session.Append("checkpoint", Item{"state": a.Session.State, "status": status})
 }
@@ -241,26 +242,32 @@ func textSize(items []Item) (int, int) {
 }
 
 func (a *Agent) reload(when string) {
+	if edit := a.reloadEdit(when); edit != nil {
+		a.event("context_edit", edit)
+	}
+}
+
+func (a *Agent) reloadEdit(when string) Item {
 	path := a.Session.File(session.TranscriptFile)
 	version := files.FileVersion(path)
 	if version != (files.Version{}) && a.version == version {
-		return
+		return nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return
+		return nil
 	}
 	a.version = version
 	hash := sum(raw)
 	if hash == a.hash {
-		return
+		return nil
 	}
 	a.hash = hash
 	a.encoded = inputDigests{}
 	next, err := parse(raw)
 	if err != nil {
 		a.notes = append(a.notes, fmt.Sprintf("[harness] transcript.json was edited but could not be loaded (%s); the previous transcript is used.", err))
-		return
+		return nil
 	}
 	n := min(a.saved, len(a.items))
 	old, tail := a.items[:n], a.items[n:]
@@ -293,7 +300,7 @@ func (a *Agent) reload(when string) {
 	if when != "between turns" && ai > bi && k >= n && strings.HasPrefix(obj.Compact(next), strings.TrimSuffix(obj.Compact(old), "]")) {
 		d["viewed"] = model.Viewed(next[n:])
 	}
-	a.event("context_edit", d)
+	return d
 }
 
 func (a *Agent) revert(e *model.Failure) bool {

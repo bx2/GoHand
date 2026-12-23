@@ -58,7 +58,8 @@ func conversation(t *testing.T, settings Item, script ...[]Item) (*Agent, *[]Ite
 		json.NewEncoder(w).Encode(Item{"status": "completed", "id": fmt.Sprintf("r%d", i), "output": script[i], "usage": Item{"input_tokens": 120, "output_tokens": 20}})
 	}))
 	t.Cleanup(srv.Close)
-	c, err := config.New(t.TempDir(), true, settings, Item{"api_base": srv.URL, "auth": "none"})
+	// The supplied settings belong to the mock server, not another endpoint.
+	c, err := config.New(t.TempDir(), true, settings.With(Item{"api_base": srv.URL, "auth": "none"}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -24,7 +25,7 @@ import (
 
 type Item = obj.Object
 
-const help = `GoHand — a coding agent that leaves decisions to the model.
+var help = `GoHand — a coding agent that leaves decisions to the model.
 
 Usage: gohand [options] ["first message"]
        gohand [options] -p TASK
@@ -36,17 +37,22 @@ Usage: gohand [options] ["first message"]
       --fork             resume a copy, leaving the original alone
       --model ID         override the session model
       --effort LEVEL     none, low, medium, high, xhigh, max, persistent
-      --window PRESET    default, extended, maximum (supported OpenAI models)
+      --window SIZE      local token budget or configured preset
       --speed MODE       standard, fast, ultrafast (supported OpenAI models)
-      --persistent       use GPT-6.3 Astra for up to 24 hours per task
+      --actors N         start N idle workers (0–64; default 0, on-demand only)
+      --private-lines    allow paid private branches of active agents
+      --persistent       use ` + config.PersistentModel + ` for up to 24 hours per task
       --provider NAME    openai-responses (default), openrouter or openai-chat
       --api-base URL     override the provider's API base
       --api-key-env VAR  name the variable with the API key
       --version          show version
 
 Commands:
-  login [chatgpt|openai|openrouter]   sign in or save a key
-  logout [chatgpt|openai|openrouter]  revoke sign-in or forget a saved key
+  auth                                list credentials
+  auth SERVICE                        sign in with ChatGPT or save an API key
+  auth --key-env VAR                  save an API key for a custom variable
+  auth forget SERVICE                 revoke a sign-in or remove a saved key
+  auth forget --key-env VAR           remove a saved key by variable name
   status                              show the credentials available
   models                              list models or update the catalog
   sessions                            list, export or remove sessions
@@ -60,10 +66,14 @@ Commands:
   update                              show how to update the source build
   check                               test a provider with a small task
 
+For auth, SERVICE is chatgpt, openai or openrouter.
+
 Commands run with your permissions, without a sandbox or approval prompts.`
 
 type options struct {
 	dir, task, first, id, command    string
+	actors                           *int
+	privateLines                     *bool
 	args                             []string
 	print, json, fork, version, help bool
 	flags, settings                  Item
@@ -78,7 +88,7 @@ func flags(name string) *pflag.FlagSet {
 
 func subcommand(name string) bool {
 	switch name {
-	case "login", "logout", "status", "models", "sessions", "trace", "skills", "mcp", "stats", "doctor", "gc", "check", "acp", "update":
+	case "auth", "status", "models", "sessions", "trace", "skills", "mcp", "stats", "doctor", "gc", "check", "acp", "update":
 		return true
 	}
 	return false
@@ -94,10 +104,14 @@ scan:
 		case "--":
 			top = append(top, args[i:]...)
 			break scan
+		case "login":
+			return o, errors.New("`gohand login` was replaced by `gohand auth chatgpt`, `gohand auth openai`, or `gohand auth openrouter`")
+		case "logout":
+			return o, errors.New("`gohand logout` was replaced by `gohand auth forget SERVICE` (chatgpt, openai or openrouter)")
 		case "license":
 			// Never send the former offline command to the model as a prompt.
 			return o, errors.New("unknown command: license")
-		case "--resume", "-p", "--print", "--provider", "--model", "--effort", "--speed", "--window", "--api-base", "--api-key-env":
+		case "--actors", "--resume", "-p", "--print", "--provider", "--model", "--effort", "--speed", "--window", "--api-base", "--api-key-env":
 			if i+1 < len(args) {
 				top = append(top, v, args[i+1])
 				i++
@@ -129,6 +143,8 @@ scan:
 	})
 	f.BoolVarP(&o.help, "help", "h", false, "")
 	f.BoolVar(&o.version, "version", false, "")
+	actors := f.Int("actors", 0, "")
+	privateLines := f.Bool("private-lines", false, "")
 	persistent := f.Bool("persistent", false, "")
 	names := map[string]string{"provider": "provider", "api-base": "api_base", "api-key-env": "api_key_env", "model": "model", "effort": "reasoning_effort", "speed": "speed", "window": "window"}
 	for name := range names {
@@ -136,6 +152,15 @@ scan:
 	}
 	if err = f.Parse(top); err != nil {
 		return
+	}
+	if f.Changed("actors") {
+		if *actors < 0 || *actors > config.MaxActors {
+			return o, fmt.Errorf("--actors expects 0 to %d idle workers", config.MaxActors)
+		}
+		o.actors = actors
+	}
+	if f.Changed("private-lines") {
+		o.privateLines = privateLines
 	}
 	o.print = f.Changed("print")
 	o.first = f.Arg(0)
@@ -155,7 +180,9 @@ scan:
 		switch o.flags.String("window") {
 		case "default", "extended", "maximum":
 		default:
-			return o, errors.New("--window requires default, extended, or maximum")
+			if n, err := strconv.Atoi(o.flags.String("window")); err != nil || n <= 0 {
+				return o, errors.New("--window requires a positive token count or default, extended, or maximum")
+			}
 		}
 	}
 	if f.Changed("speed") {
@@ -269,7 +296,7 @@ func (o options) resolved(s session.Session) (config.Config, error) {
 		}
 	}
 	if speed := o.flags.String("speed"); speed != "" {
-		if err = c.SetSpeed(speed); err != nil {
+		if err = c.OverrideSpeed(speed); err != nil {
 			return c, err
 		}
 	}
@@ -279,6 +306,17 @@ func (o options) resolved(s session.Session) (config.Config, error) {
 		}
 	}
 	return c, c.Check()
+}
+
+func (o options) subagentSettings() (int, bool) {
+	actors, private := o.settings.Int("actors"), o.settings.Bool("private_lines")
+	if o.actors != nil {
+		actors = *o.actors
+	}
+	if o.privateLines != nil {
+		private = *o.privateLines
+	}
+	return actors, private
 }
 
 func (o options) start(s session.Session, c config.Config) (*agent.Agent, error) {
@@ -300,7 +338,7 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 	if err != nil {
 		return nil, err
 	}
-	if resuming && (o.flags["window"] != nil || o.flags["model"] != nil && len(c.Windows()) > 0) {
+	if resuming && (o.flags["window"] != nil || o.flags["model"] != nil) {
 		if err := a.ResumeWindow(o.flags.String("window")); err != nil {
 			a.Client.Close()
 			return nil, err
@@ -310,6 +348,15 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 		a.EnableTracing()
 	}
 	a.Terminal = !o.print
+	actors, private := o.subagentSettings()
+	err = a.EnableActors(actors)
+	if err == nil && private {
+		err = a.EnablePrivateLines()
+	}
+	if err != nil {
+		a.Close()
+		return nil, err
+	}
 	return a, nil
 }
 

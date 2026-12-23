@@ -131,8 +131,14 @@ func (a *Agent) account(u Item, purpose string) {
 		data["purpose"] = purpose
 	}
 	a.record("model_call", data)
+	if a.self != nil {
+		a.publishUsage(data)
+	} else if a.team != nil {
+		a.team.chargeRoot(cost, known)
+		a.syncWorkers()
+	}
 	if a.Terminal {
-		a.notify("usage", Item{"last_response": m.LastResponse, "usage": m.Usage, "context": m.Context, "cost": m.Cost, "known": m.Known, "auth": m.Auth, "estimate": a.Estimate})
+		a.notify("usage", Item{"workers": m.Workers, "last_response": m.LastResponse, "usage": m.Usage, "context": m.Context, "cost": m.Cost, "known": m.Known, "auth": m.Auth, "estimate": a.Estimate})
 	}
 }
 
@@ -141,10 +147,14 @@ func (a *Agent) costStop() string {
 	if budget == nil {
 		return ""
 	}
-	if !a.Session.State.Known {
+	cost, known := a.Session.State.Cost, a.Session.State.Known
+	if a.team != nil {
+		cost, known = a.team.spent()
+	}
+	if !known {
 		return fmt.Sprintf("Cannot enforce max_cost_usd=%g: the session cost is unknown", *budget)
 	}
-	if a.Session.State.Cost >= *budget {
+	if cost >= *budget {
 		return fmt.Sprintf("max_cost_usd=%g reached", *budget)
 	}
 	return ""
@@ -195,13 +205,15 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		a.reload("before the call")
 		a.flush()
-		for _, msg := range a.TakePending() {
-			if msg.Shell != nil {
+		for _, msg := range a.takeInputs(allInputs) {
+			if msg.Shell != nil || msg.mail != nil {
 				a.appendContext(msg.Text, msg.Shell)
+				a.received(msg.incoming, "context")
 			} else {
 				a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
 			}
 		}
+		a.syncWorkers()
 		m.Turn++
 		if !compacted {
 			a.compact(ctx, "")
@@ -223,6 +235,9 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		if a.issue != nil {
 			return failed(a.issue)
+		}
+		if a.team.lines {
+			a.publishView()
 		}
 		a.notify("model_call", Item{"turn": m.Turn})
 		count, prefix, request := len(a.items), a.inputFingerprint(), a.signature()
@@ -325,7 +340,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			if ctx.Err() != nil {
 				return failed(ctx.Err())
 			}
-			if err = a.tool(ctx, call, i+1); err != nil {
+			if err = a.tool(ctx, call, i+1, i+1 == len(r.Calls)); err != nil {
 				return failed(err)
 			}
 		}

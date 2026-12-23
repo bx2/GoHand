@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,19 +25,20 @@ var builtins = []choice{
 	{Label: "/fork", Hint: "copy this conversation into a new session and go on there (also /branch)"},
 	{Label: "/context", Hint: "open the model's editable transcript in $EDITOR"},
 	{Label: "/compact", Hint: "summarize older messages now and keep recent context (uses model tokens)"},
+	{Label: "/trim", Hint: "shorten long older tool results now and keep recent context (no model tokens)"},
 	{Label: "/thinking", Hint: "show the model's reasoning summaries (full) or leave them out"},
 	{Label: "/export", Hint: "save this session as a web page (or Markdown: /export notes.md)"},
 	{Label: "/new", Hint: "start a new session in this directory"},
 	{Label: "/rename", Hint: "give this session a title"},
 	{Label: "/session", Hint: "session details, model, usage and resume command (also /status)"},
+	{Label: "/subagents", Hint: "view, message or stop a background agent"},
 	{Label: "/quit", Hint: "leave (Ctrl-D also works)"},
-	{Label: "/model", Hint: "switch the model"},
+	{Label: "/model", Hint: "switch wallet and model for this session"},
 	{Label: "/effort", Hint: "reasoning effort, among those the model takes"},
 	{Label: "/speed", Hint: "choose a supported OpenAI speed: standard, fast, or ultrafast"},
-	{Label: "/window", Hint: "choose a context window: default, extended, or maximum"},
+	{Label: "/window", Hint: "set a local context budget in tokens or choose a preset"},
 	{Label: "/usage", Hint: "tokens, cost, cache reuse and response timing"},
-	{Label: "/login", Hint: "sign in with ChatGPT, or save an OpenAI or OpenRouter API key"},
-	{Label: "/logout", Hint: "remove the ChatGPT sign-in or a saved API key"},
+	{Label: "/auth", Hint: "manage your wallets: ChatGPT sign-in and saved API keys"},
 	{Label: "/mcp", Hint: "your MCP servers and their tools"},
 	{Label: "/skills", Hint: "the skills a new session here is told about"},
 	{Label: "/theme", Hint: "dark or light colours, or auto (the terminal's)"},
@@ -48,6 +50,9 @@ var builtins = []choice{
 func (u *app) slash(cmd, arg string) bool {
 	entered := cmd
 	switch cmd {
+	case "/login", "/logout":
+		u.show("Use /auth to manage credentials.")
+		return true
 	case "/status":
 		cmd = "/session"
 	case "/exit":
@@ -60,7 +65,7 @@ func (u *app) slash(cmd, arg string) bool {
 	if !slices.ContainsFunc(builtins, func(v choice) bool { return v.Label == cmd }) {
 		return false
 	}
-	if u.busy() && !slices.Contains([]string{"/quit", "/help", "/thinking", "/theme", "/mouse", "/vim", "/copy", "/usage", "/session", "/skills"}, cmd) {
+	if u.busy() && !slices.Contains([]string{"/quit", "/help", "/thinking", "/theme", "/mouse", "/vim", "/copy", "/usage", "/session", "/subagents", "/skills"}, cmd) {
 		u.editor.Set(strings.TrimSpace(cmd + " " + arg))
 		u.show(cmd + " runs once the model is done; it is back in the input (esc stops the model)")
 		return true
@@ -72,7 +77,7 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 6: "Session", 10: "Model", 15: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 10: "Session", 15: "Model", 20: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
@@ -96,6 +101,8 @@ func (u *app) slash(cmd, arg string) bool {
 		} else {
 			u.rename(arg)
 		}
+	case "/subagents":
+		u.pickWorker()
 	case "/session", "/usage":
 		if cmd == "/session" {
 			title := u.s.Title
@@ -103,7 +110,7 @@ func (u *app) slash(cmd, arg string) bool {
 				title = "Untitled"
 			}
 			u.say(fmt.Sprintf("Session %s · %s\nStarted %s\nWorking directory: %s\nSession directory: %s\nResume: gohand --resume %s",
-				u.s.ID, title, u.s.Created.Local().Format("2006-01-02 15:04 MST"), u.c.Dir, u.s.Path, u.s.ID))
+				u.s.ID, title, u.s.Created.Local().Format("2006-01-02 15:04 MST"), u.c.Dir, u.s.Path, u.resumeID()))
 			store, _ := auth.Read()
 			label := u.c.Model + " · " + u.c.Effort
 			if len(u.c.Speeds()) > 0 {
@@ -232,6 +239,12 @@ func (u *app) slash(cmd, arg string) bool {
 			err := a.Compact(ctx)
 			return func() queueAction { return u.commandResult(err) }
 		})
+	case "/trim":
+		a := u.a
+		u.work("Trimming older tool results", func(ctx context.Context) completion {
+			err := a.Trim(ctx)
+			return func() queueAction { return u.commandResult(err) }
+		})
 	case "/copy":
 		u.copyReply(arg)
 	case "/export":
@@ -257,10 +270,8 @@ func (u *app) slash(cmd, arg string) bool {
 		}
 	case "/mcp":
 		u.mcpTools(arg)
-	case "/login":
-		u.login()
-	case "/logout":
-		u.logout()
+	case "/auth":
+		u.auth()
 	}
 	return true
 }
@@ -282,13 +293,129 @@ func (u *app) rename(s string) {
 	u.show("Renamed · " + u.s.Title)
 }
 
+func modelProvider(c config.Config) string {
+	switch {
+	case c.MatchesEndpoint(Item{"provider": "openai"}):
+		return "openai"
+	case c.MatchesEndpoint(Item{"provider": "openrouter"}):
+		return "openrouter"
+	default:
+		return "custom"
+	}
+}
+
+// Keep session policy, but never carry credentials or request overrides to
+// another endpoint. Only reuse settings that belong to the destination.
+func (u *app) modelEndpoint(provider string) (config.Config, error) {
+	c := u.c
+	if provider == modelProvider(c) {
+		return c, nil
+	}
+	settings := Item{"model_options": config.ScopedOptions(u.opts.settings.Get("model_options"))}
+	endpoint := config.Config{Provider: config.Provider(provider), Base: config.OpenAI}
+	if provider == "openrouter" {
+		endpoint.Base = config.OpenRouter
+	}
+	if endpoint.MatchesEndpoint(u.opts.settings) {
+		settings = u.opts.settings
+	}
+	flags := Item{"provider": provider}
+	if binding, ok := c.ProviderAuth[provider]; ok {
+		flags["auth"], flags["api_key_env"] = binding.Auth, binding.KeyEnv
+	}
+	// A round trip through another provider must not re-enable a paid
+	// model override that /speed standard disabled in this session.
+	if provider == "openai" && len(c.SessionTiers) > 0 {
+		models := settings.Get("model_options").With(nil)
+		for key, tier := range c.SessionTiers {
+			models[key] = models.Get(key).With(Item{"service_tier": tier})
+		}
+		settings = settings.With(Item{"model_options": models})
+	}
+	dst, err := config.New(c.Dir, true, settings, flags)
+	if err != nil {
+		return c, err
+	}
+	dst.KeepSpeedOverride(c)
+	dst.ReapplySessionSpeed()
+	// Save only official endpoint bindings. A custom endpoint's key must
+	// never be reused at the official endpoint of the same API format.
+	if current := modelProvider(c); current != "custom" {
+		c.ProviderAuth = maps.Clone(c.ProviderAuth)
+		if c.ProviderAuth == nil {
+			c.ProviderAuth = make(map[string]config.EndpointAuth)
+		}
+		c.ProviderAuth[current] = config.EndpointAuth{Auth: c.Auth, KeyEnv: c.KeyEnv}
+	}
+	c.OptionScope = dst.OptionScope
+	c.Provider, c.Base, c.KeyEnv, c.Auth = dst.Provider, dst.Base, dst.KeyEnv, dst.Auth
+	c.Model, c.Effort, c.Window, c.Tier = dst.Model, dst.Effort, dst.Window, dst.Tier
+	c.MaxOutput, c.ImageLimit, c.Extra = dst.MaxOutput, dst.ImageLimit, dst.Extra
+	c.Defaults, c.ModelOptions = dst.Defaults, dst.ModelOptions
+	c.SendReasoning, c.Steering, c.Cache = dst.SendReasoning, dst.Steering, dst.Cache
+	c.Pricing = nil
+	return c, nil
+}
+
+// A wallet is a billing choice, not a different transcript format. Keep the
+// session's key name even on Codex so switching back uses the same API key.
+func openAIWallet(c config.Config, scope string) config.Config {
+	c.KeyEnv = c.APIKeyEnv()
+	c.OptionScope = scope
+	c.Auth = "api_key"
+	if scope == "codex" {
+		c.Auth = "chatgpt"
+	}
+	return c
+}
+
+func walletName(c config.Config) string {
+	if c.OptionScope == "codex" {
+		return "codex"
+	}
+	return modelProvider(c)
+}
+
 func (u *app) setModel(value string) {
 	c := u.c
 	parts := strings.Fields(value)
 	if len(parts) == 0 {
 		return
 	}
-	if err := c.SetModel(parts[0]); err != nil {
+	name := parts[0]
+	if prefix, id, ok := strings.Cut(name, ":"); ok && (prefix == "openai" || prefix == "openrouter" || prefix == "codex" || prefix == modelProvider(c)) {
+		name = id
+		provider := prefix
+		if prefix == "codex" {
+			provider = "openai"
+		}
+		dst, err := u.modelEndpoint(provider)
+		if err != nil {
+			u.error(err)
+			return
+		}
+		if provider == "openai" {
+			dst = openAIWallet(dst, prefix)
+		}
+		if err := auth.Problem(dst); err != nil {
+			u.error(err)
+			return
+		}
+		c = dst
+	} else if modelProvider(c) == "openai" && (c.Auth == "auto" || c.Auth == "") {
+		// An unqualified model must not follow a credential change to a
+		// different payer behind the user's back.
+		if err := c.CheckScope(); err != nil {
+			u.error(err)
+			return
+		}
+		if err := auth.Problem(c); err != nil {
+			u.error(err)
+			return
+		}
+		c = openAIWallet(c, walletName(c))
+	}
+	if err := c.SetModel(name); err != nil {
 		u.error(err)
 		return
 	}
@@ -298,70 +425,111 @@ func (u *app) setModel(value string) {
 			return
 		}
 	}
-	if err := u.a.Update(c); err != nil {
+	if err := u.a.SelectModel(c); err != nil {
 		u.error(err)
 		return
 	}
 	u.useModel(c)
-	saved, err := c.SaveDefaultModel()
-	if err != nil {
-		u.error(err)
-		return
-	}
-	if saved && c.MatchesEndpoint(u.opts.settings) {
-		u.opts.settings["model"] = c.Model
-		// An explicit startup model otherwise shadows the new preference.
-		if c.MatchesEndpoint(u.opts.settings.With(u.opts.flags)) {
-			delete(u.opts.flags, "model")
+	u.signIn = signInLabel(c)
+	u.show("Model: " + walletName(c) + ":" + c.Model + " · " + c.Effort)
+}
+
+func (u *app) modelWallets(store auth.Store) ([]config.Config, error) {
+	c := u.c
+	var wallets []config.Config
+	for _, provider := range []string{"openai", "openrouter", "custom"} {
+		if provider == "custom" && modelProvider(c) != provider {
+			continue
+		}
+		dst, err := u.modelEndpoint(provider)
+		if err != nil {
+			return nil, err
+		}
+		switch provider {
+		case "openai":
+			if store.HasPlan() {
+				wallets = append(wallets, openAIWallet(dst, "codex"))
+			}
+			if store.Key(dst.APIKeyEnv()) != "" {
+				wallets = append(wallets, openAIWallet(dst, "openai"))
+			}
+		case "openrouter":
+			if store.Kind(dst) != "none" || dst.Auth == "none" {
+				wallets = append(wallets, dst)
+			}
+		default:
+			wallets = append(wallets, dst)
 		}
 	}
-	u.show("Model: " + c.Model + " · " + c.Effort)
+	return wallets, nil
 }
 
 func (u *app) modelPicker() {
 	c := u.c
-	show := func(values []string) {
-		u.choose("Model", "Type to filter, or enter a model id", choices(values), slices.Index(values, c.Model), func(i int, s string) {
-			if i >= 0 {
-				u.setModel(s)
-			}
-		})
-		u.panel.Filter = true
-		u.panel.AllowNew = true
-	}
 	store, err := auth.Read()
 	if err != nil {
 		u.error(err)
 		return
 	}
-	if store.Kind(c) == "none" && c.Auth != "none" && c.Provider == config.Responses {
-		show(config.ModelNames(c))
+	wallets, err := u.modelWallets(store)
+	if err != nil {
+		u.error(err)
 		return
 	}
+	if len(wallets) == 0 {
+		u.auth()
+		return
+	}
+	// Keep the current wallet first even if the catalog omits its current ID.
+	for i, dst := range wallets {
+		if walletName(dst) == walletName(c) {
+			wallets[0], wallets[i] = wallets[i], wallets[0]
+			break
+		}
+	}
 	u.work("Reading models", func(ctx context.Context) completion {
-		rows, err := model.Models(ctx, c)
-		stopped := ctx.Err() != nil
+		var values, warnings []string
+		for _, dst := range wallets {
+			prefix := walletName(dst) + ":"
+			var ids []string
+			// The current Chat endpoint may expose a public catalog without a key.
+			if dst.Provider == config.Chat || store.Kind(dst) != "none" || dst.Auth == "none" {
+				rows, err := model.Models(ctx, dst)
+				if ctx.Err() != nil {
+					return func() queueAction { return restoreDraft }
+				}
+				if err != nil {
+					warnings = append(warnings, prefix+" "+model.DiscoveryError(err))
+				}
+				for _, r := range rows {
+					ids = append(ids, r.ID)
+				}
+				slices.Sort(ids)
+				ids = slices.Compact(ids)
+			}
+			if len(ids) == 0 {
+				ids = config.ModelNames(dst)
+			}
+			for _, id := range ids {
+				values = append(values, prefix+id)
+			}
+		}
 		return func() queueAction {
-			if stopped {
-				return restoreDraft
-			}
-			if err != nil {
-				u.say(model.DiscoveryError(err))
-			}
-			if len(rows) == 0 {
-				show(config.ModelNames(c))
-				return restoreDraft
+			for _, warning := range warnings {
+				u.say(warning)
 			}
 			if store.Kind(c) == "chatgpt" {
 				u.a.Config.RefreshWindow()
 				u.c = u.a.Config
 			}
-			var values []string
-			for _, r := range rows {
-				values = append(values, r.ID)
-			}
-			slices.Sort(values)
-			show(slices.Compact(values))
+			current := slices.Index(values, walletName(c)+":"+c.Model)
+			u.choose("Model", "Filter or enter wallet:model. Switching shares context with that provider.", choices(values), current, func(i int, s string) {
+				if i >= 0 {
+					u.setModel(s)
+				}
+			})
+			u.panel.Filter = true
+			u.panel.AllowNew = true
 			return restoreDraft
 		}
 	})

@@ -123,8 +123,8 @@ func jsonListener(kind string, d Item) {
 	case "tool_start":
 		d = d.Pick("name", "args")
 	case "tool_end":
-		d = d.Pick("name", "result", "results")
-	case "model_call", "context_edit", "retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed":
+		d = d.Pick("name", "result", "results", "job_id")
+	case "job_start", "job_end", "agent_progress", "model_call", "context_edit", "retry", "transport_fallback", "compaction_start", "compaction", "compaction_failed":
 	default:
 		return
 	}
@@ -146,11 +146,32 @@ func bashHeader(args Item) string {
 	return header
 }
 
+func agentLine(d Item) string {
+	label := d.String("status")
+	if label == "running" {
+		label = d.String("activity")
+	}
+	u := d.Get("usage")
+	if n := u.Int("input_tokens") + u.Int("output_tokens"); n > 0 {
+		label += " · " + count(n) + " tokens"
+	}
+	line := "Agent " + d.String("id") + " · " + label + " · " + d.String("task")
+	return strings.Join(strings.Fields(safe(line)), " ")
+}
+
 func plainActivity() func(string, Item) {
 	printed := false
 	return func(kind string, d Item) {
 		var line string
 		switch kind {
+		case "job_start":
+			line = fmt.Sprintf(" ├─ Job %s started · %s", d.String("job_id"), d.String("agent_id"))
+		case "job_end":
+			line = fmt.Sprintf(" ├─ Job %s finished · %s\n │    %s", d.String("job_id"), d.String("agent_id"), strings.ReplaceAll(d.String("result"), "\n", "\n │    "))
+		case "agent_progress":
+			if d["status"] != "running" || d["activity"] == "Starting" {
+				line = " ├─ " + agentLine(d)
+			}
 		case "assistant":
 			line = " ├─ " + d.String("text")
 		case "done":
@@ -170,6 +191,9 @@ func plainActivity() func(string, Item) {
 				line = fmt.Sprintf(" ├─ %s(%s)", d.String("name"), obj.Spaced(d.Get("args")))
 			}
 		case "tool_end":
+			if d["job_id"] != nil {
+				break
+			}
 			if results := d.Objects("results"); len(results) > 0 {
 				var lines []string
 				for i, out := range results {
@@ -203,10 +227,21 @@ func plainActivity() func(string, Item) {
 			line = " ◆ The model edited its own context · " + editNote(d)
 		case "compaction_start":
 			line = "Summarizing earlier messages…"
+			if d.String("method") == "trim" {
+				line = "Trimming older tool results…"
+			}
 		case "compaction_failed":
-			line = "Could not summarize: " + d.String("error")
+			verb := "summarize"
+			if d.String("method") == "trim" {
+				verb = "trim"
+			}
+			line = "Could not " + verb + ": " + d.String("error")
 		case "compaction":
-			line = "Summarized earlier messages · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens"
+			label := "Summarized earlier messages"
+			if d.String("method") == "trim" {
+				label = "Trimmed older tool results"
+			}
+			line = label + " · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens"
 		}
 		if line != "" {
 			if kind != "tool_end" && printed {
@@ -306,6 +341,10 @@ func headless(ctx context.Context, o options) int {
 	}
 	a.Start(ctx)
 	out := a.RunTurn(ctx, turn)
+	if out.OK() {
+		a.Drain(ctx)
+	}
+	a.Close()
 	s = a.Session
 	if ctx.Err() != nil {
 		return 130
