@@ -8,7 +8,7 @@ import (
 
 func TestScopeSpeedAndProviderSwitch(t *testing.T) {
 	u := sessionApp(t, config.OpenAI)
-	const key = "openai:" + config.DefaultModel
+	key := "openai:" + config.DefaultModel
 	u.opts.settings["model_options"] = Item{
 		config.DefaultModel:                Item{"service_tier": "fast"},
 		key:                                Item{"max_output_tokens": 555},
@@ -27,5 +27,27 @@ func TestScopeSpeedAndProviderSwitch(t *testing.T) {
 	dst, err := u.modelEndpoint("openrouter")
 	if err != nil || dst.MaxOutput != 777 || dst.ModelOptions[config.DefaultModel] != nil {
 		t.Fatal(dst.ModelOptions, err)
+	}
+}
+
+func TestWildcardSpeedStaysLocalOnResume(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.opts.settings["model_options"] = Item{
+		"openai:*":     Item{"service_tier": "fast", "mid_turn_steering": false, "prompt_cache_key": false},
+		"openrouter:*": Item{"send_reasoning": false, "max_output_tokens": 450},
+	}
+	u.open(session.Session{}, false, true)
+	u.submit("/speed standard")
+	u.finishLevelSave()
+	saved, err := u.s.Config()
+	if err != nil || saved.ModelOptions.Get(saved.OptionKey()).String("service_tier") != "default" || saved.Cache || saved.Steering != false {
+		t.Fatal(saved.ModelOptions, err)
+	}
+	if err := saved.SetModel(config.PersistentModel); err != nil || saved.Speed() != "fast" {
+		t.Fatal(saved.Speed(), err)
+	}
+	dst, err := u.modelEndpoint("openrouter")
+	if err != nil || !dst.Cache || dst.Steering != nil || dst.SendReasoning != false || dst.MaxOutput != 450 {
+		t.Fatal(dst.Options(), err)
 	}
 }

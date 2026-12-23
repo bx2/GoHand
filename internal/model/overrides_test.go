@@ -1,0 +1,83 @@
+package model
+
+import (
+	"testing"
+
+	"gohand/internal/config"
+)
+
+func TestRouterCacheIsOptIn(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	settings := Item{"provider": "openrouter", "model_options": Item{
+		"openrouter:*":           Item{"send_reasoning": false},
+		"openrouter:anthropic/*": Item{"request_extra": Item{"cache_control": Item{"type": "ephemeral"}}},
+	}}
+	c, err := config.New(t.TempDir(), true, settings, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Request{Config: c, Prompt: "system", Items: []Item{{"role": "assistant", "content": "answer", "reasoning": "old"}}}
+	body := r.Body(false, false)
+	if body.Get("cache_control")["type"] != "ephemeral" || body.Objects("messages")[1]["reasoning"] != nil || body.Objects("messages")[0]["content"] != "system" {
+		t.Fatal(body)
+	}
+	if err := r.Config.SetModel("openrouter/auto-code"); err != nil {
+		t.Fatal(err)
+	}
+	if b := r.Body(false, false); b["cache_control"] != nil {
+		t.Fatal(b)
+	}
+}
+
+func TestChatWireCapabilities(t *testing.T) {
+	r := request(t, config.Chat, "https://example.test")
+	r.Config.MaxOutput = 10
+	r.Items = []Item{{"role": "assistant", "reasoning": "prior", "tool_calls": []Item{{"id": "call"}}}}
+	for _, tc := range []struct {
+		id, limit            string
+		effort, replay, fill bool
+	}{
+		{"openai/gpt-5.5:fast", "max_completion_tokens", true, false, false},
+		{"o3", "max_completion_tokens", true, false, false},
+		{"google/gemini-3.1", "max_tokens", true, false, false},
+		{"qwen/qwen3", "max_tokens", true, true, false},
+		{"deepseek/deepseek-r1", "max_tokens", false, true, true},
+		{"moonshotai/kimi-k2.5", "max_tokens", false, true, true},
+		{"z-ai/glm-5", "max_tokens", false, true, true},
+		{"vendor/unknown", "max_tokens", false, false, false},
+	} {
+		r.Config.Model = tc.id
+		b := r.Body(false, false)
+		m := b.Objects("messages")[1]
+		if b.Int(tc.limit) != 10 || (b["reasoning_effort"] != nil) != tc.effort || (m["reasoning"] == "prior") != tc.replay || (m["reasoning_content"] == "prior") != tc.fill {
+			t.Errorf("%s: %v", tc.id, b)
+		}
+	}
+}
+
+func TestCatalogSteeringOverrides(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	cl := NewClient()
+	r := Request{Steerable: true, Config: config.Config{Provider: config.Responses, Base: config.OpenAI, Model: config.DefaultModel}}
+	if !cl.useWS(r) {
+		t.Fatal("missing automatic steering")
+	}
+	r.Config.Model = "custom"
+	if cl.useWS(r) {
+		t.Fatal("unknown model enabled steering")
+	}
+	c, err := config.New(t.TempDir(), true, Item{"auth": "api_key", "model_options": Item{
+		"openai:*":      Item{"mid_turn_steering": false, "prompt_cache_key": false},
+		"openai:custom": Item{"mid_turn_steering": true},
+	}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Config = c
+	if cl.useWS(r) || r.Body(false, false)["prompt_cache_key"] != nil {
+		t.Fatal("override ignored")
+	}
+	if err := r.Config.SetModel("custom"); err != nil || !cl.useWS(r) {
+		t.Fatal("exact steering override ignored", err)
+	}
+}

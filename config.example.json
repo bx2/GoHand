@@ -16,7 +16,9 @@
     "auth": "auto",
     "key_env": "",
     "extra_params": {},
-    "resend_reasoning": null
+    "resend_reasoning": null,
+    "mid_turn_steering": null,
+    "prompt_cache_key": true
   },
 
   "limits": {

@@ -59,7 +59,7 @@ func (s service) defaults() error {
 			} else {
 				delete(o, "model_options")
 			}
-			for _, k := range []string{"model", "api_base", "api_key_env", "request_extra", "max_output_tokens", "context_window", "service_tier", "send_reasoning", "auth"} {
+			for _, k := range []string{"model", "api_base", "api_key_env", "request_extra", "max_output_tokens", "context_window", "service_tier", "send_reasoning", "mid_turn_steering", "prompt_cache_key", "auth"} {
 				delete(o, k)
 			}
 		}

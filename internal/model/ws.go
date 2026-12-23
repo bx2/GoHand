@@ -4,9 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -62,7 +60,6 @@ type acceptedSteer struct {
 }
 
 var errUpgrade = errors.New("WebSocket mode refused")
-var wsModel = regexp.MustCompile(`^gpt-([6-9]|\d{2,})([.\-]|$)`)
 
 func (cl *Client) useWS(r Request) bool {
 	if !r.Steerable || cl.wsOff || r.Config.Provider != config.Responses {
@@ -74,7 +71,7 @@ func (cl *Client) useWS(r Request) bool {
 	case false, "off":
 		return false
 	}
-	return host(r.Config.Base) == "api.openai.com" && wsModel.MatchString(strings.ToLower(config.BaseModel(r.Config.Model)))
+	return host(r.Config.Base) == "api.openai.com" && r.Config.SupportsSteering()
 }
 
 func (cl *Client) fallback(detail string) {

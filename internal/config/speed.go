@@ -9,65 +9,41 @@ import (
 	"gohand/internal/obj"
 )
 
-// Fast prices per million tokens, short context. Use the published table for
-// both availability and pricing: Fast isn't a fixed multiple of Standard.
-// https://developers.openai.com/api/docs/pricing
-var fastPrices = map[string]struct{ input, output, cached, write float64 }{
-	"gpt-6.3-astra": {16, 80, .8, 20},
-	"gpt-6.2-astra": {16, 80, .8, 20},
-	"gpt-6.2-sol":   {4, 20, .2, 5},
-	"gpt-6.1-sol":   {4, 20, .2, 5},
-	"gpt-6.1-terra": {2, 10, .1, 2.5},
-	"gpt-6-astra":   {20, 100, 2, 25},
-	"gpt-6-sol":     {4, 20, .4, 5},
-	"gpt-6-luna":    {.2, 1, .02, .25},
-	"gpt-5.6-sol":   {10, 60, 1, 12.5},
-	"gpt-5.6-terra": {4, 24, .4, 5},
-	"gpt-5.6-luna":  {.4, 2.4, .04, .5},
-	"gpt-5.5":       {12.5, 75, 1.25, 0},
-	"gpt-5.4":       {5, 30, .5, 0},
-	"gpt-5.4-mini":  {1.5, 9, .15, 0},
-	"gpt-5.3-codex": {3.5, 28, .35, 0},
-	"gpt-5.2":       {3.5, 28, .35, 0},
-	"gpt-5.1":       {2.5, 20, .25, 0},
-	"gpt-4.1":       {3.5, 14, .875, 0},
-	"gpt-4.1-mini":  {.7, 2.8, .175, 0},
-	"gpt-4o":        {4.25, 17, 2.125, 0},
-	"gpt-4o-mini":   {.25, 1, .125, 0},
+// Fast uses published per-token rates, not a fixed multiple of Standard.
+// Ultrafast factors are relative to Fast. https://developers.openai.com/api/docs/pricing
+type speedTier struct {
+	Fast            obj.Object `json:"fast,omitempty"`
+	FastAlias       string     `json:"fast_alias,omitempty"`
+	UltrafastFactor float64    `json:"ultrafast_factor,omitempty"`
+	PromoFactor     float64    `json:"promo_factor,omitempty"`
+	PromoUntil      time.Time  `json:"promo_until,omitzero"`
 }
 
-func fastModel(id string) string {
-	switch id {
-	case "gpt-6.3-astra-healthcare", "gpt-6.2-astra-healthcare", "gpt-6.2-sol-healthcare", "gpt-6.1-sol-healthcare", "gpt-6.1-terra-healthcare", "gpt-6-astra-healthcare", "gpt-6-luna-healthcare":
-		return strings.TrimSuffix(id, "-healthcare")
+func (c Config) speedTier() speedTier {
+	tier := catalog.SpeedTiers[BaseModel(c.Model)]
+	if tier.FastAlias != "" {
+		// Aliases share Fast prices, not Ultrafast availability.
+		tier.Fast = catalog.SpeedTiers[tier.FastAlias].Fast
 	}
-	return id
+	return tier
 }
 
-// Ultrafast prices relative to Fast. The GPT-6.2 promotion ends at
-// midnight Pacific time on March 1, 2027.
-func ultraFactor(id string, now time.Time) float64 {
-	switch id {
-	case "gpt-6.2-astra", "gpt-6.2-sol":
-		if now.Before(time.Date(2027, time.March, 1, 8, 0, 0, 0, time.UTC)) {
-			return 1.5
-		}
-		return 3
-	case "gpt-6-astra", "gpt-6.1-sol":
-		return 3
+func (tier speedTier) ultraFactor(now time.Time) float64 {
+	if now.Before(tier.PromoUntil) {
+		return tier.PromoFactor
 	}
-	return 0
+	return tier.UltrafastFactor
 }
 
 func (c Config) Speeds() []string {
 	if c.Provider != Responses {
 		return nil
 	}
-	id := BaseModel(c.Model)
-	if _, ok := fastPrices[fastModel(id)]; !ok {
+	tier := c.speedTier()
+	if len(tier.Fast) == 0 {
 		return nil
 	}
-	if ultraFactor(id, time.Now()) > 0 {
+	if tier.UltrafastFactor > 0 {
 		return []string{"standard", "fast", "ultrafast"}
 	}
 	return []string{"standard", "fast"}
@@ -106,7 +82,7 @@ func (c *Config) SetSpeed(speed string) error {
 	// maps so a rejected session update can't change the active settings.
 	key := c.OptionKey()
 	opts := c.ModelOptions.Get(key)
-	if opts["service_tier"] != nil || c.ModelOptions.Get(c.Model)["service_tier"] != nil {
+	if c.Options()["service_tier"] != nil {
 		c.ModelOptions = c.ModelOptions.With(obj.Object{key: opts.With(obj.Object{"service_tier": c.Tier})})
 	} else if c.Defaults != nil {
 		c.Defaults = c.Defaults.With(obj.Object{"service_tier": c.Tier})
@@ -115,28 +91,23 @@ func (c *Config) SetSpeed(speed string) error {
 }
 
 func (c Config) acceleratedRates(in int) obj.Object {
-	id := BaseModel(c.Model)
-	price, ok := fastPrices[fastModel(id)]
-	if !ok {
+	tier := c.speedTier()
+	price := tier.Fast
+	if len(price) == 0 {
 		return nil
 	}
-	unit := 1e-6
+	if long := price.Get("long"); long != nil && in > price.Int("long_above") {
+		price = long
+	}
+	rate := price.Pick("input", "cached_input", "cache_write", "output")
 	if c.Speed() == "ultrafast" {
-		unit *= ultraFactor(id, time.Now())
-		if unit == 0 {
+		factor := tier.ultraFactor(time.Now())
+		if factor == 0 {
 			return nil
 		}
-	}
-	// The models with cache write pricing also have long-context rates.
-	if price.write > 0 && in > 272000 {
-		price.input *= 2
-		price.cached *= 2
-		price.write *= 2
-		price.output *= 1.5
-	}
-	rate := obj.Object{"input": price.input * unit, "cached_input": price.cached * unit, "output": price.output * unit}
-	if price.write > 0 {
-		rate["cache_write"] = price.write * unit
+		for k := range rate {
+			rate[k] = rate.Number(k) * factor
+		}
 	}
 	return rate
 }

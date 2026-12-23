@@ -106,7 +106,7 @@ func TestOpenRouter(t *testing.T) {
 		t.Fatal(b)
 	}
 	m := b.Objects("messages")
-	if m[2]["content"] != "" || m[2]["reasoning_details"] == nil || m[0].Objects("content")[0].Get("cache_control")["type"] != "ephemeral" || m[3].Objects("content")[0].Get("cache_control") == nil || r.Items[2]["content"] != "OK" {
+	if m[2]["content"] != "" || m[2]["reasoning_details"] == nil || m[0]["content"] != r.Prompt || m[3]["content"] != "OK" || b["cache_control"] != nil || r.Items[2]["content"] != "OK" {
 		t.Fatal(m)
 	}
 }

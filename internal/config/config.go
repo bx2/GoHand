@@ -20,14 +20,10 @@ import (
 var Version = "dev"
 
 const (
-	Responses             = "openai-responses"
-	Chat                  = "openai-chat"
-	OpenAI                = "https://api.openai.com/v1"
-	OpenRouter            = "https://openrouter.ai/api/v1"
-	DefaultModel          = "gpt-6.1-sol"
-	RouterModel           = "anthropic/claude-opus-5.5"
-	PersistentModel       = "gpt-6.3-astra"
-	PersistentRequirement = "Persistent mode requires gpt-6.3-astra on the OpenAI Responses API."
+	Responses  = "openai-responses"
+	Chat       = "openai-chat"
+	OpenAI     = "https://api.openai.com/v1"
+	OpenRouter = "https://openrouter.ai/api/v1"
 )
 
 func Home() string {
@@ -166,9 +162,6 @@ func Provider(name string) string {
 }
 
 func (c Config) Persistent() bool { return c.Effort == "persistent" }
-func (c Config) SupportsPersistent() bool {
-	return c.Provider == Responses && BaseModel(c.Model) == PersistentModel
-}
 
 func (c Config) APIKeyEnv() string {
 	if c.KeyEnv != "" {
@@ -248,10 +241,6 @@ func (c Config) OptionKey() string {
 	return c.Model
 }
 
-func (c Config) Options() obj.Object {
-	return c.ModelOptions.Get(c.Model).With(c.ModelOptions.Get(c.OptionKey()))
-}
-
 // ScopedOptions excludes bare model IDs that belong to a different endpoint.
 func ScopedOptions(options obj.Object) obj.Object {
 	out := obj.Object{}
@@ -324,7 +313,7 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 	}
 	keys := []string{"system_prompt_path", "global_agents_path", "reasoning_effort", "max_cost_usd", "bash_timeout_s", "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates", "send_reasoning"}
 	if Provider(settings.String("provider")) == name {
-		keys = append(keys, "api_base", "auth", "api_key_env", "model", "request_extra", "max_output_tokens", "context_window", "image_max_bytes", "model_options", "service_tier")
+		keys = append(keys, "api_base", "auth", "api_key_env", "model", "request_extra", "max_output_tokens", "context_window", "image_max_bytes", "model_options", "service_tier", "mid_turn_steering", "prompt_cache_key")
 	} else {
 		c.ModelOptions = ScopedOptions(settings.Get("model_options"))
 	}
@@ -345,7 +334,11 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 		return c, err
 	}
 	c.Dir = dir
-	c.Defaults = obj.Object{"reasoning_effort": c.Effort, "context_window": c.Window, "max_output_tokens": c.MaxOutput, "image_max_bytes": c.ImageLimit, "service_tier": c.Tier, "request_extra": c.Extra}
+	c.Defaults = obj.Object{
+		"reasoning_effort": c.Effort, "context_window": c.Window, "max_output_tokens": c.MaxOutput,
+		"image_max_bytes": c.ImageLimit, "service_tier": c.Tier, "request_extra": c.Extra,
+		"send_reasoning": c.SendReasoning, "mid_turn_steering": c.Steering, "prompt_cache_key": c.Cache,
+	}
 	if err := c.SetModel(c.Model); err != nil {
 		return c, err
 	}
@@ -377,15 +370,18 @@ func (c *Config) SetModel(name string) error {
 		c.Tier = c.Defaults.String("service_tier")
 	}
 	if len(c.ModelOptions) > 0 {
-		opts := maps.Clone(c.Defaults)
-		if opts == nil {
-			opts = obj.Object{}
-		}
-		for k, v := range c.Options().Pick("reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes", "service_tier", "request_extra") {
-			if v != nil {
-				opts[k] = v
+		overrides := c.Options().Pick(
+			"reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes", "service_tier",
+			"send_reasoning", "mid_turn_steering", "prompt_cache_key", "request_extra",
+		)
+		// Null means automatic for these two options. For scalar limits and
+		// booleans, unmarshalling null would retain the previous model's value.
+		for k, v := range overrides {
+			if v == nil && k != "send_reasoning" && k != "mid_turn_steering" {
+				delete(overrides, k)
 			}
 		}
+		opts := mergeOptions(c.Defaults, overrides)
 		c.Extra = nil
 		if err := c.Apply(opts); err != nil {
 			return err

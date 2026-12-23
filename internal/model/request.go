@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -184,20 +183,20 @@ func host(base string) string {
 
 func Router(c config.Config) bool { return host(c.Base) == "openrouter.ai" }
 
-var interleaved = regexp.MustCompile(`^(deepseek-|kimi-|glm-|minimax-|qwen)`)
-var fill = regexp.MustCompile(`^(deepseek-(reasoner|r\d|v[4-9])|kimi-k[2-9]|glm-)`)
-var gpt = regexp.MustCompile(`^(o1|o3|o4|gpt-[56])`)
-
 // SendsChatReasoning also lets the agent check whether an incomplete reply
 // can actually be continued, before appending it to the transcript.
 func SendsChatReasoning(c config.Config, groups ...[]Item) bool {
+	return sendsReasoning(c, c.ChatCapabilities(), groups...)
+}
+
+func sendsReasoning(c config.Config, caps config.ChatCapabilities, groups ...[]Item) bool {
 	switch fmt.Sprint(c.SendReasoning) {
 	case "false", "off", "never":
 		return false
 	case "true", "on", "always":
 		return true
 	}
-	if Router(c) || interleaved.MatchString(strings.ToLower(config.BaseModel(c.Model))) {
+	if Router(c) || caps.ResendReasoning {
 		return true
 	}
 	for _, items := range groups {
@@ -213,8 +212,8 @@ func SendsChatReasoning(c config.Config, groups ...[]Item) bool {
 func (r Request) chat(skipOptions bool) Item {
 	c := r.Config
 	router := Router(c)
-	slug := strings.ToLower(config.BaseModel(c.Model))
-	send := SendsChatReasoning(c, r.Items)
+	caps := c.ChatCapabilities()
+	send := sendsReasoning(c, caps, r.Items)
 	messages := []Item{{"role": "system", "content": r.Prompt}}
 	for _, it := range Outgoing(c.Provider, r.Home, r.Items) {
 		m := maps.Clone(it)
@@ -237,26 +236,13 @@ func (r Request) chat(skipOptions bool) Item {
 			if m["content"] == nil {
 				m["content"] = ""
 			}
-			if send && calls && fill.MatchString(slug) && m["reasoning_content"] == nil {
+			if send && calls && caps.ToolReasoningContent && m["reasoning_content"] == nil {
 				m["reasoning_content"] = m.String("reasoning")
 			}
 		case "tool":
 			m["content"] = Text(m["content"])
 		}
 		messages = append(messages, m)
-	}
-	if router && (strings.Contains(c.Model, "anthropic/") || strings.HasPrefix(slug, "claude-")) {
-		for _, i := range []int{0, len(messages) - 1} {
-			m := messages[i]
-			parts := slices.Clone(m.Objects("content"))
-			if s := m.String("content"); s != "" {
-				parts = []Item{{"type": "text", "text": s}}
-			}
-			if n := len(parts); n > 0 && parts[n-1]["cache_control"] == nil {
-				parts[n-1] = parts[n-1].With(Item{"cache_control": Item{"type": "ephemeral"}})
-				m["content"] = parts
-			}
-		}
 	}
 	tools := make([]Item, 0, len(r.Tools))
 	for _, tool := range r.Tools {
@@ -268,7 +254,7 @@ func (r Request) chat(skipOptions bool) Item {
 	}
 	if c.MaxOutput > 0 {
 		key := "max_tokens"
-		if gpt.MatchString(slug) {
+		if caps.MaxCompletionTokens {
 			key = "max_completion_tokens"
 		}
 		body[key] = c.MaxOutput
@@ -276,7 +262,7 @@ func (r Request) chat(skipOptions bool) Item {
 	if c.Effort != "" {
 		if router {
 			body["reasoning"] = Item{"effort": c.Effort}
-		} else if gpt.MatchString(slug) || strings.HasPrefix(slug, "gemini-") || strings.HasPrefix(slug, "qwen") {
+		} else if caps.ReasoningEffort {
 			body["reasoning_effort"] = c.Effort
 		}
 	}

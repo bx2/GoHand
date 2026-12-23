@@ -333,7 +333,8 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 	c.Provider, c.Base, c.KeyEnv, c.Auth = dst.Provider, dst.Base, dst.KeyEnv, dst.Auth
 	c.Model, c.Effort, c.Window, c.Tier = dst.Model, dst.Effort, dst.Window, dst.Tier
 	c.MaxOutput, c.ImageLimit, c.Extra = dst.MaxOutput, dst.ImageLimit, dst.Extra
-	c.Defaults, c.ModelOptions, c.SendReasoning = dst.Defaults, dst.ModelOptions, dst.SendReasoning
+	c.Defaults, c.ModelOptions = dst.Defaults, dst.ModelOptions
+	c.SendReasoning, c.Steering, c.Cache = dst.SendReasoning, dst.Steering, dst.Cache
 	c.Pricing = nil
 	return c, nil
 }
