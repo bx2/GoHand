@@ -94,10 +94,12 @@ type Session struct {
 	State                                 State
 }
 
-func (s Session) File(name string) string          { return filepath.Join(s.Path, name) }
-func (s Session) Config() (config.Config, error)   { return config.Read(s.File("config.json")) }
-func (s Session) SaveConfig(c config.Config) error { return files.WriteJSON(s.File("config.json"), c) }
-func (s Session) Empty() bool                      { return s.Asked.IsZero() && s.State.Turn == 0 }
+func (s Session) File(name string) string        { return filepath.Join(s.Path, name) }
+func (s Session) Config() (config.Config, error) { return config.Read(s.File("config.json")) }
+func (s Session) SaveConfig(c config.Config) error {
+	return files.WriteJSON(s.File("config.json"), c.SaveView())
+}
+func (s Session) Empty() bool { return s.Asked.IsZero() && s.State.Turn == 0 }
 func (s Session) Cost() string {
 	if !s.State.Known {
 		return "cost unknown"

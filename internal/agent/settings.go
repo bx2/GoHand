@@ -222,11 +222,16 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 	}
 	// Another terminal can change the session's default tier without
 	// changing its model. Never transfer an unseen price to a new model.
-	if !patch && saved.Tier != c.SessionTier() {
+	if !patch && saved.Tier != c.SaveView().Tier {
 		return errors.New("the saved speed differs; reopen the session or explicitly select a speed before switching models")
 	}
 	if err := a.checkWindow(previous, saved); err != nil {
 		return err
+	}
+	if selectModel {
+		// A model choice pins the payer already shown by automatic auth.
+		// Check the old binding above before pinning it on disk.
+		saved.PinWallet()
 	}
 	if patch {
 		err = a.Session.SaveLevelsLocked(c, fields...)
@@ -339,6 +344,9 @@ func (a *Agent) applyEdit(s Settings, resolved config.Config, shownTier string) 
 	if len(fields) > 0 || s.Switch {
 		if err := a.saveLevelsLocked(c, s.Switch, fields...); err != nil {
 			return fmt.Errorf("could not save session setting: %w", err)
+		}
+		if s.Switch {
+			c.PinWallet()
 		}
 		if c.Model != a.Config.Model {
 			a.Client.Close()

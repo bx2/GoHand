@@ -411,7 +411,7 @@ func (a *Agent) update(c config.Config, explicitModel bool) error {
 			return err
 		}
 	}
-	bindingChanged := switching || old.Auth != c.Auth || old.KeyEnv != c.KeyEnv
+	bindingChanged := !old.KeepsWorkers(c)
 	if bindingChanged || old.Model != c.Model {
 		a.Client.Close()
 	}
@@ -514,7 +514,7 @@ func (a *Agent) UpdateAuth(c config.Config) error {
 		if err := a.Session.SaveConfig(saved); err != nil {
 			return err
 		}
-		changed := a.Config.Auth != c.Auth || a.Config.KeyEnv != c.KeyEnv || a.Config.OptionScope != next.OptionScope
+		changed := !a.Config.KeepsWorkers(next)
 		a.Config = next
 		if changed {
 			a.Client.Close()
@@ -530,7 +530,11 @@ func (a *Agent) UpdateAuth(c config.Config) error {
 func (a *Agent) ResumeWindow(preset string) error {
 	return a.withWriter(func() error {
 		if preset != "" {
-			return a.saveLevelsLocked(a.Config, true, "context_window")
+			if err := a.saveLevelsLocked(a.Config, true, "context_window"); err != nil {
+				return err
+			}
+			a.Config.PinWallet()
+			return nil
 		}
 		saved, err := a.Session.Config()
 		if err != nil {

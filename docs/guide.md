@@ -27,6 +27,12 @@ Other terminals, multiplexers such as tmux and screen, and small windows show th
 
 If the reply finishes first, GoHand sends the queued messages as a follow-up. If you interrupt instead, GoHand returns undelivered messages to the editor.
 
+## View a Mermaid diagram
+
+Ask GoHand to draw a flowchart, sequence diagram, or entity-relationship diagram in a `mermaid` code block. The interactive terminal shows the source as it arrives, then draws the diagram with text characters when the block closes. No browser or extra command is needed.
+
+Use one statement per line. In flowcharts, put edge labels between pipes, as in `A -->|yes| B`, and give each labeled or two-way edge its own line. If the diagram doesn't fit, widen the terminal. Unsupported syntax or very large diagrams stay as source. The saved reply keeps the original Markdown.
+
 ## Open a link
 
 Use your terminal’s link shortcut on a web link, file, or image in a Markdown reply. On macOS, try **Command+click**. Your terminal decides how to open the link. If it doesn’t support hyperlinks, you can still copy the address shown beside the label.
@@ -79,7 +85,7 @@ To talk to a worker directly:
 2. Type a message and press **Enter**. A running worker receives it during generation when supported or at the next step. A finished or stopped worker resumes with its previous conversation. Agents can also message each other directly.
 3. Press **Ctrl+C** in the worker view to stop just that worker. Its edits and conversation remain, and other workers continue. Press **Esc** to return to the parent.
 
-In the parent view, **Esc** during a turn interrupts the parent and all running workers. Closing or switching sessions stops background work. Rewinding or changing providers, API endpoints, or login methods also stops workers and jobs and clears pending agent messages. These actions don’t undo file edits. While work is running, another terminal can’t run or delete the same session. Each worker’s saved transcript and logs remain under `agents/ID/` in its parent's session folder.
+In the parent view, **Esc** during a turn interrupts the parent and all running workers. Closing or switching sessions stops background work. Rewinding or changing providers, API endpoints, or auth methods also stops workers and jobs and clears pending agent messages. These actions don’t undo file edits. While work is running, another terminal can’t run or delete the same session. Each worker’s saved transcript and logs remain under `agents/ID/` in its parent's session folder.
 
 Session totals include worker usage. The context meter shows only the main conversation. For scripts, `-p` lets workers finish before the process exits, without starting another parent review. With `--json`, look for `agent_progress` events. In an ACP editor, GoHand waits for workers to finish before it marks the turn complete.
 
@@ -95,17 +101,20 @@ To allow private calls as well, use `gohand --actors 3 --private-lines`. An agen
 
 ## Choose a model and effort
 
-- Run `gohand status` to see which credentials are available. `gohand models` asks the selected service for its model list. `gohand models --sync` updates the local pricing and limits catalog from models.dev instead.
+Use `/auth` to add or remove credentials. In the shell, `gohand auth` lists them, `gohand auth openai` saves an OpenAI key, and `gohand auth forget openai` removes the saved key. Replace `openai` with `chatgpt` or `openrouter` for those services. Credentials are shared across sessions.
+
+- Run `gohand status` to check your sign-in. `gohand models` asks the selected service for its model list. `gohand models --sync` updates the local pricing and limits catalog from models.dev instead.
 - To use an environment key, set `OPENAI_API_KEY` for GPT or `OPENROUTER_API_KEY` for OpenRouter. Run `gohand --provider openrouter` to select OpenRouter for a new session. Keys in the environment take precedence over saved keys of the same name.
-- Use `/model` to choose a provider and model, or enter `/model openrouter:anthropic/claude-opus-5.5` or `/model openai:gpt-6.1-sol`. A model ID without a prefix stays on the current provider. Switching providers sends the conversation context to the new provider on your next request. Provider-specific reasoning doesn’t carry over.
+- Use `/model` to choose a wallet and model. `/model codex:gpt-6.1-sol` uses your ChatGPT subscription. `/model openai:gpt-6.1-sol` uses your OpenAI API key. `/model openrouter:anthropic/claude-opus-5.5` uses OpenRouter. A bare model ID keeps the current wallet.
+- Switching providers sends the conversation context to the new provider on your next request. Provider-specific reasoning doesn’t carry over.
 - Use `/effort` to change reasoning effort. **Alt+<** and **Alt+>** step through the model's available effort levels.
 - For a persistent GPT task, start a new OpenAI session with `gohand --persistent`. This selects `gpt-6.3-astra`. Each task has up to 24 hours and can finish earlier. API keys use the hosted clock. ChatGPT uses GoHand's local clock and deadline. Keep the process running. Persistent mode isn't an OpenRouter option.
 
-You can change `/model`, `/effort`, `/speed`, and `/window` while GoHand is working. To switch providers, wait until the turn ends and use `/model`. The bottom bar shows your selection and **pending** (or **…** in a narrow terminal). The current request, including any retries, keeps its original settings. GoHand uses your latest choices for the next request, even if it's in the same turn after a tool call. If the turn ends first, GoHand saves your choices before sending any queued follow-up.
+You can change `/model`, `/effort`, `/speed`, and `/window` while GoHand is working. To switch wallets or providers, wait until the turn ends and use `/model`. The bottom bar shows your selection and **pending** (or **…** in a narrow terminal). The current request, including any retries, keeps its original settings. GoHand uses your latest choices for the next request, even if it's in the same turn after a tool call. If the turn ends first, GoHand saves your choices before sending any queued follow-up.
 
-If GoHand can’t apply a pending change, it returns queued follow-ups to the editor one at a time. The same happens if signing in or out changes the provider or sign-in method. Check the settings, then press **Enter** to send the visible draft. The next draft appears for review. GoHand never sends the rest automatically.
+If GoHand can’t apply a pending change, it returns queued follow-ups to the editor one at a time. GoHand also holds drafts for review when you manage credentials with `/auth`. Check the settings, then press **Enter** to send the visible draft. The next draft appears for review. GoHand never sends the rest automatically.
 
-Changes to the model, effort, or speed in the terminal apply only to this session. If you resume with a different `--model`, changing effort, speed, or window also saves that model for the session. `/new` uses the `--model` you specified at startup or your [default model](configuration.md). It resets effort and speed to your personal defaults.
+Changes to the wallet, model, effort, or speed in the terminal apply only to this session. If you resume with a different `--model`, changing effort, speed, or window also saves that model for the session. `/new` uses the `--model` you specified at startup or your [default model](configuration.md). It resets effort and speed to your personal defaults.
 
 If you use ChatGPT sign-in, GoHand keeps the tool definitions and message labels stable after a successful persistent response. This helps OpenAI reuse cached input when you switch out of persistent mode and back. The clock stays unavailable at other effort levels. The first switch into persistent mode can still miss the cache.
 
@@ -137,7 +146,7 @@ In the bottom bar, `70%/272k` means you’ve used 70% of a 272,000-token window.
 
 A larger window doesn't raise your account's input limit or restore messages already summarized. [Longer requests can cost more](https://developers.openai.com/api/docs/pricing).
 
-**Switch to a smaller window.** Enter a smaller token count or choose a smaller preset. GoHand checks the estimated conversation size plus space for the reply (16,384 tokens by default). For example, 490K tokens plus that reserve won't fit in 500K. GoHand keeps the larger window without dropping messages or calling the model. To make room, enter `/compact` while the larger window is active, then try again. Summarizing uses model tokens.
+**Switch to a smaller window.** Enter a smaller token count or choose a smaller preset. GoHand checks the estimated conversation size plus space for the reply (16,384 tokens by default). For example, 490K tokens plus that reserve won't fit in 500K. GoHand keeps the larger window without dropping messages or calling the model. To make room, enter `/trim` while the larger window is active to shorten long older tool results without spending model tokens, or `/compact` to summarize them with the model, then try again.
 
 **Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model and access method. To set the window for just one session, use `gohand --model gpt-6.3-astra --window 500000` or `gohand --resume ID --window 872000`.
 
@@ -166,7 +175,7 @@ GoHand stores sessions in `~/.gohand/sessions/ID/`. Set `GOHAND_HOME` to change 
 
 - `session.jsonl` is append-only. It records the conversation, tool calls, results, and usage. A rewind adds a boundary instead of deleting old entries.
 - `metadata.json` is a local index. GoHand builds it from `session.jsonl` and updates it as the conversation grows. The first time you open an older session or check usage, indexing large logs can take a few seconds. You can delete the index without losing history.
-- `transcript.json` is the model's editable context. `/context` opens it in your editor. Keep the `{"items": [...]}` structure. `/compact` uses the model to summarize earlier context. Neither operation rewrites the conversation you see on resume or export.
+- `transcript.json` is the model's editable context. `/context` opens it in your editor. Keep the `{"items": [...]}` structure. `/compact` uses the model to summarize earlier context; `/trim` instead shortens long older tool results locally. Neither operation rewrites the conversation you see on resume or export.
 
 Editing context isn't a way to erase sensitive information. History, traces, and recovery files can still contain it.
 

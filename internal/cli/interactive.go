@@ -220,7 +220,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
 	u.a, u.s = a, a.Session
-	u.useModel(c)
+	u.useModel(a.Config)
 	u.estimate, u.bodyLines = a.Estimate, 0
 	u.signIn = signInLabel(c)
 	u.reloadHistory()
@@ -280,7 +280,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	if initial && u.opts.first != "" {
 		u.submit(u.opts.first)
 	} else if auth.Problem(c) != nil {
-		u.login()
+		u.auth()
 	}
 }
 
@@ -405,7 +405,7 @@ func (u *app) reloadHistory() {
 		if e["type"] != "user" || e.Bool("context_only") {
 			continue
 		}
-		if imageMarker.MatchString(e.String("text")) {
+		if text := e.String("text"); imageMarker.MatchString(text) || hasCommandPrefix(text) {
 			u.historyBindings[index] = promptBindings{saved: e.Objects("attachments"), markers: e.Objects("image_markers")}
 		}
 		index++
@@ -640,12 +640,24 @@ func (u *app) observe(kind string, d Item) {
 		}
 		u.addUser(msg)
 	case "compaction_start":
-		u.activity = "Summarizing earlier messages…"
+		if d.String("method") == "trim" {
+			u.activity = "Trimming older tool results…"
+		} else {
+			u.activity = "Summarizing earlier messages…"
+		}
 	case "compaction":
 		u.estimate = d.Int("estimated_tokens_after")
-		u.say("Summarized earlier messages · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens")
+		label := "Summarized earlier messages"
+		if d.String("method") == "trim" {
+			label = "Trimmed older tool results"
+		}
+		u.say(label + " · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens")
 	case "compaction_failed":
-		u.say("Could not summarize: " + d.String("error"))
+		verb := "summarize"
+		if d.String("method") == "trim" {
+			verb = "trim"
+		}
+		u.say("Could not " + verb + ": " + d.String("error"))
 	case "reasoning_summary":
 		u.push("reasoning", d.String("text"))
 		u.reasonBuffer.Reset()
@@ -676,7 +688,7 @@ func (u *app) save(key string, value any) {
 // Efforts reads the on-disk catalog. Resolve it when the model or provider
 // changes, not on every keystroke or animation frame.
 func (u *app) useModel(c config.Config) {
-	if u.c.Provider != c.Provider || u.c.Base != c.Base || u.c.Auth != c.Auth || u.c.KeyEnv != c.KeyEnv || u.c.OptionScope != c.OptionScope {
+	if !u.c.KeepsWorkers(c) {
 		u.resetWorkers()
 	}
 	u.c, u.efforts = c, c.Efforts()

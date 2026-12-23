@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -14,6 +15,30 @@ import (
 //go:embed catalog.json
 var catalogData []byte
 
+// Only the bundled catalog defines wire compatibility and paid tiers.
+// A public models sync updates the shared Catalog fields, never these rules.
+type bundledCatalog struct {
+	Catalog
+	Defaults struct {
+		OpenAI     string `json:"openai"`
+		OpenRouter string `json:"openrouter"`
+	} `json:"defaults"`
+	Picker struct {
+		ResponsesPrefix string        `json:"responses_prefix"`
+		ExcludeBundled  regexp.Regexp `json:"exclude_bundled"`
+	} `json:"picker"`
+	Families     []string `json:"families,omitempty"`
+	Capabilities struct {
+		Persistent           []string      `json:"persistent"`
+		Steering             regexp.Regexp `json:"mid_turn_steering"`
+		ResendReasoning      regexp.Regexp `json:"resend_reasoning"`
+		ToolReasoningContent regexp.Regexp `json:"tool_reasoning_content"`
+		MaxCompletionTokens  regexp.Regexp `json:"max_completion_tokens"`
+		ReasoningEffort      regexp.Regexp `json:"reasoning_effort"`
+	} `json:"capabilities"`
+	SpeedTiers map[string]speedTier `json:"speed_tiers,omitempty"`
+}
+
 type Catalog struct {
 	ProviderWindows map[string]int               `json:"provider_windows,omitempty"`
 	CatalogSynced   int64                        `json:"catalog_synced,omitempty"`
@@ -23,11 +48,43 @@ type Catalog struct {
 	Efforts         map[string]map[string]string `json:"efforts"`
 }
 
-var catalog Catalog
+var (
+	catalog               = loadCatalog()
+	DefaultModel          = catalog.Defaults.OpenAI
+	RouterModel           = catalog.Defaults.OpenRouter
+	PersistentModel       = catalog.Capabilities.Persistent[0]
+	PersistentRequirement = "Persistent mode requires " + strings.Join(catalog.Capabilities.Persistent, " or ") + " on the OpenAI Responses API."
+)
 
-func init() {
+func loadCatalog() bundledCatalog {
+	var catalog bundledCatalog
 	if err := json.Unmarshal(catalogData, &catalog); err != nil {
 		panic(err)
+	}
+	return catalog
+}
+
+func (c Config) SupportsPersistent() bool {
+	return c.Provider == Responses && slices.Contains(catalog.Capabilities.Persistent, BaseModel(c.Model))
+}
+
+func (c Config) SupportsSteering() bool {
+	return catalog.Capabilities.Steering.MatchString(strings.ToLower(BaseModel(c.Model)))
+}
+
+// ChatCapabilities names wire fields supported or required by a model.
+type ChatCapabilities struct {
+	ResendReasoning, ToolReasoningContent, MaxCompletionTokens, ReasoningEffort bool
+}
+
+func (c Config) ChatCapabilities() ChatCapabilities {
+	slug := strings.ToLower(BaseModel(c.Model))
+	rules := &catalog.Capabilities
+	return ChatCapabilities{
+		ResendReasoning:      rules.ResendReasoning.MatchString(slug),
+		ToolReasoningContent: rules.ToolReasoningContent.MatchString(slug),
+		MaxCompletionTokens:  rules.MaxCompletionTokens.MatchString(slug),
+		ReasoningEffort:      rules.ReasoningEffort.MatchString(slug),
 	}
 }
 
@@ -39,7 +96,7 @@ func BaseModel(name string) string {
 	if catalog.Models[low].Get("pricing") != nil {
 		return low
 	}
-	for _, family := range []string{"claude-", "gemini-", "deepseek-", "kimi-", "qwen", "glm-", "minimax-", "grok-"} {
+	for _, family := range catalog.Families {
 		if i := strings.Index(low, family); i >= 0 {
 			return low[i:]
 		}
@@ -151,7 +208,7 @@ func (c Config) Efforts() []string {
 			services = []string{"openai", host}
 		}
 	outer:
-		for _, table := range []Catalog{Cached(), catalog} {
+		for _, table := range []Catalog{Cached(), catalog.Catalog} {
 			for _, service := range services {
 				for _, name := range []string{c.Model, plain, plain[strings.LastIndex(plain, "/")+1:], plain + "@default"} {
 					if s, ok := table.Efforts[service][name]; ok {
@@ -207,7 +264,7 @@ func ModelNames(c Config) []string {
 	}
 	var rest []string
 	for id := range catalog.Efforts["openai"] {
-		if strings.HasPrefix(id, "gpt-") && !strings.Contains(id, "healthcare") {
+		if strings.HasPrefix(id, catalog.Picker.ResponsesPrefix) && !catalog.Picker.ExcludeBundled.MatchString(id) {
 			if c.Provider == Chat {
 				id = "openai/" + id
 			}
@@ -215,7 +272,7 @@ func ModelNames(c Config) []string {
 		}
 	}
 	for id := range Cached().Models {
-		if c.Provider == Responses && strings.HasPrefix(id, "gpt-") || c.Provider == Chat && strings.Contains(id, "/") {
+		if c.Provider == Responses && strings.HasPrefix(id, catalog.Picker.ResponsesPrefix) || c.Provider == Chat && strings.Contains(id, "/") {
 			rest = append(rest, id)
 		}
 	}

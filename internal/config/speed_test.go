@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"testing"
@@ -49,9 +50,11 @@ func TestSpeedPrices(t *testing.T) {
 		{DefaultModel, "fast", 1000, 100, 200, 30, .00442},
 		{DefaultModel, "ultrafast", 1000, 100, 200, 30, .01326},
 		{DefaultModel, "priority", 272000, 0, 0, 0, 1.088},
+		{DefaultModel, "fast", 272001, 0, 0, 0, 2.176008},
 		{DefaultModel, "ultrafast", 300000, 100000, 100000, 100000, 14.52},
 		{PersistentModel, "fast", 100000, 0, 0, 100000, 9.6},
 		{"gpt-5.5", "priority", 100000, 0, 0, 100000, 8.75},
+		{"gpt-5.5", "fast", 300000, 0, 100000, 100000, 11.25},
 	} {
 		c := Config{Provider: Responses, Model: tc.model, Tier: tc.tier}
 		got, known := c.Cost(tc.in, tc.cached, tc.written, tc.out)
@@ -59,9 +62,36 @@ func TestSpeedPrices(t *testing.T) {
 			t.Errorf("%s %s: cost=%v, known=%t want %v", tc.model, tc.tier, got, known, tc.want)
 		}
 	}
+}
+
+func TestSpeedPromotion(t *testing.T) {
 	end := time.Date(2027, 3, 1, 8, 0, 0, 0, time.UTC)
-	if ultraFactor("gpt-6.2-sol", end.Add(-time.Second)) != 1.5 || ultraFactor("gpt-6.2-sol", end) != 3 {
-		t.Error("wrong Ultrafast promotional cutoff")
+	for _, model := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+		c := Config{Provider: Responses, Model: model}
+		tier := c.speedTier()
+		if !slices.Contains(c.Speeds(), "ultrafast") || tier.ultraFactor(end.Add(-time.Nanosecond)) != 1.5 || tier.ultraFactor(end) != 3 {
+			t.Errorf("%s: wrong Ultrafast availability or promotional cutoff", model)
+		}
+	}
+}
+
+func TestSpeedFastAliases(t *testing.T) {
+	for _, model := range []string{"gpt-6-astra", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"} {
+		base := Config{Provider: Responses, Model: model, Tier: "fast"}
+		alias := base
+		alias.Model += "-healthcare"
+		if got := alias.Speeds(); !slices.Equal(got, []string{"standard", "fast"}) {
+			t.Errorf("%s: speeds=%v", alias.Model, got)
+		}
+		for _, in := range []int{272000, 272001} {
+			if got, want := alias.Rates(in), base.Rates(in); len(got) == 0 || !maps.Equal(got, want) {
+				t.Errorf("%s at %d tokens: rates=%v want %v", alias.Model, in, got, want)
+			}
+		}
+		alias.Tier = "ultrafast"
+		if alias.Rates(0) != nil {
+			t.Errorf("%s inherited Ultrafast pricing", alias.Model)
+		}
 	}
 }
 
@@ -99,26 +129,23 @@ func TestSessionSpeedLeavesModelDefaultsAlone(t *testing.T) {
 	}
 }
 
-func TestTemporarySpeedFollowsItsScope(t *testing.T) {
+func TestTemporarySpeedKeepsEachModelsSavedTier(t *testing.T) {
 	t.Setenv("GOHAND_HOME", t.TempDir())
 	const local = "gpt-6.2-sol"
 	c, err := New(t.TempDir(), true, obj.Object{"model": PersistentModel, "service_tier": "ultrafast", "model_options": obj.Object{local: obj.Object{"service_tier": "default"}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.OverrideSpeed("fast"); err != nil || c.SessionTier() != "" {
-		t.Fatal("original model does not offer ultrafast", c.SessionTier(), err)
+	if err := c.OverrideSpeed("fast"); err != nil || c.SaveView().Tier != "" {
+		t.Fatal("original model does not offer ultrafast", c.SaveView().Tier, err)
 	}
-	if err := c.SetModel(local); err != nil || c.SessionTier() != "default" {
-		t.Fatal("overrode an independent model's speed", c.SessionTier(), err)
+	if err := c.SetModel(local); err != nil || c.Tier != "fast" || c.SaveView().Tier != "default" {
+		t.Fatal("overrode an independent model's speed", c.SaveView().Tier, err)
 	}
-	if err := c.SetSpeed("fast"); err != nil {
-		t.Fatal(err)
+	if err := c.SetModel("gpt-6.1-sol"); err != nil || c.Tier != "fast" || c.SaveView().Tier != "ultrafast" {
+		t.Fatal("lost the saved default under a temporary tier", c.Tier, c.SaveView().Tier, err)
 	}
-	if err := c.SetModel("gpt-6.1-sol"); err != nil || c.Tier != "fast" || c.SessionTier() != "ultrafast" {
-		t.Fatal("lost the saved default under a temporary tier", c.Tier, c.SessionTier(), err)
-	}
-	if err := c.SetSpeed("standard"); err != nil || c.SessionTier() != "default" {
-		t.Fatal("did not supersede the temporary speed", c.SessionTier(), err)
+	if err := c.SetSpeed("standard"); err != nil || c.SaveView().Tier != "default" {
+		t.Fatal("did not supersede the temporary speed", c.SaveView().Tier, err)
 	}
 }

@@ -124,7 +124,7 @@ func (a *Agent) windowFits(next config.Config) error {
 	used += a.pendingTokens(next.Provider)
 	_, _, reserve, _ := next.Budgets()
 	if used > next.Window-reserve {
-		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))
+		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact or /trim first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))
 	}
 	return nil
 }
@@ -148,7 +148,14 @@ func (a *Agent) windowUsage(next config.Config) (int, error) {
 	// Don't impose a stale floor after an edit, rewind or manual compaction.
 	// Use the destination signature: switching models invalidates the
 	// measured prefix, so compaction will use the transcript estimate too.
-	return a.contextTokens(items, next, !edited && !a.Session.State.Pending), nil
+	used := a.contextTokens(items, next, !edited && !a.Session.State.Pending)
+	if edited && (a.Session.Status == "running" || a.compacting) {
+		// An edit can race the settings acknowledgement after reload. The
+		// worker may still summarize or send its live snapshot before it
+		// can load the edit. The reduced window must fit both versions.
+		used = max(used, a.contextTokens(a.items, next, !a.Session.State.Pending))
+	}
+	return used, nil
 }
 
 func userStart(it Item) bool {
@@ -294,6 +301,124 @@ func (a *Agent) summarize(ctx context.Context, items []Item, previous string, sp
 	return reply, nil
 }
 
+// Trim shortens long older tool results in place. No model call is made and
+// the retained recent suffix is never modified.
+func (a *Agent) Trim(ctx context.Context) error {
+	return a.withWriter(func() error {
+		a.reload("between turns")
+		a.trimOlder(ctx, "manual")
+		return a.save("idle")
+	})
+}
+
+const trimNote = "\n[... %d more characters trimmed ...]\n"
+
+// shortenOutput keeps a 2,000-character budget across both ends so evidence
+// near either edge of an old result survives, mirroring serialize's clip.
+func shortenOutput(text string) (string, bool) {
+	n := utf8.RuneCountInString(text)
+	if n <= 2100 {
+		return text, false
+	}
+	short := obj.Truncate(text, 2000, fmt.Sprintf(trimNote, n-2000))
+	return short, utf8.RuneCountInString(short) < n
+}
+
+// trimToolOutputs replaces plain-text results older than the retained suffix.
+func trimToolOutputs(items []Item, p *plan) ([]Item, int) {
+	end := len(items) - len(p.kept)
+	out := slices.Clone(items)
+	n := 0
+	for i := range out[:end] {
+		it := out[i]
+		key := ""
+		switch {
+		case it.String("type") == "function_call_output":
+			key = "output"
+		case it.String("role") == "tool":
+			key = "content"
+		default:
+			continue
+		}
+		text, ok := it[key].(string)
+		if !ok {
+			continue
+		}
+		if short, changed := shortenOutput(text); changed {
+			out[i] = it.With(Item{key: short})
+			n++
+		}
+	}
+	return out, n
+}
+
+// trimOlder applies a local reduction without spending tokens. Automatic
+// callers fall through to summarizing when nothing meaningful changes.
+func (a *Agent) trimOlder(ctx context.Context, reason string) bool {
+	enabled, _, _, keep := a.Config.Budgets()
+	fail := func(msg string) bool {
+		a.event("compaction_failed", Item{"error": msg, "method": "trim"})
+		return false
+	}
+	p := prepare(a.items, keep)
+	if p == nil {
+		if reason == "manual" {
+			return fail("no older messages to trim safely while keeping the most recent " + Number(keep) + " tokens")
+		}
+		return false
+	}
+	items, trimmed := trimToolOutputs(a.items, p)
+	if trimmed == 0 {
+		if reason == "manual" {
+			return fail("no long tool results outside the most recent " + Number(keep) + " tokens")
+		}
+		return false
+	}
+	before, hash := a.tokens(), a.hash
+	a.notify("compaction_start", Item{"tokens_before": before, "reason": reason, "method": "trim"})
+	return a.commitContext(ctx, before, hash, items, Item{"reason": reason, "method": "trim", "trimmed_results": trimmed, "fallback": reason != "manual" && !enabled}, "trimming", "trimming older tool results would not reduce the context")
+}
+
+// Publish a compaction or trim result behind one writer. The pre-edit
+// transcript is archived first; the retained suffix rides along untouched.
+func (a *Agent) commitContext(ctx context.Context, before int, hash string, replacement []Item, ev Item, verb, tooBig string) bool {
+	fail := func(msg string) bool {
+		fields := ev.Pick("method")
+		fields["error"] = msg
+		a.event("compaction_failed", fields)
+		return false
+	}
+	if estimate(replacement) >= estimate(a.items) {
+		return fail(tooBig)
+	}
+	if ctx.Err() != nil {
+		return fail("cancelled")
+	}
+	a.reload("before the call")
+	if hash != a.hash {
+		return fail(fmt.Sprintf("the transcript changed while %s; kept the edit", verb))
+	}
+	dir := a.Session.File("log/outputs")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fail(err.Error())
+	}
+	archive := fmt.Sprintf("%s/compaction-%04d-%s.json", dir, a.Session.State.Turn, files.ID(4))
+	if err := files.WriteJSON(archive, Item{"items": a.items}); err != nil {
+		return fail(err.Error())
+	}
+	n := len(a.items)
+	a.items = slices.Clone(replacement)
+	a.Session.State.Prefix = ""
+	a.Estimate = a.tokens()
+	a.Session.State.Pending = true
+	if err := a.save(a.Session.Status); err != nil {
+		a.issue = err
+		return false
+	}
+	a.event("compaction", ev.With(Item{"tokens_before": before, "estimated_tokens_after": a.Estimate, "old_items": n, "new_items": len(replacement), "archive": archive}))
+	return true
+}
+
 func (a *Agent) Compact(ctx context.Context) error {
 	return a.withWriter(func() error {
 		a.reload("between turns")
@@ -302,7 +427,7 @@ func (a *Agent) Compact(ctx context.Context) error {
 	})
 }
 
-func (a *Agent) compactionPlan(reason string) *plan {
+func (a *Agent) compactionPlan(ctx context.Context, reason string) *plan {
 	enabled, limit, reserve, keep := a.Config.Budgets()
 	if !enabled {
 		limit = 0
@@ -326,6 +451,13 @@ func (a *Agent) compactionPlan(reason string) *plan {
 			reason = "fallback"
 		}
 	}
+	// Try a free reduction before paying for an automatic summary.
+	if reason != "manual" && a.trimOlder(ctx, reason) {
+		before = a.tokens()
+		if reason != "overflow" && before <= limit {
+			return nil
+		}
+	}
 	p := prepare(a.items, keep)
 	if p == nil {
 		if reason == "manual" {
@@ -346,7 +478,7 @@ const (
 )
 
 func (a *Agent) compact(ctx context.Context, reason string) compactionResult {
-	p := a.compactionPlan(reason)
+	p := a.compactionPlan(ctx, reason)
 	if p == nil {
 		return compactionSkipped
 	}
@@ -354,7 +486,7 @@ func (a *Agent) compact(ctx context.Context, reason string) compactionResult {
 		a.event("compaction_failed", Item{"error": msg})
 		return compactionFailed
 	}
-	a.notify("compaction_start", Item{"tokens_before": p.before, "reason": p.reason})
+	a.notify("compaction_start", Item{"tokens_before": p.before, "reason": p.reason, "method": "summary"})
 	a.compacting = true
 	defer func() { a.compacting = false }()
 	hash := a.hash
@@ -367,13 +499,14 @@ func (a *Agent) compact(ctx context.Context, reason string) compactionResult {
 			a.applyPendingSettings()
 			if a.Config.Model != modelID || a.Config.Window != window {
 				previous := p
-				p = a.compactionPlan(reason)
+				p = a.compactionPlan(ctx, reason)
 				if p == nil {
 					return compactionSkipped
 				}
-				// The transcript is unchanged. Reuse an already summarized
-				// history only if the new cut covers exactly the same items.
-				if len(p.history) != len(previous.history) {
+				// Reuse a summary only when replanning didn't trim or
+				// move the cut. Don't reuse it across a transcript edit.
+				if hash != a.hash || len(p.history) != len(previous.history) {
+					hash = a.hash
 					split, parts = false, nil
 				}
 				continue // Replanning a long transcript can overlap another edit.
@@ -396,6 +529,9 @@ func (a *Agent) compact(ctx context.Context, reason string) compactionResult {
 		split = true
 	}
 	summary := strings.Join(parts, "\n\n")
+	if summary == "" {
+		return fail("the summary would not reduce the context")
+	}
 	replacement := []Item{model.User(a.Config.Provider, []Item{model.Input(summaryPrefix + summary + summarySuffix)})}
 	if a.Config.Persistent() {
 		for i := len(a.items) - 1; i >= 0; i-- {
@@ -408,33 +544,8 @@ func (a *Agent) compact(ctx context.Context, reason string) compactionResult {
 		}
 	}
 	replacement = append(replacement, p.kept...)
-	if summary == "" || estimate(replacement) >= estimate(a.items) {
-		return fail("the summary would not reduce the context")
-	}
-	if ctx.Err() != nil {
-		return fail("cancelled")
-	}
-	a.reload("before the call")
-	if hash != a.hash {
-		return fail("the transcript changed while summarizing; kept the edit")
-	}
-	dir := a.Session.File("log/outputs")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fail(err.Error())
-	}
-	archive := fmt.Sprintf("%s/compaction-%04d-%s.json", dir, a.Session.State.Turn, files.ID(4))
-	if err := files.WriteJSON(archive, Item{"items": a.items}); err != nil {
-		return fail(err.Error())
-	}
-	n := len(a.items)
-	a.items = slices.Clone(replacement)
-	a.Session.State.Prefix = ""
-	a.Estimate = a.tokens()
-	a.Session.State.Pending = true
-	if err := a.save(a.Session.Status); err != nil {
-		a.issue = err
+	if !a.commitContext(ctx, p.before, hash, replacement, Item{"reason": p.reason, "method": "summary", "fallback": p.fallback}, "summarizing", "the summary would not reduce the context") {
 		return compactionFailed
 	}
-	a.event("compaction", Item{"tokens_before": p.before, "estimated_tokens_after": a.Estimate, "old_items": n, "new_items": len(replacement), "archive": archive, "reason": p.reason, "fallback": p.fallback})
 	return compactionApplied
 }

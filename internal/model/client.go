@@ -24,16 +24,30 @@ import (
 )
 
 type Client struct {
-	Trace                  func(Item, string)
-	HTTP                   *http.Client
-	Listen                 Listener
-	Credentials            func(context.Context, config.Config, string) (string, string, error)
-	Kind                   string
-	Steering               Steering
-	idleSocket             *socketSession
-	pendingSocket          *preconnection
-	nextPreconnect         time.Time
-	wsOff, noStreamOptions bool
+	Trace          func(Item, string)
+	HTTP           *http.Client
+	Listen         Listener
+	Credentials    func(context.Context, config.Config, string) (string, string, error)
+	Kind           string
+	Steering       Steering
+	idleSocket     *socketSession
+	pendingSocket  *preconnection
+	nextPreconnect time.Time
+	// A rejected upgrade or parameter applies only to the route that
+	// rejected it, not to the next model used by the same client.
+	wsOff, noStreamOptions *transportRoute
+}
+
+type transportRoute struct {
+	base, model, auth, keyEnv, scope string
+}
+
+func route(c config.Config) transportRoute {
+	return transportRoute{c.Base, c.Model, c.Auth, c.KeyEnv, c.OptionScope}
+}
+
+func (r *transportRoute) matches(c config.Config) bool {
+	return r != nil && *r == route(c)
 }
 
 func NewClient() *Client {
@@ -175,10 +189,10 @@ func (cl *Client) once(ctx context.Context, r Request, token string) (Result, er
 		if !errors.Is(err, errUpgrade) || ctx.Err() != nil {
 			return out, err
 		}
-		cl.fallback(err.Error())
+		cl.fallback(c, err.Error())
 	}
 	cl.Close()
-	body := r.Body(cl.Kind == "chatgpt", cl.noStreamOptions)
+	body := r.Body(cl.Kind == "chatgpt", cl.noStreamOptions.matches(c))
 	return cl.traced(body, func() (Result, error) { return cl.post(ctx, r, endpoint, headers, body) })
 }
 
@@ -262,8 +276,8 @@ func (cl *Client) Do(ctx context.Context, r Request) (Result, error) {
 			rejected = token
 			continue
 		}
-		if c.Provider == config.Chat && c.Stream && !cl.noStreamOptions && e.Status == 400 && strings.Contains(e.Body, "stream_options") {
-			cl.noStreamOptions = true
+		if c.Provider == config.Chat && c.Stream && !cl.noStreamOptions.matches(c) && e.Status == 400 && strings.Contains(e.Body, "stream_options") {
+			cl.noStreamOptions = new(route(c))
 			continue
 		}
 		var cert *tls.CertificateVerificationError
@@ -301,7 +315,7 @@ func (cl *Client) Do(ctx context.Context, r Request) (Result, error) {
 			}
 			if streamTries >= limit {
 				if cl.useWS(r) {
-					cl.fallback(e.Detail)
+					cl.fallback(c, e.Detail)
 					streamTries = 0
 					requestTries = 0
 					continue

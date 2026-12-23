@@ -515,7 +515,7 @@ func (u *app) submit(raw string) {
 	}
 	if !u.busy() && auth.Problem(u.c) != nil {
 		u.editor.Set(raw)
-		u.login()
+		u.auth()
 		return
 	}
 	msg, omitted := u.composePrompt(args, prompt, offsets)

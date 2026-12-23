@@ -57,8 +57,17 @@ func TestExamplePreservesDefaults(t *testing.T) {
 		if !slices.Equal(gotEnv, wantEnv) {
 			t.Fatal("shell defaults changed")
 		}
-		if len(got.Extra) != 0 || len(got.ModelOptions) != 0 {
-			t.Fatal("example overrides requests or models")
+		if len(got.Extra) != 0 {
+			t.Fatal("example overrides requests")
+		}
+		wantOverrides := obj.Object{
+			"codex:gpt-6.3-astra":    obj.Object{"context_window": 272000, "context_presets": []any{float64(272000), float64(500000), float64(872000)}},
+			"codex:gpt-6.2-sol":      obj.Object{"context_window": 500000, "context_presets": []any{float64(500000), float64(872000)}},
+			"openrouter:anthropic/*": obj.Object{"request_extra": obj.Object{"cache_control": obj.Object{"type": "ephemeral"}}},
+		}
+		g, w := obj.Compact(got.ModelOptions), obj.Compact(wantOverrides)
+		if g != w {
+			t.Errorf("example overrides changed: %s, want %s", g, w)
 		}
 		got.Compaction, got.Shell, got.Extra, got.ModelOptions = nil, nil, nil, nil
 		got.Defaults["request_extra"] = want.Defaults["request_extra"]

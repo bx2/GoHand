@@ -97,7 +97,8 @@ func (c Config) SaveWindow(settings obj.Object) error {
 		savedOptions = models.With(obj.Object{key: opts})
 		o["model_options"] = savedOptions
 	}
-	if key == c.Model {
+	scoped := IsScopedOption(key)
+	if !scoped {
 		saved, err := c.updateEndpoint(edit)
 		if !saved || err != nil {
 			return err
@@ -105,7 +106,7 @@ func (c Config) SaveWindow(settings obj.Object) error {
 	} else if err := Update(func(o obj.Object) error { edit(o); return nil }); err != nil {
 		return err
 	}
-	if settings != nil && (key != c.Model || c.MatchesEndpoint(settings)) {
+	if settings != nil && (scoped || c.MatchesEndpoint(settings)) {
 		settings["model_options"] = savedOptions
 	}
 	return nil

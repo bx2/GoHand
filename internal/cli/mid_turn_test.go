@@ -783,10 +783,10 @@ func TestModelPickerCannotCrossProviders(t *testing.T) {
 	u.modelPicker()
 	u.panel.Input.Set(config.PersistentModel)
 	u.panel.Index = 0
-	if err := services[2].defaults(); err != nil {
-		t.Fatal(err)
-	}
-	u.finishWork(func() queueAction { return u.connected(services[2], "connected", nil) }, false)
+	u.cancel = nil
+	u.finishWork(nil, false)
+	t.Setenv("OPENROUTER_API_KEY", "test-key")
+	u.setModel("openrouter:" + config.RouterModel)
 	if u.c.Provider != config.Chat || u.panel == nil {
 		t.Fatal("expected to change providers while the picker was open")
 	}
@@ -823,18 +823,15 @@ func TestOverridePromotionRechecksAfterAnotherWriter(t *testing.T) {
 	}
 }
 
-func TestProviderChangeRestoresQueuedPrompt(t *testing.T) {
+func TestSavingWalletRestoresQueuedPrompts(t *testing.T) {
 	u := sessionApp(t, config.OpenAI)
 	u.cancel = func() {}
 	u.submit("/model " + config.PersistentModel)
 	u.submit("for original provider only")
 	u.submit("second draft")
-	if err := services[2].defaults(); err != nil {
-		t.Fatal(err)
-	}
 	u.foreground = foreground{}
-	u.finishWork(func() queueAction { return u.connected(services[2], "connected", nil) }, false)
-	if u.c.Provider != config.Chat || u.busy() || u.editor.Text != "for original provider only" || len(u.recovered) != 1 || u.recovered[0].text != "second draft" {
+	u.finishWork(func() queueAction { return u.walletChanged(services[2].save("test-key", false)) }, false)
+	if u.c.Provider != config.Responses || u.busy() || u.editor.Text != "for original provider only" || len(u.recovered) != 1 || u.recovered[0].text != "second draft" {
 		t.Fatal("login did not preserve both drafts", u.c.Provider, u.busy(), u.editor.Text, u.recovered)
 	}
 }
@@ -1375,7 +1372,7 @@ func TestWindowShrinkCountsQueuedPrompt(t *testing.T) {
 	}
 }
 
-func TestLoginScopeChangeHoldsQueuedPrompts(t *testing.T) {
+func TestAddingPlanHoldsQueuedPrompts(t *testing.T) {
 	u := sessionApp(t, config.OpenAI)
 	u.opts.flags["auth"] = "api_key"
 	u.opts.settings["model_options"] = Item{
@@ -1390,34 +1387,32 @@ func TestLoginScopeChangeHoldsQueuedPrompts(t *testing.T) {
 	if u.c.Tier != "default" || u.c.Effort != "low" || u.c.OptionScope != "openai" {
 		t.Fatal("unexpected preview", u.c.Tier, u.c.Effort, u.c.OptionScope)
 	}
-	// Select the ChatGPT scope offline, without credentials or discovery.
-	if err := config.Save(Item{"auth": "chatgpt"}); err != nil {
-		t.Fatal(err)
-	}
+	// Adding a wallet should not select the new paid tier or send drafts.
+	seedWalletPlan(t, true)
 	u.foreground = foreground{}
 	u.finishWork(func() queueAction {
-		action := u.connected(services[0], "connected", nil)
+		action := u.walletChanged("connected", nil)
 		if action == sendQueued {
 			t.Fatal("login would send the prompt under a different selection", u.c.Tier, u.c.Effort)
 		}
 		return action
 	}, false)
-	if u.c.OptionScope != "codex" || u.c.Speed() != "fast" || u.c.Effort != "high" || u.busy() || !u.reviewingDraft || u.editor.Text != "only on standard" || len(u.recovered) != 1 || u.recovered[0].text != "another draft" {
+	if u.c.OptionScope != "openai" || u.c.Speed() != "standard" || u.c.Effort != "low" || u.busy() || !u.reviewingDraft || u.editor.Text != "only on standard" || len(u.recovered) != 1 || u.recovered[0].text != "another draft" {
 		t.Fatal("expected both drafts to need confirmation after login", u.c.OptionScope, u.c.Speed(), u.editor.Text, u.recovered)
 	}
 }
 
 func TestLoginPreservesTemporarySpeed(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "personal")
 	u := sessionApp(t, config.OpenAI)
-	u.submit("/model gpt-6.1-sol")
+	setAutoWallet(t, u, "OPENAI_API_KEY")
 	u.submit("/speed standard")
 	u.finishLevelSave()
 	u.opts.flags = Item{"speed": "fast", "reasoning_effort": "low"}
 	u.open(u.s, false, true)
-	if err := services[1].defaults(); err != nil {
-		t.Fatal(err)
-	}
-	if action := u.connected(services[1], "connected", nil); action != sendQueued || u.c.Auth != "api_key" {
+	finish := u.walletChange()
+	seedWalletPlan(t, true)
+	if action := finish("connected", nil); action != restoreDraft || u.c.Auth != "api_key" {
 		t.Fatal("login did not update credentials")
 	}
 	u.submit("/model gpt-6.2-sol")
@@ -1530,7 +1525,9 @@ func TestCommandTemplateAttachesPathsButNotMarkers(t *testing.T) {
 }
 
 func TestBusyModelChoiceStaysOnEndpoint(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "personal")
 	u := sessionApp(t, config.OpenAI)
+	setAutoWallet(t, u, "OPENAI_API_KEY")
 	u.cancel = func() {}
 	u.submit("/model openai:gpt-6.2-sol low")
 	u.submit("/model openrouter:vendor/other")
@@ -1779,20 +1776,14 @@ func TestSharedShellStaysOnLoginEndpoint(t *testing.T) {
 			if when == "before" {
 				shell.done()
 			}
-			if err := services[2].defaults(); err != nil {
-				t.Fatal(err)
-			}
 			u.cancel = nil
-			u.finishWork(func() queueAction { return u.connected(services[2], "connected", nil) }, false)
+			u.finishWork(func() queueAction { return u.walletChanged(services[2].save("test-key", false)) }, false)
 			if when == "after" {
 				shell.done()
 			}
 			saved, err := u.s.Config()
-			if err != nil || saved.Provider == config.Chat && strings.Contains(obj.Compact(u.a.Items()), "only-original") {
+			if err != nil || saved.Provider != config.Responses || !strings.Contains(obj.Compact(u.a.Items()), "only-original") {
 				t.Fatal("shell output crossed providers", err)
-			}
-			if when == "after" && saved.Provider != config.Chat {
-				t.Fatal("expected login to switch the empty session")
 			}
 		})
 	}
@@ -1895,10 +1886,7 @@ func TestLoginPreservesSharedShellBeforeFirstPrompt(t *testing.T) {
 	if u.busy() || !strings.Contains(obj.Compact(u.a.Items()), "only-original") {
 		t.Fatal("expected persisted shell context")
 	}
-	if err := services[2].defaults(); err != nil {
-		t.Fatal(err)
-	}
-	u.connected(services[2], "connected", nil)
+	u.walletChanged(services[2].save("test-key", false))
 	if saved, err := u.s.Config(); err != nil || saved.Base != config.OpenAI || u.c.Base != config.OpenAI {
 		t.Fatal("login migrated saved shell context", err, saved.Base)
 	}

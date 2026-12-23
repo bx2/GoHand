@@ -16,7 +16,9 @@
     "auth": "auto",
     "key_env": "",
     "extra_params": {},
-    "resend_reasoning": null
+    "resend_reasoning": null,
+    "mid_turn_steering": null,
+    "prompt_cache_key": true
   },
 
   "limits": {
@@ -75,7 +77,23 @@
 
   "models": {
     "catalog_url": "https://models.dev/api.json",
-    "overrides": {}
+    "overrides": {
+      "codex:gpt-6.3-astra": {
+        "context_window": 272000,
+        "context_presets": [272000, 500000, 872000]
+      },
+      "codex:gpt-6.2-sol": {
+        "context_window": 500000,
+        "context_presets": [500000, 872000]
+      },
+      "openrouter:anthropic/*": {
+        "extra_params": {
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      }
+    }
   },
 
   "debug": {

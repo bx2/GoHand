@@ -31,7 +31,7 @@ func command(ctx context.Context, o options) int {
 		return trace(o)
 	case "mcp":
 		return mcpCommand(ctx, o)
-	case "login", "logout":
+	case "auth":
 		return accountCommand(ctx, o)
 	case "status":
 		return credentialStatus(o)

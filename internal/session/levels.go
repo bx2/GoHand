@@ -68,8 +68,12 @@ func (s Session) SaveLevelsLocked(c config.Config, fields ...string) error {
 			saved[field] = c.Tier
 			// Mirror SetSpeed so switching away and back keeps the session's tier.
 			models, key := saved.Get("model_options"), c.OptionKey()
-			if opt := models.Get(key); opt[field] != nil || models.Get(c.Model)[field] != nil {
-				models[key] = opt.With(Event{field: c.Tier})
+			c.ModelOptions = models
+			if c.Options()[field] != nil {
+				models[key] = models.Get(key).With(Event{field: c.Tier})
+				if config.IsScopedOption(key) {
+					saved["session_tiers"] = saved.Get("session_tiers").With(Event{key: c.Tier})
+				}
 			} else if defaults := saved.Get("model_defaults"); defaults != nil {
 				defaults[field] = c.Tier
 			}

@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"gohand/internal/auth"
 	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -176,5 +178,64 @@ func TestExternalRewindRetiresWorkers(t *testing.T) {
 	submit(t, a, "new task")
 	if len(*req) != 3 || strings.Contains(obj.Compact((*req)[2]), "discarded report") || a.standingIDs[0] == id {
 		t.Fatal("discarded context survived external rewind")
+	}
+}
+
+func TestPinCurrentWalletKeepsWorkers(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	t.Setenv("OPENAI_API_KEY", "work")
+	c, err := config.New(a.Config.Dir, true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SelectModel(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.EnableActors(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.prepareStandbys(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id := a.standingIDs[0]
+	a.post(id, Item{"message": "keep"}, nil)
+	c.Auth = "api_key"
+	if err := a.SelectModel(c); err != nil {
+		t.Fatal(err)
+	}
+	if w := a.Workers(); len(w) != 1 || w[0].String("id") != id || !a.hasDirectMessage() {
+		t.Fatal("pinning the active wallet discarded a worker or mail", w)
+	}
+	// Signing in now would change the automatic choice. The retained worker
+	// must still resolve the original key, both in memory and on disk.
+	if err := files.WriteJSON(config.Path("auth.json"), auth.Store{
+		Active: "plan", Accounts: map[string]*auth.Account{"plan": {Plan: true, Refresh: "refresh"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	worker := a.team.children[0].worker
+	saved, err := worker.Session.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cfg := range []config.Config{worker.Config, saved} {
+		if cfg.Auth != "api_key" {
+			t.Fatal("worker did not pin the original key")
+		}
+		key, kind, err := auth.Token(t.Context(), cfg, "")
+		if err != nil || kind != "api_key" || key != "work" {
+			t.Fatal("retained worker lost its original billing key", kind, err)
+		}
+	}
+	c.Auth = "chatgpt"
+	if err := c.SetModel(c.Model); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SelectModel(c); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Workers()) != 0 || a.hasDirectMessage() {
+		t.Fatal("changing the payer kept old workers or mail")
 	}
 }

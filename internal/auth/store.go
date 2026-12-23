@@ -87,6 +87,18 @@ func scopeChanged(c config.Config, kind string) bool {
 	return c.OptionScope == "codex" && kind == "api_key" || c.OptionScope == "openai" && kind == "chatgpt"
 }
 
+// KeyCommand names the command that writes the key used by this configuration.
+func KeyCommand(env string) string {
+	switch env {
+	case "OPENAI_API_KEY":
+		return "gohand auth openai"
+	case "OPENROUTER_API_KEY":
+		return "gohand auth openrouter"
+	default:
+		return "gohand auth --key-env " + env
+	}
+}
+
 func Problem(c config.Config) error {
 	if err := c.Check(); err != nil {
 		return err
@@ -100,16 +112,24 @@ func Problem(c config.Config) error {
 	}
 	kind := s.Kind(c)
 	if kind == "chatgpt" && !s.HasPlan() {
-		return errors.New("Not signed in with ChatGPT. Run `gohand login`.")
+		return errors.New("Not signed in with ChatGPT. Run `gohand auth chatgpt`.")
 	}
 	if kind != "none" {
 		return nil
 	}
-	switch strings.TrimRight(c.Base, "/") {
+	env := c.APIKeyEnv()
+	base := strings.TrimRight(c.Base, "/")
+	if env == "" && (base == config.OpenAI || base == config.OpenRouter) {
+		return errors.New("No API key variable configured. Use --api-key-env VAR and save the key with `gohand auth --key-env VAR`.")
+	}
+	switch base {
 	case config.OpenAI:
-		return fmt.Errorf("Not signed in. One of these sets GoHand up:\n  gohand login             sign in with ChatGPT (uses your Plus or Pro plan)\n  gohand login openai      save an OpenAI API key (or set %s)\n  gohand login openrouter  save an OpenRouter API key", c.APIKeyEnv())
+		if c.Auth == "api_key" {
+			return fmt.Errorf("No OpenAI API key. Save one with `%s`, or set %s.", KeyCommand(env), env)
+		}
+		return fmt.Errorf("Not signed in. Add credentials with:\n  gohand auth chatgpt     sign in with ChatGPT (uses your Plus or Pro plan)\n  %-23s save an OpenAI API key (or set %s)\n  gohand auth openrouter  save an OpenRouter API key", KeyCommand(env), env)
 	case config.OpenRouter:
-		return fmt.Errorf("No OpenRouter API key. Save one with `gohand login openrouter`, or set %s.", c.APIKeyEnv())
+		return fmt.Errorf("No OpenRouter API key. Save one with `%s`, or set %s.", KeyCommand(env), env)
 	}
 	return nil
 }
@@ -218,7 +238,7 @@ func Token(ctx context.Context, c config.Config, rejected string) (token, kind s
 	err = update(func(s *Store) error {
 		a := s.Account()
 		if a == nil || a.Refresh == "" {
-			return errors.New("not signed in with ChatGPT; run `gohand login`")
+			return errors.New("not signed in with ChatGPT; run `gohand auth chatgpt`")
 		}
 		if a.fresh() && a.Access != rejected {
 			token = a.Access
@@ -229,7 +249,7 @@ func Token(ctx context.Context, c config.Config, rejected string) (token, kind s
 			var oauth *oauthError
 			if errors.As(err, &oauth) && slices.Contains([]string{"invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"}, oauth.Code) {
 				a.clear()
-				invalid = fmt.Errorf("the ChatGPT sign-in is no longer valid (%s); run `gohand login`", oauth.Code)
+				invalid = fmt.Errorf("the ChatGPT sign-in is no longer valid (%s); run `gohand auth chatgpt`", oauth.Code)
 				return nil
 			}
 			return fmt.Errorf("token refresh failed (%w)", err)
@@ -238,7 +258,7 @@ func Token(ctx context.Context, c config.Config, rejected string) (token, kind s
 			return err
 		}
 		if !a.Plan {
-			return errors.New("ChatGPT plan usage was not granted; run `gohand login`")
+			return errors.New("ChatGPT plan usage was not granted; run `gohand auth chatgpt`")
 		}
 		token = a.Access
 		return nil

@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,13 +16,13 @@ import (
 	"gohand/internal/session"
 )
 
-func TestLoginAndSecondWriterKeepSessionProvider(t *testing.T) {
+func TestWalletAndSecondWriterKeepSessionProvider(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(Item{"status": "completed", "output": []Item{{"type": "message", "role": "assistant", "content": []Item{{"type": "output_text", "text": "reply"}}}}})
 	}))
 	defer server.Close()
-	for _, first := range []string{"prompt", "login"} {
+	for _, first := range []string{"prompt", "wallet"} {
 		t.Run(first, func(t *testing.T) {
 			t.Setenv("OPENAI_API_KEY", "")
 			t.Setenv("OPENROUTER_API_KEY", "")
@@ -37,24 +38,18 @@ func TestLoginAndSecondWriterKeepSessionProvider(t *testing.T) {
 			}
 			path := u.s.File("transcript.json")
 			before := files.Text(path)
-			router := services[2]
-			msg, err := router.save("unit-test-key", true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			u.connected(router, msg, nil)
+			u.walletChanged(services[2].save("unit-test-key", false))
 			cfg, err := u.s.Config()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if first == "prompt" {
-				if cfg.Provider != config.Responses || cfg.Base != server.URL || files.Text(path) != before || u.c.Provider != config.Responses {
-					t.Fatalf("login rebound a started session to %s; rewrote transcript=%t", cfg.Provider, files.Text(path) != before)
-				}
-				return
+			if cfg.Provider != config.Responses || cfg.Base != server.URL || files.Text(path) != before || u.c.Provider != config.Responses {
+				t.Fatalf("saving a wallet rebound the session to %s; rewrote transcript=%t", cfg.Provider, files.Text(path) != before)
 			}
-			if cfg.Provider != config.Chat || u.c.Provider != config.Chat {
-				t.Fatal("login did not switch empty session")
+			u.submit("/model openrouter:vendor/model")
+			cfg, err = u.s.Config()
+			if err != nil || cfg.Provider != config.Chat || u.c.Provider != config.Chat {
+				t.Fatal("explicit selection did not switch session", err)
 			}
 			current := files.Text(path)
 			if err := writer.AddContext("from stale Responses writer"); err == nil || files.Text(path) != current {
@@ -110,7 +105,7 @@ func TestModelSwitchIsSessionOnly(t *testing.T) {
 			if err != nil || fresh.Model != want {
 				t.Errorf("next startup: %s %s %s, expected %s: %v", fresh.Provider, fresh.Base, fresh.Model, want, err)
 			}
-			if u.opts.settings["model"] != config.DefaultModel {
+			if u.opts.flags["model"] == tc.model || u.opts.settings["model"] != config.DefaultModel {
 				t.Error("model leaked into /new")
 			}
 		})
@@ -205,13 +200,19 @@ func TestModelPickerSwitchesStartedConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An explicit login supersedes the remembered auth=none on OpenAI.
-	openai := services[1]
-	msg, err := openai.save("new-key", true)
-	if err != nil {
+	// A credential save must not overwrite remembered endpoint bindings.
+	u.walletChanged(services[1].save("new-key", false))
+	saved, err := u.s.Config()
+	if err != nil || saved.ProviderAuth["openai"].Auth != "none" || u.c.ProviderAuth["openai"].Auth != "none" {
+		t.Fatal("lost remembered auth", err)
+	}
+	// Another writer explicitly changes just the remembered binding.
+	changed := u.c
+	changed.ProviderAuth = maps.Clone(changed.ProviderAuth)
+	changed.ProviderAuth["openai"] = config.EndpointAuth{Auth: "api_key", KeyEnv: "OPENAI_API_KEY"}
+	if err := u.a.Update(changed); err != nil {
 		t.Fatal(err)
 	}
-	u.connected(openai, msg, nil)
 	if err := other.SelectModel(oldLogin); err == nil || !strings.Contains(err.Error(), "login changed") {
 		t.Fatalf("stale login accepted: %v", err)
 	}
