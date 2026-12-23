@@ -57,8 +57,14 @@ func TestExamplePreservesDefaults(t *testing.T) {
 		if !slices.Equal(gotEnv, wantEnv) {
 			t.Fatal("shell defaults changed")
 		}
-		if len(got.Extra) != 0 || len(got.ModelOptions) != 0 {
-			t.Fatal("example overrides requests or models")
+		if len(got.Extra) != 0 {
+			t.Fatal("example overrides requests")
+		}
+		for key, window := range map[string]int{"codex:gpt-6.3-astra": 272000, "codex:gpt-6.2-sol": 500000} {
+			entry := got.ModelOptions.Get(key)
+			if entry.Int("context_window") != window || entry["context_presets"] == nil {
+				t.Fatalf("example lost its %s window preset: %+v", key, entry)
+			}
 		}
 		got.Compaction, got.Shell, got.Extra, got.ModelOptions = nil, nil, nil, nil
 		got.Defaults["request_extra"] = want.Defaults["request_extra"]
