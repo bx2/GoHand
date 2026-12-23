@@ -155,9 +155,6 @@ func signIn(ctx context.Context, port int, other, makeDefault bool, open func(st
 	if err != nil {
 		return "", fmt.Errorf("Sign-in failed: %w", err)
 	}
-	if !a.Plan {
-		return "", errors.New("Plan usage was not granted. Run `gohand auth chatgpt` again and allow it, or use `gohand auth openai`.")
-	}
 	if makeDefault {
 		err = services[0].defaults()
 	}

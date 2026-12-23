@@ -234,6 +234,10 @@ func Login(ctx context.Context, port int, newAccount bool, open func(string)) (*
 	if err = a.apply(token); err != nil {
 		return nil, err
 	}
+	// Do not replace a working sign-in with one that cannot bill the plan.
+	if !a.Plan {
+		return nil, errors.New("ChatGPT plan usage was not granted. Run `gohand auth chatgpt` again and allow it, or use `gohand auth openai`.")
+	}
 	return a, update(func(s *Store) error { s.Active = a.Subject; s.Accounts[a.Subject] = a; return nil })
 }
 
