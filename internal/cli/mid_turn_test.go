@@ -702,6 +702,7 @@ func TestRejectedDraftsNeedSeparateConfirmation(t *testing.T) {
 	if len(u.menu) != 0 || u.editor.Text != "/task" || !strings.Contains(visibleLines(rows), "2 more unsent") {
 		t.Fatal("lost draft boundaries or stale menu", u.editor.Text, u.menu, visibleLines(rows))
 	}
+	u.afterLevelPaint() // The rejection is visible before the next key.
 	u.key(termui.Enter)
 	if u.quitting || !u.busy() || u.editor.Text != "/init" {
 		t.Fatal("autocomplete replaced a restored draft", u.editor.Text)
@@ -878,6 +879,7 @@ func TestInterruptPreservesRecoveredDraftBoundaries(t *testing.T) {
 	}
 	reply(model.Assistant(config.Responses, "finished"), 490000)
 	finishImageTurn(t, u)
+	u.afterLevelPaint() // The rejection is visible before the next key.
 	u.key(termui.Enter)
 	request()
 	u.key(termui.Enter)
@@ -1047,6 +1049,7 @@ func TestInterruptAfterRecallingRejectedDraft(t *testing.T) {
 		ev := nextShellEvent(t, u)
 		u.observe(ev.kind, ev.data)
 	}
+	u.afterLevelPaint() // The rejection is visible before the next key.
 	u.key(termui.Up)
 	u.key(termui.Enter)
 	u.editor.Set("unfinished")
@@ -1657,10 +1660,10 @@ func TestBusyProviderNoticeWithPendingSpeed(t *testing.T) {
 	u.cancel = func() {}
 	u.submit("/speed fast")
 	u.submit("/model openrouter:vendor/other")
-	for _, width := range []int{50, 60, 80} {
+	for width, pending := range map[int]string{38: "…", 50: "pending", 60: "pending", 80: "pending"} {
 		u.screen.Width = width
 		line := ansi.Strip(u.footer())
-		if !strings.Contains(line, "between turns") || !strings.Contains(line, "pending") || !strings.Contains(line, "⚡") || ansi.StringWidth(line) > width {
+		if !strings.Contains(line, "between turns") || !strings.Contains(line, pending) || !strings.Contains(line, "⚡") || ansi.StringWidth(line) > width {
 			t.Error("missing warning or pending setting", line)
 		}
 	}

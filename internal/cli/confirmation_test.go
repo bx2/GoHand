@@ -50,3 +50,25 @@ func TestRecoveredDraftWaitsForLevelRollbackPaint(t *testing.T) {
 		})
 	}
 }
+
+func TestTemporaryModelRollbackWaitsForPaint(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.opts.flags = Item{"model": "gpt-5.4-mini", "speed": "fast"}
+	u.open(u.s, false, true)
+	u.submit("first")
+	if req := request(); req["service_tier"] != "fast" || !u.a.TemporaryModel() {
+		t.Fatal("expected temporary Fast model")
+	}
+	u.submit("/speed standard")
+	u.submit("only if standard")
+	reply(model.Assistant(config.Responses, "finished"), 260000)
+	finishImageTurn(t, u)
+	if u.busy() || !u.reviewingDraft || u.c.Speed() != "fast" || u.editor.Text != "only if standard" {
+		t.Fatal("expected a rejected promotion and a restored draft")
+	}
+	u.afterLevelPaint()
+	u.handleKeys([]string{termui.Slower, termui.Enter, termui.Enter})
+	if u.busy() || !u.reviewingDraft || u.c.Speed() != "fast" || u.editor.Text != "only if standard" {
+		t.Fatal("failed synchronous downgrade released the draft before showing Fast")
+	}
+}

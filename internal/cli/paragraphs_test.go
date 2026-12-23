@@ -151,3 +151,15 @@ func TestPasteInsideQuote(t *testing.T) {
 		t.Fatal("paste after quote was not collapsed")
 	}
 }
+
+func TestQuoteIntroducedByPasteKeepsNextMarkerLiteral(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.addImage(shotA)
+	u.editor.At = 0
+	body := strings.Repeat("line\n", 21) + "> quoted"
+	u.paste(body)
+	msg := u.compose(u.editor.Text)
+	if msg.Text != body+" [Image #1] " || len(msg.Images) != 0 {
+		t.Fatalf("quoted marker attached %d images to %q", len(msg.Images), msg.Text)
+	}
+}

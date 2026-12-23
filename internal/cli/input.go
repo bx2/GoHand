@@ -897,19 +897,23 @@ func (u *app) composePrompt(args, prompt string, offsets []int) agent.Message {
 	for _, at := range offsets {
 		for _, span := range markers {
 			start, end := at+span[0], at+span[1]
-			line := strings.LastIndexByte(prompt[:start], '\n') + 1
-			if strings.HasPrefix(prompt[line:], "> ") {
-				continue
-			}
+			text.WriteString(prompt[last:start])
+			last = end
 			key := prompt[start:end]
-			if body, ok := u.editor.Pastes[key]; ok {
-				text.WriteString(prompt[last:start])
-				text.WriteString(body)
-				last = end
-			} else if url := u.editor.Images[key]; url != "" && !seen[key] {
-				add(url)
-				seen[key] = true
+			// Check the line as it will be sent. A preceding paste can
+			// introduce a new quote even if the draft had none.
+			prefix := text.String()
+			if !strings.HasPrefix(prefix[strings.LastIndexByte(prefix, '\n')+1:], "> ") {
+				if body, ok := u.editor.Pastes[key]; ok {
+					text.WriteString(body)
+					continue
+				}
+				if url := u.editor.Images[key]; url != "" && !seen[key] {
+					add(url)
+					seen[key] = true
+				}
 			}
+			text.WriteString(key)
 		}
 	}
 	if last != 0 {

@@ -41,7 +41,7 @@ func (u *app) speed(step int) {
 func (u *app) setSpeed(speed string) {
 	c := u.c
 	if err := c.SetSpeed(speed); err != nil {
-		u.error(err)
+		u.levelError(err)
 		return
 	}
 	u.changeLevel(c, "service_tier")

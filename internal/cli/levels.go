@@ -23,7 +23,7 @@ func (u *app) chooseLevel(title, sub string, choices []choice, index int, done f
 func (u *app) setEffort(e string) {
 	c := u.c
 	if err := c.SetOfferedEffort(e, u.efforts); err != nil {
-		u.error(err)
+		u.levelError(err)
 		return
 	}
 	u.changeLevel(c, "reasoning_effort")
@@ -35,7 +35,7 @@ func (u *app) queueSettings(change agent.Settings) {
 	}
 	pending, err := u.a.QueueSettings(u.c, change)
 	if err != nil {
-		u.error(err)
+		u.levelError(err)
 		return
 	}
 	u.pendingSettings = pending
@@ -68,8 +68,7 @@ func (u *app) settingsApplied(r agent.SettingsResult) {
 		u.error(window.SaveWindow(u.opts.settings))
 	}
 	if r.Err != nil {
-		u.flash = ""
-		u.error(r.Err)
+		u.levelError(r.Err)
 	}
 	if r.ModelSelected {
 		u.saveDefaultModel(c)
@@ -100,6 +99,14 @@ func (u *app) changeLevel(next config.Config, field string) {
 	}
 }
 
+// A rejected edit must be visible before Enter can confirm the old
+// selection, whether the save was synchronous or finished after painting.
+func (u *app) levelError(err error) {
+	u.levelRollback = true
+	u.flash = ""
+	u.error(err)
+}
+
 // Only clear a rollback that was just painted. Settling the preview can
 // cause another rollback before the next terminal read.
 func (u *app) afterLevelPaint() bool {
@@ -115,9 +122,7 @@ func (u *app) finishLevelSave() bool {
 	save := u.levelSave
 	u.levelSave = nil
 	if err := save(); err != nil {
-		u.levelRollback = true
-		u.flash = ""
-		u.error(err)
+		u.levelError(err)
 		return true
 	}
 	return false
