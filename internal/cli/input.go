@@ -676,7 +676,7 @@ func expandPastes(draft string, pastes map[string]string) string {
 // Expand pastes in one pass for the terminal, external editor and model.
 // Only visit markers from the draft, never literal text introduced by
 // expanding a paste or a command template.
-func expandMarkers(args, prompt string, offsets []int, pastes map[string]string, visit func(string)) string {
+func expandMarkers(args, prompt string, offsets []int, pastes map[string]string, visit func(key string, at int, quoted bool)) string {
 	markers := draftMarker.FindAllStringIndex(args, -1)
 	var text strings.Builder
 	last := 0
@@ -689,14 +689,13 @@ func expandMarkers(args, prompt string, offsets []int, pastes map[string]string,
 			// Check the line as it will be sent. A preceding paste can
 			// introduce a new quote even if the draft had none.
 			prefix := text.String()
-			if !strings.HasPrefix(prefix[strings.LastIndexByte(prefix, '\n')+1:], "> ") {
-				if body, ok := pastes[key]; ok {
-					text.WriteString(body)
-					continue
-				}
-				if visit != nil {
-					visit(key)
-				}
+			quoted := strings.HasPrefix(prefix[strings.LastIndexByte(prefix, '\n')+1:], "> ")
+			if body, ok := pastes[key]; ok && !quoted {
+				text.WriteString(body)
+				continue
+			}
+			if visit != nil {
+				visit(key, text.Len(), quoted)
 			}
 			text.WriteString(key)
 		}
@@ -844,15 +843,45 @@ func (u *app) recall(index int) {
 	if ok && bindings.images == nil && bindings.pastes == nil {
 		// Resolve persisted attachments only on first recall. Keep their
 		// bindings in history, not in the parked or next draft.
-		u.history[index] = u.restorePrompt(u.history[index], bindings.saved)
+		u.history[index] = u.restorePrompt(u.history[index], bindings.saved, bindings.markers)
 		u.editor.Set(u.history[index])
-		u.historyBindings[index] = u.currentDraft().bindings
+		if restored := u.currentDraft().bindings; restored.images != nil {
+			u.historyBindings[index] = restored
+		} else {
+			delete(u.historyBindings, index) // resolved literal, not a legacy entry on the next recall
+		}
 	}
 }
 
-// Marker numbers belong to a draft, not to the session. compose saves
-// unique markers in first-use order, before any file path attachments.
-func (u *app) restorePrompt(text string, attachments []Item) string {
+// Pasted examples and templates may spell a real marker verbatim. Restore
+// only its recorded occurrences; never bind the example to the screenshot.
+func (u *app) restorePrompt(text string, attachments, markers []Item) string {
+	if markers != nil {
+		var out strings.Builder
+		bound := map[int]string{0: "[reattach image]"}
+		last := 0
+		for _, m := range markers {
+			at, key, n := m.Int("at"), m.String("marker"), m.Int("image")
+			if at < last || at > len(text) || !strings.HasPrefix(text[at:], key) || imageMarker.FindString(key) != key || key == "" {
+				continue
+			}
+			if _, ok := bound[n]; !ok {
+				bound[n] = "[reattach image]"
+				if n > 0 && n <= min(len(attachments), maxAttachments) {
+					ref := attachments[n-1].String("image_url")
+					if data, _, err := model.Attachment(u.s.Path, ref); err == nil {
+						bound[n] = u.editor.BindImage(model.DataURL(data), text)
+					}
+				}
+			}
+			out.WriteString(text[last:at])
+			out.WriteString(bound[n])
+			last = at + len(key)
+		}
+		out.WriteString(text[last:])
+		return out.String()
+	}
+	// Legacy sessions saved unique markers in first-use order, then paths.
 	bindings := map[string]string{}
 	var keys []string
 	body := unquoted(text)
@@ -925,14 +954,26 @@ func (u *app) composePrompt(args, prompt string, offsets []int) (m agent.Message
 		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
 		return true
 	}
-	m.Text = expandMarkers(args, prompt, offsets, u.editor.Pastes, func(key string) {
-		if url := u.editor.Images[key]; url != "" && !seen[key] {
-			if !add(url) {
+	indices := map[string]int{} // one-based; zero means refused by the limit
+	m.Text = expandMarkers(args, prompt, offsets, u.editor.Pastes, func(key string, at int, quoted bool) {
+		url := u.editor.Images[key]
+		if quoted || url == "" {
+			return
+		}
+		n, ok := indices[key]
+		if !ok {
+			if add(url) {
+				n = len(m.Images)
+			} else {
 				omitted = append(omitted, key)
 			}
-			seen[key] = true
+			indices[key] = n
 		}
+		m.ImageMarkers = append(m.ImageMarkers, Item{"at": at, "marker": key, "image": n})
 	})
+	if m.ImageMarkers == nil && imageMarker.MatchString(m.Text) {
+		m.ImageMarkers = []Item{} // all literal, unlike a legacy prompt with unknown bindings
+	}
 	for _, raw := range imageName.FindAllString(unquoted(m.Text), -1) {
 		path := u.imagePath(raw)
 		if path == "" || seen[path] {
@@ -1019,6 +1060,33 @@ func (u *app) edit(path string) error {
 	return err
 }
 
+// Only unexpanded (quoted) paste markers should keep their bindings.
+// A paste can itself contain a literal marker, so resolve collisions while
+// we can still tell the real marker in the draft from the pasted example.
+func externalDraft(ed *termui.Editor) string {
+	draft, pastes := ed.Text, ed.Pastes
+	ed.Pastes = make(map[string]string)
+	expanded := expandMarkers(draft, draft, []int{0}, pastes, func(key string, _ int, _ bool) {
+		if body, ok := pastes[key]; ok {
+			ed.Pastes[key] = body
+		}
+	})
+	rename := func(bindings *map[string]string, bind func(string, string) string) {
+		for key, value := range *bindings {
+			if strings.Count(expanded, key) > 1 {
+				ed.Text = strings.ReplaceAll(ed.Text, key, bind(value, expanded))
+				delete(*bindings, key) // bind copied the map
+			}
+		}
+	}
+	rename(&ed.Images, ed.BindImage)
+	rename(&ed.Pastes, ed.BindPaste)
+	if ed.Text != draft {
+		return expandPastes(ed.Text, pastes)
+	}
+	return expanded
+}
+
 func (u *app) editDraft(edit func(string) error) {
 	f, err := os.CreateTemp("", "gohand-*.md")
 	if err != nil {
@@ -1026,21 +1094,9 @@ func (u *app) editDraft(edit func(string) error) {
 		return
 	}
 	defer os.Remove(f.Name())
-	// Expanding a paste can reveal a literal identical to a screenshot.
-	// Renumber the real marker before handing the draft to a text editor,
-	// while we can still tell the two occurrences apart. Work on a copy
-	// so a cancelled edit leaves the original draft and undo stack intact.
+	// Work on a copy: an unchanged or cancelled edit preserves undo history.
 	ed := u.editor
-	expanded := expandPastes(ed.Text, ed.Pastes)
-	for key, url := range ed.Images {
-		if strings.Count(expanded, key) > 1 {
-			ed.Text = strings.ReplaceAll(ed.Text, key, ed.BindImage(url, expanded))
-			delete(ed.Images, key) // BindImage copied the map.
-		}
-	}
-	if ed.Text != u.editor.Text {
-		expanded = expandPastes(ed.Text, ed.Pastes)
-	}
+	expanded := externalDraft(&ed)
 	_, err = f.WriteString(expanded)
 	if err := errors.Join(err, f.Close()); err != nil {
 		u.error(err)
@@ -1067,7 +1123,6 @@ func (u *app) editDraft(edit func(string) error) {
 		}
 	}
 	ed.Set(draft)
-	ed.Pastes = nil // the external editor received expanded text
 	ed.PruneBindings()
 	u.editor = ed
 	u.refreshMenu()

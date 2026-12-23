@@ -41,7 +41,7 @@ type queuedMessage struct {
 // Disk history uses saved attachment references. Locally submitted drafts
 // already know which markers (not paths) belonged to this particular prompt.
 type promptBindings struct {
-	saved          []Item
+	saved, markers []Item
 	images, pastes map[string]string
 }
 
@@ -406,7 +406,7 @@ func (u *app) reloadHistory() {
 			continue
 		}
 		if imageMarker.MatchString(e.String("text")) {
-			u.historyBindings[index] = promptBindings{saved: e.Objects("attachments")}
+			u.historyBindings[index] = promptBindings{saved: e.Objects("attachments"), markers: e.Objects("image_markers")}
 		}
 		index++
 	}

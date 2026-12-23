@@ -54,8 +54,9 @@ func CreateSession(c config.Config, interactive bool) (session.Session, error) {
 }
 
 type Message struct {
-	Text   string
-	Images []Item
+	Text         string
+	Images       []Item
+	ImageMarkers []Item // local history only; never part of a provider image
 }
 type Outcome struct{ Status, Summary string }
 

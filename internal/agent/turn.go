@@ -61,6 +61,9 @@ func (a *Agent) recordPrompt(p prompt, steered bool) {
 	if len(p.Images) > 0 {
 		d["attachments"] = p.Images
 	}
+	if p.ImageMarkers != nil {
+		d["image_markers"] = p.ImageMarkers
+	}
 	if p.checkpoint != "" {
 		d["checkpoint"] = p.checkpoint
 	}

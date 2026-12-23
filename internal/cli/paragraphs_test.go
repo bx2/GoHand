@@ -130,7 +130,7 @@ func TestQuoteKeepsDraftBindingsLiteral(t *testing.T) {
 	if msg.Text != body || len(msg.Images) != 1 || msg.Images[0].String("image_url") != "attached" {
 		t.Fatal(msg)
 	}
-	if got := u.restorePrompt(body, msg.Images); got != body {
+	if got := u.restorePrompt(body, msg.Images, nil); got != body {
 		t.Fatal(got)
 	}
 }
@@ -206,5 +206,53 @@ func TestConsecutivePastesRespectExpandedQuote(t *testing.T) {
 	})
 	if after := u.compose(u.editor.Text); after.Text != before.Text || len(after.Images) != 0 {
 		t.Error("unchanged external edit attached private data")
+	}
+}
+
+func TestEditedQuotedPasteKeepsOnlySurvivingBinding(t *testing.T) {
+	for _, how := range []string{"keep", "delete", "unquote"} {
+		t.Run(how, func(t *testing.T) {
+			u := sessionApp(t, "http://127.0.0.1:1")
+			body := strings.Repeat("private\n", 21)
+			literal := "example [Pasted text #2 +22 lines]" + strings.Repeat("\nline", 21)
+			u.paste(literal)
+			u.editor.Insert("\n")
+			u.paste(body)
+			u.editor.At = strings.IndexByte(u.editor.Text, '\n') + 1
+			u.editor.Insert("> ")
+			u.editDraft(func(name string) error {
+				data, err := os.ReadFile(name)
+				if err != nil {
+					return err
+				}
+				before, marker, ok := strings.Cut(string(data), "\n> ")
+				if !ok || strings.TrimSpace(before) != literal || strings.Contains(marker, "private") {
+					t.Fatal("wrong text in external editor", string(data))
+				}
+				switch how {
+				case "keep":
+					before += "\n> " + marker
+				case "unquote":
+					before += "\n" + marker
+				}
+				return os.WriteFile(name, []byte(before+"\nadditional text"), 0600)
+			})
+			if how == "keep" {
+				if strings.Contains(u.compose(u.editor.Text).Text, "private") {
+					t.Fatal("quoted paste expanded")
+				}
+				u.editor.At = strings.Index(u.editor.Text, "\n> ") + 1
+				u.key("\x04")
+				u.key("\x04")
+			}
+			got := u.compose(u.editor.Text).Text
+			want := 21
+			if how == "delete" {
+				want = 0
+			}
+			if !strings.HasPrefix(got, literal) || strings.Count(got, "private") != want || !strings.HasSuffix(got, "additional text") {
+				t.Fatalf("edited draft expanded the wrong markers: %q", got)
+			}
+		})
 	}
 }

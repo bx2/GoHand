@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"gohand/internal/config"
 	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/session"
@@ -151,5 +152,68 @@ func TestRepeatedRecallDoesNotDuplicateImages(t *testing.T) {
 	}
 	if len(u.editor.Images) != 1 || len(u.historyBindings[0].images) != 1 || u.editor.LastImage != 2 {
 		t.Fatalf("allocated %d image entries for two images", u.editor.LastImage)
+	}
+}
+
+func TestSavedScreenshotIgnoresPastedMarker(t *testing.T) {
+	for _, how := range []string{"reopen", "rewind"} {
+		t.Run(how, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			literal := "example 📷 [Image #2]" + strings.Repeat("\nline", 21)
+			u.paste(literal)
+			u.editor.Insert("\nA: ")
+			u.addImage(shotA)
+			u.editor.Insert("\nB: ")
+			u.addImage(shotB)
+			u.key(termui.Enter)
+			input := request().Objects("input")
+			parts := input[len(input)-1].Objects("content")
+			if len(parts) != 3 || len(parts[1]) != 3 || len(parts[2]) != 3 || !strings.Contains(parts[0].String("text"), literal) {
+				t.Fatal("unexpected provider payload")
+			}
+			reply(model.Assistant(config.Responses, "done"), 100)
+			finishImageTurn(t, u)
+			if how == "rewind" {
+				u.rewind()
+				u.key(termui.Enter)
+				u.key(termui.Enter)
+			} else {
+				u.open(u.s, false, false)
+				u.key(termui.Up)
+			}
+			u.editor.At = strings.LastIndex(u.editor.Text, "\nB: ") + 1
+			u.key("\x15")
+			if got := u.compose(u.editor.Text); len(got.Images) != 1 || got.Images[0].String("image_url") != model.DataURL(shotB) {
+				t.Error("removed screenshot A but did not keep B", u.editor.Text)
+			}
+			u.key("\x1f")
+			u.editor.At = strings.Index(u.editor.Text, "\nA: ")
+			if u.editor.At < 0 {
+				t.Fatal("missing recalled caption", u.editor.Text)
+			}
+			u.key("\x0b")
+			if got := u.compose(u.editor.Text); len(got.Images) != 0 || strings.TrimSpace(got.Text) != literal {
+				t.Error("pasted example acquired an attachment", got.Text)
+			}
+		})
+	}
+}
+
+func TestRepeatedRecallKeepsSavedLiteralMarker(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	literal := "pasted example [Image #1]" + strings.Repeat("\nline", 21)
+	u.paste(literal)
+	u.key(termui.Enter)
+	request()
+	reply(model.Assistant(config.Responses, "done"), 100)
+	finishImageTurn(t, u)
+	u.open(u.s, false, false)
+	u.addImage(shotA)
+	for range 2 {
+		u.key(termui.Up)
+		if m := u.compose(u.editor.Text); strings.TrimSpace(m.Text) != literal || len(m.Images) != 0 {
+			t.Fatalf("recalling an example changed it: %q", m.Text)
+		}
+		u.key(termui.Down)
 	}
 }
