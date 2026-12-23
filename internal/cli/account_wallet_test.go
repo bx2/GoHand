@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -138,11 +139,15 @@ func TestAutoWalletBeforeLogin(t *testing.T) {
 			t.Setenv("OPENAI_API_KEY", key)
 			u := sessionApp(t, config.OpenAI)
 			setAutoWallet(t, u, "OPENAI_API_KEY")
-			if err := u.pinWallet(services[0], true); err != nil {
-				t.Fatal(err)
+			before := files.Text(u.s.File("config.json"))
+			finish := u.walletChange()
+			finish("", context.Canceled)
+			if u.c.Auth != "auto" || u.a.Config.Auth != "auto" || files.Text(u.s.File("config.json")) != before {
+				t.Fatal("cancelled login changed the active wallet")
 			}
+			finish = u.walletChange()
 			seedWalletPlan(t, true)
-			u.walletChanged("Signed in", nil)
+			finish("Signed in", nil)
 			if key != "" {
 				if u.c.Auth != "api_key" || u.c.CheckScope() != nil {
 					t.Fatal("lost automatic key wallet")
@@ -152,12 +157,14 @@ func TestAutoWalletBeforeLogin(t *testing.T) {
 			if u.c.Auth != "auto" || u.panel == nil || u.panel.Choices[u.panel.Index].Hint != "/model" {
 				t.Fatal("expected first-run model choice")
 			}
-			if err := u.pinWallet(services[0], false); err == nil {
-				t.Fatal("stale auto scope pinned a new payer")
-			}
-			u.submit("/model codex:" + u.c.Model)
-			if u.c.Auth != "chatgpt" || u.c.CheckScope() != nil {
-				t.Fatal("could not select plan")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{}`) }))
+			defer srv.Close()
+			t.Setenv("GOHAND_AUTH_BASE", srv.URL)
+			u.removeWallet(services[0])
+			finishImageTurn(t, u)
+			store, err := auth.Read()
+			if err != nil || store.HasPlan() || u.c.Auth != "auto" {
+				t.Fatal("could not remove first-run credential", err)
 			}
 		})
 	}

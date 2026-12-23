@@ -287,43 +287,26 @@ func keySource(store auth.Store, name string) string {
 	return "saved"
 }
 
-// Before changing credentials, pin the current payer only if auto could
-// otherwise select a different one. Keep key names and session pins intact.
-func (u *app) pinWallet(s service, adding bool) error {
+// Capture the payer before starting an auth operation, but don't change
+// the session or retire workers if the user cancels or the operation fails.
+func (u *app) walletChange() func(string, error) queueAction {
 	c := u.c
-	if modelProvider(c) != "openai" || c.Auth != "auto" && c.Auth != "" {
-		return nil
+	if modelProvider(c) != "openai" || c.Auth != "auto" && c.Auth != "" || auth.Problem(c) != nil || c.CheckScope() != nil {
+		// No active wallet on first run, or the session is already pinned.
+		return u.walletChanged
 	}
-	if s.env != "" && (s.env != c.APIKeyEnv() || os.Getenv(s.env) != "") {
-		return nil
+	return func(msg string, err error) queueAction {
+		if err == nil && (c.CheckScope() != nil || auth.Problem(c) != nil) {
+			// Preserve the original payer, even if its credential was removed.
+			pinned := openAIWallet(c, walletName(c))
+			if updateErr := u.a.Update(pinned); updateErr != nil {
+				u.error(updateErr)
+			} else {
+				u.useModel(pinned)
+			}
+		}
+		return u.walletChanged(msg, err)
 	}
-	store, err := auth.Read()
-	if err != nil {
-		return err
-	}
-	kind := store.Kind(c)
-	if kind == "none" {
-		return nil // No active wallet on first run.
-	}
-	plan, key := store.HasPlan(), store.Key(c.APIKeyEnv()) != ""
-	if s.env == "" {
-		plan = adding
-	} else {
-		key = adding
-	}
-	if c.UsesChatGPT(plan, key) == (kind == "chatgpt") {
-		return nil
-	}
-	// Never adopt a different payer selected by another process.
-	if err := c.CheckScope(); err != nil {
-		return err
-	}
-	c.Auth = kind
-	if err := u.a.Update(c); err != nil {
-		return err
-	}
-	u.useModel(c)
-	return nil
 }
 
 func (u *app) walletChanged(msg string, err error) queueAction {
@@ -377,14 +360,20 @@ func (u *app) auth() {
 		add("Forget the saved "+k, keySource(store, k), func() { u.removeWallet(svc) })
 	}
 	index := len(rows)
-	if store.HasPlan() || len(keys) != 0 {
+	hint := "Credentials are shared. Use /model to select a wallet for this session."
+	wallets, err := u.modelWallets(store)
+	if err != nil {
+		u.error(err)
+	} else if len(wallets) == 0 && len(keys) > 0 {
+		hint = "No key matches a configured endpoint. Set api.key_env or start with --api-key-env NAME."
+	} else if len(wallets) > 0 {
 		add("Choose a wallet and model", "/model", u.modelPicker)
 		if auth.Problem(u.c) == nil && u.c.CheckScope() == nil {
 			index++
 		}
 	}
 	add("Keep everything", "", func() {})
-	u.choose("Manage wallets", "Credentials are shared. Use /model to select a wallet for this session.", rows, index, func(i int, _ string) {
+	u.choose("Manage wallets", hint, rows, index, func(i int, _ string) {
 		if i >= 0 && i < len(act) {
 			act[i]()
 		}
@@ -395,31 +384,22 @@ func (u *app) addWallet(i int) {
 	svc := services[i]
 	if i > 0 {
 		u.ask(svc.label+" API key", "Saved privately in "+config.Path("auth.json"), "", true, func(key string) {
-			if err := u.pinWallet(svc, true); err != nil {
-				u.error(err)
-				return
-			}
-			u.walletChanged(svc.save(key, false))
+			finish := u.walletChange()
+			finish(svc.save(key, false))
 		})
 		return
 	}
-	if err := u.pinWallet(svc, true); err != nil {
-		u.error(err)
-		return
-	}
+	finish := u.walletChange()
 	u.work("Waiting for ChatGPT", func(ctx context.Context) completion {
 		msg, err := signIn(ctx, 1455, false, false, func(url string) { u.events <- event{kind: "login_url", data: Item{"url": url}}; browser(url) })
-		return func() queueAction { return u.walletChanged(msg, err) }
+		return func() queueAction { return finish(msg, err) }
 	})
 }
 
 func (u *app) removeWallet(svc service) {
-	if err := u.pinWallet(svc, false); err != nil {
-		u.error(err)
-		return
-	}
+	finish := u.walletChange()
 	u.work("Removing", func(ctx context.Context) completion {
 		msg, err := svc.logout(ctx)
-		return func() queueAction { return u.walletChanged(msg, err) }
+		return func() queueAction { return finish(msg, err) }
 	})
 }

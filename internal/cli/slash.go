@@ -49,6 +49,9 @@ var builtins = []choice{
 func (u *app) slash(cmd, arg string) bool {
 	entered := cmd
 	switch cmd {
+	case "/login", "/logout":
+		u.show("Use /auth to manage credentials.")
+		return true
 	case "/status":
 		cmd = "/session"
 	case "/exit":
@@ -380,13 +383,18 @@ func (u *app) setModel(value string) {
 			return
 		}
 		c = dst
-	} else if modelProvider(c) == "openai" && c.Auth == "auto" {
+	} else if modelProvider(c) == "openai" && (c.Auth == "auto" || c.Auth == "") {
 		// An unqualified model must not follow a credential change to a
 		// different payer behind the user's back.
 		if err := c.CheckScope(); err != nil {
 			u.error(err)
 			return
 		}
+		if err := auth.Problem(c); err != nil {
+			u.error(err)
+			return
+		}
+		c = openAIWallet(c, walletName(c))
 	}
 	if err := c.SetModel(name); err != nil {
 		u.error(err)
@@ -407,13 +415,8 @@ func (u *app) setModel(value string) {
 	u.show("Model: " + walletName(c) + ":" + c.Model + " · " + c.Effort)
 }
 
-func (u *app) modelPicker() {
+func (u *app) modelWallets(store auth.Store) ([]config.Config, error) {
 	c := u.c
-	store, err := auth.Read()
-	if err != nil {
-		u.error(err)
-		return
-	}
 	var wallets []config.Config
 	for _, provider := range []string{"openai", "openrouter", "custom"} {
 		if provider == "custom" && modelProvider(c) != provider {
@@ -421,8 +424,7 @@ func (u *app) modelPicker() {
 		}
 		dst, err := u.modelEndpoint(provider)
 		if err != nil {
-			u.error(err)
-			return
+			return nil, err
 		}
 		switch provider {
 		case "openai":
@@ -433,12 +435,27 @@ func (u *app) modelPicker() {
 				wallets = append(wallets, openAIWallet(dst, "openai"))
 			}
 		case "openrouter":
-			if store.Kind(dst) != "none" || dst.Auth == "none" || provider == modelProvider(c) {
+			if store.Kind(dst) != "none" || dst.Auth == "none" {
 				wallets = append(wallets, dst)
 			}
 		default:
 			wallets = append(wallets, dst)
 		}
+	}
+	return wallets, nil
+}
+
+func (u *app) modelPicker() {
+	c := u.c
+	store, err := auth.Read()
+	if err != nil {
+		u.error(err)
+		return
+	}
+	wallets, err := u.modelWallets(store)
+	if err != nil {
+		u.error(err)
+		return
 	}
 	if len(wallets) == 0 {
 		u.auth()

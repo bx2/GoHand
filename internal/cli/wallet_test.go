@@ -136,3 +136,34 @@ func TestMissingWalletDoesNotSwitch(t *testing.T) {
 		t.Fatal("missing key was not rejected", err, u.log)
 	}
 }
+
+func TestUnboundKeyDoesNotOfferPickerLoop(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
+	u := sessionApp(t, config.OpenAI)
+	if err := auth.SetKey("UNBOUND_KEY", "work"); err != nil {
+		t.Fatal(err)
+	}
+	u.submit("/model")
+	if u.panel == nil || !strings.Contains(u.panel.Subtitle, "--api-key-env") {
+		t.Fatal("missing guidance", u.panel)
+	}
+	for _, row := range u.panel.Choices {
+		if row.Hint == "/model" {
+			t.Fatal("offered picker without a wallet")
+		}
+	}
+}
+
+func TestBareModelKeepsPlanOnResume(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "personal")
+	u := sessionApp(t, config.OpenAI)
+	seedWalletPlan(t, true)
+	setAutoWallet(t, u, "OPENAI_API_KEY")
+	u.submit("/model " + config.PersistentModel)
+	seedWalletPlan(t, false)
+	saved, err := u.s.Config()
+	if err != nil || saved.Auth != "chatgpt" || saved.Model != config.PersistentModel || auth.Problem(saved) == nil {
+		t.Fatal("bare model did not keep its original payer", err, saved.Auth)
+	}
+}
