@@ -519,6 +519,13 @@ func (u *app) submit(raw string) {
 		return
 	}
 	msg, omitted := u.composePrompt(args, prompt, offsets)
+	// A recalled or recovered draft may predate the current model. Check
+	// before taking it out of the editor or forwarding a live steer.
+	if err := msg.FitImages(u.c.ImageLimit); err != nil {
+		u.error(err)
+		u.editor.Set(raw)
+		return
+	}
 	draft := u.rememberDraft(raw, omitted)
 	if u.busy() {
 		u.queue(draft, msg)
@@ -841,7 +848,7 @@ func (u *app) recall(index int) {
 	bindings, ok := u.historyBindings[index]
 	u.setDraft(editorDraft{text: u.history[index], bindings: bindings})
 	if ok && bindings.images == nil && bindings.pastes == nil {
-		// Resolve persisted attachments only on first recall. Keep their
+		// Restore persisted prompts only on first recall. Keep their
 		// bindings in history, not in the parked or next draft.
 		u.history[index] = u.restorePrompt(u.history[index], bindings.saved, bindings.markers)
 		u.editor.Set(u.history[index])
@@ -853,9 +860,23 @@ func (u *app) recall(index int) {
 	}
 }
 
+func hasCommandPrefix(text string) bool {
+	return strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/")
+}
+
+// Disk history contains expanded model input, not typed commands. Escape
+// it only after resolving image markers at their original byte offsets.
+func (u *app) restorePrompt(text string, attachments, markers []Item) string {
+	text = u.restoreImages(text, attachments, markers)
+	if hasCommandPrefix(text) {
+		return " " + text
+	}
+	return text
+}
+
 // Pasted examples and templates may spell a real marker verbatim. Restore
 // only its recorded occurrences; never bind the example to the screenshot.
-func (u *app) restorePrompt(text string, attachments, markers []Item) string {
+func (u *app) restoreImages(text string, attachments, markers []Item) string {
 	if markers != nil {
 		var out strings.Builder
 		bound := map[int]string{0: "[reattach image]"}

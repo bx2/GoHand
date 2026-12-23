@@ -182,3 +182,59 @@ func TestRefusedProviderChangeWaitsForPaint(t *testing.T) {
 	reply(model.Assistant(config.Responses, "ok"), 300)
 	finishImageTurn(t, u)
 }
+
+func TestUnseenDowngradeSurvivesEffortShortcut(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit("/speed fast")
+	u.finishLevelSave()
+	other := u.c
+	if err := other.SetModel("gpt-6.2-sol"); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.s.SaveConfig(other); err != nil {
+		t.Fatal(err)
+	}
+	u.submit("first")
+	request()
+	u.submit("/speed standard")
+	tool := func(id string) Item {
+		return Item{"type": "function_call", "name": "bash", "call_id": id, "arguments": `{"command":"printf done"}`}
+	}
+	reply(tool("a"), 100)
+	if req := request(); req["service_tier"] != "fast" || u.c.Speed() != "standard" {
+		t.Fatal("expected rejected Standard before notification", req["service_tier"], u.c.Speed())
+	}
+	// The shortcut can reveal the restored price, but not paint it yet.
+	cmd := "/model " + config.PersistentModel
+	u.editor.Set(cmd)
+	u.handleKeys([]string{termui.Lower, termui.Enter})
+	reply(tool("b"), 200)
+	next := request()
+	reply(model.Assistant(config.Responses, "finished"), 300)
+	finishImageTurn(t, u)
+	if next["model"] != config.DefaultModel || u.c.Model != config.DefaultModel || u.editor.Text != cmd || !u.levelRollback {
+		t.Fatal("switched models at an unseen price", next["model"], next["service_tier"], u.editor.Text)
+	}
+	u.afterLevelPaint()
+	u.handleKeys([]string{termui.Enter})
+	if u.c.Model != config.PersistentModel || u.c.Speed() != "fast" {
+		t.Fatal("fresh Enter did not select the model after showing the tier", u.c.Model, u.c.Speed())
+	}
+}
+
+func TestBusyPickerKeepsLiteralCatalogID(t *testing.T) {
+	const id = "custom:llama"
+	u, request, reply := settingsApp(t)
+	u.submit("/model custom:" + id)
+	u.submit("first")
+	if r := request(); r["model"] != id {
+		t.Fatal("wrong initial model", r["model"])
+	}
+	u.modelPicker()
+	u.key(termui.Enter)
+	reply(model.Assistant(config.Responses, "done"), 100)
+	finishImageTurn(t, u)
+	if saved, err := u.s.Config(); err != nil || u.c.Model != id || saved.Model != id {
+		t.Fatal("catalog ID was parsed as a wallet", u.c.Model, saved.Model, err)
+	}
+}

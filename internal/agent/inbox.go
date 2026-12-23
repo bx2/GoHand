@@ -32,8 +32,9 @@ type QueuedInput struct {
 	Shell          *ShellOutput
 	ID             int
 	Forwarded      bool
-	Restore        bool // submitted under a rejected preview; return to the editor
-	OverBudget     bool // arrived after validation and no longer fits the new window
+	Restore        bool  // hold for review in the editor
+	ImageErr       error // a captured attachment could not be prepared for delivery
+	OverBudget     bool  // arrived after validation and no longer fits the new window
 }
 
 func (m QueuedInput) isPrompt() bool { return m.Shell == nil && m.mail == nil }
@@ -197,15 +198,81 @@ func (a *Agent) guardInput(used int) func(QueuedInput) bool {
 	return nil
 }
 
-// Settle settings and take eligible input at the same boundary. A second
-// edit can arrive during a save; don't let it overtake an earlier follow-up.
+// FitImages leaves the editor and an uncommitted steer on the original
+// bytes. Don't replace any part of the message if a later image fails.
+func (m *Message) FitImages(limit int) error {
+	var images []Item
+	for i, part := range m.Images {
+		ref := part.String("image_url")
+		ready, err := model.FitInline(ref, limit)
+		if err != nil {
+			return fmt.Errorf("could not prepare image %d: %w", i+1, err)
+		}
+		if ready != ref {
+			if images == nil {
+				images = slices.Clone(m.Images)
+			}
+			images[i] = part.With(Item{"image_url": ready})
+		}
+	}
+	if images != nil {
+		m.Images = images
+	}
+	return nil
+}
+
+func (m *QueuedInput) PrepareImages(limit int) {
+	if !m.Restore {
+		m.ImageErr = m.FitImages(limit)
+		m.Restore = m.ImageErr != nil
+	}
+}
+
+// Settle settings and prepare images at the same boundary. A second edit
+// can arrive during a save or a resize; never deliver a stale batch.
+func (a *Agent) preparePendingInputLocked(ctx context.Context) {
+	for ctx.Err() == nil {
+		if a.settings != nil {
+			a.inboxMu.Unlock() // Never hold the inbox lock during I/O or notification.
+			a.applyPendingSettings()
+			a.inboxMu.Lock()
+			continue
+		}
+		if !slices.ContainsFunc(a.inbox, func(m QueuedInput) bool { return len(m.Images) != 0 }) || a.inputHeld() {
+			return
+		}
+		// Resizing can be slow. Leave the queue retractable and restart if
+		// the destination or the queued messages change in the meantime.
+		pending := slices.Clone(a.inbox)
+		a.inboxMu.Unlock()
+		failed := -1
+		for i := range pending {
+			pending[i].PrepareImages(a.Config.ImageLimit)
+			if pending[i].ImageErr != nil || ctx.Err() != nil {
+				failed = i
+				break
+			}
+		}
+		a.inboxMu.Lock()
+		if a.settings != nil || !slices.EqualFunc(a.inbox, pending, func(x, y QueuedInput) bool { return x.ID == y.ID }) {
+			continue
+		}
+		if ctx.Err() != nil || a.inputHeld() {
+			return
+		}
+		if failed >= 0 {
+			// Hold the batch without replacing any earlier captured bytes.
+			a.inbox[failed] = pending[failed]
+		} else {
+			a.inbox = pending
+		}
+		return
+	}
+}
+
 func (a *Agent) addPendingInput(ctx context.Context) bool {
 	a.inboxMu.Lock()
-	for a.settings != nil && ctx.Err() == nil {
-		a.inboxMu.Unlock() // Never hold the inbox lock during I/O or notification.
-		a.applyPendingSettings()
-		a.inboxMu.Lock()
-	}
+	a.preparePendingInputLocked(ctx)
 	var used int
 	if a.guardShrink && len(a.inbox) > 0 {
 		used = a.contextTokens(a.items, a.Config, !a.Session.State.Pending)

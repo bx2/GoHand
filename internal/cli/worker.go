@@ -106,7 +106,11 @@ func (u *app) settleQueue(action queueAction) {
 	recalled, overBudget := false, false
 	images, separate := false, u.reviewingDraft
 	for _, m := range pending {
+		if action == sendQueued && !u.quitting {
+			m.PrepareImages(u.a.Config.ImageLimit)
+		}
 		if m.Restore {
+			u.error(m.ImageErr)
 			overBudget = overBudget || m.OverBudget
 			action = restoreDraft
 		}

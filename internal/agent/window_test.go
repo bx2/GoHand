@@ -233,3 +233,39 @@ func TestTemporaryModelPromotionChecksRuntimeWindow(t *testing.T) {
 		t.Fatal("promotion saved a different budget", err, r.Err, saved.Window)
 	}
 }
+
+func TestWindowShrinkDuringTranscriptEdit(t *testing.T) {
+	a, requests := conversation(t, Item{"context_window": 200000, "compaction": Item{"keep_recent_tokens": 1}}, []Item{say("answer")}, []Item{say("unexpected")})
+	if err := a.AddContext(strings.Repeat("older ", 17000)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Effort: "low"}); err != nil {
+		t.Fatal(err)
+	}
+	var checked bool
+	a.Notify = func(kind string, d Item) {
+		if kind != "settings" {
+			return
+		}
+		r := d["result"].(SettingsResult)
+		if r.Change.Window != "" {
+			checked = true
+			if r.Err == nil || !strings.Contains(r.Err.Error(), "/compact") {
+				t.Errorf("window ignored the larger live request: %v", r.Err)
+			}
+			return
+		}
+		// The worker already loaded its request. A second edit must not
+		// authorize a summary using a different snapshot of the conversation.
+		if err := files.WriteJSON(a.Session.File(session.TranscriptFile), Item{"items": []Item{say("shorter")}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "30000"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit(t, a, "question")
+	if !checked || len(*requests) != 1 || a.Config.Window != 200000 || len((*requests)[0].Objects("tools")) == 0 {
+		t.Fatal("requested a paid summary after a concurrent edit", checked, len(*requests), a.Config.Window)
+	}
+}

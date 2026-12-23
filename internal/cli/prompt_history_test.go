@@ -85,6 +85,53 @@ func TestPromptHistoryAfterRewind(t *testing.T) {
 	}
 }
 
+func TestRecallPastedCommandAfterReopen(t *testing.T) {
+	for _, tc := range []struct{ how, prefix string }{
+		{"up", "/help sample"}, {"search", "!printf sample"}, {"rewind", "!!printf sample"},
+	} {
+		t.Run(tc.how, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			literal := tc.prefix + strings.Repeat("\n# comment", 20)
+			u.key(termui.Paste + literal)
+			u.key(termui.Enter)
+			request()
+			reply(model.Assistant(config.Responses, "done"), 100)
+			finishImageTurn(t, u)
+			u.open(u.s, false, false)
+			switch tc.how {
+			case "up":
+				u.key(termui.Up)
+				u.key(termui.Down)
+				u.key(termui.Up)
+			case "search":
+				u.key("\x12")
+				u.key(termui.Enter)
+			case "rewind":
+				u.rewind()
+				u.key(termui.Enter)
+				u.key(termui.Enter)
+			}
+			if strings.HasPrefix(u.editor.Text, tc.prefix) {
+				t.Fatal("restored literal text as a command", u.editor.Text)
+			}
+			u.cancel = func() {} // inspect the message queued by Enter
+			u.key(termui.Enter)
+			if len(u.queued) != 1 || strings.TrimSpace(u.queued[0].Text) != literal {
+				t.Fatal("recalled paste was not sent as literal text")
+			}
+		})
+	}
+}
+
+func TestRecallLocalCommandKeepsTypedForm(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.rememberDraft("/check sample", nil)
+	u.key(termui.Up)
+	if u.editor.Text != "/check sample" {
+		t.Fatal("escaped a locally typed command", u.editor.Text)
+	}
+}
+
 func TestRecallImageAfterReopen(t *testing.T) {
 	for _, how := range []string{"up", "search", "rewind", "missing"} {
 		t.Run(how, func(t *testing.T) {
@@ -159,7 +206,7 @@ func TestSavedScreenshotIgnoresPastedMarker(t *testing.T) {
 	for _, how := range []string{"reopen", "rewind"} {
 		t.Run(how, func(t *testing.T) {
 			u, request, reply := settingsApp(t)
-			literal := "example 📷 [Image #2]" + strings.Repeat("\nline", 21)
+			literal := "/help sample 📷 [Image #2]" + strings.Repeat("\nline", 21)
 			u.paste(literal)
 			u.editor.Insert("\nA: ")
 			u.addImage(shotA)

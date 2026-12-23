@@ -1402,6 +1402,20 @@ func TestAddingPlanHoldsQueuedPrompts(t *testing.T) {
 	}
 }
 
+func TestAuthKeepsStartupModelForNewSession(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.opts.flags["model"] = "gpt-5.4-mini"
+	u.open(u.s, false, true)
+	finish := u.walletChange()
+	if action := finish(services[1].save("test-key", false)); action != restoreDraft {
+		t.Fatal("unexpected auth result")
+	}
+	u.submit("/new")
+	if u.c.Model != "gpt-5.4-mini" || u.a.TemporaryModel() {
+		t.Fatal("lost the startup model after saving a credential", u.c.Model)
+	}
+}
+
 func TestLoginPreservesTemporarySpeed(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "personal")
 	u := sessionApp(t, config.OpenAI)

@@ -42,6 +42,11 @@ func (u *app) queueSettings(change agent.Settings) {
 		u.levelError(err)
 		return
 	}
+	// An unrelated shortcut can pick up a rollback before its notification.
+	// Don't accept Enter in the same terminal read at the restored price.
+	if !change.Switch && change.Speed == "" && u.c.Tier != pending.Preview.Tier {
+		u.levelRollback = true
+	}
 	u.pendingSettings = pending
 	if change.Switch {
 		u.useModel(pending.Preview)
