@@ -323,10 +323,21 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 	if binding, ok := c.ProviderAuth[provider]; ok {
 		flags["auth"], flags["api_key_env"] = binding.Auth, binding.KeyEnv
 	}
+	// A round trip through another provider must not re-enable a paid
+	// model override that /speed standard disabled in this session.
+	if provider == "openai" && len(c.SessionTiers) > 0 {
+		models := settings.Get("model_options").With(nil)
+		for key, tier := range c.SessionTiers {
+			models[key] = models.Get(key).With(Item{"service_tier": tier})
+		}
+		settings = settings.With(Item{"model_options": models})
+	}
 	dst, err := config.New(c.Dir, true, settings, flags)
 	if err != nil {
 		return c, err
 	}
+	dst.KeepSpeedOverride(c)
+	dst.ReapplySessionSpeed()
 	// Save only official endpoint bindings. A custom endpoint's key must
 	// never be reused at the official endpoint of the same API format.
 	if current := modelProvider(c); current != "custom" {
@@ -340,7 +351,8 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 	c.Provider, c.Base, c.KeyEnv, c.Auth = dst.Provider, dst.Base, dst.KeyEnv, dst.Auth
 	c.Model, c.Effort, c.Window, c.Tier = dst.Model, dst.Effort, dst.Window, dst.Tier
 	c.MaxOutput, c.ImageLimit, c.Extra = dst.MaxOutput, dst.ImageLimit, dst.Extra
-	c.Defaults, c.ModelOptions, c.SendReasoning = dst.Defaults, dst.ModelOptions, dst.SendReasoning
+	c.Defaults, c.ModelOptions = dst.Defaults, dst.ModelOptions
+	c.SendReasoning, c.Steering, c.Cache = dst.SendReasoning, dst.Steering, dst.Cache
 	c.Pricing = nil
 	return c, nil
 }

@@ -42,7 +42,7 @@ Group these four settings under `defaults`.
 }
 ```
 
-**New and resumed sessions.** New sessions read your personal settings. A matching entry in `models.overrides` overrides the general model settings. You can override effort, speed, and window for one session with command-line options. Changing effort or speed in the terminal leaves your personal defaults unchanged. Resuming restores the session's saved provider, model, effort, speed, and folder trust. The terminal reads your current display and connection preferences even on resume. The `config.json` inside a session folder is a snapshot, not a template for personal settings.
+**New and resumed sessions.** New sessions read your personal settings. Matching entries in `models.overrides` take precedence over general settings. You can override effort, speed, and window for one session with command-line options. Changing effort or speed in the terminal leaves your personal defaults unchanged. Resuming restores the session's saved provider, model, effort, speed, and folder trust. The terminal reads your current display and connection preferences even on resume. The `config.json` inside a session folder is a snapshot, not a template for personal settings.
 
 ## Use your own instruction files
 
@@ -89,8 +89,10 @@ Use [the sign-in commands](../README.md#build-and-start) to switch providers. Ch
 | `limits.max_cost_usd` | `null` | Stop making model calls once the recorded session cost reaches this amount in USD. A request can exceed the limit. If GoHand can’t determine the cost, it stops. |
 | `sessions.progress_updates` | `null` | Use the mode default: on for interactive sessions, off for `-p`. Set `true` or `false` to override. |
 | `api.resend_reasoning` | `null` | Automatically decide whether to resend earlier reasoning fields in Chat Completions. Set `true` or `false` to override. |
+| `api.mid_turn_steering` | `null` | Use WebSockets automatically for supported OpenAI Responses models. Set `false` to disable steering or `true` to try it on another Responses endpoint. |
+| `api.prompt_cache_key` | `true` | Send a cache key and session header on Responses requests. Turning this off doesn't disable provider-side caching or OpenRouter session routing. |
 | `api.extra_params` | `{}` | Extra Chat Completions request fields. They can replace generated fields. Not used for Responses. |
-| `models.overrides` | `{}` | Override settings by model ID or access method and model ID. |
+| `models.overrides` | `{}` | Override settings by access method, model ID, or model prefix. |
 | `models.catalog_url` | `"https://models.dev/api.json"` | Source for `gohand models --sync`. Use `null` or `""` to disable sync. |
 
 ### Set a budget for one access method
@@ -110,9 +112,33 @@ For example, keep a smaller context budget for a Codex subscription without limi
 }
 ```
 
-Use `codex:gpt-6.3-astra` for a ChatGPT subscription, `openai:gpt-6.3-astra` for direct API access, or `openrouter:openai/gpt-6.3-astra` for OpenRouter. A bare model ID still works. If both entries match, the scoped entry wins for each field it sets. To restrict an existing override to one access method, rename its key rather than copying it.
+Use `codex:gpt-6.3-astra` for a ChatGPT subscription, `openai:gpt-6.3-astra` for direct API access, or `openrouter:openai/gpt-6.3-astra` for OpenRouter. A bare model ID still works. For a custom model whose ID starts with `openai:`, `codex:`, or `openrouter:`, add a leading colon to its override key. For example, use `:openai:latest` for the local model `openai:latest`. If both entries match, the scoped entry wins for each field it sets. To restrict an existing override to one access method, rename its key rather than copying it.
 
-Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `context_presets`, `max_output_tokens`, `max_image_bytes`, and `extra_params`. Set `context_window` to choose the starting budget. `context_presets` only supplies choices for `/window`. Use positive token counts in increasing order. The first is `default`, the last is `maximum`, and the first intermediate size is `extended`. You can always enter an exact token count.
+Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `context_presets`, `max_output_tokens`, `max_image_bytes`, `resend_reasoning`, `mid_turn_steering`, `prompt_cache_key`, and `extra_params`. Set `context_window` to choose the starting budget. `context_presets` only supplies choices for `/window`. Use positive token counts in increasing order. The first is `default`, the last is `maximum`, and the first intermediate size is `extended`. You can always enter an exact token count.
+
+### Configure a model family
+
+End a key with `*` to match any suffix, including `/`. For example, set an output limit for OpenRouter, enable [automatic prompt caching](https://openrouter.ai/docs/guides/best-practices/prompt-caching) for Anthropic models, and increase the limit for one model:
+
+```json
+{
+  "models": {
+    "overrides": {
+      "openrouter:*": {"max_output_tokens": 8192},
+      "openrouter:anthropic/*": {
+        "extra_params": {"cache_control": {"type": "ephemeral"}}
+      },
+      "openrouter:anthropic/claude-opus-5.5": {"max_output_tokens": 16384}
+    }
+  }
+}
+```
+
+GoHand applies shorter prefixes first and exact IDs last. For the same pattern, a scoped key beats a bare key. Nested `extra_params` fields merge with `api.extra_params` and each other. Arrays replace earlier arrays. Use a specific model ID, not a wildcard, with `/model` and `--model`.
+
+When `--api-base` points to a different endpoint, GoHand skips bare wildcard overrides and API request parameters from the configured endpoint. GoHand also drops paid speed preferences from that endpoint. Exact model limits, window presets, and explicit Standard settings (`service_tier: "default"`) still apply. Use a scoped key such as `openai:*` to target the official endpoint.
+
+GoHand no longer adds cache markers to Claude messages automatically. The example sends a single request-level `cache_control` instead. Matching uses the model ID you select, so `openrouter:anthropic/*` doesn't match `openrouter/auto-code` even if it routes to Claude.
 
 ## Record requests for debugging
 

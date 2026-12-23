@@ -25,7 +25,7 @@ import (
 
 type Item = obj.Object
 
-const help = `GoHand — a coding agent that leaves decisions to the model.
+var help = `GoHand — a coding agent that leaves decisions to the model.
 
 Usage: gohand [options] ["first message"]
        gohand [options] -p TASK
@@ -41,7 +41,7 @@ Usage: gohand [options] ["first message"]
       --speed MODE       standard, fast, ultrafast (supported OpenAI models)
       --actors N         start N idle workers (0–64; default 0, on-demand only)
       --private-lines    allow paid private branches of active agents
-      --persistent       use GPT-6.3 Astra for up to 24 hours per task
+      --persistent       use ` + config.PersistentModel + ` for up to 24 hours per task
       --provider NAME    openai-responses (default), openrouter or openai-chat
       --api-base URL     override the provider's API base
       --api-key-env VAR  name the variable with the API key
@@ -287,7 +287,7 @@ func (o options) resolved(s session.Session) (config.Config, error) {
 		}
 	}
 	if speed := o.flags.String("speed"); speed != "" {
-		if err = c.SetSpeed(speed); err != nil {
+		if err = c.OverrideSpeed(speed); err != nil {
 			return c, err
 		}
 	}
