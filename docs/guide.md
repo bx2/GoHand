@@ -137,15 +137,9 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 **Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model and access method. To set the window for just one session, use `gohand --model gpt-6.3-astra --window 500000` or `gohand --resume ID --window 872000`.
 
-## Explore a topic without interrupting the conversation
+## Quote a paragraph
 
-When the model finishes, hover over a paragraph in its reply. Double-click the highlighted paragraph to open a branch with the current conversation and the paragraph quoted in your input. Add your question and press Enter. Branches share project files, so edits you make in a branch also affect the root.
-
-Enter `/resolve` to ask the model for a short decision. Edit it and press Enter to approve, or press Esc to keep discussing. Approval returns you to the root and marks the paragraph with a check. To return without deciding, enter `/root`. Double-click the same paragraph to reopen the branch. If you exit from a topic, `gohand --resume` with the root ID reopens that topic. Use `/root` or approve a decision before exiting to resume at the root instead.
-
-The status line shows the number of pending decisions, for example `[3]`. Click the count or enter `/reconcile` to review them. Use the arrow keys to move, Space to check decisions to reconcile, and `e` to edit. Press Esc to leave the decisions pending.
-
-Press Enter to reconcile the checked decisions together, without their branch discussions. If any decisions are unchecked, GoHand asks you to confirm before permanently deleting them and their branches. Leave everything unchecked to drop all. Dropping a branch doesn't undo file changes. The root model checks for conflicts and updates its recommendations. Until you reconcile, the root model doesn't see the decisions.
+When the model finishes, hover over a paragraph in its reply. Double-click the highlighted paragraph to quote it above your draft in the same conversation. Add your question and press Enter to send it.
 
 ## Resume, branch, or rewind
 

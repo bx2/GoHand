@@ -37,7 +37,7 @@ type queuedMessage struct {
 }
 
 type app struct {
-	topicUI
+	hover                     *paragraph
 	blurred                   bool
 	workerMu                  sync.Mutex
 	workerEvents              []event
@@ -138,18 +138,11 @@ func terminal(ctx context.Context, o options) int {
 				used += u.s.Cost() + " · "
 			}
 		}
-		fmt.Printf("Session saved · %sgohand --resume %s\n", used, u.resumeID())
+		fmt.Printf("Session saved · %sgohand --resume %s\n", used, u.s.ID)
 	} else if u.flash != "" {
 		return problem(errors.New(u.flash))
 	}
 	return 0
-}
-
-func (u *app) resumeID() string {
-	if u.topic.Root != "" {
-		return u.topic.Root
-	}
-	return u.s.ID
 }
 
 func (u *app) open(s session.Session, fork, initial bool) {
@@ -169,10 +162,6 @@ func (u *app) open(s session.Session, fork, initial bool) {
 			})
 			return
 		}
-	}
-	previousRoot := u.topic.Root
-	if initial && !fork && s.ID != "" {
-		s = s.InteractiveResume()
 	}
 	o := u.opts
 	o.fork = false
@@ -259,16 +248,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 		}
 	}
 	a.Start(u.ctx)
-	u.loadTopics()
-	if u.topic.Root != "" {
-		root, err := session.Find(u.topic.Root)
-		if err == nil {
-			err = root.SetActiveTopic(u.s.ID)
-		}
-		u.error(err)
-	} else if previousRoot == u.s.ID && previousRoot != "" {
-		u.error(u.s.SetActiveTopic(""))
-	}
+	u.hover = nil
 	for _, warning := range warnings {
 		u.say(warning)
 	}
@@ -445,10 +425,6 @@ func (u *app) ask(title, sub, initial string, secret bool, done func(string)) {
 }
 
 func (u *app) startTurn(m agent.Message) {
-	u.startTurnWithResult(m, nil)
-}
-
-func (u *app) startTurnWithResult(m agent.Message, after func(string)) {
 	a, c := u.a, u.c
 	u.work("Thinking", func(ctx context.Context) completion {
 		result := a.RunTurn(ctx, cliTurn(c, m))
@@ -477,9 +453,6 @@ func (u *app) startTurnWithResult(m agent.Message, after func(string)) {
 				}
 			}
 			if result.OK() {
-				if after != nil && !u.quitting {
-					after(result.Summary)
-				}
 				return sendQueued
 			}
 			return restoreDraft

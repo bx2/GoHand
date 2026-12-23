@@ -316,7 +316,6 @@ func (u *app) layoutHistory() timeline {
 		t.rows = u.welcome(w)
 	}
 	var started time.Time
-	replyIndex := 0
 	links := linkCommands(u.log)
 	for pos := 0; pos < len(u.log); pos++ {
 		e := u.log[pos]
@@ -334,10 +333,9 @@ func (u *app) layoutHistory() timeline {
 			t.message(body, true)
 			u.reserveImages(&t, pos, e)
 		case "assistant":
-			replyIndex++
 			reply := u.markdown.lines(pos, body, w-4)
 			t.reply(reply)
-			t.indexParagraphs(reply, replyIndex)
+			t.indexParagraphs(reply)
 		case "tool_call":
 			t.gap("tool")
 			switch e.String("name") {

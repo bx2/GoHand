@@ -1,0 +1,96 @@
+package cli
+
+import (
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+func TestDoubleClickQuotesParagraph(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Width, u.screen.Height, u.screen.Mouse = 50, 30, true
+	id := u.s.ID
+	u.push("assistant", "First paragraph.\n\nSecond paragraph that wraps across multiple rows without losing spaces.")
+	for _, draft := range []string{"", "Explain this."} {
+		u.editor.Set(draft)
+		u.frame()
+		ps := u.layoutCache.frame.paragraphs
+		if len(ps) != 2 {
+			t.Fatal(ps)
+		}
+		y := ps[1].first - u.selection.top
+		for range 2 {
+			mouseAt(u, "down", 5, y)
+			mouseAt(u, "up", 5, y)
+		}
+		want := "> Second paragraph that wraps across multiple rows without losing spaces.\n\n" + draft
+		if u.editor.Text != want || u.editor.At != len(want) || u.s.ID != id || u.busy() || len(u.s.Prompts()) != 0 {
+			t.Fatal(u.editor.Text, u.s.ID, u.log)
+		}
+	}
+}
+
+func TestParagraphHoverMarkdown(t *testing.T) {
+	u := screenApp(t)
+	u.screen.Width = 65
+	u.push("assistant", "F8 All tests passed and `/tmp/gohand-test` is rebuilt. I’ll push the fix to [PR #18](https://github.com/bx2/GoHand/pull/18).")
+	before, _, _ := u.frame()
+	u.s.ID = "hover-test"
+	u.hover = u.paragraphAt(u.screen.Width-1, 0)
+	u.s.ID = ""
+	if u.hover == nil {
+		t.Fatal("right edge did not trigger hover")
+	}
+	rows, _, _ := u.frame()
+	if visibleLines(before) != visibleLines(rows) || u.hover.end < 2 {
+		t.Fatal("expected unchanged wrapped text")
+	}
+	for _, line := range rows[:u.hover.end] {
+		if ansi.StringWidth(line) != u.screen.Width {
+			t.Fatalf("hover did not fill row: %q", line)
+		}
+		active := false
+		for rest := line; len(rest) > 0; {
+			seq, width, n, _ := ansi.DecodeSequence(rest, 0, nil)
+			rest = rest[n:]
+			switch seq {
+			case band:
+				active = true
+			case reset, ansi.ResetStyle, "\x1b[49m":
+				active = false
+			}
+			if width > 0 && !active {
+				t.Fatalf("highlight lost at %q in %q", seq, line)
+			}
+		}
+		if active {
+			t.Fatal("highlight leaked beyond row")
+		}
+	}
+}
+
+func TestParagraphHoverPaneFocus(t *testing.T) {
+	u := screenApp(t)
+	u.screen.Mouse = true
+	u.push("assistant", "A paragraph")
+	u.frame()
+	u.s.ID = "hover-test"
+	const move = "\x1b[<35;6;1M"
+	u.key(move)
+	if u.hover == nil {
+		t.Fatal("missing hover")
+	}
+	u.key("\x1b[O")
+	if u.hover != nil {
+		t.Fatal("hover survived focus loss")
+	}
+	u.key(move)
+	if u.hover != nil {
+		t.Fatal("inactive pane highlighted")
+	}
+	u.key("\x1b[I")
+	u.key(move)
+	if u.hover == nil {
+		t.Fatal("hover did not resume")
+	}
+}

@@ -328,13 +328,14 @@ func (u *app) mouse(k string) {
 		s.move(x, y, now) // left button held
 	case 0:
 		if strings.HasSuffix(k, "M") {
-			if y == u.screen.Height-1 && x < u.counterWidth && !u.busy() {
-				u.reviewTopics()
-				return
-			}
 			if p := u.paragraphAt(x, y); p != nil && !s.dragging && s.start == s.tip && s.last == (cell{s.top + y, x}) && now.Sub(s.pressed) < 400*time.Millisecond {
 				s.clear()
-				u.startTopic(*p)
+				quote := "> " + strings.ReplaceAll(p.text, "\n", "\n> ") + "\n\n"
+				at := u.editor.At
+				u.editor.At = 0
+				u.editor.Insert(quote)
+				u.editor.At += at
+				u.refreshMenu()
 				return
 			}
 			s.press(x, y, now)
