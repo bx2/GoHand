@@ -167,7 +167,23 @@ func (e *Editor) history(from, to *[]draft) {
 	e.Text, e.At = d.text, d.at
 }
 
-func (e *Editor) Key(k string) bool {
+// Clipboard lets the prompt editor keep attachment data with cut text.
+// Plain text fields use the editor's own string buffer instead.
+type Clipboard interface {
+	Cut(string)
+	Yank() string
+}
+
+func (e *Editor) Key(k string) bool { return e.KeyWithClipboard(k, nil) }
+
+func (e *Editor) KeyWithClipboard(k string, clipboard Clipboard) bool {
+	cut := func(s string) {
+		if clipboard != nil {
+			clipboard.Cut(s)
+		} else {
+			e.cut = s
+		}
+	}
 	if e.Vim && e.Normal && !strings.HasPrefix(k, Esc) {
 		prev := e.last
 		e.last = ""
@@ -180,7 +196,7 @@ func (e *Editor) Key(k string) bool {
 			k = map[string]string{"a": Right, "A": "\x05", "I": "\x01"}[k]
 		case "d", "c":
 			if prev == k {
-				e.cut = e.Text
+				cut(e.Text)
 				e.edit(0, len(e.Text), "")
 				if k == "c" {
 					e.Normal = false
@@ -242,17 +258,21 @@ func (e *Editor) Key(k string) bool {
 			e.edit(e.At, e.At+next(e.After()), "")
 		}
 	case "\x0b":
-		e.cut = e.After()
+		cut(e.After())
 		e.edit(e.At, len(e.Text), "")
 	case "\x15":
-		e.cut = e.Before()
+		cut(e.Before())
 		e.edit(0, e.At, "")
 	case "\x17", "\x1b\x7f":
 		start := e.word(-1)
-		e.cut = e.Text[start:e.At]
+		cut(e.Text[start:e.At])
 		e.edit(start, e.At, "")
 	case "\x19":
-		e.Insert(e.cut)
+		if clipboard == nil {
+			e.Insert(e.cut)
+		} else {
+			e.Insert(clipboard.Yank())
+		}
 	case "\x1f":
 		e.history(&e.undo, &e.redo)
 	case "\x1b_":

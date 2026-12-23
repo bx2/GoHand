@@ -92,7 +92,7 @@ func (u *app) settleQueue(action queueAction) {
 	pending := u.a.TakePending()
 	queued := u.queued
 	u.queued = nil
-	if len(pending) == 0 || u.quitting {
+	if len(pending) == 0 {
 		return
 	}
 	// Keep typed drafts separate from expanded prompts. An expansion can
@@ -135,6 +135,10 @@ func (u *app) settleQueue(action queueAction) {
 			action = restoreDraft
 		}
 		u.s = u.a.Session
+	}
+	// Shared shell results survive shutdown; never send a prompt on exit.
+	if u.quitting {
+		return
 	}
 	if overBudget {
 		u.say("Queued input won't fit the new window. Run /compact or choose a larger window before sending.")

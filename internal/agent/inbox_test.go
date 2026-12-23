@@ -432,3 +432,26 @@ func TestShrinkChecksLiveContextAtDrain(t *testing.T) {
 		})
 	}
 }
+
+func TestHeldPromptStillCountsSharedShellOnShrink(t *testing.T) {
+	a, _ := conversation(t, Item{"model": config.PersistentModel, "context_window": 872000})
+	a.Session.State.Context = 254000
+	a.Session.State.Request = a.signature(a.Config)
+	a.Session.State.Prefix = fingerprint(a.items)
+	a.Session.State.Count = len(a.items)
+	a.Queue(Message{Text: strings.Repeat("held ", 8000)})
+	a.AcknowledgeSettings(true)
+	next := a.Config
+	next.Window = 272000
+	if err := a.checkWindow(a.Config, next); err != nil {
+		t.Fatal("counted an unsent draft", err)
+	}
+	a.QueueShell(ShellOutput{Command: "cmd", Output: strings.Repeat("x", 32000)})
+	if err := a.checkWindow(a.Config, next); err == nil {
+		t.Fatal("ignored shared output during a second window reduction")
+	}
+	a.guardShrink, a.Config = true, next
+	if q := a.TakePending(); len(q) != 2 || !q[0].Restore || !q[1].OverBudget {
+		t.Fatal("missed late shell output behind a held draft")
+	}
+}

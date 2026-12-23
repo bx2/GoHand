@@ -102,7 +102,8 @@ type app struct {
 	flash                                   string
 	history                                 []string
 	historyBindings                         map[int]promptBindings
-	savedDraft                              editorDraft
+	savedDraft, cutDraft                    editorDraft
+	draftID                                 uint64
 	historyAt                               int
 	pastes, images                          map[string]string
 	nextPaste, nextImage                    int
@@ -235,6 +236,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.panel = nil
 	u.searching = false
 	u.find.Set("")
+	u.cutDraft = editorDraft{}
 	u.editor = termui.Editor{Vim: u.opts.settings["editor_mode"] == "vim"}
 	u.nextPaste, u.nextImage = 0, 0
 	u.pastes = map[string]string{}

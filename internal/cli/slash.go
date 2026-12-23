@@ -359,7 +359,7 @@ func (u *app) setModel(value string) {
 	// Endpoint changes convert the transcript and authorize sharing it with
 	// a different provider. Never do that while a worker owns the session.
 	if u.busy() {
-		u.show("Switch providers between turns with /model")
+		u.show("Switch providers between turns")
 		return
 	}
 	c, err := u.modelEndpoint(provider)

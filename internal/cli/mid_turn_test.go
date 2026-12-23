@@ -1559,3 +1559,73 @@ func TestRecoveredDraftKeepsBindingsPrivate(t *testing.T) {
 		t.Fatal("draft bindings crossed a recovery boundary")
 	}
 }
+
+func TestRecoveredDraftBindingChangeNeedsPaint(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.addImage(shotA)
+	literal := u.editor.Text
+	u.key(termui.Enter)
+	u.editor.Set(literal)
+	u.a.AcknowledgeSettings(true)
+	u.settleQueue(restoreDraft)
+	u.cancel = nil
+	u.handleKeys([]string{"\x03"})
+	if u.editor.Text != literal || len(u.images) != 0 || !u.reviewingDraft {
+		t.Fatal("expected the parked literal marker")
+	}
+	u.cancel = func() {}
+	u.handleKeys([]string{termui.Up, termui.Enter})
+	if len(u.queued) != 0 || len(u.images) != 1 || u.editor.Text != literal {
+		t.Fatal("recalled screenshot bypassed confirmation")
+	}
+	u.handleKeys([]string{termui.Enter})
+	if len(u.queued) != 1 || len(u.queued[0].Images) != 1 {
+		t.Fatal("did not submit confirmed screenshot")
+	}
+}
+
+func TestCutDraftSurvivesSettingsCommand(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.addImage(shotA)
+	body := strings.Repeat("secret\n", 24)
+	u.key(termui.Paste + body)
+	literal := u.editor.Text
+	u.key("\x15")
+	u.key(termui.Paste + "/speed fast")
+	u.key(termui.Enter)
+	u.key("\x19")
+	u.key(termui.Enter)
+	if len(u.queued) != 1 || len(u.queued[0].Images) != 1 || !strings.Contains(u.queued[0].Text, body) {
+		t.Fatal("lost cut screenshot or paste after a settings command")
+	}
+	u.key(termui.Paste + literal)
+	u.key(termui.Enter)
+	u.key(termui.Up)
+	if u.editor.Text != literal || len(u.images)+len(u.pastes) != 0 {
+		t.Fatal("changed literal markers or rebound them to the clipboard", u.editor.Text)
+	}
+}
+
+func TestCompletedShellPersistsOnQuit(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.userShell("!printf 'shared-%s' 'result'")
+	done := nextShellEvent(t, u)
+	u.submit("unsent follow-up")
+	u.quit()
+	done.done()
+	if input := obj.Compact(u.a.Items()); !strings.Contains(input, "shared-result") || strings.Contains(input, "unsent follow-up") || u.busy() {
+		t.Fatal("shutdown did not save only the successful shell result")
+	}
+}
+
+func TestBusyProviderNoticeWithPendingSpeed(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.submit("/speed fast")
+	u.submit("/model openrouter:vendor/other")
+	if line := ansi.Strip(u.footerWidth(80)); !strings.Contains(line, "between turns") || !strings.Contains(line, "pending") || !strings.Contains(line, "⚡") || ansi.StringWidth(line) > 80 {
+		t.Fatal("missing warning or pending setting", line)
+	}
+}

@@ -31,12 +31,13 @@ import (
 // well as the text. History can restore identical text with a different menu.
 type draftView struct {
 	text, completion string
+	id               uint64 // two drafts can have identical markers but different attachments
 	reviewing        bool
 	remaining        int
 }
 
 func (u *app) draftView() draftView {
-	d := draftView{text: u.editor.Text, reviewing: u.reviewingDraft, remaining: len(u.recovered)}
+	d := draftView{id: u.draftID, text: u.editor.Text, reviewing: u.reviewingDraft, remaining: len(u.recovered)}
 	if len(u.menu) != 0 {
 		d.completion = u.menu[u.menuAt].Label
 	}
@@ -341,7 +342,7 @@ func (u *app) key(k string) {
 	}
 	if data, pasted := strings.CutPrefix(k, termui.Paste); pasted {
 		u.paste(data)
-	} else if !ed.Key(k) {
+	} else if !ed.KeyWithClipboard(k, u) {
 		switch k {
 		case termui.Up, "\x10":
 			if u.historyAt > 0 {
@@ -522,18 +523,14 @@ func (u *app) rememberDraft(raw string, msg agent.Message) string {
 	// Don't reinterpret a literal marker as a future screenshot, or try to
 	// reconstruct known bindings from an ambiguous mix of paths and images.
 	bindings := u.bindingsFor(raw)
-	draft := draftMarker.ReplaceAllStringFunc(raw, func(key string) string {
-		if strings.HasPrefix(key, "[Pasted text #") {
-			if _, ok := bindings.pastes[key]; ok {
-				return key
-			}
-			return "[paste again]"
+	// Preserve literal examples. Only replace markers for real screenshots
+	// left out by the attachment limit.
+	draft := imageMarker.ReplaceAllStringFunc(raw, func(key string) string {
+		if url := bindings.images[key]; url != "" && !slices.ContainsFunc(msg.Images, func(img Item) bool { return img.String("image_url") == url }) {
+			delete(bindings.images, key)
+			return "[reattach image]"
 		}
-		if url := bindings.images[key]; url != "" && slices.ContainsFunc(msg.Images, func(img Item) bool { return img.String("image_url") == url }) {
-			return key
-		}
-		delete(bindings.images, key)
-		return "[reattach image]"
+		return key
 	})
 	if bindings.images != nil || bindings.pastes != nil {
 		if u.historyBindings == nil {
@@ -692,12 +689,44 @@ func (u *app) paste(data string) {
 	}
 	lines := strings.Count(data, "\n") + 1
 	if len(data) > 1500 && utf8.RuneCountInString(data) > 1500 || lines > 20 {
-		u.nextPaste = max(u.nextPaste, len(u.pastes)) + 1
-		key := fmt.Sprintf("[Pasted text #%d +%d lines]", u.nextPaste, lines)
-		u.pastes[key] = data
-		data = key + " "
+		data = u.bindPaste(data, lines) + " "
 	}
 	u.editor.Insert(text(data))
+}
+
+func (u *app) bindPaste(data string, lines int) string {
+	for {
+		u.nextPaste = max(u.nextPaste, len(u.pastes)) + 1
+		key := fmt.Sprintf("[Pasted text #%d +%d lines]", u.nextPaste, lines)
+		if !strings.Contains(u.editor.Text, key) {
+			u.pastes[key] = data
+			return key
+		}
+	}
+}
+
+// A cut buffer outlives Enter and history navigation, but its markers are
+// not active in a new draft until the user deliberately yanks the text.
+func (u *app) Cut(s string) {
+	u.cutDraft = editorDraft{text: s, bindings: u.bindingsFor(s)}
+}
+
+func (u *app) Yank() string {
+	bindings := u.cutDraft.bindings
+	rebound := make(map[string]string)
+	return draftMarker.ReplaceAllStringFunc(u.cutDraft.text, func(key string) string {
+		if k, ok := rebound[key]; ok {
+			return k
+		}
+		k := key
+		if url, ok := bindings.images[key]; ok && u.images[key] != url {
+			k = u.bindImage(url)
+		} else if body, ok := bindings.pastes[key]; ok && u.pastes[key] != body {
+			k = u.bindPaste(body, strings.Count(body, "\n")+1)
+		}
+		rebound[key] = k
+		return k
+	})
 }
 
 func (u *app) addImage(data []byte) {
@@ -713,10 +742,14 @@ func (u *app) bindImage(url string) string {
 	if u.images == nil {
 		u.images = map[string]string{}
 	}
-	u.nextImage = max(u.nextImage, len(u.images)) + 1
-	key := fmt.Sprintf("[Image #%d]", u.nextImage)
-	u.images[key] = url
-	return key
+	for {
+		u.nextImage = max(u.nextImage, len(u.images)) + 1
+		key := fmt.Sprintf("[Image #%d]", u.nextImage)
+		if !strings.Contains(u.editor.Text, key) {
+			u.images[key] = url
+			return key
+		}
+	}
 }
 
 func (u *app) currentDraft() editorDraft {
@@ -747,6 +780,7 @@ func (u *app) queuedDraft(q queuedMessage) editorDraft {
 }
 
 func (u *app) setDraft(d editorDraft) {
+	u.draftID++
 	u.editor.Set(d.text)
 	u.images, u.pastes = map[string]string{}, map[string]string{}
 	maps.Copy(u.images, d.bindings.images)

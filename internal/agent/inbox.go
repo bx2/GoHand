@@ -95,17 +95,19 @@ func (a *Agent) AcknowledgeSettings(failed bool) {
 // snapshotting images to disk or blocking new edits during the estimate.
 func (a *Agent) pendingTokens(provider string) int {
 	a.inboxMu.Lock()
-	var pending []QueuedInput
-	if !a.inputHeld() {
-		pending = slices.Clone(a.inbox)
-	}
+	pending, held := slices.Clone(a.inbox), a.inputHeld()
 	a.inboxMu.Unlock()
-	return queuedTokens(provider, pending)
+	return queuedTokens(provider, pending, held)
 }
 
-func queuedTokens(provider string, pending []QueuedInput) int {
+func queuedTokens(provider string, pending []QueuedInput, held bool) int {
 	n := 0
 	for _, m := range pending {
+		// Held prompts return to the editor. Shared shell output is always
+		// committed to the transcript at settlement, even behind a held draft.
+		if held && m.Shell == nil {
+			continue
+		}
 		parts := append([]Item{model.Input(m.Text)}, m.Images...)
 		n += estimate(model.User(provider, parts))
 	}
@@ -115,11 +117,11 @@ func queuedTokens(provider string, pending []QueuedInput) int {
 // Check precisely the batch about to be drained, with inboxMu held. A late
 // Enter cannot trigger a paid summary under the just-reduced window.
 func (a *Agent) guardInput() {
-	if !a.guardShrink || a.Config.Window <= 0 || len(a.inbox) == 0 || a.inputHeld() {
+	if !a.guardShrink || a.Config.Window <= 0 || len(a.inbox) == 0 {
 		return
 	}
 	used := a.contextTokens(a.items, a.Config, !a.Session.State.Pending)
-	if used+queuedTokens(a.Config.Provider, a.inbox) <= inputLimit(a.Config) {
+	if n := queuedTokens(a.Config.Provider, a.inbox, a.inputHeld()); n == 0 || used+n <= inputLimit(a.Config) {
 		return
 	}
 	// Shell results are also input. Hold them for persistence between turns,
