@@ -10,6 +10,7 @@ import (
 
 	"gohand/internal/files"
 	"gohand/internal/obj"
+	"gohand/internal/session"
 )
 
 // EnableActors opts one unopened team into the experiment. No worker starts
@@ -105,7 +106,11 @@ func (a *Agent) waitEvent(ctx context.Context, args Item) string {
 			return "wait_event: expected timeout_s from 1 to 86400"
 		}
 	}
-	timer := time.NewTimer(time.Duration(seconds) * time.Second)
+	delay := time.Duration(seconds) * time.Second
+	if deadline := a.Session.State.Deadline; deadline > 0 {
+		delay = min(delay, time.Until(time.Unix(deadline, 0)))
+	}
+	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	for !a.hasPending() {
 		select {
@@ -162,6 +167,7 @@ func (a *Agent) handoff(ctx context.Context, cancel context.CancelFunc, batch *c
 	g.mu.Unlock()
 	info["job_id"] = id
 	event := Item{"job_id": id, "agent_id": a.agentID(), "background": background, "name": info.String("name")}
+	turn := a.Session.State.Turn
 	start := time.Now()
 	g.activity("job_started", event)
 	g.notify("job_start", event)
@@ -169,14 +175,26 @@ func (a *Agent) handoff(ctx context.Context, cancel context.CancelFunc, batch *c
 	// access to the batch from here and never reads the mutable Session.
 	go func() {
 		defer cancel()
+		var delta session.WorkerUsage
 		for batch.left > 0 {
-			batch.accept(<-batch.ready)
+			if batch.accept(<-batch.ready) {
+				delta.Bash++
+			}
 		}
-		result := batch.output(nil)
+		// Headless callers can finish their last model step before Drain.
+		// Report the result to listeners without putting it in the activity log.
+		finished := event.With(nil)
+		result := batch.output(finished)
+		if delta.Bash > 0 {
+			if err := g.appendUsage(turn, "worker_usage", Item{"agent_id": a.agentID(), "job_id": id}, delta); err != nil {
+				result += "\nFailed to save job usage: " + err.Error()
+			}
+		}
+		finished["result"] = result
 		text := "[job] " + obj.Compact(Item{"id": id, "result": result})
 		g.activity("job_finished", event.With(Item{"duration_us": time.Since(start).Microseconds()}))
 		a.enqueue(QueuedInput{Message: Message{Text: text}, mail: &agentMail{job: true}, incoming: a.route("job", "result", Item{"job_id": id})})
-		g.notify("job_end", event)
+		g.notify("job_end", finished)
 		g.mu.Lock()
 		delete(g.jobs, id)
 		close(j.done)

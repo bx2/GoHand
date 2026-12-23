@@ -302,6 +302,10 @@ func (g *agentTeam) find(id string) *subagent {
 	return nil
 }
 
+func (j *subagent) visibleTo(a *Agent) bool {
+	return j.mode != "line" || j.parent == a || j.worker == a
+}
+
 func (j *subagent) running() bool {
 	select {
 	case <-j.run.done:

@@ -139,15 +139,18 @@ func TestActorStandbys(t *testing.T) {
 func TestActorExit(t *testing.T) {
 	for _, action := range []string{"cancel", "close", "drain"} {
 		t.Run(action, func(t *testing.T) {
-			a, _ := conversation(t, nil, []Item{agentCall("bash", "bg", Item{"command": "touch started; until test -e release; do sleep .01; done; touch completed", "background": true})}, []Item{say("started")})
+			a, _ := conversation(t, nil, []Item{agentCall("bash", "bg", Item{"command": "touch started; until test -e release; do sleep .01; done; touch completed; echo drained", "background": true})}, []Item{say("started")})
 			defer a.Close()
 			if err := a.EnableActors(0); err != nil {
 				t.Fatal(err)
 			}
 			var id string
+			var finished Item
 			a.Notify = func(kind string, d Item) {
 				if kind == "job_start" {
 					id = d.String("job_id")
+				} else if kind == "job_end" {
+					finished = d
 				}
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -169,6 +172,9 @@ func TestActorExit(t *testing.T) {
 				}
 			}
 			a.Drain(ctx)
+			if finished["job_id"] != id || finished.String("result") == "" || action == "drain" && !strings.Contains(finished.String("result"), "drained") {
+				t.Fatal("missing job completion output", finished)
+			}
 			events := activityEvents(t, a)
 			if len(events) != 3 || events[0]["event"] != "job_started" || events[1]["event"] != "job_finished" || events[2]["kind"] != "result" {
 				t.Fatal(events)
@@ -320,5 +326,16 @@ func TestActorToolInventory(t *testing.T) {
 	a.prompt = autonomousPrompt
 	if a.request().Prompt != autonomousPrompt {
 		t.Fatal("replay prompt changed")
+	}
+}
+
+func TestWaitEventRespectsTaskDeadline(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	a.Session.State.Deadline = time.Now().Add(-time.Second).Unix()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if got := a.waitEvent(ctx, Item{"timeout_s": 86400}); got != "timed out" {
+		t.Fatalf("wait continued past task deadline: %s", got)
 	}
 }

@@ -60,7 +60,7 @@ func (a *Agent) activeView(id string) *callView {
 	if id == "root" {
 		return g.owner.view
 	}
-	if j := g.find(id); j != nil && j.run.report == nil && j.run.ctx.Err() == nil {
+	if j := g.find(id); j != nil && j.visibleTo(a) && j.run.report == nil && j.run.ctx.Err() == nil {
 		return j.worker.view
 	}
 	return nil

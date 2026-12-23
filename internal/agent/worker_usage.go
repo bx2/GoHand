@@ -20,18 +20,26 @@ func (a *Agent) publishUsage(call Item) {
 	if call == nil {
 		kind = "worker_usage"
 	}
-	root := g.root
-	root.State.Turn = a.Session.State.Turn
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	err := root.Append(kind, call.With(Item{"agent_id": j.id, "worker_delta": delta}))
+	err := g.appendUsage(a.Session.State.Turn, kind, call.With(Item{"agent_id": j.id}), delta)
 	if err != nil && a.issue == nil {
 		a.issue = err
 	}
 	j.charged = total
+}
+
+// Collectors can finish after their owner stops. Publish to the team without
+// touching the owner's mutable session or its next usage delta.
+func (g *agentTeam) appendUsage(turn int, kind string, fields Item, delta session.WorkerUsage) error {
+	root := g.root
+	root.State.Turn = turn
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	fields["worker_delta"] = delta
+	err := root.Append(kind, fields)
 	g.workers.Add(delta)
 	g.cost = math.RoundToEven((g.cost+delta.Cost)*1e6) / 1e6
 	g.known = g.known && !delta.Unknown
+	return err
 }
 
 func (g *agentTeam) chargeRoot(cost float64, known bool) {

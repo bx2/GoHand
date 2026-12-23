@@ -167,7 +167,7 @@ func plainActivity() func(string, Item) {
 		case "job_start":
 			line = fmt.Sprintf(" ├─ Job %s started · %s", d.String("job_id"), d.String("agent_id"))
 		case "job_end":
-			line = fmt.Sprintf(" ├─ Job %s finished · %s", d.String("job_id"), d.String("agent_id"))
+			line = fmt.Sprintf(" ├─ Job %s finished · %s\n │    %s", d.String("job_id"), d.String("agent_id"), strings.ReplaceAll(d.String("result"), "\n", "\n │    "))
 		case "agent_progress":
 			if d["status"] != "running" || d["activity"] == "Starting" {
 				line = " ├─ " + agentLine(d)

@@ -55,6 +55,10 @@ func (a *Agent) agentTool(ctx context.Context, name string, args Item) string {
 }
 
 func (a *Agent) directory() []Item {
+	return a.workerDirectory(false)
+}
+
+func (a *Agent) workerDirectory(terminal bool) []Item {
 	g := a.team
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -64,6 +68,9 @@ func (a *Agent) directory() []Item {
 	}
 	list := []Item{{"id": "root", "status": status, "self": a.self == nil}}
 	for _, j := range g.children {
+		if !terminal && !j.visibleTo(a) {
+			continue
+		}
 		info := j.info("running")
 		if !j.running() {
 			info = j.run.report.Without("result")
@@ -89,7 +96,7 @@ func (a *Agent) send(ctx context.Context, from, id, message string) string {
 		return "Message queued for root"
 	}
 	j := g.find(id)
-	if j == nil {
+	if j == nil || from != "user" && !j.visibleTo(a) {
 		return "send_message: unknown agent"
 	}
 	if g.stopping || ctx.Err() != nil || j.run.report == nil && j.run.ctx.Err() != nil {
@@ -117,7 +124,7 @@ func (a *Agent) stop(ctx context.Context, id string) string {
 	g := a.team
 	g.mu.Lock()
 	j := g.find(id)
-	if j == nil {
+	if j == nil || !j.visibleTo(a) {
 		g.mu.Unlock()
 		return "stop_agent: unknown worker"
 	}
@@ -163,7 +170,7 @@ func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
 		for _, v := range ids {
 			id, _ := v.(string)
 			j := g.find(id)
-			if j == nil || j == a.self || slices.Contains(selected, j) {
+			if j == nil || !j.visibleTo(a) || j == a.self || slices.Contains(selected, j) {
 				g.mu.Unlock()
 				return nil, fmt.Errorf("invalid or duplicate worker %q", id)
 			}
@@ -207,7 +214,7 @@ func (a *Agent) Workers() []Item {
 	if a.team == nil {
 		return nil
 	}
-	return a.directory()[1:]
+	return a.workerDirectory(true)[1:]
 }
 
 // MessageWorker delivers a terminal follow-up directly, without invoking the

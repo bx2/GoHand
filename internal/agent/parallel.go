@@ -55,9 +55,10 @@ type commandBatch struct {
 	left    int
 }
 
-func (b *commandBatch) accept(r commandResult) {
+func (b *commandBatch) accept(r commandResult) (executed bool) {
 	b.results[r.index] = r.out
 	b.left--
+	return r.out["exit_code"] != nil
 }
 
 func (b *commandBatch) output(info Item) string {
@@ -107,10 +108,7 @@ func (a *Agent) commands(ctx context.Context, jobs []bashJob, info Item, backgro
 	}
 	for batch.left > 0 {
 		if wake != nil && (background || a.interruptCommand()) {
-			pending := batch.left
 			if a.handoff(ctx, cancel, batch, info, background) {
-				// Count a handed-off dispatch now; its collector cannot write session state.
-				a.Session.State.Bash += pending
 				return jobReceipt(info.String("job_id"))
 			}
 			wake = nil
@@ -126,8 +124,7 @@ func (a *Agent) commands(ctx context.Context, jobs []bashJob, info Item, backgro
 			}
 			r = <-batch.ready
 		}
-		batch.accept(r)
-		if r.out["exit_code"] != nil {
+		if batch.accept(r) {
 			a.Session.State.Bash++
 		}
 		if batch.left > 0 && ctx.Err() == nil {
