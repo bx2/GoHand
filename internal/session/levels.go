@@ -61,6 +61,9 @@ func (s Session) SaveLevel(c config.Config, field string) error {
 		c.ModelOptions = models
 		if c.Options()[field] != nil {
 			models[key] = models.Get(key).With(Event{field: c.Tier})
+			if key != c.Model {
+				saved["session_tiers"] = saved.Get("session_tiers").With(Event{key: c.Tier})
+			}
 		} else if defaults := saved.Get("model_defaults"); defaults != nil {
 			defaults[field] = c.Tier
 		}

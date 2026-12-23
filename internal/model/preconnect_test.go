@@ -157,11 +157,11 @@ func TestPreconnectFailureDoesNotDisableWebSockets(t *testing.T) {
 		t.Fatal("speculative failure not released")
 	}
 	cl.Preconnect(t.Context(), r.Config, r.ID, 0)
-	if attempts.Load() != 0 || traces.Load() != 0 || cl.wsOff || cl.pendingSocket != p {
+	if attempts.Load() != 0 || traces.Load() != 0 || cl.wsOff != nil || cl.pendingSocket != p {
 		t.Fatal("preconnect affected retry state, callbacks or cooldown")
 	}
 	advance(t, cl, &r)
-	if attempts.Load() != 1 || traces.Load() != 1 || cl.wsOff || dials.Load() != 2 {
+	if attempts.Load() != 1 || traces.Load() != 1 || cl.wsOff != nil || dials.Load() != 2 {
 		t.Fatal("submission did not take normal path")
 	}
 }
@@ -201,7 +201,7 @@ func TestPreconnectEligibility(t *testing.T) {
 	cl.Preconnect(t.Context(), c, r.ID, 0)
 	c.Steering, c.Provider = true, config.Chat
 	cl.Preconnect(t.Context(), c, r.ID, 0)
-	cl.wsOff = true
+	cl.wsOff = new(route(r.Config))
 	cl.Preconnect(t.Context(), r.Config, r.ID, 0)
 	if cl.pendingSocket != nil || !cl.nextPreconnect.IsZero() {
 		t.Fatal("unexpected speculative connection")
@@ -251,7 +251,7 @@ func TestPreconnectStalledUpgrade(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("stalled handshake not released")
 	}
-	if cl.pendingSocket != nil || cl.wsOff || dials.Load() != 2 || frames.Load() != 1 {
+	if cl.pendingSocket != nil || cl.wsOff != nil || dials.Load() != 2 || frames.Load() != 1 {
 		t.Fatal("stalled upgrade interfered with the real request")
 	}
 }

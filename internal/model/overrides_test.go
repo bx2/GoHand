@@ -81,3 +81,29 @@ func TestCatalogSteeringOverrides(t *testing.T) {
 		t.Fatal("exact steering override ignored", err)
 	}
 }
+
+func TestInheritedChatOptions(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	c, err := config.New(t.TempDir(), true, Item{"provider": "openrouter", "request_extra": Item{
+		"stream_options": Item{"include_obfuscation": false}, "reasoning": Item{"exclude": true},
+	}, "model_options": Item{config.RouterModel: Item{"request_extra": Item{"temperature": 0.1}}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Request{Config: c}
+	b := r.Body(false, false)
+	if reasoning := b.Get("reasoning"); reasoning["effort"] != "high" || !reasoning.Bool("exclude") {
+		t.Errorf("lost selected effort: %v", reasoning)
+	}
+	if opts := b.Get("stream_options"); !opts.Bool("include_usage") || opts["include_obfuscation"] != false {
+		t.Errorf("lost usage: %v", opts)
+	}
+	if _, ok := r.Body(false, true)["stream_options"]; ok {
+		t.Error("unsupported stream options returned on retry")
+	}
+	r.Config.Extra = Item{"reasoning": Item{"max_tokens": 128}, "stream_options": Item{"include_usage": false}}
+	b = r.Body(false, false)
+	if b.Get("reasoning")["effort"] != nil || b.Get("stream_options")["include_usage"] != false {
+		t.Fatal(b)
+	}
+}

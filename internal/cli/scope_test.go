@@ -51,3 +51,30 @@ func TestWildcardSpeedStaysLocalOnResume(t *testing.T) {
 		t.Fatal(dst.Options(), err)
 	}
 }
+
+func TestWildcardSpeedSurvivesProviderRoundTrip(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "personal")
+	t.Setenv("OPENROUTER_API_KEY", "router")
+	u := sessionApp(t, config.OpenAI)
+	u.opts.settings["model_options"] = Item{"openai:*": Item{"service_tier": "fast"}}
+	u.open(session.Session{}, false, true)
+	if u.c.Speed() != "fast" {
+		t.Fatal(u.c.Speed())
+	}
+	u.submit("/speed standard")
+	u.finishLevelSave()
+	u.open(u.a.Session, false, false)
+	u.submit("/model openrouter:vendor/model")
+	if u.c.Provider != config.Chat || u.c.Tier != "" {
+		t.Fatal(u.c.Tier, u.flash)
+	}
+	u.open(u.a.Session, false, false)
+	u.submit("/model openai:" + config.DefaultModel)
+	if u.c.Provider != config.Responses || u.c.Speed() != "standard" {
+		t.Fatal(u.c.Speed(), u.flash)
+	}
+	u.submit("/model " + config.PersistentModel)
+	if u.c.Speed() != "fast" {
+		t.Fatal(u.c.Speed(), u.flash)
+	}
+}

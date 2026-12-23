@@ -104,6 +104,7 @@ type EndpointAuth struct {
 
 type Config struct {
 	ProviderAuth map[string]EndpointAuth `json:"provider_auth,omitempty"`
+	SessionTiers obj.Object              `json:"session_tiers,omitempty"`
 
 	Model          string       `json:"model"`
 	Provider       string       `json:"provider"`
@@ -241,24 +242,15 @@ func (c Config) OptionKey() string {
 	return c.Model
 }
 
-// ScopedOptions excludes bare model IDs that belong to a different endpoint.
-func ScopedOptions(options obj.Object) obj.Object {
-	out := obj.Object{}
-	for key, v := range options {
-		prefix, _, ok := strings.Cut(key, ":")
-		if ok && (prefix == "codex" || prefix == "openai" || prefix == "openrouter") {
-			out[key] = v
-		}
-	}
-	return out
-}
-
 func (c Config) Check() error {
 	if c.Provider != Responses && c.Provider != Chat {
 		return fmt.Errorf("unsupported provider %q (choose openai-responses or openrouter)", c.Provider)
 	}
 	if c.Model == "" || c.Base == "" {
 		return errors.New("a model and API base are required")
+	}
+	if strings.Contains(c.Model, "*") {
+		return errors.New("choose a model ID; wildcards are only valid in models.overrides")
 	}
 	if c.Persistent() && !c.SupportsPersistent() {
 		return errors.New(PersistentRequirement)
@@ -311,9 +303,9 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 		c.Base = OpenRouter
 		c.Model = RouterModel
 	}
-	keys := []string{"system_prompt_path", "global_agents_path", "reasoning_effort", "max_cost_usd", "bash_timeout_s", "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates", "send_reasoning"}
+	keys := []string{"system_prompt_path", "global_agents_path", "reasoning_effort", "max_cost_usd", "bash_timeout_s", "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates"}
 	if Provider(settings.String("provider")) == name {
-		keys = append(keys, "api_base", "auth", "api_key_env", "model", "request_extra", "max_output_tokens", "context_window", "image_max_bytes", "model_options", "service_tier", "mid_turn_steering", "prompt_cache_key")
+		keys = append(keys, "api_base", "auth", "api_key_env", "model", "request_extra", "max_output_tokens", "context_window", "image_max_bytes", "model_options", "service_tier", "mid_turn_steering", "prompt_cache_key", "send_reasoning")
 	} else {
 		c.ModelOptions = ScopedOptions(settings.Get("model_options"))
 	}
@@ -325,10 +317,12 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 	if err := c.Apply(settings.Pick(keys...)); err != nil {
 		return c, err
 	}
-	// A key named in settings belongs to the configured endpoint, not to
-	// a different address supplied on the command line.
+	// Don't send the configured endpoint's key, reasoning or request
+	// preferences to another address supplied on the command line.
 	if base := flags.String("api_base"); base != "" && strings.TrimRight(base, "/") != strings.TrimRight(c.Base, "/") {
 		c.KeyEnv = ""
+		c.Extra, c.SendReasoning, c.Steering, c.Cache = nil, nil, nil, defaults().Cache
+		c.ModelOptions = optionsForNewBase(c.ModelOptions)
 	}
 	if err := c.Apply(flags.Without("provider")); err != nil {
 		return c, err
@@ -370,18 +364,22 @@ func (c *Config) SetModel(name string) error {
 		c.Tier = c.Defaults.String("service_tier")
 	}
 	if len(c.ModelOptions) > 0 {
-		overrides := c.Options().Pick(
+		// Sessions saved before these became per-model preferences have
+		// their original values at the top level only.
+		if _, ok := c.Defaults["prompt_cache_key"]; !ok {
+			c.Defaults = obj.Object{"prompt_cache_key": c.Cache, "mid_turn_steering": c.Steering, "send_reasoning": c.SendReasoning}.With(c.Defaults)
+		}
+		opts := c.options(c.Defaults).Pick(
 			"reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes", "service_tier",
 			"send_reasoning", "mid_turn_steering", "prompt_cache_key", "request_extra",
 		)
 		// Null means automatic for these two options. For scalar limits and
 		// booleans, unmarshalling null would retain the previous model's value.
-		for k, v := range overrides {
+		for k, v := range opts {
 			if v == nil && k != "send_reasoning" && k != "mid_turn_steering" {
-				delete(overrides, k)
+				opts[k] = c.Defaults[k]
 			}
 		}
-		opts := mergeOptions(c.Defaults, overrides)
 		c.Extra = nil
 		if err := c.Apply(opts); err != nil {
 			return err

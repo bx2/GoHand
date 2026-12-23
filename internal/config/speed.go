@@ -84,6 +84,11 @@ func (c *Config) SetSpeed(speed string) error {
 	opts := c.ModelOptions.Get(key)
 	if c.Options()["service_tier"] != nil {
 		c.ModelOptions = c.ModelOptions.With(obj.Object{key: opts.With(obj.Object{"service_tier": c.Tier})})
+		if key != c.Model {
+			// Endpoint switches reload personal settings. Remember only the
+			// scoped choices made in this session, not a copy of the defaults.
+			c.SessionTiers = c.SessionTiers.With(obj.Object{key: c.Tier})
+		}
 	} else if c.Defaults != nil {
 		c.Defaults = c.Defaults.With(obj.Object{"service_tier": c.Tier})
 	}

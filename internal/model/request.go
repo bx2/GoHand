@@ -249,9 +249,6 @@ func (r Request) chat(skipOptions bool) Item {
 		tools = append(tools, Item{"type": "function", "function": tool.Pick("name", "description", "parameters")})
 	}
 	body := Item{"model": c.Model, "messages": messages, "tools": tools, "stream": c.Stream}
-	if c.Stream && !skipOptions {
-		body["stream_options"] = Item{"include_usage": true}
-	}
 	if c.MaxOutput > 0 {
 		key := "max_tokens"
 		if caps.MaxCompletionTokens {
@@ -259,14 +256,29 @@ func (r Request) chat(skipOptions bool) Item {
 		}
 		body[key] = c.MaxOutput
 	}
-	if c.Effort != "" {
-		if router {
-			body["reasoning"] = Item{"effort": c.Effort}
-		} else if caps.ReasoningEffort {
-			body["reasoning_effort"] = c.Effort
+	if !router && caps.ReasoningEffort && c.Effort != "" {
+		body["reasoning_effort"] = c.Effort
+	}
+	body = body.With(c.Extra)
+	if skipOptions {
+		// Retry without the rejected field, including user-supplied options.
+		delete(body, "stream_options")
+	} else if c.Stream {
+		if _, set := body["stream_options"]; !set || body.Get("stream_options") != nil {
+			body["stream_options"] = Item{"include_usage": true}.With(body.Get("stream_options"))
 		}
 	}
-	return body.With(c.Extra)
+	if router && c.Effort != "" {
+		// Preserve the selected effort alongside flags such as exclude,
+		// but never add it to an explicit thinking budget or on/off switch.
+		reasoning := body.Get("reasoning")
+		_, budget := reasoning["max_tokens"]
+		_, enabled := reasoning["enabled"]
+		if _, set := body["reasoning"]; !set || reasoning != nil && !budget && !enabled {
+			body["reasoning"] = Item{"effort": c.Effort}.With(reasoning)
+		}
+	}
+	return body
 }
 
 func chatBlock(p Item) Item {

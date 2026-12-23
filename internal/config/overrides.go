@@ -1,44 +1,100 @@
 package config
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
 	"gohand/internal/obj"
 )
 
-// Options applies trailing-star prefixes from shortest to longest, then
-// exact IDs. At equal specificity the access-method-specific entry wins.
-func (c Config) Options() obj.Object {
-	if len(c.ModelOptions) == 0 {
-		return nil
+// Only the reserved access methods are scopes. A colon in a model name
+// (for example a variant or a local tag) is otherwise literal.
+func splitOptionKey(key string) (scope, id string) {
+	prefix, id, ok := strings.Cut(key, ":")
+	if ok && (prefix == "codex" || prefix == "openai" || prefix == "openrouter") {
+		return prefix, id
 	}
-	scope := strings.TrimSuffix(c.OptionKey(), c.Model)
-	var patterns []string
-	for key := range c.ModelOptions {
-		id := strings.TrimPrefix(key, scope)
-		if prefix, ok := strings.CutSuffix(id, "*"); ok && strings.HasPrefix(c.Model, prefix) {
-			patterns = append(patterns, id)
+	return "", key
+}
+
+// ScopedOptions excludes bare model IDs that belong to a different endpoint.
+func ScopedOptions(options obj.Object) obj.Object {
+	out := obj.Object{}
+	for key, v := range options {
+		if scope, _ := splitOptionKey(key); scope != "" {
+			out[key] = v
 		}
 	}
-	// Two matching prefixes of equal length must be identical.
-	slices.SortFunc(patterns, func(a, b string) int { return len(a) - len(b) })
-	var out obj.Object
-	for _, id := range append(slices.Compact(patterns), c.Model) {
-		if entry := c.ModelOptions.Get(id); entry != nil {
-			out = mergeOptions(out, entry)
-		}
-		if scope != "" {
-			if entry := c.ModelOptions.Get(scope + id); entry != nil {
-				out = mergeOptions(out, entry)
+	return out
+}
+
+// --api-base historically carries exact-model limits and window presets
+// to compatible endpoints. Never transfer wildcard or routing policies.
+func optionsForNewBase(options obj.Object) obj.Object {
+	out := ScopedOptions(options)
+	for key, v := range options {
+		if scope, _ := splitOptionKey(key); scope == "" && !strings.HasSuffix(key, "*") {
+			limits := obj.As(v).Pick("context_window", "context_presets", "max_output_tokens", "image_max_bytes")
+			if len(limits) > 0 {
+				out[key] = limits
 			}
 		}
 	}
 	return out
 }
 
-// Merge nested request parameters without modifying a session's defaults
-// or another model's inherited fields. Arrays and scalar values replace.
+func (c Config) Options() obj.Object { return c.options(nil) }
+
+// Resolve defaults and matches in one pass. An intermediate scalar or null
+// can replace an object, so combining matches first would revive old fields.
+func (c Config) options(base obj.Object) obj.Object {
+	if len(c.ModelOptions) == 0 {
+		return base
+	}
+	scope := c.optionScope()
+	type match struct {
+		key    string
+		length int
+		scoped bool
+	}
+	var matches []match
+	for key := range c.ModelOptions {
+		owner, id := splitOptionKey(key)
+		if owner != "" && owner != scope {
+			continue
+		}
+		prefix, wild := strings.CutSuffix(id, "*")
+		length := len(c.Model) + 1 // exact IDs outrank every matching prefix
+		if wild {
+			if !strings.HasPrefix(c.Model, prefix) {
+				continue
+			}
+			length = len(prefix)
+		} else if c.Model != id {
+			continue
+		}
+		matches = append(matches, match{key, length, owner != ""})
+	}
+	slices.SortFunc(matches, func(a, b match) int {
+		if a.length != b.length {
+			return cmp.Compare(a.length, b.length)
+		}
+		if a.scoped == b.scoped {
+			return 0
+		}
+		if a.scoped {
+			return 1
+		}
+		return -1
+	})
+	for _, m := range matches {
+		base = mergeOptions(base, c.ModelOptions.Get(m.key))
+	}
+	return base
+}
+
+// Arrays and scalar values replace. Never mutate the session defaults.
 func mergeOptions(base, override obj.Object) obj.Object {
 	result := base.With(override)
 	for key, value := range override {

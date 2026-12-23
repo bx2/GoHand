@@ -62,7 +62,7 @@ type acceptedSteer struct {
 var errUpgrade = errors.New("WebSocket mode refused")
 
 func (cl *Client) useWS(r Request) bool {
-	if !r.Steerable || cl.wsOff || r.Config.Provider != config.Responses {
+	if !r.Steerable || cl.wsOff.matches(r.Config) || r.Config.Provider != config.Responses {
 		return false
 	}
 	switch r.Config.Steering {
@@ -74,8 +74,8 @@ func (cl *Client) useWS(r Request) bool {
 	return host(r.Config.Base) == "api.openai.com" && r.Config.SupportsSteering()
 }
 
-func (cl *Client) fallback(detail string) {
-	cl.wsOff = true
+func (cl *Client) fallback(c config.Config, detail string) {
+	cl.wsOff = new(route(c))
 	cl.Listen.emit("transport_fallback", Item{"message": "Falling back from WebSockets to HTTPS transport.", "detail": detail})
 }
 

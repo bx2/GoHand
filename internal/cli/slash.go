@@ -316,6 +316,15 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 	if binding, ok := c.ProviderAuth[provider]; ok {
 		flags["auth"], flags["api_key_env"] = binding.Auth, binding.KeyEnv
 	}
+	// A round trip through another provider must not re-enable a paid
+	// model override that /speed standard disabled in this session.
+	if provider == "openai" && len(c.SessionTiers) > 0 {
+		models := settings.Get("model_options").With(nil)
+		for key, tier := range c.SessionTiers {
+			models[key] = models.Get(key).With(Item{"service_tier": tier})
+		}
+		settings = settings.With(Item{"model_options": models})
+	}
 	dst, err := config.New(c.Dir, true, settings, flags)
 	if err != nil {
 		return c, err

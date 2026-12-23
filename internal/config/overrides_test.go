@@ -110,3 +110,70 @@ func TestRejectInvalidWildcards(t *testing.T) {
 		}
 	}
 }
+
+func TestOverrideEndpointIsolation(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	const custom = "https://example.test/v1"
+	private := obj.Object{"send_reasoning": true, "request_extra": obj.Object{"user": "personal"}}
+	s := obj.Object{"provider": "openrouter", "model_options": obj.Object{"*": private, "openrouter:*": private}}
+	c, err := New(t.TempDir(), true, s, obj.Object{"provider": Chat, "api_base": custom, "model": "other"})
+	if err != nil || c.SendReasoning != nil || c.Extra["user"] != nil {
+		t.Errorf("changed API base: %v %v %v", c.SendReasoning, c.Extra, err)
+	}
+	s = obj.Object{"provider": Chat, "api_base": custom, "model_options": obj.Object{
+		"openrouter:*": private, "codex:*": private, "openai:*": private,
+		"vendor/model:*": obj.Object{"max_output_tokens": 123},
+	}}
+	for _, id := range []string{"openrouter:latest", "codex:latest", "openai:latest", "vendor/model:beta"} {
+		c, err := New(t.TempDir(), true, s, obj.Object{"model": id})
+		if err != nil || c.SendReasoning != nil || c.Extra["user"] != nil || (id == "vendor/model:beta" && c.MaxOutput != 123) {
+			t.Errorf("custom model %q: %v %v", id, c.Options(), err)
+		}
+	}
+	s = obj.Object{"api_base": custom, "model_options": obj.Object{"gpt-*": obj.Object{"service_tier": "fast"}, "openai:*": obj.Object{"max_output_tokens": 345}}}
+	c, err = New(t.TempDir(), true, s, obj.Object{"api_base": OpenAI, "auth": "api_key"})
+	if err != nil || c.Tier != "" || c.MaxOutput != 345 {
+		t.Errorf("changed to OpenAI: %v %v", c.Options(), err)
+	}
+}
+
+func TestNestedReplacementsAreAppliedInOrder(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	for _, reset := range []any{nil, "throughput", []any{"item"}} {
+		c, err := New(t.TempDir(), true, obj.Object{"provider": "openrouter", "request_extra": obj.Object{"provider": obj.Object{"sort": obj.Object{"by": "price", "partition": "none"}, "zdr": true}}, "model_options": obj.Object{
+			"openrouter:*":           obj.Object{"request_extra": obj.Object{"provider": obj.Object{"sort": reset}}},
+			"openrouter:anthropic/*": obj.Object{"request_extra": obj.Object{"provider": obj.Object{"sort": obj.Object{"by": "latency"}}}},
+		}}, nil)
+		provider := c.Extra.Get("provider")
+		if err != nil || !provider.Bool("zdr") || !reflect.DeepEqual(provider.Get("sort"), obj.Object{"by": "latency"}) {
+			t.Errorf("after %v: %v, %v", reset, provider, err)
+		}
+	}
+}
+
+func TestModelSelectionRequiresConcreteID(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	for _, id := range []string{"*", "gpt-*", "vendor/*/latest"} {
+		if _, err := New(t.TempDir(), true, nil, obj.Object{"model": id}); err == nil {
+			t.Errorf("accepted %q for a single model", id)
+		}
+	}
+}
+
+func TestReadLegacyOverrideDefaults(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	path := Path("session.json")
+	if err := files.Write(path, []byte(`{"model":"a","model_defaults":{"reasoning_effort":"high"},"model_options":{"b":{"send_reasoning":true,"mid_turn_steering":true,"prompt_cache_key":false}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.SetModel("b"); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.SetModel("a"); err != nil || c.SendReasoning != nil || c.Steering != nil || !c.Cache {
+		t.Fatal(c.SendReasoning, c.Steering, c.Cache, err)
+	}
+}

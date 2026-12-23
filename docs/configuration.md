@@ -134,7 +134,9 @@ End a key with `*` to match any suffix, including `/`. For example, set an outpu
 }
 ```
 
-GoHand applies shorter prefixes first and exact IDs last. For the same pattern, a scoped key beats a bare key. Nested `extra_params` fields merge with `api.extra_params` and each other. Arrays replace earlier arrays.
+GoHand applies shorter prefixes first and exact IDs last. For the same pattern, a scoped key beats a bare key. Nested `extra_params` fields merge with `api.extra_params` and each other. Arrays replace earlier arrays. Use a specific model ID, not a wildcard, with `/model` and `--model`.
+
+When `--api-base` points to a different endpoint, GoHand skips bare wildcard overrides and API request parameters from the configured endpoint. Exact model limits and window presets still apply. Use a scoped key such as `openai:*` to target the official endpoint.
 
 GoHand no longer adds cache markers to Claude messages automatically. The example sends a single request-level `cache_control` instead. Matching uses the model ID you select, so `openrouter:anthropic/*` doesn't match `openrouter/auto-code` even if it routes to Claude.
 
