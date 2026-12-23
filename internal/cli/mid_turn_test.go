@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1392,6 +1393,38 @@ func TestWindowShrinkCountsQueuedPrompt(t *testing.T) {
 	}
 }
 
+func TestLoginScopeChangeHoldsQueuedPrompts(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.opts.flags["auth"] = "api_key"
+	u.opts.settings["model_options"] = Item{
+		"codex:" + config.DefaultModel: Item{"service_tier": "priority", "reasoning_effort": "high"},
+	}
+	u.open(session.Session{}, false, true)
+	u.cancel = func() {}
+	u.submit("/speed standard")
+	u.submit("/effort low")
+	u.submit("only on standard")
+	u.submit("another draft")
+	if u.c.Tier != "default" || u.c.Effort != "low" || u.c.OptionScope != "openai" {
+		t.Fatal("unexpected preview", u.c.Tier, u.c.Effort, u.c.OptionScope)
+	}
+	// Select the ChatGPT scope offline, without credentials or discovery.
+	if err := config.Save(Item{"auth": "chatgpt"}); err != nil {
+		t.Fatal(err)
+	}
+	u.foreground = foreground{}
+	u.finishWork(func() queueAction {
+		action := u.connected(services[0], "connected", nil)
+		if action == sendQueued {
+			t.Fatal("login would send the prompt under a different selection", u.c.Tier, u.c.Effort)
+		}
+		return action
+	}, false)
+	if u.c.OptionScope != "codex" || u.c.Speed() != "fast" || u.c.Effort != "high" || u.busy() || !u.reviewingDraft || u.editor.Text != "only on standard" || len(u.recovered) != 1 || u.recovered[0].text != "another draft" {
+		t.Fatal("expected both drafts to need confirmation after login", u.c.OptionScope, u.c.Speed(), u.editor.Text, u.recovered)
+	}
+}
+
 func TestLoginPreservesTemporarySpeed(t *testing.T) {
 	u := sessionApp(t, config.OpenAI)
 	u.submit("/model gpt-6.1-sol")
@@ -1489,6 +1522,28 @@ func TestHiddenCommandMarkersNeverCaptureDrafts(t *testing.T) {
 	u.submit("/example")
 	if len(u.queued) != 2 || u.queued[1].Text != literal || len(u.queued[1].Images) != 0 {
 		t.Fatal("command template captured an unrelated paste or image")
+	}
+}
+
+func TestCommandTemplateAttachesPathsButNotMarkers(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	if err := os.MkdirAll(config.Path("commands"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.Path("commands", "compare.md"), []byte("Compare candidate.png and $ARGUMENTS. Example [Image #1]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"candidate.png": shotA, "baseline.png": shotB} {
+		if err := os.WriteFile(filepath.Join(u.c.Dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u.addImage(shotB)
+	u.submit("/compare baseline.png")
+	images := u.queued[0].Images
+	if len(images) != 2 || images[0].String("image_url") != model.DataURL(shotA) || images[1].String("image_url") != model.DataURL(shotB) {
+		t.Fatal("expected only the template and argument files, in order", len(images))
 	}
 }
 

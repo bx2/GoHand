@@ -319,20 +319,24 @@ func (u *app) connected(s service, msg string, err error) queueAction {
 		u.error(err)
 		return restoreDraft
 	}
+	scopeChanged := u.c.OptionScope != c.OptionScope
 	u.useModel(c)
 	u.signIn = signInLabel(c)
 	u.a.RefreshModels(u.ctx)
 	u.opts.flags = Item{}
-	if changed {
-		// These prompts were confirmed for the previous endpoint, not this one.
-		u.a.AcknowledgeSettings(true)
-		u.flash = ""
-		if len(u.queued) != 0 {
-			u.say("Provider changed. Check the model before resending your drafts.")
-		}
+	if changed || scopeChanged {
+		u.reviewLoginChange()
 		return restoreDraft
 	}
 	return sendQueued
+}
+
+// Even on the same endpoint, signing in can replace the selected speed,
+// effort and window. Never send prompts confirmed under the previous scope.
+func (u *app) reviewLoginChange() {
+	u.a.AcknowledgeSettings(true)
+	u.flash = ""
+	u.say("Sign-in changed. Check the model, speed, effort and window before sending.")
 }
 
 func (u *app) login() {
@@ -402,7 +406,8 @@ func (u *app) logout() {
 								u.error(err)
 								return restoreDraft
 							}
-							u.useModel(c)
+							u.useModel(u.a.Config)
+							u.reviewLoginChange()
 						}
 					}
 					u.say(msg)

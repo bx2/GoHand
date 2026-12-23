@@ -489,12 +489,12 @@ func (u *app) submit(raw string) {
 		u.userShell(v)
 		return
 	}
-	modelText := raw
+	modelText := expandPastes(raw, u.editor.Pastes)
 	if !literal && strings.HasPrefix(v, "/") {
 		if u.slash(cmd, rest) {
 			return
 		}
-		if expanded, ok := config.Expand(u.c, expandPastes(v, u.editor.Pastes)); ok {
+		if expanded, ok := config.Expand(u.c, modelText); ok {
 			modelText = expanded
 		} else if !strings.Contains(cmd[1:], "/") && !files.Exists(cmd) {
 			u.say("No command " + cmd + ". /help lists them; a space first sends it to the model.")
@@ -507,11 +507,7 @@ func (u *app) submit(raw string) {
 		u.login()
 		return
 	}
-	// Resolve attachments from the draft, never from a command template.
-	msg := u.compose(raw)
-	if modelText != raw {
-		msg.Text = modelText
-	}
+	msg := u.composePrompt(raw, modelText)
 	draft := u.rememberDraft(raw, msg)
 	if u.busy() {
 		u.queue(draft, msg)
@@ -835,9 +831,13 @@ func (u *app) imagePath(raw string) string {
 }
 
 func (u *app) compose(v string) agent.Message {
-	// Only visible draft markers bind screenshots. A collapsed paste may
-	// contain literal examples such as [Image #1], even across recalls.
-	m := agent.Message{Text: expandPastes(v, u.editor.Pastes)}
+	return u.composePrompt(v, expandPastes(v, u.editor.Pastes))
+}
+
+// Only visible draft markers bind screenshots. File paths, on the other
+// hand, can come from the prompt itself, including a command template.
+func (u *app) composePrompt(draft, prompt string) agent.Message {
+	m := agent.Message{Text: prompt}
 	seen := map[string]bool{}
 	add := func(url string) {
 		if len(m.Images) == maxAttachments {
@@ -846,7 +846,7 @@ func (u *app) compose(v string) agent.Message {
 		}
 		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
 	}
-	for _, marker := range imageMarker.FindAllString(v, -1) {
+	for _, marker := range imageMarker.FindAllString(draft, -1) {
 		if url := u.editor.Images[marker]; url != "" && !seen[marker] {
 			add(url)
 			seen[marker] = true
