@@ -63,10 +63,11 @@ The commands share your working folder. Run them in sequence if they edit the sa
 
 - Run `gohand status` to see which credentials are available. `gohand models` asks the selected service for its model list. `gohand models --sync` updates the local pricing and limits catalog from models.dev instead.
 - To use an environment key, set `OPENAI_API_KEY` for GPT or `OPENROUTER_API_KEY` for OpenRouter. Run `gohand --provider openrouter` to select OpenRouter for a new session. Keys in the environment take precedence over saved keys of the same name.
-- Use `/model` and `/effort` in the terminal. **Alt+<** and **Alt+>** step through the model's available effort levels.
+- Use `/model` to choose a provider and model, or enter `/model openrouter:anthropic/claude-opus-5.5` or `/model openai:gpt-6.1-sol`. A model ID without a prefix stays on the current provider. Switching providers sends the conversation context to the new provider on your next request. Provider-specific reasoning doesn’t carry over.
+- Use `/effort` to change reasoning effort. **Alt+<** and **Alt+>** step through the model's available effort levels.
 - For a persistent GPT task, start a new OpenAI session with `gohand --persistent`. This selects `gpt-6.3-astra`. Each task has up to 24 hours and can finish earlier. API keys use the hosted clock. ChatGPT uses GoHand's local clock and deadline. Keep the process running. Persistent mode isn't an OpenRouter option.
 
-You can change `/model`, `/effort`, `/speed`, and `/window` while GoHand is working. The bottom bar shows your selection and **pending** (or **…** in a narrow terminal). The current request, including any retries, keeps its original settings. GoHand uses your latest choices for the next request, even if it's in the same turn after a tool call. If the turn ends first, GoHand saves your choices before sending any queued follow-up.
+You can change `/model`, `/effort`, `/speed`, and `/window` while GoHand is working. To switch providers, wait until the turn ends and use `/model`. The bottom bar shows your selection and **pending** (or **…** in a narrow terminal). The current request, including any retries, keeps its original settings. GoHand uses your latest choices for the next request, even if it's in the same turn after a tool call. If the turn ends first, GoHand saves your choices before sending any queued follow-up.
 
 If GoHand rejects a change, it returns queued follow-ups to the editor one at a time. Check the settings, then press **Enter** to send the visible draft. The next draft appears for review. GoHand never sends the rest automatically.
 

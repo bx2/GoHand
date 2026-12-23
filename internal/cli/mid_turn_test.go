@@ -1484,3 +1484,18 @@ func TestHiddenCommandMarkersNeverCaptureDrafts(t *testing.T) {
 		t.Fatal("command template captured an unrelated paste or image")
 	}
 }
+
+func TestBusyModelChoiceStaysOnEndpoint(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.cancel = func() {}
+	u.submit("/model openai:gpt-6.2-sol low")
+	u.submit("/model openrouter:vendor/other")
+	if u.c.Model != "gpt-6.2-sol" || u.c.Provider != config.Responses || !strings.Contains(u.flash, "between turns") {
+		t.Fatal("busy switch crossed providers or lost the previous selection", u.c.Model, u.flash)
+	}
+	u.cancel = nil
+	u.finishWork(nil, false)
+	if saved, err := u.s.Config(); err != nil || saved.Model != "gpt-6.2-sol" || saved.Effort != "low" || saved.Base != config.OpenAI {
+		t.Fatal("wrong endpoint after queued switch", err, saved.Base, saved.Model, saved.Effort)
+	}
+}

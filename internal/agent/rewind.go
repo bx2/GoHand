@@ -20,6 +20,7 @@ type rewindBase struct {
 }
 type rewindPoint struct {
 	Provider         string `json:"provider"`
+	APIBase          string `json:"api_base"`
 	PersistentPrefix bool   `json:"persistent_prefix,omitempty"`
 	Base             string `json:"base,omitempty"`
 	Items            []Item `json:"items"`
@@ -33,7 +34,7 @@ func (a *Agent) checkpoint() (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	point := rewindPoint{Provider: a.Config.Provider, Items: a.items, PersistentPrefix: a.Session.State.PersistentPrefix}
+	point := rewindPoint{Provider: a.Config.Provider, APIBase: a.Config.Base, Items: a.items, PersistentPrefix: a.Session.State.PersistentPrefix}
 	if a.Session.State.Pending {
 		items, err := recoveryContext(a.Session)
 		if err != nil {
@@ -83,7 +84,8 @@ func (a *Agent) restoreContext(id string) (rewindPoint, error) {
 	for _, tail := range slices.Backward(chain) {
 		items = append(items, tail...)
 	}
-	if restored.Provider != a.Config.Provider {
+	// Legacy checkpoints have no endpoint identity; never replay their reasoning.
+	if restored.Provider != a.Config.Provider || restored.APIBase == "" || restored.APIBase != a.Config.Base {
 		items = model.Convert(items, a.Config.Provider)
 		if restored.Recovery != nil {
 			restored.Recovery = model.Convert(restored.Recovery, a.Config.Provider)

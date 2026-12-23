@@ -271,7 +271,7 @@ func (a *Agent) applyEdit(s Settings, resolved config.Config, shownTier string) 
 		return fmt.Errorf("speed changed for %s; check the current tier and try again", c.Model)
 	}
 	if s.Switch {
-		if err := a.checkUpdate(c); err != nil {
+		if err := a.checkUpdate(c, false); err != nil {
 			return err
 		}
 	}

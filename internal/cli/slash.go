@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,7 +35,7 @@ var builtins = []choice{
 	{Label: "/rename", Hint: "give this session a title"},
 	{Label: "/session", Hint: "session details, model, usage and resume command (also /status)"},
 	{Label: "/quit", Hint: "leave (Ctrl-D also works)"},
-	{Label: "/model", Hint: "switch the model"},
+	{Label: "/model", Hint: "switch model or provider"},
 	{Label: "/effort", Hint: "reasoning effort, among those the model takes"},
 	{Label: "/speed", Hint: "choose a supported OpenAI speed: standard, fast, or ultrafast"},
 	{Label: "/window", Hint: "choose a context window: default, extended, or maximum"},
@@ -292,17 +293,96 @@ func (u *app) rename(s string) {
 	u.show("Renamed · " + u.s.Title)
 }
 
+func modelProvider(c config.Config) string {
+	switch {
+	case c.MatchesEndpoint(Item{"provider": "openai"}):
+		return "openai"
+	case c.MatchesEndpoint(Item{"provider": "openrouter"}):
+		return "openrouter"
+	default:
+		return "custom"
+	}
+}
+
+// Keep session policy, but never carry credentials or request overrides to
+// another endpoint. Only reuse settings that belong to the destination.
+func (u *app) modelEndpoint(provider string) (config.Config, error) {
+	c := u.c
+	if provider == modelProvider(c) {
+		return c, nil
+	}
+	var settings Item
+	endpoint := config.Config{Provider: config.Provider(provider), Base: config.OpenAI}
+	if provider == "openrouter" {
+		endpoint.Base = config.OpenRouter
+	}
+	if endpoint.MatchesEndpoint(u.opts.settings) {
+		settings = u.opts.settings
+	}
+	dst, err := config.New(c.Dir, true, settings, Item{"provider": provider})
+	if err != nil {
+		return c, err
+	}
+	// Save only official endpoint bindings. A custom endpoint's key must
+	// never be reused at the official endpoint of the same API format.
+	if current := modelProvider(c); current != "custom" {
+		c.ProviderAuth = maps.Clone(c.ProviderAuth)
+		if c.ProviderAuth == nil {
+			c.ProviderAuth = make(map[string]config.EndpointAuth)
+		}
+		c.ProviderAuth[current] = config.EndpointAuth{Auth: c.Auth, KeyEnv: c.KeyEnv}
+	}
+	if binding, ok := c.ProviderAuth[provider]; ok {
+		dst.Auth, dst.KeyEnv = binding.Auth, binding.KeyEnv
+	}
+	return c.WithEndpoint(dst), nil
+}
+
 func (u *app) setModel(value string) {
 	parts := strings.Fields(value)
 	if len(parts) == 0 {
 		return
 	}
 	u.modelChoice++
-	change := agent.Settings{Switch: true, Model: parts[0]}
+	name, provider := parts[0], modelProvider(u.c)
+	if prefix, id, ok := strings.Cut(name, ":"); ok && (prefix == "openai" || prefix == "openrouter" || prefix == provider) {
+		name, provider = id, prefix
+	}
+	change := agent.Settings{Switch: true, Model: name}
 	if len(parts) > 1 {
 		change.Effort = parts[1]
 	}
-	u.queueSettings(change)
+	if provider == modelProvider(u.c) {
+		u.queueSettings(change)
+		return
+	}
+	// Endpoint changes convert the transcript and authorize sharing it with
+	// a different provider. Never do that while a worker owns the session.
+	if u.busy() {
+		u.show("Switch providers between turns with /model")
+		return
+	}
+	c, err := u.modelEndpoint(provider)
+	if err == nil {
+		err = auth.Problem(c)
+	}
+	if err == nil {
+		err = c.SetModel(name)
+	}
+	if err == nil && change.Effort != "" {
+		err = c.SetEffort(change.Effort)
+	}
+	if err == nil {
+		err = u.a.SelectModel(c)
+	}
+	if err != nil {
+		u.error(err)
+		return
+	}
+	u.s = u.a.Session
+	u.useModel(c)
+	u.signIn = signInLabel(c)
+	u.saveDefaultModel(c)
 }
 
 func (u *app) saveDefaultModel(c config.Config) {
@@ -319,7 +399,7 @@ func (u *app) saveDefaultModel(c config.Config) {
 		}
 	}
 	if u.pendingSettings == nil {
-		u.show("Model: " + c.Model + " · " + c.Effort)
+		u.show("Model: " + modelProvider(c) + ":" + c.Model + " · " + c.Effort)
 	}
 }
 
@@ -327,18 +407,15 @@ func (u *app) modelPicker() {
 	u.modelChoice++
 	choiceID := u.modelChoice
 	c := u.c
-	show := func(values []string) {
-		u.chooseLevel("Model", "Type to filter, or enter a model id", choices(values), slices.Index(values, c.Model), func(i int, s string) {
+	if u.busy() {
+		// Use the local catalog instead of starting another foreground job.
+		ids := config.ModelNames(c)
+		u.chooseLevel("Model", "Current provider only. Switch providers between turns.", choices(ids), slices.Index(ids, c.Model), func(i int, value string) {
 			if i >= 0 {
-				u.setModel(s)
+				u.setModel(value)
 			}
 		})
-		u.panel.Filter = true
-		u.panel.AllowNew = true
-	}
-	// Don't start a second foreground worker for discovery during a turn.
-	if u.busy() {
-		show(config.ModelNames(c))
+		u.panel.Filter, u.panel.AllowNew = true, true
 		return
 	}
 	store, err := auth.Read()
@@ -346,35 +423,64 @@ func (u *app) modelPicker() {
 		u.error(err)
 		return
 	}
-	if store.Kind(c) == "none" && c.Auth != "none" && c.Provider == config.Responses {
-		show(config.ModelNames(c))
-		return
+	endpoints := []config.Config{c}
+	for _, provider := range []string{"openai", "openrouter"} {
+		if provider == modelProvider(c) {
+			continue
+		}
+		dst, err := u.modelEndpoint(provider)
+		if err != nil {
+			u.error(err)
+			return
+		}
+		endpoints = append(endpoints, dst)
 	}
 	u.work("Reading models", func(ctx context.Context) completion {
-		rows, err := model.Models(ctx, c)
-		stopped := ctx.Err() != nil
+		var values, warnings []string
+		for i, dst := range endpoints {
+			prefix := modelProvider(dst) + ":"
+			var ids []string
+			// The current Chat endpoint may expose a public catalog, even without a key.
+			if (i == 0 && dst.Provider == config.Chat) || store.Kind(dst) != "none" || dst.Auth == "none" {
+				rows, err := model.Models(ctx, dst)
+				if ctx.Err() != nil {
+					return func() queueAction { return restoreDraft }
+				}
+				if err != nil {
+					warnings = append(warnings, prefix+" "+model.DiscoveryError(err))
+				}
+				for _, r := range rows {
+					ids = append(ids, r.ID)
+				}
+				slices.Sort(ids)
+				ids = slices.Compact(ids)
+			}
+			if len(ids) == 0 {
+				ids = config.ModelNames(dst)
+			}
+			for _, id := range ids {
+				values = append(values, prefix+id)
+			}
+		}
 		return func() queueAction {
-			// A newer picker or selection takes precedence over slow discovery.
-			if stopped || u.panel != nil || choiceID != u.modelChoice {
+			if u.panel != nil || choiceID != u.modelChoice {
 				return restoreDraft
 			}
-			if err != nil {
-				u.say(model.DiscoveryError(err))
-			}
-			if len(rows) == 0 {
-				show(config.ModelNames(c))
-				return restoreDraft
+			for _, warning := range warnings {
+				u.say(warning)
 			}
 			if store.Kind(c) == "chatgpt" {
 				u.a.Config.RefreshWindow()
 				u.c = u.a.Config
 			}
-			var values []string
-			for _, r := range rows {
-				values = append(values, r.ID)
-			}
-			slices.Sort(values)
-			show(slices.Compact(values))
+			current := modelProvider(c) + ":" + c.Model
+			u.chooseLevel("Model", "Filter or enter provider:model. Switching shares context with that provider.", choices(values), slices.Index(values, current), func(i int, s string) {
+				if i >= 0 {
+					u.setModel(s)
+				}
+			})
+			u.panel.Filter = true
+			u.panel.AllowNew = true
 			return restoreDraft
 		}
 	})

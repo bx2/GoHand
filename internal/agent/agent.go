@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/user"
 	"slices"
@@ -143,11 +144,21 @@ func (a *Agent) load(s session.Session) error {
 		}
 		t.items = append(t.items, tail...)
 	}
+	a.setPrompt(s, string(raw))
+	a.Session, a.transcript = s, t
+	if s.State.Pending && s.State.Prefix == "" {
+		// A manual summary may be the last operation before a restart.
+		// The previous request's measured input predates that summary.
+		a.Estimate = a.tokens()
+	}
+	return nil
+}
+
+func (a *Agent) setPrompt(s session.Session, prompt string) {
 	part := "an input_image part"
 	if a.Config.Provider == config.Chat {
 		part = "an image_url part"
 	}
-	prompt := string(raw)
 	if a.Config.SystemPromptPath == "" {
 		// Sessions created before parallel keep a copy of the old tool list.
 		prompt = strings.ReplaceAll(prompt, "\nTool: bash.\n", "\nTools: bash and parallel.\n")
@@ -156,13 +167,6 @@ func (a *Agent) load(s session.Session) error {
 	if a.Config.Progress {
 		a.prompt += prompts["progress"]
 	}
-	a.Session, a.transcript = s, t
-	if s.State.Pending && s.State.Prefix == "" {
-		// A manual summary may be the last operation before a restart.
-		// The previous request's measured input predates that summary.
-		a.Estimate = a.tokens()
-	}
-	return nil
 }
 
 func (a *Agent) Start(ctx context.Context) {
@@ -286,6 +290,11 @@ func (a *Agent) refresh(fresh session.Session) error {
 	if saved.Provider != a.Config.Provider || saved.Base != a.Config.Base {
 		return errors.New("the session provider changed; reopen the session before continuing")
 	}
+	// A different terminal can replace the login for the next provider
+	// without moving this conversation. Never write back the stale binding.
+	if saved.Auth != a.Config.Auth || saved.KeyEnv != a.Config.KeyEnv || !maps.Equal(saved.ProviderAuth, a.Config.ProviderAuth) {
+		return errors.New("the session login changed; reopen the session before continuing")
+	}
 	previous := a.Session
 	if fresh.State.Hash != previous.State.Hash || fresh.HasToolProgress() || previous.HasToolProgress() {
 		a.Estimate = 0
@@ -321,74 +330,117 @@ func (a *Agent) request() model.Request {
 	return r
 }
 
-func (a *Agent) checkUpdate(c config.Config) error {
+func (a *Agent) checkUpdate(c config.Config, explicitModel bool) error {
 	if err := c.Check(); err != nil {
 		return err
 	}
 	old := a.Config
 	// Login may have started before another writer sent the first message.
-	if !a.Session.Empty() && (old.Provider != c.Provider || old.Base != c.Base) {
-		return errors.New("this conversation stays on its current provider; start a new one with /new")
+	switching := old.Provider != c.Provider || old.Base != c.Base
+	if !explicitModel && !a.Session.Empty() && switching {
+		return errors.New("this conversation stays on its current provider; switch with /model or start a new one with /new")
 	}
-	if old.Provider == c.Provider {
-		return a.checkWindow(old, c)
-	}
-	return nil
+	return a.checkWindow(old, c)
 }
 
-func (a *Agent) update(c config.Config) error {
-	if err := a.checkUpdate(c); err != nil {
+func (a *Agent) update(c config.Config, explicitModel bool) error {
+	if err := a.checkUpdate(c, explicitModel); err != nil {
 		return err
 	}
 	old := a.Config
-	if old.Provider != c.Provider {
-		a.reload("between turns")
-		a.items = model.Convert(model.Capture(old, a.Session.Path, a.items), c.Provider)
-		if len(a.items) > 0 {
-			a.notes = append(a.notes, fmt.Sprintf("[harness] the person switched the model from %s to %s. %s was converted to the %s API format; earlier reasoning could not be carried over.", old.Model, c.Model, a.Session.File(session.TranscriptFile), c.Provider))
+	switching := old.Provider != c.Provider || old.Base != c.Base
+	// Stage the editable context separately. Neither a rejected write nor a
+	// failed checkpoint should change what the next turn sees.
+	next := &Agent{Session: a.Session, Config: c, tools: a.tools, Estimate: a.Estimate, notes: slices.Clone(a.notes)}
+	var edit Item
+	if switching {
+		next.Config, next.transcript = old, a.transcript
+		edit = next.reloadEdit("between turns")
+		if err := next.switchProvider(c, edit); err != nil {
+			return err
 		}
-		a.Session.State.Pending = false
-		a.Config = c
-		if err := a.save("idle"); err != nil {
+	} else {
+		if err := next.load(a.Session); err != nil {
+			return err
+		}
+		if err := next.Session.SaveConfig(c); err != nil {
 			return err
 		}
 	}
-	if err := a.Session.SaveConfig(c); err != nil {
-		return err
-	}
-	if old.Provider != c.Provider || old.Base != c.Base || old.Model != c.Model || old.Auth != c.Auth || old.KeyEnv != c.KeyEnv {
+	if switching || old.Model != c.Model || old.Auth != c.Auth || old.KeyEnv != c.KeyEnv {
 		a.Client.Close()
 	}
-	a.Config = c
+	a.Config, a.Session, a.transcript = c, next.Session, next.transcript
 	a.resumeFrom = ""
+	a.prompt, a.notes, a.Estimate = next.prompt, next.notes, next.Estimate
+	if edit != nil {
+		a.notify("context_edit", edit)
+	}
 	return nil
 }
 
-func (a *Agent) Update(c config.Config) error {
-	return a.withWriter(func() error {
-		if err := a.update(c); err != nil {
+func (a *Agent) switchProvider(c config.Config, edit Item) error {
+	raw, err := os.ReadFile(a.Session.File("prompt.md"))
+	if err != nil {
+		return err
+	}
+	convert := func(items []Item) []Item {
+		return model.Convert(model.Capture(a.Config, a.Session.Path, items), c.Provider)
+	}
+	var fallback []Item
+	if a.Session.State.Pending {
+		good, err := recoveryContext(a.Session)
+		if err != nil {
 			return err
 		}
-		return a.load(a.Session)
+		fallback = convert(good)
+	}
+	a.items = convert(a.items)
+	if len(a.items) > 0 {
+		a.notes = append(a.notes, fmt.Sprintf("[harness] the person switched the model from %s to %s. %s was converted to the %s API format; earlier reasoning could not be carried over.", a.Config.Model, c.Model, a.Session.File(session.TranscriptFile), c.Provider))
+	}
+	a.Config = c
+	a.setPrompt(a.Session, string(raw))
+	a.previousPoint = rewindBase{}
+	a.Session.Status = "idle"
+	return a.Session.WithTranscriptBackup(true, func() error {
+		if err := a.persist(a.Session, c, fallback); err != nil {
+			return err
+		}
+		a.Session.State.Hash = a.hash
+		if err := a.Session.SaveConfig(c); err != nil {
+			return err
+		}
+		return a.Session.RecordSwitch(edit)
 	})
 }
 
-// UpdateAuth rotates credentials on the current endpoint. A full Update
+func (a *Agent) Update(c config.Config) error {
+	return a.withWriter(func() error { return a.update(c, false) })
+}
+
+// SelectModel allows only an explicit /model choice to move a live conversation.
+// withWriter still rejects a stale terminal after another writer switches.
+func (a *Agent) SelectModel(c config.Config) error {
+	return a.withWriter(func() error { return a.update(c, true) })
+}
+
+// UpdateAuth saves only the session’s credential bindings. A full Update
 // would promote temporary resume flags and overwrite other writers' choices.
-func (a *Agent) UpdateAuth(auth, keyEnv string) error {
+func (a *Agent) UpdateAuth(c config.Config) error {
 	return a.withWriter(func() error {
 		saved, err := a.Session.Config()
 		if err != nil {
 			return err
 		}
-		saved.Auth, saved.KeyEnv = auth, keyEnv
+		saved.Auth, saved.KeyEnv, saved.ProviderAuth = c.Auth, c.KeyEnv, c.ProviderAuth
 		if err := saved.Check(); err != nil {
 			return err
 		}
 		if err := a.Session.SaveConfig(saved); err != nil {
 			return err
 		}
-		a.Config.Auth, a.Config.KeyEnv = auth, keyEnv
+		a.Config.Auth, a.Config.KeyEnv, a.Config.ProviderAuth = c.Auth, c.KeyEnv, c.ProviderAuth
 		return nil
 	})
 }

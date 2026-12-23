@@ -98,8 +98,16 @@ type ShellPolicy struct {
 	Set           map[string]any `json:"set"`
 }
 
+// EndpointAuth remembers a session's auth choice, never the credential itself.
+type EndpointAuth struct {
+	Auth   string `json:"auth"`
+	KeyEnv string `json:"api_key_env"`
+}
+
 type Config struct {
 	temporarySpeed *speedOverride
+	ProviderAuth   map[string]EndpointAuth `json:"provider_auth,omitempty"`
+
 	Model          string       `json:"model"`
 	Provider       string       `json:"provider"`
 	Base           string       `json:"api_base"`
@@ -264,6 +272,17 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 	}
 	c.KeyEnv = c.APIKeyEnv()
 	return c, c.Check()
+}
+
+// WithEndpoint keeps session policy but discards overrides tied to the old provider.
+func (c Config) WithEndpoint(dst Config) Config {
+	c.Provider, c.Base, c.KeyEnv, c.Auth = dst.Provider, dst.Base, dst.KeyEnv, dst.Auth
+	c.Model, c.Effort, c.Window, c.Tier = dst.Model, dst.Effort, dst.Window, dst.Tier
+	c.MaxOutput, c.ImageLimit, c.Extra = dst.MaxOutput, dst.ImageLimit, dst.Extra
+	c.Defaults, c.ModelOptions, c.SendReasoning = dst.Defaults, dst.ModelOptions, dst.SendReasoning
+	c.Pricing = nil
+	c.temporarySpeed = nil
+	return c
 }
 
 func (c *Config) SetModel(name string) error {
