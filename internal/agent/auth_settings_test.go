@@ -112,3 +112,71 @@ func TestUpdateAuthChecksSavedWindowWithTemporaryModel(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeWindowPreservesAutomaticWallet(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "key")
+	first := authSettingsAgent(t, nil)
+	c := first.Config
+	if err := c.SetWindow("250000"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.OverrideSpeed("fast"); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := New(first.Session, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.Close()
+	if err := resumed.ResumeWindow("250000"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := first.Session.Config()
+	if err != nil || saved.Window != 250000 || saved.Auth != "auto" || resumed.Config.Auth != "auto" || saved.Speed() != "standard" {
+		t.Errorf("window-only resume changed the wallet or saved a temporary tier: %v, %d, %q, %q, %q", err, saved.Window, saved.Auth, resumed.Config.Auth, saved.Speed())
+	}
+	if err := first.AddContext("from the original terminal"); err != nil {
+		t.Error(err)
+	}
+	saveTestPlan(t)
+	if automatic, err := first.Session.Config(); err != nil || automatic.OptionScope != "codex" {
+		t.Fatal("window-only resume kept API billing after sign-in", automatic.OptionScope, err)
+	}
+}
+
+func TestUpdateAuthPreservesSavedLevelsOnSameWallet(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "key")
+	a := authSettingsAgent(t, Item{"model_options": Item{
+		"openai:" + config.DefaultModel: Item{"context_window": 300000},
+		"codex:" + config.DefaultModel:  Item{"context_window": 500000, "reasoning_effort": "high"},
+	}})
+	if err := a.Config.SetEffort("low"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SaveLevel(a.Config, "reasoning_effort"); err != nil {
+		t.Fatal(err)
+	}
+	// The running flags should neither replace the saved choice nor be lost.
+	if err := a.Config.OverrideEffort("medium"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Config.OverrideSpeed("fast"); err != nil {
+		t.Fatal(err)
+	}
+	before := a.Config
+	saveTestPlan(t) // auto would now resolve to the new plan
+	pinned := before
+	pinned.PinWallet() // adding credentials keeps the current payer
+	if err := a.UpdateAuth(pinned); err != nil {
+		t.Fatal(err)
+	}
+	if a.Config.Auth != "api_key" || a.Config.Effort != "medium" || a.Config.Speed() != "fast" {
+		t.Fatal("lost temporary settings", a.Config.Auth, a.Config.Effort, a.Config.Speed())
+	}
+	saved, err := a.Session.Config()
+	if err != nil || saved.Auth != "api_key" || saved.Effort != "low" || saved.Speed() != "standard" || saved.Window != 300000 {
+		t.Fatal("credential change reset saved levels", err, saved.Auth, saved.Effort, saved.Speed(), saved.Window)
+	}
+}

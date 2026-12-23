@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"gohand/internal/config"
-	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/obj"
 	"gohand/internal/session"
@@ -477,20 +476,11 @@ func (a *Agent) SelectModel(c config.Config) error {
 // would promote temporary resume flags and overwrite other writers' choices.
 func (a *Agent) UpdateAuth(c config.Config) error {
 	return a.withWriter(func() error {
-		saved, err := a.Session.Config()
+		saved, err := config.ReadSnapshot(a.Session.File("config.json"))
 		if err != nil {
 			return err
 		}
 		previous := saved
-		if saved.OptionScope != a.Config.OptionScope {
-			// Config already applied the new automatic login. Compare against
-			// the saved budget before that lookup, not the temporary model's.
-			raw, err := files.Object(a.Session.File("config.json"))
-			if err != nil {
-				return err
-			}
-			previous.Window = raw.Int("context_window")
-		}
 		// Resolve both selections independently. The running session may be
 		// using a temporary model or speed which must not be written to disk.
 		next := a.Config
@@ -529,24 +519,19 @@ func (a *Agent) UpdateAuth(c config.Config) error {
 // Don't save unrelated startup overrides such as --speed or --effort.
 func (a *Agent) ResumeWindow(preset string) error {
 	return a.withWriter(func() error {
-		if preset != "" {
-			if err := a.saveLevelsLocked(a.Config, true, "context_window"); err != nil {
-				return err
-			}
-			a.Config.PinWallet()
-			return nil
-		}
 		saved, err := a.Session.Config()
 		if err != nil {
-			return err
-		}
-		if err := a.checkWindow(saved, a.Config); err != nil {
 			return err
 		}
 		if saved.Model != a.Config.Model {
 			a.resumeFrom = saved.Model
 		}
-		return nil
+		if preset != "" {
+			// A startup budget can promote a temporary model, but isn't
+			// a /model selection and must not pin automatic billing.
+			return a.saveLevelsLocked(a.Config, false, "context_window")
+		}
+		return a.checkWindow(saved, a.Config)
 	})
 }
 

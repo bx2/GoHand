@@ -318,13 +318,21 @@ func (c *Config) Apply(changes obj.Object) error {
 	return json.Unmarshal(b, c)
 }
 
-func Read(path string) (Config, error) {
+// ReadSnapshot loads the saved levels before automatic login resolution.
+// Credential changes need the original wallet, not the one a newly added
+// credential would select. Use Read for a session that's about to run.
+func ReadSnapshot(path string) (Config, error) {
 	c := defaults()
 	err := files.ReadJSON(path, &c)
+	c.Provider = Provider(c.Provider)
+	return c, err
+}
+
+func Read(path string) (Config, error) {
+	c, err := ReadSnapshot(path)
 	if err != nil {
 		return c, err
 	}
-	c.Provider = Provider(c.Provider)
 	previous := c.OptionScope
 	c.OptionScope = ""
 	c.OptionScope = c.optionScope()
