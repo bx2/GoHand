@@ -16,7 +16,7 @@ import (
 // layout (mermaid.rs:78). It declines (matched=false) whenever parseState
 // fails, so the source falls through to the source fallback (mermaid.rs:70-92),
 // and maps layout errors to fallback reasons.
-func renderState(statements []string, maxWidth int) (Art, FallbackReason, bool) {
+func renderState(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool) {
 	g, ok := parseState(statements)
 	if !ok {
 		return Art{}, FallbackNone, false
@@ -66,17 +66,17 @@ func containsWhitespace(s string) bool {
 // stateDiagram and stateDiagram-v2. Notes are skipped, composite-state bodies
 // parse flat (the closing brace and concurrency separator are ignored), and
 // any free-text statement fails the whole diagram.
-func parseState(statements []string) (*graph, bool) {
-	if len(statements) == 0 {
+func parseState(statements sourceStatements) (*graph, bool) {
+	if statements.header == "" {
 		return nil, false
 	}
-	if !strings.HasPrefix(asciiLower(firstField(statements[0])), "statediagram") {
+	if !strings.HasPrefix(asciiLower(firstField(statements.header)), "statediagram") {
 		return nil, false
 	}
 
 	g := newGraph(dirDown)
 	inNote := false
-	for _, st := range statements[1:] {
+	for st := range statements.each {
 		if inNote {
 			if asciiLower(st) == "end note" {
 				inNote = false

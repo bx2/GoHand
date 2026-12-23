@@ -95,7 +95,7 @@ func Render(source string, options Options) (Art, bool) {
 // letting the next parser try. A matched parser returns rendered art with
 // FallbackNone, or a reason (FallbackInvalid, FallbackTooWide,
 // FallbackOversize) that leaves the source to the caller.
-var diagramParsers = []func(statements []string, maxWidth int) (Art, FallbackReason, bool){
+var diagramParsers = []func(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool){
 	renderFlowchart,
 	renderState,
 	renderClassDiagram,

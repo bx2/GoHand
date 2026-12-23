@@ -54,9 +54,8 @@ type classInfo struct {
 
 // renderClassDiagram parses and renders a classDiagram source through the
 // shared compartment renderer (mermaid.rs:80). It declines (matched=false)
-// whenever parseClass fails, so the source falls through to the framed
-// fallback (mermaid.rs:70-92), and maps layout errors to fallback reasons.
-func renderClassDiagram(statements []string, maxWidth int) (Art, FallbackReason, bool) {
+// when parseClass fails and maps layout errors to fallback reasons.
+func renderClassDiagram(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool) {
 	g, infos, ok := parseClass(statements)
 	if !ok {
 		return Art{}, FallbackNone, false
@@ -77,11 +76,11 @@ func renderClassDiagram(statements []string, maxWidth int) (Art, FallbackReason,
 // members without validation; outside a body, statements dispatch to
 // direction, skips, class declarations, annotations, relations, then
 // colon-form members — anything else fails the whole diagram.
-func parseClass(statements []string) (*graph, []classInfo, bool) {
-	if len(statements) == 0 {
+func parseClass(statements sourceStatements) (*graph, []classInfo, bool) {
+	if statements.header == "" {
 		return nil, nil, false
 	}
-	if !strings.HasPrefix(asciiLower(firstField(statements[0])), "classdiagram") {
+	if !strings.HasPrefix(asciiLower(firstField(statements.header)), "classdiagram") {
 		return nil, nil, false
 	}
 
@@ -89,7 +88,7 @@ func parseClass(statements []string) (*graph, []classInfo, bool) {
 	var infos []classInfo
 	curClass := -1
 
-	for _, st := range statements[1:] {
+	for st := range statements.each {
 		if curClass >= 0 {
 			if st == "}" {
 				curClass = -1

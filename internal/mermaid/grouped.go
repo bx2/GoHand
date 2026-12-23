@@ -161,14 +161,8 @@ func buildScope(g *graph, scope int, scopeEdges map[int][]scopedEdge, directNode
 			continue
 		}
 		e := g.edges[se.edge]
-		edges = append(edges, edge{
-			from:     fi,
-			to:       ti,
-			label:    e.label,
-			headTo:   e.headTo,
-			headFrom: e.headFrom,
-			line:     e.line,
-		})
+		e.from, e.to = fi, ti
+		edges = append(edges, e)
 	}
 
 	synth := newGraph(g.dir)

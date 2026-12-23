@@ -50,12 +50,32 @@ const (
 // upstream label sink filters through non_empty (mermaid.rs:733), so
 // Option<String> never holds an empty string.
 type edge struct {
+	shared   *sharedLabel
 	from     int
 	to       int
 	label    string
 	headTo   head
 	headFrom head
 	line     lineKind
+}
+
+type sharedLabel struct {
+	width int
+	text  string
+}
+
+func (e *edge) labelWidth() int {
+	if e.shared != nil {
+		return e.shared.width
+	}
+	return stringWidth(e.label)
+}
+
+func (e *edge) fittedLabel() string {
+	if e.shared != nil {
+		return e.shared.text
+	}
+	return fitLabel(e.label, maxLabel)
 }
 
 // dir is the graph flow direction (mermaid.rs:134).

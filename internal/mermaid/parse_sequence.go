@@ -127,11 +127,11 @@ func firstToken(st string) string {
 // parseSequence parses sequenceDiagram source (mermaid.rs:3070). ok=false
 // (any malformed statement, a missing operator, caps exceeded, or no
 // participants) sends the source to the source fallback.
-func parseSequence(statements []string) (*sequence, bool) {
-	if len(statements) == 0 {
+func parseSequence(statements sourceStatements) (*sequence, bool) {
+	if statements.header == "" {
 		return nil, false
 	}
-	if asciiLower(firstToken(statements[0])) != "sequencediagram" {
+	if asciiLower(firstToken(statements.header)) != "sequencediagram" {
 		return nil, false
 	}
 
@@ -142,7 +142,7 @@ func parseSequence(statements []string) (*sequence, bool) {
 	// false for invisible rect/box blocks.
 	var blocks []bool
 
-	for _, st := range statements[1:] {
+	for st := range statements.each {
 		first := firstToken(st)
 		keyword := asciiLower(first)
 		switch keyword {
@@ -237,7 +237,7 @@ func parseSequence(statements []string) (*sequence, bool) {
 // (mermaid.rs:82-91). A parse failure declines (matched=false) so the source
 // falls through the chain; a matched parse that overflows the width or cell
 // caps reports the reason for the source fallback.
-func renderSequence(statements []string, maxWidth int) (Art, FallbackReason, bool) {
+func renderSequence(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool) {
 	seq, ok := parseSequence(statements)
 	if !ok {
 		return Art{}, FallbackNone, false

@@ -31,7 +31,7 @@ func asciiUpper(s string) string {
 
 // firstField returns the first whitespace-separated token of s, or "".
 func firstField(s string) string {
-	for _, f := range strings.Fields(s) {
+	for f := range strings.FieldsSeq(s) {
 		return f
 	}
 	return ""
@@ -39,10 +39,10 @@ func firstField(s string) string {
 
 // renderFlowchart parses and renders a graph/flowchart diagram. It declines
 // (matched=false) whenever parseGraph fails — upstream parse_graph returns
-// None and render falls through to the next parser and ultimately the framed
+// None and render falls through to the next parser and ultimately source
 // fallback (mermaid.rs:70-92) — and maps layout errors to fallback reasons:
 // Oversize::Width to FallbackTooWide, Oversize::Cells to FallbackOversize.
-func renderFlowchart(statements []string, maxWidth int) (Art, FallbackReason, bool) {
+func renderFlowchart(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool) {
 	g := parseGraph(statements)
 	if g == nil {
 		return Art{}, FallbackNone, false
@@ -68,11 +68,11 @@ func renderFlowchart(statements []string, maxWidth int) (Art, FallbackReason, bo
 // header is not graph/flowchart or any statement invalidates the diagram
 // (mermaid.rs:188). Upstream render then falls through to the next parser
 // and ultimately the source fallback.
-func parseGraph(statements []string) *graph {
-	if len(statements) == 0 {
+func parseGraph(statements sourceStatements) *graph {
+	if statements.header == "" {
 		return nil
 	}
-	headerTokens := strings.Fields(statements[0])
+	headerTokens := strings.Fields(statements.header)
 	kind := asciiLower(headerTokens[0])
 	if kind != "graph" && kind != "flowchart" {
 		return nil
@@ -83,7 +83,12 @@ func parseGraph(statements []string) *graph {
 	}
 	g := newGraph(dirFromToken(dirToken))
 	var stack []int
-	for _, st := range statements[1:] {
+	for st := range statements.each {
+		// Repeating a bare ID does not change its label, shape or group.
+		// Group delimiters must still be processed even if used as IDs.
+		if _, known := g.index[st]; known && !strings.EqualFold(st, "end") && !strings.EqualFold(st, "subgraph") {
+			continue
+		}
 		switch asciiLower(firstField(st)) {
 		case "subgraph":
 			if len(g.groups) >= maxGroups || len(stack) >= maxGroupDepth {
@@ -167,6 +172,12 @@ func parseStatement(st string, g *graph) {
 			break
 		}
 		i = ni
+		// Fan-out duplicates the edge, not the work of measuring and fitting
+		// its label. Placement still uses the original (unclipped) width.
+		var shared *sharedLabel
+		if label != "" && (len(prev) > 1 || len(next) > 1) {
+			shared = &sharedLabel{width: stringWidth(label), text: fitLabel(label, maxLabel)}
+		}
 		for _, f := range prev {
 			for _, t := range next {
 				if len(g.edges) >= maxEdges {
@@ -183,6 +194,7 @@ func parseStatement(st string, g *graph) {
 					from:     from,
 					to:       to,
 					label:    label,
+					shared:   shared,
 					headTo:   headTo,
 					headFrom: headFrom,
 					line:     line,

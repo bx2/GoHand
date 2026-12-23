@@ -7,10 +7,7 @@
 
 package mermaid
 
-import (
-	"strings"
-	"unicode"
-)
+import "unicode"
 
 // Direction bits OR-ed into canvas masks and decoded by maskChar (mermaid.rs:1383).
 const (
@@ -245,16 +242,15 @@ func reverseRunes(rs []rune) {
 
 // toLines converts the grid to role-tagged spans and right-trimmed plain rows
 // (mermaid.rs:1572). CONT cells are skipped entirely; span runs are keyed by
-// class only; a fully blank row keeps a full-width styled line while its plain
-// line trims to "".
+// class only; blank rows are empty in both representations.
 func (c *canvas) toLines() ([]Line, []string) {
 	styled := make([]Line, 0, c.h)
 	plain := make([]string, 0, c.h)
 	for y := 0; y < c.h; y++ {
-		last := c.w
+		last := 0
 		for x := c.w - 1; x >= 0; x-- {
 			ch := c.ch[c.idx(x, y)]
-			if ch != ' ' && ch != cont {
+			if ch != cont && !unicode.IsSpace(ch) {
 				last = x + 1
 				break
 			}
@@ -282,7 +278,7 @@ func (c *canvas) toLines() ([]Line, []string) {
 			spans = append(spans, Span{Text: string(run), Role: roleFor(runCls)})
 		}
 		styled = append(styled, spans)
-		plain = append(plain, strings.TrimRightFunc(string(plainRow), unicode.IsSpace))
+		plain = append(plain, string(plainRow))
 	}
 	return styled, plain
 }

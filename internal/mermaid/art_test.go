@@ -94,3 +94,31 @@ func TestRenderOutputValidUTF8(t *testing.T) {
 		}
 	}
 }
+
+func TestTrailingUnicodeSpaceParity(t *testing.T) {
+	art, ok := Render("graph TD\nA -->|\"yes&#160;\"| B", Options{MaxWidth: 80})
+	if !ok {
+		t.Fatal("expected diagram")
+	}
+	assertSpanPlainParity(t, art)
+}
+
+func BenchmarkRendererWork(b *testing.B) {
+	repeated := strings.Repeat("A;", 1<<19)
+	fanout := "graph TD\nA-->|" + strings.Repeat("\u0301", 32768) + strings.Repeat("x", 32) + "|B" + strings.Repeat("&B", 511)
+	for _, tc := range []struct {
+		name, src string
+		want      bool
+	}{
+		{"unsupported", "bogus\n" + repeated, false}, {"repeated", "graph TD\n" + repeated, true}, {"fanout", fanout, true},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, ok := Render(tc.src, Options{MaxWidth: 80}); ok != tc.want {
+					b.Fatal("unexpected render result")
+				}
+			}
+		})
+	}
+}

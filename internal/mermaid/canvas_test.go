@@ -196,7 +196,7 @@ func TestZeroLengthSegmentReclassesCell(t *testing.T) {
 }
 
 // Span runs are keyed by class; CONT cells vanish; plain rows right-trim;
-// blank rows keep a full-width styled line (mermaid.rs:1572).
+// blank rows keep an empty styled line (mermaid.rs:1572).
 func TestToLinesSpansContAndTrim(t *testing.T) {
 	c := newCanvas(6, 2)
 	c.set(0, 0, 'A', clsText)
@@ -215,7 +215,7 @@ func TestToLinesSpansContAndTrim(t *testing.T) {
 	if !reflect.DeepEqual(styled[0], wantRow0) {
 		t.Errorf("styled row 0 = %#v, want %#v", styled[0], wantRow0)
 	}
-	wantRow1 := Line{{Text: "      ", Role: RolePlain}}
+	var wantRow1 Line
 	if !reflect.DeepEqual(styled[1], wantRow1) {
 		t.Errorf("styled row 1 = %#v, want %#v", styled[1], wantRow1)
 	}

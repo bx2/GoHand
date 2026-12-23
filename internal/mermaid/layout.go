@@ -101,11 +101,6 @@ func layoutFlowchart(g *graph, maxWidth int) (Art, oversize) {
 // space span there, mermaid.rs:1576).
 func canvasArt(c *canvas) Art {
 	lines, plainLines := c.toLines()
-	for i, p := range plainLines {
-		if p == "" {
-			lines[i] = nil
-		}
-	}
 	return Art{Lines: lines, PlainLines: plainLines}
 }
 
@@ -172,7 +167,7 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		if e.from == e.to {
 			extraH[e.from] = 2
 			if e.label != "" {
-				selfLabelW[e.from] = max(selfLabelW[e.from], min(stringWidth(e.label), maxLabel))
+				selfLabelW[e.from] = max(selfLabelW[e.from], min(e.labelWidth(), maxLabel))
 			}
 		}
 	}
@@ -375,7 +370,7 @@ func placeTD(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 		if e.from == e.to || e.label == "" {
 			continue
 		}
-		lw := min(stringWidth(e.label), maxLabel)
+		lw := min(e.labelWidth(), maxLabel)
 		if ranks[e.to] == ranks[e.from]+1 {
 			contentW = max(contentW, pl[e.to].cx+2+lw)
 		} else {
@@ -422,7 +417,7 @@ func placeLR(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 	maxLabelW := 0
 	for _, e := range g.edges {
 		if (e.from == e.to || ranks[e.to] == ranks[e.from]+1) && e.label != "" {
-			maxLabelW = max(maxLabelW, min(stringWidth(e.label), maxLabel))
+			maxLabelW = max(maxLabelW, min(e.labelWidth(), maxLabel))
 		}
 	}
 	baseGap := max(gapX+1, maxLabelW+3)
@@ -577,15 +572,14 @@ func headGlyph(h head, arrow rune) rune {
 	}
 }
 
-// placeLabel writes an edge label with the maxLabel fit, silently truncating
+// placeLabel writes an already fitted edge label, silently truncating
 // at the canvas edge or the first obstructed cell (mermaid.rs:2919).
 func placeLabel(c *canvas, label string, row, startX int) {
 	if row >= c.h {
 		return
 	}
-	text := fitLabel(label, maxLabel)
 	x := startX
-	for _, ch := range text {
+	for _, ch := range label {
 		cw := max(charWidth(ch), 1)
 		if x+cw > c.w {
 			break

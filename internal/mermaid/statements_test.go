@@ -1,6 +1,6 @@
 // Modified by GoHand from mermaidtext a6b0c76; see THIRD_PARTY_NOTICES.md.
 // ABOUTME: Tests for the shared statement-splitting primitives used by all
-// ABOUTME: diagram parsers: splitStatements, flushStatement, skipSpaces.
+// ABOUTME: diagram parsers: splitSource, nextStatement, skipSpaces.
 // Derived from crates/codegen/xai-grok-markdown/src/mermaid.rs in
 // https://github.com/xai-org/grok-build at commit
 // b189869b7755d2b482969acf6c92da3ecfeffd36 (Apache-2.0). See THIRD_PARTY_NOTICES.md.
@@ -37,7 +37,13 @@ func TestSplitStatements(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var out []string
-			out = splitStatements(tc.line, out)
+			parts := splitSource(tc.line)
+			if parts.header != "" {
+				out = append(out, parts.header)
+			}
+			for st := range parts.each {
+				out = append(out, st)
+			}
 			if !reflect.DeepEqual(out, tc.want) {
 				t.Errorf("splitStatements(%q) = %#v, want %#v", tc.line, out, tc.want)
 			}
@@ -45,12 +51,17 @@ func TestSplitStatements(t *testing.T) {
 	}
 }
 
-func TestSplitStatementsAppends(t *testing.T) {
-	out := []string{"existing"}
-	out = splitStatements("A;B", out)
-	want := []string{"existing", "A", "B"}
-	if !reflect.DeepEqual(out, want) {
-		t.Errorf("splitStatements append = %#v, want %#v", out, want)
+func TestStatementBoundaries(t *testing.T) {
+	s := splitSource("%% skip\r\ngraph TD; A %% skip;B\nC[\"x;y\"]\nD")
+	if s.header != "graph TD" {
+		t.Fatal(s.header)
+	}
+	var got []string
+	for st := range s.each {
+		got = append(got, st)
+	}
+	if !reflect.DeepEqual(got, []string{"A", `C["x;y"]`, "D"}) {
+		t.Fatal(got)
 	}
 }
 

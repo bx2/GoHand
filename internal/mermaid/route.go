@@ -38,7 +38,7 @@ func routeForward(c *canvas, from, to *placed, e *edge, bus int) {
 	}
 
 	if e.label != "" {
-		placeLabel(c, e.label, headRow, tx+1)
+		placeLabel(c, e.fittedLabel(), headRow, tx+1)
 	}
 }
 
@@ -71,7 +71,7 @@ func routeSelf(c *canvas, p *placed, e *edge) {
 	c.set(retX, bottom+2, br, clsEdge)
 	c.set(retX, bottom+1, headGlyph(e.headTo, '▲'), clsEdge)
 	if e.label != "" {
-		placeLabel(c, e.label, bottom+1, p.x+p.w+1)
+		placeLabel(c, e.fittedLabel(), bottom+1, p.x+p.w+1)
 	}
 }
 
@@ -100,7 +100,7 @@ func routeBack(c *canvas, from, to *placed, e *edge, laneX int) {
 	}
 
 	if e.label != "" {
-		placeLabel(c, e.label, satSub(tyc, 1), satSub(laneX, stringWidth(e.label)+1))
+		placeLabel(c, e.fittedLabel(), satSub(tyc, 1), satSub(laneX, e.labelWidth()+1))
 	}
 }
 
@@ -132,7 +132,7 @@ func routeForwardLR(c *canvas, from, to *placed, e *edge, bus int) {
 	}
 
 	if e.label != "" {
-		placeLabel(c, e.label, satSub(ly, 1), bus+1)
+		placeLabel(c, e.fittedLabel(), satSub(ly, 1), bus+1)
 	}
 }
 
@@ -160,6 +160,6 @@ func routeBackLR(c *canvas, from, to *placed, e *edge, laneY int) {
 	}
 
 	if e.label != "" {
-		placeLabel(c, e.label, satSub(laneY, 1), (sx+tx)/2)
+		placeLabel(c, e.fittedLabel(), satSub(laneY, 1), (sx+tx)/2)
 	}
 }

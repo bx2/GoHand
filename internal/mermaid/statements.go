@@ -9,48 +9,55 @@ package mermaid
 
 import "strings"
 
-// splitStatements appends the statements found in one source line to out and
-// returns the extended slice (mermaid.rs:278). Semicolons separate
-// statements, `%%` starts a comment that drops the rest of the line, and a
-// double-quoted region protects both — quote characters are kept in the
-// statement text. Statements are trimmed; empty ones are dropped.
-func splitStatements(line string, out []string) []string {
-	var cur strings.Builder
-	inQuotes := false
-	rs := []rune(line)
-	for i := 0; i < len(rs); i++ {
-		c := rs[i]
-		if inQuotes {
-			if c == '"' {
-				inQuotes = false
-			}
-			cur.WriteRune(c)
-			continue
-		}
-		switch {
-		case c == '"':
-			inQuotes = true
-			cur.WriteRune(c)
-		case c == '%' && i+1 < len(rs) && rs[i+1] == '%':
-			return flushStatement(&cur, out)
-		case c == ';':
-			out = flushStatement(&cur, out)
-		default:
-			cur.WriteRune(c)
-		}
-	}
-	return flushStatement(&cur, out)
+// Keep only the header and the unread source. Unsupported headers and parsers
+// hitting their own limits never need to tokenize the rest of the diagram.
+type sourceStatements struct{ header, body string }
+
+func splitSource(src string) sourceStatements {
+	header, body := nextStatement(src)
+	return sourceStatements{header, body}
 }
 
-// flushStatement appends cur's trimmed content to out when non-empty, resets
-// cur, and returns the extended slice (mermaid.rs:303).
-func flushStatement(cur *strings.Builder, out []string) []string {
-	trimmed := strings.TrimSpace(cur.String())
-	if trimmed != "" {
-		out = append(out, trimmed)
+func (s sourceStatements) each(yield func(string) bool) {
+	for s.body != "" {
+		var st string
+		st, s.body = nextStatement(s.body)
+		if st != "" && !yield(st) {
+			return
+		}
 	}
-	cur.Reset()
-	return out
+}
+
+// Semicolons and %% comments are literal inside double quotes. Quoting
+// ends at the physical line boundary even when the closing quote is missing.
+func nextStatement(src string) (string, string) {
+	start := 0
+	quoted := false
+	for i := 0; i < len(src); i++ {
+		end := i
+		switch {
+		case src[i] == '\n':
+			quoted = false
+		case src[i] == '"':
+			quoted = !quoted
+			continue
+		case quoted:
+			continue
+		case strings.HasPrefix(src[i:], "%%"):
+			if n := strings.IndexByte(src[i:], '\n'); n >= 0 {
+				i += n
+			} else {
+				i = len(src) - 1
+			}
+		case src[i] != ';':
+			continue
+		}
+		if st := strings.TrimSpace(src[start:end]); st != "" {
+			return st, src[i+1:]
+		}
+		start = i + 1
+	}
+	return strings.TrimSpace(src[start:]), ""
 }
 
 // skipSpaces returns the first index at or after i that is not a space or
@@ -60,13 +67,4 @@ func skipSpaces(chars []rune, i int) int {
 		i++
 	}
 	return i
-}
-
-// Split once for all diagram families, including unsupported sources.
-func splitSource(src string) []string {
-	var statements []string
-	for line := range strings.SplitSeq(src, "\n") {
-		statements = splitStatements(line, statements)
-	}
-	return statements
 }

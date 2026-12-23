@@ -13,7 +13,7 @@ import "strings"
 // compartment renderer (mermaid.rs:83). It declines (matched=false) whenever
 // parseER fails, so the source falls through to the source fallback
 // (mermaid.rs:70-92), and maps layout errors to fallback reasons.
-func renderERDiagram(statements []string, maxWidth int) (Art, FallbackReason, bool) {
+func renderERDiagram(statements sourceStatements, maxWidth int) (Art, FallbackReason, bool) {
 	g, infos, ok := parseER(statements)
 	if !ok {
 		return Art{}, FallbackNone, false
@@ -35,11 +35,11 @@ func renderERDiagram(statements []string, maxWidth int) (Art, FallbackReason, bo
 // attributes without validation; a relationship statement must be exactly
 // three whitespace tokens around a six-char operator; anything else must be a
 // single-token entity declaration or the whole diagram fails.
-func parseER(statements []string) (*graph, []classInfo, bool) {
-	if len(statements) == 0 {
+func parseER(statements sourceStatements) (*graph, []classInfo, bool) {
+	if statements.header == "" {
 		return nil, nil, false
 	}
-	if asciiLower(firstField(statements[0])) != "erdiagram" {
+	if asciiLower(firstField(statements.header)) != "erdiagram" {
 		return nil, nil, false
 	}
 
@@ -47,7 +47,7 @@ func parseER(statements []string) (*graph, []classInfo, bool) {
 	var infos []classInfo
 	curEntity := -1
 
-	for _, st := range statements[1:] {
+	for st := range statements.each {
 		if curEntity >= 0 {
 			if st == "}" {
 				curEntity = -1
