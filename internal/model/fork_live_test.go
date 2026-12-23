@@ -17,6 +17,7 @@ import (
 
 // Probe GoHand's fork boundary with synthetic input. Drive one exchange at
 // a time: no tool execution, automatic retries, or implicit history replay.
+// Set GOHAND_FORK_REPLAY_FIRST=1 on alternate runs to reverse the order.
 //
 // GOHAND_LIVE_FORKS=chatgpt go test ./internal/model -run '^TestLiveForkStreams$' -count=1 -v
 // GOHAND_LIVE_FORKS=api_key go test ./internal/model -run '^TestLiveForkStreams$' -count=1 -v
@@ -25,7 +26,9 @@ func TestLiveForkStreams(t *testing.T) {
 	if mode != "chatgpt" && mode != "api_key" {
 		t.Skip("GOHAND_LIVE_FORKS=chatgpt uses plan quota; api_key uses paid API tokens")
 	}
-	c, err := config.New(t.TempDir(), false, nil, Item{"auth": mode, "reasoning_effort": "medium", "max_output_tokens": 256})
+	c, err := config.New(t.TempDir(), false, nil, Item{
+		"model": "gpt-6.1-sol", "auth": mode, "reasoning_effort": "medium", "max_output_tokens": 256,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +124,7 @@ func TestLiveForkStreams(t *testing.T) {
 	}
 	check(base, "READY")
 	delta := user("The turn code is " + turn + ". Call spawn_agent once with context fork and task 'Report the project and turn codes'.")
-	// Vary the first token of each task so the replay doesn't get the
-	// preceding worker's entire task as a warmed prompt.
+	// Vary the first token so the second request can't reuse the entire task.
 	task := func(tag string) Item {
 		return user(tag + ": Reply only with the project code, a colon, then the turn code. Do not call tools.")
 	}
@@ -145,13 +147,31 @@ func TestLiveForkStreams(t *testing.T) {
 	if args, err := spawn.Calls[0].Arguments(); err != nil || args["context"] != "fork" {
 		t.Fatal("expected a fork")
 	}
-	child := run(shared, "child", base.id, delta, task("B"))
-	full := slices.Concat([]Item{prefix}, base.Items, []Item{delta, task("C")})
-	check(run(open(), "replay", "", full...), want)
-	if !named && rejected("child", child.err) {
-		return // The unnamed stream no longer had the pre-spawn response.
+
+	var child reply
+	fork := func(tag string) {
+		t.Helper()
+		child = run(shared, "child", base.id, delta, task(tag))
+		if !named && rejected("child", child.err) {
+			return // Still run the control if the default stream lost the checkpoint.
+		}
+		check(child, want)
 	}
-	check(child, want)
+	replay := func(tag string) {
+		t.Helper()
+		full := slices.Concat([]Item{prefix}, base.Items, []Item{delta, task(tag)})
+		check(run(open(), "replay", "", full...), want)
+	}
+	if os.Getenv("GOHAND_FORK_REPLAY_FIRST") == "1" {
+		replay("B")
+		fork("C")
+	} else {
+		fork("B")
+		replay("C")
+	}
+	if child.err != nil {
+		return // Expected rejection; there is no child branch to continue.
+	}
 
 	// Both branches must still continue from their own response.
 	private := files.ID(4)
