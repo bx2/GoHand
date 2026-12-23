@@ -13,6 +13,7 @@ func TestMermaidReply(t *testing.T) {
 	u := screenApp(t)
 	for _, tc := range []struct{ source, label string }{
 		{readyFlow, "Ready"},
+		{"```mermaid\nsequenceDiagram\nparticipant D as Database\nAgent->>D: save\nD-->>Agent: saved\n```", "Database"},
 		{"```mermaid\ngraph LR\nFoo --o Door\n```", "Door"},
 		{"```mermaid\ngraph TD\nA{Tests pass?} -->|yes| B[Review]\nB --> A\n```", "yes"},
 		{"```mermaid\ngraph LR\nA --> B --> C\n```", "C"},
@@ -198,6 +199,11 @@ func TestMermaidLossyLayout(t *testing.T) {
 		"graph LR\nA -->|yes| B\nA ---|yes| B",
 		"graph LR\nA --> B\nA --- B",
 		"graph LR\nA --> web-server",
+		"graph TD\nA --> D\nC --- D",
+		"sequenceDiagram\nA->B: ping\nB-->A: pong",
+		"sequenceDiagram\nA->+B: start\nB-->-A: done",
+		"sequenceDiagram\nA->> +B: start\nB-->> -A: done",
+		"sequenceDiagram\nA->>B: first\nelse failed\nA->>B: second",
 		"graph LR\nA --> B\nclass",
 	} {
 		if grid := renderMermaid(source, 80); grid != "" {

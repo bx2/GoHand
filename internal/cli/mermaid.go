@@ -149,7 +149,7 @@ func inspectMermaid(input string) (*edgeCheck, bool) {
 		return nil, false
 	}
 	var flow *edgeCheck
-	pairs := make(map[[2]string]bool)
+
 	edges, nodes := 0, 0
 	for line := range strings.SplitSeq(input, "\n") {
 		line = strings.TrimSpace(line)
@@ -166,7 +166,7 @@ func inspectMermaid(input string) (*edgeCheck, bool) {
 				if strings.EqualFold(line, "erDiagram") {
 					return inspectER(input)
 				}
-				return nil, validSequence(input)
+				return inspectSequence(input)
 			}
 			if !flowHeader.MatchString(line) {
 				return nil, false
@@ -195,8 +195,6 @@ func inspectMermaid(input string) (*edgeCheck, bool) {
 		if edges > 12 || nodes > 24 || len(line) > 160 || len(input) > 512 || edges*len(input) > 2500 {
 			return nil, false
 		}
-		var previous string
-		ops := flowEdge.FindAllString(line, -1)
 		for i, part := range parts {
 			part = strings.TrimSpace(part)
 			if i == 1 && len(parts) == 2 && strings.HasPrefix(part, "|") {
@@ -210,46 +208,34 @@ func inspectMermaid(input string) (*edgeCheck, bool) {
 			if part == "end" || strings.Contains(part, "|") || !flowNode.MatchString(part) {
 				return nil, false
 			}
-			id := part
-			if pos := strings.IndexAny(part, "[({"); pos >= 0 {
-				id = part[:pos]
-			}
-			if i > 0 {
-				// An open edge has no head to count if another edge covers it.
-				pair := [2]string{min(previous, id), max(previous, id)}
-				open := ops[i-1] == "---"
-				if wasOpen, seen := pairs[pair]; seen && (wasOpen || open) {
-					return nil, false
-				}
-				pairs[pair] = open
-			}
-			previous = id
 		}
 	}
-	return flow, nodes > 0
+	// Open edges have no head to count and may merge into another route.
+	return flow, nodes > 0 && (edges <= 1 || !strings.Contains(input, "---"))
 }
 
-// mermaidtext ignores lifecycle and activation statements and treats
-// bidirectional arrows as part of the sender's name.
-func validSequence(input string) bool {
+// Only accept sequence forms whose messages survive rendering. Other arrow
+// styles, activation markers and control blocks may be changed or discarded.
+var (
+	seqParticipant = regexp.MustCompile(`^participant\s+[\pL\pN_]+( as .+)?$`)
+	seqMessage     = regexp.MustCompile(`^[\pL\pN_]+\s*--?>>\s*[\pL\pN_]+\s*:.+$`)
+)
+
+func inspectSequence(input string) (*edgeCheck, bool) {
+	check := &edgeCheck{}
 	for line := range strings.SplitSeq(input, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		switch strings.ToLower(fields[0]) {
-		case "activate", "deactivate", "create", "destroy", "title", "acctitle", "accdescr", "links", "link", "properties", "rect", "box":
-			return false
-		case "autonumber":
-			if len(fields) != 1 {
-				return false
-			}
-		}
-		if strings.Contains(line, "<<-") || strings.Contains(line, ">>+") || strings.Contains(line, ">>-") {
-			return false
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.Contains(line, "%%"):
+			return nil, false
+		case line == "", strings.EqualFold(line, "sequenceDiagram"), line == "autonumber", seqParticipant.MatchString(line):
+		case seqMessage.MatchString(line):
+			check.heads++
+		default:
+			return nil, false
 		}
 	}
-	return true
+	return check, check.heads > 0
 }
 
 // ER edges have no arrowheads. Check each label including its cardinalities.
