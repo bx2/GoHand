@@ -90,22 +90,29 @@ Use [the sign-in commands](../README.md#build-and-start) to switch providers. Ch
 | `sessions.progress_updates` | `null` | Use the mode default: on for interactive sessions, off for `-p`. Set `true` or `false` to override. |
 | `api.resend_reasoning` | `null` | Automatically decide whether to resend earlier reasoning fields in Chat Completions. Set `true` or `false` to override. |
 | `api.extra_params` | `{}` | Extra Chat Completions request fields. They can replace generated fields. Not used for Responses. |
-| `models.overrides` | `{}` | Override settings by exact model ID, as shown below. |
+| `models.overrides` | `{}` | Override settings by model ID or access method and model ID. |
 | `models.catalog_url` | `"https://models.dev/api.json"` | Source for `gohand models --sync`. Use `null` or `""` to disable sync. |
 
-For example, increase the window only for GPT-6.3 Astra:
+### Set a budget for one access method
+
+For example, keep a smaller context budget for a Codex subscription without limiting the same model through an OpenAI API key or OpenRouter:
 
 ```json
 {
   "models": {
     "overrides": {
-      "gpt-6.3-astra": {"context_window": 500000}
+      "codex:gpt-6.3-astra": {
+        "context_window": 272000,
+        "context_presets": [272000, 500000, 872000]
+      }
     }
   }
 }
 ```
 
-Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `max_output_tokens`, `max_image_bytes`, and `extra_params`. You can also use `/window` and `/speed` in the terminal.
+Use `codex:gpt-6.3-astra` for a ChatGPT subscription, `openai:gpt-6.3-astra` for direct API access, or `openrouter:openai/gpt-6.3-astra` for OpenRouter. A bare model ID still works. If both entries match, the scoped entry wins for each field it sets. To restrict an existing override to one access method, rename its key rather than copying it.
+
+Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `context_presets`, `max_output_tokens`, `max_image_bytes`, and `extra_params`. Set `context_window` to choose the starting budget. `context_presets` only supplies choices for `/window`. Use positive token counts in increasing order. The first is `default`, the last is `maximum`, and the first intermediate size is `extended`. You can always enter an exact token count.
 
 ## Record requests for debugging
 

@@ -17,8 +17,20 @@ import (
 	"gohand/internal/termui"
 )
 
+func windowApp(t *testing.T, base string) *app {
+	t.Helper()
+	u := sessionApp(t, base)
+	models := Item{config.PersistentModel: Item{"context_presets": []int{272000, 500000, 872000}}, "gpt-6.2-sol": Item{"context_presets": []int{500000, 872000}}}
+	u.opts.settings["model_options"] = models
+	if err := config.Save(u.opts.settings); err != nil {
+		t.Fatal(err)
+	}
+	u.open(session.Session{}, false, true)
+	return u
+}
+
 func TestWindowControls(t *testing.T) {
-	u := sessionApp(t, config.OpenAI)
+	u := windowApp(t, config.OpenAI)
 	u.screen.Width, u.screen.Height = 120, 30
 	if err := files.WriteJSON(config.Path("models.json"), Item{"models": Item{config.PersistentModel: Item{"context_window": 272000}, "gpt-6.2-sol": Item{"context_window": 500000}}}); err != nil {
 		t.Fatal(err)
@@ -40,7 +52,7 @@ func TestWindowControls(t *testing.T) {
 	}
 	check(272000, "50%")
 	u.key("\x1b-")
-	check(272000, "Already at minimum context window for this model")
+	check(272000, "Already at smallest configured preset")
 	u.key("\x1b=")
 	check(500000, "27%/500k")
 	u.submit("/window")
@@ -63,7 +75,7 @@ func TestWindowControls(t *testing.T) {
 	u.key(termui.Enter)
 	check(872000, "16%/872k")
 	u.key(termui.Larger)
-	check(872000, "Already at maximum context window for this model")
+	check(872000, "Already at largest configured preset")
 	u.cancel = func() {}
 	u.key(termui.Smaller)
 	if u.c.Window != 500000 || u.a.Config.Window != 872000 || !strings.Contains(ansi.Strip(u.footer()), "pending") {
@@ -113,7 +125,7 @@ func TestWindowFromCustomSize(t *testing.T) {
 	}{
 		{0, termui.Larger, 500000}, {375000, termui.Larger, 500000}, {375000, termui.Smaller, 272000}, {650000, termui.Smaller, 500000}, {900000, termui.Smaller, 872000},
 	} {
-		u := sessionApp(t, config.OpenAI)
+		u := windowApp(t, config.OpenAI)
 		u.submit("/model " + config.PersistentModel)
 		u.c.Window = tc.from
 		u.key(tc.key)
@@ -124,7 +136,7 @@ func TestWindowFromCustomSize(t *testing.T) {
 }
 
 func TestWindowFlagAndResume(t *testing.T) {
-	u := sessionApp(t, config.OpenAI)
+	u := windowApp(t, config.OpenAI)
 	u.submit("/model " + config.PersistentModel)
 	u.submit("/window extended")
 	for _, args := range [][]string{{"--window=huge"}, {"--window", ""}, {"--window", "status"}} {
@@ -177,12 +189,15 @@ func TestWindowRestartAndDowngrade(t *testing.T) {
 		fmt.Fprint(w, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"reply"}]}],"usage":{"input_tokens":490000,"output_tokens":10}}`)
 	}))
 	defer srv.Close()
-	u := sessionApp(t, srv.URL)
+	u := windowApp(t, srv.URL)
 	// This test exercises a personal preference, not an endpoint override.
 	u.opts.settings["api_base"] = srv.URL
+	u.opts.settings.Get("model_options")["small-no-presets"] = Item{"context_window": 272000}
 	if err := config.Save(u.opts.settings); err != nil {
 		t.Fatal(err)
 	}
+	// Include the custom model in the session snapshot, not just the UI.
+	u.open(session.Session{}, false, true)
 	u.screen.Width, u.screen.Height = 110, 30
 	u.submit("/model " + config.PersistentModel)
 	u.submit("/window maximum")
@@ -235,6 +250,9 @@ func TestWindowRestartAndDowngrade(t *testing.T) {
 	}
 	if _, err := restart("--window", "extended"); err == nil || !strings.Contains(err.Error(), "/compact") {
 		t.Fatal(err)
+	}
+	if _, err := restart("--model", "small-no-presets"); err == nil || !strings.Contains(err.Error(), "/compact") {
+		t.Fatal("missing window guard without presets", err)
 	}
 	resumed, err := restart()
 	if err != nil {

@@ -101,8 +101,8 @@ func (c Config) supportedTier() string {
 type speedOverride struct{ model, original string }
 
 func (c Config) speedScope() string {
-	if c.ModelOptions.Get(c.Model)["service_tier"] != nil {
-		return c.Model
+	if c.Options()["service_tier"] != nil {
+		return c.OptionKey()
 	}
 	return ""
 }
@@ -147,8 +147,10 @@ func (c *Config) SetSpeed(speed string) error {
 	}
 	// Keep an explicit per-model preference local to that model. Copy the
 	// maps so a rejected session update can't change the active settings.
-	if opts := c.ModelOptions.Get(c.Model); opts["service_tier"] != nil {
-		c.ModelOptions = c.ModelOptions.With(obj.Object{c.Model: opts.With(obj.Object{"service_tier": c.Tier})})
+	key := c.OptionKey()
+	opts := c.ModelOptions.Get(key)
+	if opts["service_tier"] != nil || c.ModelOptions.Get(c.Model)["service_tier"] != nil {
+		c.ModelOptions = c.ModelOptions.With(obj.Object{key: opts.With(obj.Object{"service_tier": c.Tier})})
 	} else if c.Defaults != nil {
 		c.Defaults = c.Defaults.With(obj.Object{"service_tier": c.Tier})
 	}

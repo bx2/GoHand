@@ -16,8 +16,10 @@ import (
 	"gohand/internal/obj"
 )
 
+// Version is set by build.sh at link time.
+var Version = "dev"
+
 const (
-	Version               = "0.1.0"
 	Responses             = "openai-responses"
 	Chat                  = "openai-chat"
 	OpenAI                = "https://api.openai.com/v1"
@@ -143,6 +145,7 @@ type Config struct {
 	IdleMS         int          `json:"stream_idle_timeout_ms"`
 	Steering       any          `json:"mid_turn_steering,omitempty"`
 	Compaction     obj.Object   `json:"compaction,omitempty"`
+	OptionScope    string       `json:"model_option_scope,omitempty"`
 	ModelOptions   obj.Object   `json:"model_options,omitempty"`
 	Defaults       obj.Object   `json:"model_defaults,omitempty"`
 
@@ -182,6 +185,87 @@ func (c Config) APIKeyEnv() string {
 	return ""
 }
 
+// UsesChatGPT is shared with auth.Store.Kind so automatic sign-in and
+// option lookup agree even when a custom key takes precedence over a plan.
+func (c Config) UsesChatGPT(hasPlan, hasKey bool) bool {
+	if c.Provider != Responses || strings.TrimRight(c.Base, "/") != OpenAI {
+		return false
+	}
+	switch c.Auth {
+	case "chatgpt":
+		return true
+	case "", "auto":
+		return hasPlan && (c.APIKeyEnv() == "OPENAI_API_KEY" || !hasKey)
+	}
+	return false
+}
+
+func (c Config) optionScope() string {
+	switch {
+	case c.MatchesEndpoint(obj.Object{"provider": "openrouter"}):
+		return "openrouter"
+	case !c.MatchesEndpoint(obj.Object{"provider": "openai"}):
+		return ""
+	}
+	// Read only the fields needed for automatic selection. auth imports
+	// config, and no credentials should ever become part of a Config.
+	var store struct {
+		Active   string `json:"active"`
+		Accounts map[string]struct {
+			Plan    bool   `json:"plan_usage"`
+			Refresh string `json:"refresh_token"`
+		} `json:"accounts"`
+		Keys map[string]string `json:"api_keys"`
+	}
+	if c.Auth == "auto" || c.Auth == "" {
+		if c.OptionScope == "codex" || c.OptionScope == "openai" {
+			return c.OptionScope
+		}
+		if err := files.ReadJSON(Path("auth.json"), &store); err != nil {
+			return "openai"
+		}
+	}
+	a := store.Accounts[store.Active]
+	env := c.APIKeyEnv()
+	if c.UsesChatGPT(a.Plan && a.Refresh != "", os.Getenv(env) != "" || store.Keys[env] != "") {
+		return "codex"
+	}
+	return "openai"
+}
+
+// CheckScope protects writes from an auto-auth change in another terminal.
+func (c Config) CheckScope() error {
+	previous := c.OptionScope
+	c.OptionScope = ""
+	if previous != "" && previous != c.optionScope() {
+		return errors.New("the session login changed; reopen the session before continuing")
+	}
+	return nil
+}
+
+func (c Config) OptionKey() string {
+	if scope := c.optionScope(); scope != "" {
+		return scope + ":" + c.Model
+	}
+	return c.Model
+}
+
+func (c Config) Options() obj.Object {
+	return c.ModelOptions.Get(c.Model).With(c.ModelOptions.Get(c.OptionKey()))
+}
+
+// ScopedOptions excludes bare model IDs that belong to a different endpoint.
+func ScopedOptions(options obj.Object) obj.Object {
+	out := obj.Object{}
+	for key, v := range options {
+		prefix, _, ok := strings.Cut(key, ":")
+		if ok && (prefix == "codex" || prefix == "openai" || prefix == "openrouter") {
+			out[key] = v
+		}
+	}
+	return out
+}
+
 func (c Config) Check() error {
 	if c.Provider != Responses && c.Provider != Chat {
 		return fmt.Errorf("unsupported provider %q (choose openai-responses or openrouter)", c.Provider)
@@ -216,7 +300,16 @@ func Read(path string) (Config, error) {
 		return c, err
 	}
 	c.Provider = Provider(c.Provider)
-	c.RefreshWindow()
+	previous := c.OptionScope
+	c.OptionScope = ""
+	c.OptionScope = c.optionScope()
+	if previous != "" && previous != c.OptionScope {
+		if err := c.SetModel(c.Model); err != nil {
+			return c, err
+		}
+	} else {
+		c.RefreshWindow()
+	}
 	return c, c.Check()
 }
 
@@ -234,6 +327,8 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 	keys := []string{"system_prompt_path", "global_agents_path", "reasoning_effort", "max_cost_usd", "bash_timeout_s", "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates", "send_reasoning"}
 	if Provider(settings.String("provider")) == name {
 		keys = append(keys, "api_base", "auth", "api_key_env", "model", "request_extra", "max_output_tokens", "context_window", "image_max_bytes", "model_options", "service_tier")
+	} else {
+		c.ModelOptions = ScopedOptions(settings.Get("model_options"))
 	}
 	if interactive {
 		c.MaxTurns = 0
@@ -277,6 +372,7 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 
 // WithEndpoint keeps session policy but discards overrides tied to the old provider.
 func (c Config) WithEndpoint(dst Config) Config {
+	c.OptionScope = dst.OptionScope
 	c.Provider, c.Base, c.KeyEnv, c.Auth = dst.Provider, dst.Base, dst.KeyEnv, dst.Auth
 	c.Model, c.Effort, c.Window, c.Tier = dst.Model, dst.Effort, dst.Window, dst.Tier
 	c.MaxOutput, c.ImageLimit, c.Extra = dst.MaxOutput, dst.ImageLimit, dst.Extra
@@ -289,6 +385,8 @@ func (c Config) WithEndpoint(dst Config) Config {
 
 func (c *Config) SetModel(name string) error {
 	c.Model = name
+	c.OptionScope = ""
+	c.OptionScope = c.optionScope()
 	c.Window = c.Defaults.Int("context_window")
 	if c.Defaults["service_tier"] != nil {
 		c.Tier = c.Defaults.String("service_tier")
@@ -298,7 +396,7 @@ func (c *Config) SetModel(name string) error {
 		if opts == nil {
 			opts = obj.Object{}
 		}
-		for k, v := range c.ModelOptions.Get(name).Pick("reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes", "service_tier", "request_extra") {
+		for k, v := range c.Options().Pick("reasoning_effort", "context_window", "max_output_tokens", "image_max_bytes", "service_tier", "request_extra") {
 			if v != nil {
 				opts[k] = v
 			}
@@ -312,7 +410,7 @@ func (c *Config) SetModel(name string) error {
 		}
 	}
 	if c.Window == 0 {
-		c.Window = Window(name)
+		c.Window = c.catalogWindow()
 	}
 	// Never substitute another paid tier on a model change. Keep the
 	// preference in Defaults so switching back restores it.

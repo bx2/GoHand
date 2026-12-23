@@ -312,7 +312,7 @@ func TestWindowIncreaseBetweenSummaryParts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := a.Config.SetWindow("default"); err != nil {
+	if err := a.Config.SetWindow("272000"); err != nil {
 		t.Fatal(err)
 	}
 	a.items = []Item{
@@ -321,7 +321,7 @@ func TestWindowIncreaseBetweenSummaryParts(t *testing.T) {
 	}
 	a.Notify = func(kind string, d Item) {
 		if kind == "usage" {
-			if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "maximum"}); err != nil {
+			if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "872000"}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -358,7 +358,7 @@ func TestShrinkChecksDestinationEstimate(t *testing.T) {
 func TestInputAfterShrinkValidation(t *testing.T) {
 	for _, next := range []bool{false, true} {
 		a, _ := conversation(t, Item{"model": config.PersistentModel, "context_window": 872000})
-		if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "default"}); err != nil {
+		if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "272000"}); err != nil {
 			t.Fatal(err)
 		}
 		a.Session.State.Context = 240000
@@ -400,7 +400,7 @@ func TestShrinkChecksLiveContextAtDrain(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			preset("default")
+			preset("272000")
 			if err := a.withWriter(func() error { a.applyPendingSettings(); return nil }); err != nil || a.Config.Window != 272000 {
 				t.Fatal("shrink failed", err)
 			}
@@ -417,7 +417,7 @@ func TestShrinkChecksLiveContextAtDrain(t *testing.T) {
 			}
 			a.Queue(Message{Text: large})
 			if scenario == "expanded" {
-				preset("maximum")
+				preset("872000")
 				if r := a.FinishSettings(); r.Err != nil {
 					t.Fatal(r.Err)
 				}
@@ -460,7 +460,7 @@ func TestWindowRecheckKeepsDowngrade(t *testing.T) {
 	a, _ := conversation(t, Item{"model": config.PersistentModel, "service_tier": "fast", "context_window": 872000})
 	// The runtime check passes but the writer's check against the larger
 	// saved window rejects the same edit, as with input arriving mid-save.
-	if err := a.Config.SetWindow("default"); err != nil {
+	if err := a.Config.SetWindow("272000"); err != nil {
 		t.Fatal(err)
 	}
 	a.Session.State.Context = 254000
@@ -468,7 +468,7 @@ func TestWindowRecheckKeepsDowngrade(t *testing.T) {
 	a.Session.State.Prefix = fingerprint(a.items)
 	a.Session.State.Count = len(a.items)
 	a.Queue(Message{Text: strings.Repeat("late ", 8000)})
-	if _, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: a.Config.Model, Speed: "standard", Window: "default"}); err != nil {
+	if _, err := a.QueueSettings(a.Config, Settings{Switch: true, Model: a.Config.Model, Speed: "standard", Window: "272000"}); err != nil {
 		t.Fatal(err)
 	}
 	r := a.FinishSettings()
@@ -499,7 +499,7 @@ func TestSwitchAfterShrinkChecksDestinationEstimate(t *testing.T) {
 			a.Notify = func(kind string, d Item) {
 				switch kind {
 				case "tool_start":
-					if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "default"}); err != nil {
+					if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "272000"}); err != nil {
 						t.Fatal(err)
 					}
 					if when == "same batch" {
@@ -529,7 +529,7 @@ func TestRejectionCannotRepricePendingSwitch(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer lock.Close()
-			first, err := a.QueueSettings(a.Config, Settings{Model: config.PersistentModel, Switch: true, Speed: "standard", Window: "default"})
+			first, err := a.QueueSettings(a.Config, Settings{Model: config.PersistentModel, Switch: true, Speed: "standard", Window: "272000"})
 			if err != nil {
 				t.Fatal(err)
 			}

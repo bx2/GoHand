@@ -12,7 +12,7 @@ import (
 func (u *app) chooseLevel(title, sub string, choices []choice, index int, done func(int, string)) {
 	c := u.c
 	u.choose(title, sub, choices, index, func(i int, value string) {
-		if i >= 0 && (c.Model != u.c.Model || c.Provider != u.c.Provider || c.Base != u.c.Base) {
+		if i >= 0 && (c.Model != u.c.Model || c.Provider != u.c.Provider || c.Base != u.c.Base || c.OptionScope != u.c.OptionScope) {
 			u.show("Model changed · reopen the picker")
 			return
 		}

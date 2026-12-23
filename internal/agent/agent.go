@@ -367,6 +367,9 @@ func (a *Agent) request() model.Request {
 }
 
 func (a *Agent) checkUpdate(c config.Config, explicitModel bool) error {
+	if err := c.CheckScope(); err != nil {
+		return err
+	}
 	if err := c.Check(); err != nil {
 		return err
 	}
@@ -476,15 +479,28 @@ func (a *Agent) UpdateAuth(c config.Config) error {
 		if err != nil {
 			return err
 		}
-		saved.Auth, saved.KeyEnv, saved.ProviderAuth = c.Auth, c.KeyEnv, c.ProviderAuth
+		// Resolve both selections independently. The running session may be
+		// using a temporary model or speed which must not be written to disk.
+		next := a.Config
+		for _, target := range []*config.Config{&next, &saved} {
+			target.Auth, target.KeyEnv, target.ProviderAuth = c.Auth, c.KeyEnv, c.ProviderAuth
+			if target.CheckScope() != nil {
+				if err := target.SetModel(target.Model); err != nil {
+					return err
+				}
+			}
+		}
+		if err := a.checkUpdate(next, false); err != nil {
+			return err
+		}
 		if err := saved.Check(); err != nil {
 			return err
 		}
 		if err := a.Session.SaveConfig(saved); err != nil {
 			return err
 		}
-		changed := a.Config.Auth != c.Auth || a.Config.KeyEnv != c.KeyEnv
-		a.Config.Auth, a.Config.KeyEnv, a.Config.ProviderAuth = c.Auth, c.KeyEnv, c.ProviderAuth
+		changed := a.Config.Auth != c.Auth || a.Config.KeyEnv != c.KeyEnv || a.Config.OptionScope != next.OptionScope
+		a.Config = next
 		if changed {
 			a.Client.Close()
 			a.retireWorkers()

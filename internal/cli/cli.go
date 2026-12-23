@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -36,7 +37,7 @@ Usage: gohand [options] ["first message"]
       --fork             resume a copy, leaving the original alone
       --model ID         override the session model
       --effort LEVEL     none, low, medium, high, xhigh, max, persistent
-      --window PRESET    default, extended, maximum (supported OpenAI models)
+      --window SIZE      local token budget or configured preset
       --speed MODE       standard, fast, ultrafast (supported OpenAI models)
       --actors N         start N idle workers (0–64; default 0, on-demand only)
       --private-lines    allow paid private branches of active agents
@@ -170,7 +171,9 @@ scan:
 		switch o.flags.String("window") {
 		case "default", "extended", "maximum":
 		default:
-			return o, errors.New("--window requires default, extended, or maximum")
+			if n, err := strconv.Atoi(o.flags.String("window")); err != nil || n <= 0 {
+				return o, errors.New("--window requires a positive token count or default, extended, or maximum")
+			}
 		}
 	}
 	if f.Changed("speed") {

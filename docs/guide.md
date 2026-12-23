@@ -129,20 +129,17 @@ The bottom bar shows `◉ 70%/272k · ⚡ 1.42s · ♻ 96.9%` when there's room.
 
 ## Change the context window
 
-Enter `/window` to choose how much conversation GoHand can keep before it summarizes older messages. You can also enter `/window extended` directly. Press `Alt+-` (minus) to go down one step or `Alt+=` (equals) to go up. At either end, GoHand shows a notice instead of wrapping around.
+Enter `/window 500000` to set GoHand’s local context budget to 500,000 tokens. This changes when GoHand summarizes older messages, not the model’s actual capacity.
 
-| OpenAI Responses model | `default` | `extended` | `maximum` |
-| --- | ---: | ---: | ---: |
-| GPT-6.3 Astra | 272K | 500K | 872K |
-| GPT-6.2 Sol | 500K | — | 872K |
+If you [configure presets](configuration.md#set-a-budget-for-one-access-method), enter `/window` to choose one. Press `Alt+-` (minus) to go down one step or `Alt+=` (equals) to go up.
 
 In the bottom bar, `70%/272k` means you’ve used 70% of a 272,000-token window. Enter `/usage` for token counts.
 
 A larger window doesn't raise your account's input limit or restore messages already summarized. [Longer requests can cost more](https://developers.openai.com/api/docs/pricing).
 
-**Switch to a smaller window.** Enter `/window default` or choose a smaller preset. GoHand checks the estimated conversation size plus space for the reply (16,384 tokens by default). For example, 490K tokens plus that reserve won't fit in 500K. GoHand keeps the larger window without dropping messages or calling the model. To make room, enter `/compact` while the larger window is active, then try again. Summarizing uses model tokens.
+**Switch to a smaller window.** Enter a smaller token count or choose a smaller preset. GoHand checks the estimated conversation size plus space for the reply (16,384 tokens by default). For example, 490K tokens plus that reserve won't fit in 500K. GoHand keeps the larger window without dropping messages or calling the model. To make room, enter `/compact` while the larger window is active, then try again. Summarizing uses model tokens.
 
-**Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model. To set the window for just one session, use `gohand --model gpt-6.3-astra --window extended` or `gohand --resume ID --window maximum`.
+**Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model and access method. To set the window for just one session, use `gohand --model gpt-6.3-astra --window 500000` or `gohand --resume ID --window 872000`.
 
 ## Explore a topic without interrupting the conversation
 

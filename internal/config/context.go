@@ -297,7 +297,7 @@ func Commands(c Config) map[string]Command {
 	for _, s := range Skills(c.Dir, c.Project) {
 		name := strings.ToLower(s.Name)
 		if commandName.MatchString(name) {
-			out[name] = Command{obj.Clip(s.Description, 200), "Use the `" + name + "` skill: read " + s.Path + " first and follow it.\n\n$ARGUMENTS"}
+			out["skill:"+name] = Command{obj.Clip(s.Description, 200), "Use the `" + name + "` skill: read " + s.Path + " first and follow it.\n\n$ARGUMENTS"}
 		}
 	}
 	roots := []string{Path("commands")}

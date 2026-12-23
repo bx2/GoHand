@@ -150,6 +150,12 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 	if saved.Provider != c.Provider || saved.Base != c.Base || !selectModel && saved.Model != cmp.Or(a.resumeFrom, c.Model) {
 		return errors.New("the saved model or provider differs; reopen the session before changing levels")
 	}
+	if err := c.CheckScope(); err != nil {
+		return err
+	}
+	if saved.Auth != c.Auth || saved.KeyEnv != c.KeyEnv || saved.OptionScope != c.OptionScope {
+		return errors.New("the saved login differs; reopen the session before changing levels")
+	}
 	previous := saved
 	if saved.Model != c.Model {
 		if err := saved.SetModel(c.Model); err != nil {
@@ -171,7 +177,7 @@ func (a *Agent) saveLevelsLocked(c config.Config, selectModel bool, fields ...st
 		case "service_tier":
 			err = saved.SetSpeed(c.Speed())
 		case "context_window":
-			err = saved.SetWindow(c.WindowName())
+			saved.SetWindowTokens(c.Window)
 		case "reasoning_effort":
 			saved.Effort = c.Effort
 		default:
@@ -216,6 +222,10 @@ type SettingsResult struct {
 // may already contain new input and tool results not yet written to disk.
 func (a *Agent) applySettings(p *PendingSettings) SettingsResult {
 	r := SettingsResult{Change: p}
+	if p.Preview.OptionScope != a.Config.OptionScope {
+		r.Config, r.Err = a.Config, errors.New("the login changed; reopen the session before changing levels")
+		return r
+	}
 	// The UI may have queued this batch while its predecessor was still
 	// validating. Resolve inherited levels against committed settings, not
 	// a rejected model's provisional defaults. Preserve the original identity

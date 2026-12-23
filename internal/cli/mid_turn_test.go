@@ -15,6 +15,7 @@ import (
 	"gohand/internal/config"
 	"gohand/internal/model"
 	"gohand/internal/obj"
+	"gohand/internal/session"
 	"gohand/internal/termui"
 )
 
@@ -39,7 +40,7 @@ func settingsApp(t *testing.T) (*app, func() Item, func(Item, int)) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	u := sessionApp(t, srv.URL)
+	u := windowApp(t, srv.URL)
 	t.Cleanup(u.interrupt)
 	u.screen.Width, u.screen.Height = 100, 30
 	u.opts.settings["api_base"] = srv.URL
@@ -680,7 +681,13 @@ func TestRejectedDraftsNeedSeparateConfirmation(t *testing.T) {
 	u.submit("first")
 	request()
 	u.submit("/window default")
-	u.submit("/review")
+	if err := os.MkdirAll(config.Path("commands"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.Path("commands", "task.md"), []byte("summarize the pending changes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	u.submit("/task")
 	u.submit("/init")
 	first, second := u.queued[0].Text, u.queued[1].Text
 	u.key(termui.Paste + "/qui")
@@ -690,7 +697,7 @@ func TestRejectedDraftsNeedSeparateConfirmation(t *testing.T) {
 	reply(model.Assistant(config.Responses, "finished"), 490000)
 	finishImageTurn(t, u)
 	rows, _, _ := u.bottom()
-	if len(u.menu) != 0 || u.editor.Text != "/review" || !strings.Contains(visibleLines(rows), "2 more unsent") {
+	if len(u.menu) != 0 || u.editor.Text != "/task" || !strings.Contains(visibleLines(rows), "2 more unsent") {
 		t.Fatal("lost draft boundaries or stale menu", u.editor.Text, u.menu, visibleLines(rows))
 	}
 	u.key(termui.Enter)
@@ -1812,6 +1819,10 @@ func TestResumedFallbackEffortFollowsModelSwitch(t *testing.T) {
 	for _, flag := range []string{"", "low"} {
 		t.Run("override="+flag, func(t *testing.T) {
 			u, request, reply := settingsApp(t)
+			// Without model options a switch inherits the fitted effort rather
+			// than reloading a configured default.
+			delete(u.opts.settings, "model_options")
+			u.open(session.Session{}, false, true)
 			u.submit("/model " + config.PersistentModel + " persistent")
 			if !u.c.Persistent() {
 				t.Fatal("expected persistent startup model", u.c.Model, u.c.Effort)
@@ -1913,7 +1924,7 @@ func TestRecalledLiteralIsNotTheAttachedDraft(t *testing.T) {
 }
 
 func TestFirstQueuedPromptIncludesInstructionsInWindowCheck(t *testing.T) {
-	u := sessionApp(t, "http://127.0.0.1:1")
+	u := windowApp(t, "http://127.0.0.1:1")
 	u.screen.Width, u.screen.Height = 100, 30
 	u.submit("/model " + config.PersistentModel)
 	u.submit("/window extended")

@@ -17,7 +17,7 @@ func TestWindowPresetCompaction(t *testing.T) {
 		compact bool
 	}{{"default", true}, {"extended", false}, {"maximum", false}} {
 		t.Run(tc.name, func(t *testing.T) {
-			a, requests := conversation(t, Item{"model": config.PersistentModel, "compaction": Item{"reserve_tokens": 262000, "keep_recent_tokens": 1}}, []Item{say("ok")}, []Item{say("answer")})
+			a, requests := conversation(t, Item{"model": config.PersistentModel, "model_options": Item{config.PersistentModel: Item{"context_presets": []int{272000, 500000, 872000}}}, "compaction": Item{"reserve_tokens": 262000, "keep_recent_tokens": 1}}, []Item{say("ok")}, []Item{say("answer")})
 			c := a.Config
 			if err := c.SetWindow(tc.name); err != nil {
 				t.Fatal(err)
@@ -45,7 +45,7 @@ func TestWindowPresetCompaction(t *testing.T) {
 }
 
 func TestWindowShrinkAfterCompaction(t *testing.T) {
-	a, req := conversation(t, Item{"model": config.PersistentModel, "compaction": Item{"keep_recent_tokens": 1}},
+	a, req := conversation(t, Item{"model": config.PersistentModel, "model_options": Item{config.PersistentModel: Item{"context_presets": []int{272000, 500000, 872000}}}, "compaction": Item{"keep_recent_tokens": 1}},
 		[]Item{say(strings.Repeat("earlier ", 1500))}, []Item{say("recent")}, []Item{say("short summary")}, []Item{say("prefix summary")})
 	c := a.Config
 	if err := c.SetWindow("maximum"); err != nil {
@@ -103,7 +103,7 @@ func TestWindowShrinkAfterCompaction(t *testing.T) {
 }
 
 func TestWindowGuardIncludesOfflineEdit(t *testing.T) {
-	a, req := conversation(t, Item{"model": config.PersistentModel, "context_window": 500000, "compaction": Item{"reserve_tokens": 262000}})
+	a, req := conversation(t, Item{"model": config.PersistentModel, "model_options": Item{config.PersistentModel: Item{"context_presets": []int{272000, 500000, 872000}}}, "context_window": 500000, "compaction": Item{"reserve_tokens": 262000}})
 	if err := a.AddContext("small"); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestWindowGuardIncludesOfflineEdit(t *testing.T) {
 func TestWindowChangeChecksSavedLimit(t *testing.T) {
 	a, _ := conversation(t, Item{"model": config.PersistentModel, "context_window": 272000})
 	other := a.Config
-	if err := other.SetWindow("maximum"); err != nil {
+	if err := other.SetWindow("872000"); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Session.SaveConfig(other); err != nil {
@@ -135,7 +135,7 @@ func TestWindowChangeChecksSavedLimit(t *testing.T) {
 	}
 	a.Session.State.Context = 490000
 	a.Queue(Message{Text: "wait for approval"})
-	if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "extended", Speed: "standard"}); err != nil {
+	if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "500000", Speed: "standard"}); err != nil {
 		t.Fatal(err)
 	}
 	r := a.FinishSettings()
@@ -151,7 +151,7 @@ func TestSwitchSavesThePreviewedWindow(t *testing.T) {
 	if err := other.SetModel(config.PersistentModel); err != nil {
 		t.Fatal(err)
 	}
-	if err := other.SetWindow("default"); err != nil {
+	if err := other.SetWindow("272000"); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Session.SaveConfig(other); err != nil {
@@ -177,7 +177,7 @@ func TestEditedContextFitsBothWindowChecks(t *testing.T) {
 	if err := files.WriteJSON(a.Session.File(session.TranscriptFile), Item{"items": []Item{}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "default"}); err != nil {
+	if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "272000"}); err != nil {
 		t.Fatal(err)
 	}
 	if r := a.FinishSettings(); r.Err != nil {

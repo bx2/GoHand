@@ -6,14 +6,16 @@ It is a standalone coding agent for the terminal. It connects to GPT with a Chat
 
 ## Build and start
 
-Use Go 1.27.5 or later, Bash or `sh`, and a Unix terminal.
+Use Git, Go 1.27.5 or later, Bash or `sh`, and a Unix terminal.
 
 1. From this directory, build the executable:
 
    ```sh
-   go build -o gohand ./cmd/gohand
+   ./build.sh
    ./gohand --version
    ```
+
+   A clean release build shows the Git tag (for example, `0.1.0`). Later builds include the commit count and short hash (`0.1.0-12-gabc1234`). Uncommitted changes to tracked files add `-dirty`. Without Git history or when building directly with `go build`, the version is `dev`.
 
    Alternatively, [install with Fish](#install-and-update-with-fish) and use `gohand` instead of `./gohand` in the following steps.
 
@@ -42,7 +44,7 @@ Run these commands once in Fish. If your checkout is elsewhere, replace `$HOME/P
 mkdir -p "$HOME/.local/bin"
 fish_add_path "$HOME/.local/bin"
 alias --save ghd gohand
-alias --save ghd-update 'env GOBIN="$HOME/.local/bin" go -C "$HOME/Projects/GoHand" install ./cmd/gohand'
+alias --save ghd-update 'env GOBIN="$HOME/.local/bin" "$HOME/Projects/GoHand/build.sh" install'
 ghd-update
 ghd --version
 ```
@@ -51,7 +53,7 @@ You should see `gohand` and a version number. Run `gohand` or `ghd` from any fol
 
 After changing the code or merging a branch, run `ghd-update` from any folder. It rebuilds the installed command from that checkout, including uncommitted changes. It doesn’t pull from Git or replace `./gohand` in the repository. Restart GoHand to use the new build.
 
-For other shells, add `~/.local/bin` to your `PATH` and run `env GOBIN="$HOME/.local/bin" go install ./cmd/gohand` from the repository to install or update GoHand.
+For other shells, add `~/.local/bin` to your `PATH` and run `env GOBIN="$HOME/.local/bin" ./build.sh install` from the repository to install or update GoHand.
 
 ## Verify the build
 
