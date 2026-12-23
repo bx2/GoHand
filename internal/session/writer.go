@@ -60,11 +60,20 @@ func (s Session) RecordRewind(index int) error {
 	return appendEvent(s.File(HistoryFile), checkpoint, boundary)
 }
 
-// WithTranscriptBackup protects both files during rewind. The writer replaces
+// RecordSwitch commits any between-turn edit and the converted checkpoint together.
+func (s Session) RecordSwitch(edit Event) error {
+	checkpoint := s.record("checkpoint", Event{"state": s.State, "status": s.Status})
+	if edit != nil {
+		return appendEvent(s.File(HistoryFile), s.record("context_edit", edit), checkpoint)
+	}
+	return appendEvent(s.File(HistoryFile), checkpoint)
+}
+
+// WithTranscriptBackup protects rewind and provider changes. The writer replaces
 // files by rename, so hard links retain the originals without copying a long
 // transcript. Roll back only entries that actually changed.
-func (s Session) WithTranscriptBackup(write func() error) error {
-	backup, err := os.MkdirTemp(s.Path, ".rewind-*")
+func (s Session) WithTranscriptBackup(includeConfig bool, write func() error) error {
+	backup, err := os.MkdirTemp(s.Path, ".transcript-*")
 	if err != nil {
 		return err
 	}
@@ -75,6 +84,9 @@ func (s Session) WithTranscriptBackup(write func() error) error {
 		}
 	}()
 	names := []string{TranscriptFile, RecoveryFile}
+	if includeConfig {
+		names = append(names, "config.json")
+	}
 	for _, name := range names {
 		if err := os.Link(s.File(name), filepath.Join(backup, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
