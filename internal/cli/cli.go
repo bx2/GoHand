@@ -48,8 +48,8 @@ Usage: gohand [options] ["first message"]
       --version          show version
 
 Commands:
-  login [chatgpt|openai|openrouter]   sign in or save a key
-  logout [chatgpt|openai|openrouter]  revoke sign-in or forget a saved key
+  auth [chatgpt|openai|openrouter]        add a wallet: ChatGPT sign-in or an API key
+  auth forget [chatgpt|openai|openrouter] remove a wallet: revoke or forget it
   status                              show the credentials available
   models                              list models or update the catalog
   sessions                            list, export or remove sessions
@@ -83,7 +83,7 @@ func flags(name string) *pflag.FlagSet {
 
 func subcommand(name string) bool {
 	switch name {
-	case "login", "logout", "status", "models", "sessions", "trace", "skills", "mcp", "stats", "doctor", "gc", "check", "acp", "update":
+	case "auth", "status", "models", "sessions", "trace", "skills", "mcp", "stats", "doctor", "gc", "check", "acp", "update":
 		return true
 	}
 	return false

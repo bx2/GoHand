@@ -40,7 +40,7 @@ func TestProviderChangeIsForNewSessions(t *testing.T) {
 	if err != nil || fresh.Base != config.OpenRouter {
 		t.Fatal(fresh, err)
 	}
-	u.logout()
+	u.auth()
 	if u.panel == nil || u.panel.Choices[u.panel.Index].Label != "Keep everything" {
 		t.Fatal(u.panel)
 	}

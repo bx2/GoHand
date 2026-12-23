@@ -37,8 +37,7 @@ var builtins = []choice{
 	{Label: "/speed", Hint: "choose a supported OpenAI speed: standard, fast, or ultrafast"},
 	{Label: "/window", Hint: "set a local context budget in tokens or choose a preset"},
 	{Label: "/usage", Hint: "tokens, cost, cache reuse and response timing"},
-	{Label: "/login", Hint: "sign in with ChatGPT, or save an OpenAI or OpenRouter API key"},
-	{Label: "/logout", Hint: "remove the ChatGPT sign-in or a saved API key"},
+	{Label: "/auth", Hint: "manage your wallets: ChatGPT sign-in and saved API keys"},
 	{Label: "/mcp", Hint: "your MCP servers and their tools"},
 	{Label: "/skills", Hint: "the skills a new session here is told about"},
 	{Label: "/theme", Hint: "dark or light colours, or auto (the terminal's)"},
@@ -261,10 +260,8 @@ func (u *app) slash(cmd, arg string) bool {
 		}
 	case "/mcp":
 		u.mcpTools(arg)
-	case "/login":
-		u.login()
-	case "/logout":
-		u.logout()
+	case "/auth":
+		u.auth()
 	}
 	return true
 }
@@ -345,9 +342,42 @@ func (u *app) setModel(value string) {
 		return
 	}
 	name := parts[0]
-	if prefix, id, ok := strings.Cut(name, ":"); ok && (prefix == "openai" || prefix == "openrouter" || prefix == modelProvider(c)) {
+	if prefix, id, ok := strings.Cut(name, ":"); ok && (prefix == "openai" || prefix == "openrouter" || prefix == "codex" || prefix == modelProvider(c)) {
 		name = id
-		if prefix != modelProvider(c) {
+		wallet := ""
+		switch prefix {
+		case "codex":
+			wallet = "chatgpt"
+		case "openai":
+			wallet = "api_key"
+		}
+		if wallet != "" {
+			dst, err := u.modelEndpoint("openai")
+			if err == nil {
+				switch wallet {
+				case "chatgpt":
+					dst.Auth, dst.KeyEnv = "chatgpt", ""
+				default:
+					// A session may pin its own key for this endpoint; keep it.
+					if dst.Auth != "api_key" || dst.KeyEnv == "" {
+						dst.KeyEnv = dst.APIKeyEnv()
+					}
+					dst.Auth = "api_key"
+				}
+				bind := maps.Clone(dst.ProviderAuth)
+				if bind == nil {
+					bind = make(map[string]config.EndpointAuth)
+				}
+				bind["openai"] = config.EndpointAuth{Auth: dst.Auth, KeyEnv: dst.KeyEnv}
+				dst.ProviderAuth = bind
+				err = auth.Problem(dst)
+			}
+			if err != nil {
+				u.error(err)
+				return
+			}
+			c = dst
+		} else if prefix != modelProvider(c) {
 			dst, err := u.modelEndpoint(prefix)
 			if err == nil {
 				err = auth.Problem(dst)
@@ -411,9 +441,54 @@ func (u *app) modelPicker() {
 	}
 	u.work("Reading models", func(ctx context.Context) completion {
 		var values, warnings []string
+		officialOpenAI := func(dst config.Config) bool {
+			return dst.Provider == config.Responses && strings.TrimRight(dst.Base, "/") == config.OpenAI
+		}
+		plan := store.Account()
+		planned := plan != nil && plan.Refresh != ""
 		for i, dst := range endpoints {
 			prefix := modelProvider(dst) + ":"
 			var ids []string
+			// The official OpenAI endpoint can bill either wallet: split its
+			// list into codex: (ChatGPT plan) and openai: (API credits) when
+			// both credentials exist, so /model picks the payer directly.
+			var sections []config.Config
+			if officialOpenAI(dst) {
+				if planned {
+					planView := dst
+					planView.Auth = "chatgpt"
+					sections = append(sections, planView)
+				}
+				keyView := dst
+				keyView.Auth = "api_key"
+				if store.Key(keyView.APIKeyEnv()) != "" {
+					sections = append(sections, keyView)
+				}
+			}
+			if len(sections) > 0 {
+				for _, view := range sections {
+					scope := "openai"
+					if view.Auth == "chatgpt" {
+						scope = "codex"
+					}
+					rows, err := model.Models(ctx, view)
+					if ctx.Err() != nil {
+						return func() queueAction { return restoreDraft }
+					}
+					if err != nil {
+						warnings = append(warnings, scope+":"+prefix+" "+model.DiscoveryError(err))
+					}
+					for _, r := range rows {
+						values = append(values, scope+":"+r.ID)
+					}
+					if len(rows) == 0 {
+						for _, id := range config.ModelNames(view) {
+							values = append(values, scope+":"+id)
+						}
+					}
+				}
+				continue
+			}
 			// The current Chat endpoint may expose a public catalog, even without a key.
 			if (i == 0 && dst.Provider == config.Chat) || store.Kind(dst) != "none" || dst.Auth == "none" {
 				rows, err := model.Models(ctx, dst)
@@ -444,8 +519,11 @@ func (u *app) modelPicker() {
 				u.a.Config.RefreshWindow()
 				u.c = u.a.Config
 			}
-			current := modelProvider(c) + ":" + c.Model
-			u.choose("Model", "Filter or enter provider:model. Switching shares context with that provider.", choices(values), slices.Index(values, current), func(i int, s string) {
+			current := slices.Index(values, modelProvider(c)+":"+c.Model)
+			if scope := c.OptionScope; (scope == "codex" || scope == "openai") && current < 0 {
+				current = slices.Index(values, scope+":"+c.Model)
+			}
+			u.choose("Model", "Filter or enter codex:, openai: or openrouter:model. Switching shares context with that provider.", choices(values), current, func(i int, s string) {
 				if i >= 0 {
 					u.setModel(s)
 				}

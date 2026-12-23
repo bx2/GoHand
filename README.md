@@ -19,12 +19,12 @@ Use Git, Go 1.27.5 or later, Bash or `sh`, and a Unix terminal.
 
    Alternatively, [install with Fish](#install-and-update-with-fish) and use `gohand` instead of `./gohand` in the following steps.
 
-2. Choose **one** sign-in method. The first opens a browser. The others read a key without displaying it.
+2. Add **one** wallet. The first opens a browser. The others read a key without displaying it. Run `./gohand auth` any time to add or remove wallets; `./gohand auth forget <service>` removes one again.
 
    ```sh
-   ./gohand login chatgpt --default
-   ./gohand login openai --default
-   ./gohand login openrouter --default
+   ./gohand auth chatgpt --default
+   ./gohand auth openai --default
+   ./gohand auth openrouter --default
    ```
 
 3. Run `./gohand doctor` to check the local setup. Look for **credentials configured**. This doesn't send a model request.

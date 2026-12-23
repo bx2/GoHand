@@ -261,7 +261,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	if initial && u.opts.first != "" {
 		u.submit(u.opts.first)
 	} else if auth.Problem(c) != nil {
-		u.login()
+		u.auth()
 	}
 }
 
