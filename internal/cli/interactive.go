@@ -613,12 +613,24 @@ func (u *app) observe(kind string, d Item) {
 		}
 		u.addUser(msg)
 	case "compaction_start":
-		u.activity = "Summarizing earlier messages…"
+		if d.String("method") == "trim" {
+			u.activity = "Trimming older tool results…"
+		} else {
+			u.activity = "Summarizing earlier messages…"
+		}
 	case "compaction":
 		u.estimate = d.Int("estimated_tokens_after")
-		u.say("Summarized earlier messages · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens")
+		label := "Summarized earlier messages"
+		if d.String("method") == "trim" {
+			label = "Trimmed older tool results"
+		}
+		u.say(label + " · " + count(d.Int("tokens_before")) + " → ≈" + count(d.Int("estimated_tokens_after")) + " tokens")
 	case "compaction_failed":
-		u.say("Could not summarize: " + d.String("error"))
+		verb := "summarize"
+		if d.String("method") == "trim" {
+			verb = "trim"
+		}
+		u.say("Could not " + verb + ": " + d.String("error"))
 	case "reasoning_summary":
 		u.push("reasoning", d.String("text"))
 		u.reasonBuffer.Reset()
