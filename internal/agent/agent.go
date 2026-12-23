@@ -227,6 +227,17 @@ func (a *Agent) record(kind string, d Item) {
 	}
 }
 
+func (a *Agent) reply(d Item) {
+	if a.issue == nil {
+		var saved Item
+		saved, a.issue = a.Session.AppendReply(d)
+		if a.Terminal && a.issue == nil {
+			d = saved
+		}
+	}
+	a.notify("assistant", d)
+}
+
 func (a *Agent) event(kind string, d Item) { a.record(kind, d); a.notify(kind, d) }
 func (a *Agent) listen(kind string, d Item) {
 	a.timer.observe(kind, d)

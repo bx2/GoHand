@@ -3,6 +3,7 @@ package cli
 import (
 	"sort"
 
+	"gohand/internal/agent"
 	"gohand/internal/session"
 	"gohand/internal/termui"
 )
@@ -20,9 +21,10 @@ type topicUI struct {
 	peek             string
 }
 
-// A folded conversation keeps its editor (including undo history and marker
-// bindings), not a second live agent or a second rendered transcript.
+// Ordinary folds only need the editor and position. A session with a
+// worker directory or unread reports also keeps its idle agent.
 type topicView struct {
+	workers              *agent.Agent
 	editor               *termui.Editor
 	pastes, images       map[string]string
 	nextPaste, nextImage int
@@ -40,10 +42,11 @@ func (u *app) inTopic() bool {
 	return len(u.tree) != 0 && u.tree[u.active].Link.Branch != ""
 }
 
-func (p paragraph) matches(t session.Topic) bool {
-	return t.Reply == p.reply && t.Paragraph == p.index && t.Focus == p.focus &&
-		(t.ReplyTime == "" || t.ReplyTime == p.replyTime)
+func (p paragraph) source() session.Topic {
+	return session.Topic{Reply: p.reply, Paragraph: p.index, Focus: p.focus, ReplyTime: p.replyTime}
 }
+
+func (p paragraph) matches(t session.Topic) bool { return t.SameSource(p.source()) }
 
 func (u *app) canSwitchTopic() bool {
 	if u.busy() {
@@ -67,7 +70,7 @@ func (u *app) startTopic(p paragraph) {
 	if !u.canSwitchTopic() {
 		return
 	}
-	b, err := u.s.NewTopic(session.Topic{Reply: p.reply, Paragraph: p.index, Focus: p.focus, ReplyTime: p.replyTime})
+	b, err := u.s.NewTopic(p.source())
 	if err != nil {
 		u.error(err)
 		return
@@ -130,16 +133,26 @@ func (p topicPosition) row(t timeline) int {
 // Called only after the new agent opened successfully, before resetting the
 // old editor. /new and /fork leave this tree and its drafts behind.
 func (u *app) switchTree(tree []session.TopicNode, next session.Session) {
+	var views map[string]*topicView
+	if len(tree) > 0 && tree[0].Session.ID == u.resumeID() && u.a != nil {
+		views = u.views
+		if views == nil {
+			views = make(map[string]*topicView)
+		}
+		v := u.saveView()
+		if u.a.FoldWorkers() {
+			u.retire()
+			v.workers = u.a
+		} else {
+			u.closeActiveAgent()
+		}
+		views[u.s.ID] = v
+	} else if u.a != nil {
+		u.closeAgent()
+	}
 	if len(tree) == 0 || len(tree) == 1 && tree[0].Link.Branch == "" {
 		u.topicUI = topicUI{}
 		return
-	}
-	views := u.views
-	if tree[0].Session.ID != u.resumeID() || views == nil {
-		views = make(map[string]*topicView)
-	}
-	if tree[0].Session.ID == u.resumeID() {
-		views[u.s.ID] = u.saveView()
 	}
 	u.topicUI = topicUI{tree: tree, views: views, children: topicChildren(tree), offsets: make(map[int]int)}
 	for i, node := range tree {

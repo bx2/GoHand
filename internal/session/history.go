@@ -121,6 +121,13 @@ func (s Session) AppendActivity(fields Event) error {
 	return appendEvent(s.File(HistoryFile), fields.With(Event{"type": "agent_activity", "timestamp": time.Now().UTC().Format(time.RFC3339Nano)}))
 }
 
+// AppendReply gives live terminal paragraphs exactly the same identity as
+// their saved counterparts, including replies interrupted while streaming.
+func (s Session) AppendReply(fields Event) (Event, error) {
+	e := s.record("assistant", fields)
+	return e, appendEvent(s.File(HistoryFile), e)
+}
+
 func (s Session) Append(kind string, fields Event) error {
 	if kind == "trace_request" {
 		fields = s.storeTrace(fields)

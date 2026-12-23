@@ -68,26 +68,19 @@ func (s Session) NewTopic(t Topic) (Session, error) {
 		if err != nil {
 			return err
 		}
-		// Live turns have no timestamp in the UI until the next reload. Bind
-		// to the persisted event while holding the same lock as the snapshot.
+		// Another terminal can append between two local turns. Resolve the
+		// live reply against this exact snapshot, not its on-screen number.
 		if t.Reply > 0 {
-			if s.State.RewindID != parent.State.RewindID {
-				return errors.New("conversation rewound; reload before creating a topic")
-			}
-			stamp, err := parent.replyTime(t.Reply)
+			t.Reply, t.ReplyTime, err = parent.findReply(t.Reply, t.ReplyTime)
 			if err != nil {
 				return err
 			}
-			if t.ReplyTime != "" && stamp != t.ReplyTime {
-				return errors.New("reply changed; reload before creating a topic")
-			}
-			t.ReplyTime = stamp
 		}
 		for _, old := range list {
 			if old.Reply != t.Reply || old.Paragraph != t.Paragraph {
 				continue
 			}
-			if child, err := old.OpenBranch(parent); err == nil && old.withReplyTime(child).sameAnchor(t) {
+			if child, err := old.OpenBranch(parent); err == nil && old.withReplyTime(child).SameSource(t) {
 				return errors.New("topic already exists; reload the conversation")
 			}
 		}
@@ -110,31 +103,45 @@ func (s Session) NewTopic(t Topic) (Session, error) {
 	return branch, nil
 }
 
-func (s Session) replyTime(number int) (string, error) {
+func (s Session) findReply(number int, stamp string) (int, string, error) {
 	t, err := s.Timeline()
 	if err != nil {
-		return "", err
+		return 0, "", err
 	}
+	n := 0
 	for _, key := range t.keys {
 		if key.Type == "assistant" {
-			number--
-			if number == 0 {
-				return key.Timestamp, nil
+			n++
+			if stamp != "" && stamp == key.Timestamp || stamp == "" && n == number {
+				return n, key.Timestamp, nil
 			}
 		}
 	}
-	return "", errors.New("reply no longer exists; reload the conversation")
+	return 0, "", errors.New("reply no longer exists; reload the conversation")
 }
 
 // Legacy links only stored ordinals. Recover their original identity from
 // the child's snapshot, never from a potentially rewritten parent.
 func (t Topic) withReplyTime(child Session) Topic {
 	if t.ReplyTime == "" && t.Reply > 0 {
-		t.ReplyTime, _ = child.replyTime(t.Reply)
+		_, t.ReplyTime, _ = child.findReply(t.Reply, "")
 	}
 	return t
 }
 
+// SameSource compares a visible paragraph with a saved link. Focus is a
+// display label, not an identifier: a diagram can become source on resize.
+func (t Topic) SameSource(other Topic) bool {
+	if t.Paragraph != other.Paragraph {
+		return false
+	}
+	if t.ReplyTime != "" || other.ReplyTime != "" {
+		return t.ReplyTime == other.ReplyTime
+	}
+	return t.Reply == other.Reply && t.Focus == other.Focus
+}
+
+// Both ends of a saved link must agree on the original label as well.
 func (t Topic) sameAnchor(other Topic) bool {
 	return t.Reply == other.Reply && t.Paragraph == other.Paragraph && t.Focus == other.Focus && t.ReplyTime == other.ReplyTime
 }

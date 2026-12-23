@@ -10,6 +10,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"gohand/internal/agent"
 	"gohand/internal/model"
 	"gohand/internal/session"
 	"gohand/internal/termui"
@@ -475,5 +476,62 @@ func TestTopicResumeWhileRootBusy(t *testing.T) {
 	u.focusTopic(0, nil)
 	if root.InteractiveResume(root.TopicTree()).ID != root.ID {
 		t.Fatal("did not reset saved focus")
+	}
+}
+
+func TestTopicInterleavedReplies(t *testing.T) {
+	u := topicApp(t)
+	defer u.closeAgent()
+	other, err := agent.New(u.s, u.c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if result := other.Submit(t.Context(), agent.Message{Text: "Another terminal"}, false); !result.OK() {
+		t.Fatal(result)
+	}
+	u.submit("This terminal")
+	finishImageTurn(t, u)
+	// The visible second answer is the third on disk. All three are identical.
+	doubleClickTopic(t, u, 2)
+	child := u.s.ID
+	if u.tree[1].Link.Reply != 3 {
+		t.Fatal(u.tree[1].Link)
+	}
+	u.editor.Set("local topic draft")
+	u.focusTopic(0, nil)
+	u.frame()
+	paras := u.layoutCache.frame.paragraphs
+	if len(u.folds.dots) != 1 || !paras[4].matches(u.tree[1].Link) || paras[2].matches(u.tree[1].Link) {
+		t.Fatal(paras)
+	}
+	doubleClickTopic(t, u, 4)
+	if u.s.ID != child || u.editor.Text != "local topic draft" {
+		t.Fatal("duplicated a topic")
+	}
+}
+
+func TestTopicDiagramReflow(t *testing.T) {
+	u := topicApp(t)
+	defer u.closeAgent()
+	u.screen.Width = 44
+	doubleClickTopic(t, u, 0)
+	diagram := "```mermaid\nflowchart LR\nAlpha --> Beta --> Gamma\n```"
+	if err := u.s.Append("assistant", Item{"text": diagram}); err != nil {
+		t.Fatal(err)
+	}
+	u.reloadHistory()
+	doubleClickTopic(t, u, 0)
+	child := u.s.ID
+	label := u.tree[2].Link.Focus
+	u.focusTopic(1, nil)
+	u.frame()
+	para := u.layoutCache.frame.paragraphs[0]
+	if label == para.focus || !strings.Contains(para.focus, "flowchart") || !para.matches(u.tree[2].Link) || len(u.folds.dots) != 2 {
+		t.Fatalf("%q -> %q, dots: %v", label, para.focus, u.folds.dots)
+	}
+	doubleClickTopic(t, u, 0)
+	if u.s.ID != child || len(u.tree) != 3 {
+		t.Fatal("duplicated diagram topic")
 	}
 }

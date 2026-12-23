@@ -288,7 +288,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if c.Persistent() && r.Reason == "reasoning_deadline_exceeded" {
 			a.items = append(a.items, r.Items...)
 			if r.Text != "" {
-				a.event("assistant", Item{"text": r.Text})
+				a.reply(Item{"text": r.Text})
 			}
 			return Outcome{"error", "OpenAI's persistent reasoning deadline expired."}
 		}
@@ -329,7 +329,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			a.notify("reasoning_summary", Item{"text": a.reasoning.String()})
 		}
 		if r.Text != "" {
-			a.event("assistant", Item{"text": r.Text})
+			a.reply(Item{"text": r.Text})
 		}
 		if len(r.Calls) != 0 {
 			if err := a.beginTools(acceptedEdit); err != nil {

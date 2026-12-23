@@ -199,15 +199,20 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	if s.ID == "" {
 		warnings = c.UseInstructionDefaults()
 	}
-	a, err := o.start(s, c)
-	if err != nil {
-		u.error(err)
-		return
-	}
-	if u.a != nil {
-		u.closeAgent()
-		if u.s.Empty() && u.s.ID != a.Session.ID && len(u.tree) == 0 && len(tree) < 2 {
-			_ = u.s.DiscardEmpty()
+	var a *agent.Agent
+	v := u.views[s.ID]
+	if v != nil && v.workers != nil && v.workers.UnfoldWorkers(s, c) {
+		a, v.workers = v.workers, nil
+		c = a.Config
+	} else {
+		a, err = o.start(s, c)
+		if err != nil {
+			u.error(err)
+			return
+		}
+		if v != nil && v.workers != nil {
+			v.workers.Close()
+			v.workers = nil
 		}
 	}
 	// Startup levels and window apply only to the initial session. /new
@@ -215,7 +220,11 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "window")
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
+	discard := u.a != nil && u.s.Empty() && u.s.ID != a.Session.ID && len(u.tree) == 0 && len(tree) < 2
 	u.switchTree(tree, a.Session)
+	if discard {
+		_ = u.s.DiscardEmpty()
+	}
 	u.a, u.s = a, a.Session
 	u.useModel(c)
 	u.estimate, u.bodyLines = a.Estimate, 0
@@ -461,11 +470,6 @@ func (u *app) startTurn(m agent.Message) {
 				u.autoTitle()
 				u.push("receipt", "Worked for "+elapsed(took))
 			case result.Status == "interrupted":
-				if u.live != "" {
-					u.push("assistant", u.live)
-					u.replyBuffer.Reset()
-					u.live = ""
-				}
 				u.push("interrupt", "Interrupted · tell the model what to do instead")
 			default:
 				u.push("error", result.Summary)
@@ -556,7 +560,7 @@ func (u *app) observe(kind string, d Item) {
 	case "assistant":
 		u.replyBuffer.Reset()
 		u.live = ""
-		u.push("assistant", d.String("text"))
+		u.log = append(u.log, d.With(Item{"type": "assistant"}))
 	case "job_start":
 		u.jobs = append(u.jobs, d.String("job_id"))
 	case "job_end":
