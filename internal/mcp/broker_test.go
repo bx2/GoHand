@@ -141,3 +141,16 @@ func TestBrokerSerializesLiveCallsOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestSubagentEditorServers(t *testing.T) {
+	root := t.TempDir()
+	b, err := Bind(root, Servers{"editor": {Item: Item{"url": "https://example.test"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	servers := Servers{}
+	if err := SessionServers(root+"/agents/12345678/agents/87654321", servers); err != nil || servers["editor"].String("_socket") != b.listener.Addr().String() {
+		t.Fatal(err, servers)
+	}
+}

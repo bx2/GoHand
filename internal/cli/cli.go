@@ -38,6 +38,8 @@ Usage: gohand [options] ["first message"]
       --effort LEVEL     none, low, medium, high, xhigh, max, persistent
       --window PRESET    default, extended, maximum (supported OpenAI models)
       --speed MODE       standard, fast, ultrafast (supported OpenAI models)
+      --actors N         start N idle workers (0–64; default 0, on-demand only)
+      --private-lines    allow paid private branches of active agents
       --persistent       use GPT-6.3 Astra for up to 24 hours per task
       --provider NAME    openai-responses (default), openrouter or openai-chat
       --api-base URL     override the provider's API base
@@ -64,6 +66,8 @@ Commands run with your permissions, without a sandbox or approval prompts.`
 
 type options struct {
 	dir, task, first, id, command    string
+	actors                           *int
+	privateLines                     *bool
 	args                             []string
 	print, json, fork, version, help bool
 	flags, settings                  Item
@@ -97,7 +101,7 @@ scan:
 		case "license":
 			// Never send the former offline command to the model as a prompt.
 			return o, errors.New("unknown command: license")
-		case "--resume", "-p", "--print", "--provider", "--model", "--effort", "--speed", "--window", "--api-base", "--api-key-env":
+		case "--actors", "--resume", "-p", "--print", "--provider", "--model", "--effort", "--speed", "--window", "--api-base", "--api-key-env":
 			if i+1 < len(args) {
 				top = append(top, v, args[i+1])
 				i++
@@ -129,6 +133,8 @@ scan:
 	})
 	f.BoolVarP(&o.help, "help", "h", false, "")
 	f.BoolVar(&o.version, "version", false, "")
+	actors := f.Int("actors", 0, "")
+	privateLines := f.Bool("private-lines", false, "")
 	persistent := f.Bool("persistent", false, "")
 	names := map[string]string{"provider": "provider", "api-base": "api_base", "api-key-env": "api_key_env", "model": "model", "effort": "reasoning_effort", "speed": "speed", "window": "window"}
 	for name := range names {
@@ -136,6 +142,15 @@ scan:
 	}
 	if err = f.Parse(top); err != nil {
 		return
+	}
+	if f.Changed("actors") {
+		if *actors < 0 || *actors > config.MaxActors {
+			return o, fmt.Errorf("--actors expects 0 to %d idle workers", config.MaxActors)
+		}
+		o.actors = actors
+	}
+	if f.Changed("private-lines") {
+		o.privateLines = privateLines
 	}
 	o.print = f.Changed("print")
 	o.first = f.Arg(0)
@@ -281,6 +296,17 @@ func (o options) resolved(s session.Session) (config.Config, error) {
 	return c, c.Check()
 }
 
+func (o options) subagentSettings() (int, bool) {
+	actors, private := o.settings.Int("actors"), o.settings.Bool("private_lines")
+	if o.actors != nil {
+		actors = *o.actors
+	}
+	if o.privateLines != nil {
+		private = *o.privateLines
+	}
+	return actors, private
+}
+
 func (o options) start(s session.Session, c config.Config) (*agent.Agent, error) {
 	resuming := s.ID != ""
 	var err error
@@ -310,6 +336,15 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 		a.EnableTracing()
 	}
 	a.Terminal = !o.print
+	actors, private := o.subagentSettings()
+	err = a.EnableActors(actors)
+	if err == nil && private {
+		err = a.EnablePrivateLines()
+	}
+	if err != nil {
+		a.Close()
+		return nil, err
+	}
 	return a, nil
 }
 

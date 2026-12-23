@@ -9,6 +9,7 @@ import (
 
 	"gohand/internal/config"
 	"gohand/internal/files"
+	"gohand/internal/obj"
 	"gohand/internal/shell"
 )
 
@@ -167,5 +168,37 @@ func TestMigratePersonalSettings(t *testing.T) {
 	after, err := config.Load()
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatal(before, after, err)
+	}
+}
+
+func TestGroupedSubagents(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	path := config.Path("config.json")
+	if err := files.Write(path, []byte(`{"actors":3,"private_lines":true,"subagents":{"actors":0,"private_lines":false,"future":true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	s, err := config.Load()
+	if err != nil || s["actors"] != float64(0) || s["private_lines"] != false {
+		t.Fatal(s, err)
+	}
+	if err := config.Update(func(o obj.Object) error { o["actors"] = 64; o["private_lines"] = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := files.Object(path)
+	group := raw.Get("subagents")
+	if err != nil || len(raw) != 1 || group.Int("actors") != 64 || !group.Bool("private_lines") || !group.Bool("future") {
+		t.Fatal(raw, err)
+	}
+	s, err = config.Load()
+	if err != nil || s.Int("actors") != 64 || !s.Bool("private_lines") {
+		t.Fatal(s, err)
+	}
+	for _, bad := range []string{`"actors":-1`, `"actors":65`, `"actors":0.5`, `"actors":"1"`, `"private_lines":"true"`, `"private_lines":1`} {
+		if err := files.Write(path, []byte(`{"subagents":{`+bad+`}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "subagents.") {
+			t.Fatal(bad, err)
+		}
 	}
 }
