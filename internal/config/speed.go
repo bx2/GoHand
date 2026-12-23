@@ -81,25 +81,22 @@ func (c *Config) OverrideSpeed(speed string) error {
 		// An omitted tier inherits the OpenAI project default, which may be Fast.
 		c.Tier = "default"
 	}
-	if c.SessionSpeed != speed {
+	if c.speedOverride != speed {
 		c.baseTier = old
 	}
-	c.SessionSpeed = speed
+	c.speedOverride = speed
 	return nil
 }
 
-// ReapplySessionSpeed restores this conversation's startup speed choice,
-// dropping it when the current model cannot offer it. It is never serialized.
+// ReapplySessionSpeed restores this conversation's startup speed choice.
+// A model that cannot offer it keeps its own tier until the choice returns;
+// an explicit /speed replaces the choice. It is never serialized.
 func (c *Config) ReapplySessionSpeed() {
-	if c.SessionSpeed == "" {
+	if c.speedOverride == "" || !slices.Contains(c.Speeds(), c.speedOverride) {
 		return
 	}
-	if !slices.Contains(c.Speeds(), c.SessionSpeed) {
-		c.SessionSpeed = ""
-		return
-	}
-	c.Tier = c.SessionSpeed
-	if c.SessionSpeed == "standard" {
+	c.Tier = c.speedOverride
+	if c.speedOverride == "standard" {
 		c.Tier = "default"
 	}
 }
@@ -108,8 +105,8 @@ func (c *Config) SetSpeed(speed string) error {
 	if err := c.OverrideSpeed(speed); err != nil {
 		return err
 	}
-	// An explicit choice is saved below; the startup override is spent.
-	c.SessionSpeed = ""
+	// An explicit choice is saved below; the startup choice is spent.
+	c.speedOverride = ""
 	// Keep an explicit per-model preference local to that model. Copy the
 	// maps so a rejected session update can't change the active settings.
 	key := c.OptionKey()

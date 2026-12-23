@@ -329,6 +329,8 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 	if err != nil {
 		return c, err
 	}
+	dst.KeepSpeedOverride(c)
+	dst.ReapplySessionSpeed()
 	// Save only official endpoint bindings. A custom endpoint's key must
 	// never be reused at the official endpoint of the same API format.
 	if current := modelProvider(c); current != "custom" {

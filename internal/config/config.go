@@ -141,23 +141,29 @@ type Config struct {
 	Steering       any          `json:"mid_turn_steering,omitempty"`
 	Compaction     obj.Object   `json:"compaction,omitempty"`
 	OptionScope    string       `json:"model_option_scope,omitempty"`
-	// SessionSpeed remembers a startup speed override without writing
-	// it to the session file or personal defaults.
-	SessionSpeed string     `json:"-"`
-	baseTier     string     `json:"-"`
-	ModelOptions obj.Object `json:"model_options,omitempty"`
-	Defaults     obj.Object `json:"model_defaults,omitempty"`
+	// speedOverride remembers a startup speed choice for this
+	// conversation without writing it to files or personal defaults.
+	speedOverride string     `json:"-"`
+	baseTier      string     `json:"-"`
+	ModelOptions  obj.Object `json:"model_options,omitempty"`
+	Defaults      obj.Object `json:"model_defaults,omitempty"`
 
 	SystemPromptPath string `json:"system_prompt_path,omitempty"`
 	GlobalAgentsPath string `json:"global_agents_path,omitempty"`
 }
 
-// SaveView hides a startup speed override from the saved session file.
+// SaveView hides a startup speed choice from the saved session file.
 func (c Config) SaveView() Config {
-	if c.SessionSpeed != "" {
+	if c.speedOverride != "" {
 		c.Tier = c.baseTier
 	}
 	return c
+}
+
+// KeepSpeedOverride carries a conversation-scoped startup choice onto a
+// configuration rebuilt for another provider.
+func (c *Config) KeepSpeedOverride(from Config) {
+	c.speedOverride, c.baseTier = from.speedOverride, from.baseTier
 }
 
 func defaults() Config {

@@ -120,8 +120,16 @@ func TestStartupSpeedOutlivesModelSwitches(t *testing.T) {
 		t.Fatal(u.c.Speed(), u.flash)
 	}
 	saved, err := u.s.Config()
-	if err != nil || saved.SessionSpeed != "" || saved.Speed() != "fast" {
+	if err != nil || saved.Speed() != "fast" {
 		t.Fatal("startup speed leaked into the saved session", saved.Speed(), err)
+	}
+	u.submit("/model openrouter:vendor/model")
+	if u.c.Provider != config.Chat {
+		t.Fatal(u.flash)
+	}
+	u.submit("/model openai:" + config.DefaultModel)
+	if u.c.Provider != config.Responses || u.c.Speed() != "standard" {
+		t.Fatal("provider round trip lost the conversation's startup speed", u.c.Speed(), u.flash)
 	}
 	u.open(u.s, false, false)
 	if u.c.Speed() != "fast" {
