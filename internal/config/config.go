@@ -227,6 +227,23 @@ func (c Config) optionScope() string {
 	return "openai"
 }
 
+// KeepsWorkers reports whether an existing team can continue on its original
+// endpoint and payer. Pinning the wallet already selected by auto is not a
+// switch. Writer validation still compares the exact persisted binding.
+func (c Config) KeepsWorkers(next Config) bool {
+	if c.Provider != next.Provider || c.Base != next.Base || c.APIKeyEnv() != next.APIKeyEnv() {
+		return false
+	}
+	if c.Auth == next.Auth {
+		return true
+	}
+	if (c.Auth != "auto" && c.Auth != "") || c.OptionScope != next.OptionScope {
+		return false
+	}
+	return c.OptionScope == "codex" && next.Auth == "chatgpt" ||
+		c.OptionScope == "openai" && next.Auth == "api_key"
+}
+
 // CheckScope protects writes from an auto-auth change in another terminal.
 func (c Config) CheckScope() error {
 	previous := c.OptionScope
@@ -336,6 +353,9 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 	// a different address supplied on the command line.
 	if base := flags.String("api_base"); base != "" && strings.TrimRight(base, "/") != strings.TrimRight(c.Base, "/") {
 		c.KeyEnv = ""
+		if c.Auth == "chatgpt" {
+			c.Auth = "auto" // The subscription belongs only to the OpenAI endpoint.
+		}
 	}
 	if err := c.Apply(flags.Without("provider")); err != nil {
 		return c, err

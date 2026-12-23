@@ -199,3 +199,33 @@ func TestChatGPTDefaultKeepsNamedKey(t *testing.T) {
 		t.Fatal("plan default lost named key or plan pin", err)
 	}
 }
+
+func TestChatGPTDefaultWithEndpointOverride(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	t.Setenv("WORK_KEY", "work")
+	t.Setenv("OPENAI_API_KEY", "personal")
+	seedWalletPlan(t, true)
+	if err := services[0].defaults(); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const base = "https://example.test/v1"
+	c, err := config.New(t.TempDir(), false, settings, Item{"api_base": base, "api_key_env": "WORK_KEY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key, kind, ok := auth.CachedToken(c); !ok || key != "work" || kind != "api_key" {
+		t.Fatal("custom endpoint did not use the explicitly requested key")
+	}
+	c, err = config.New(t.TempDir(), false, settings, Item{"api_base": base})
+	if err != nil || c.APIKeyEnv() != "" || c.UsesChatGPT(true, true) {
+		t.Fatal("custom endpoint inherited an OpenAI credential", err)
+	}
+	c, err = config.New(t.TempDir(), false, settings, Item{"api_base": config.OpenAI + "/"})
+	if err != nil || c.Auth != "chatgpt" {
+		t.Fatal("same endpoint lost the ChatGPT default", err)
+	}
+}

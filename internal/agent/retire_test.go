@@ -178,3 +178,41 @@ func TestExternalRewindRetiresWorkers(t *testing.T) {
 		t.Fatal("discarded context survived external rewind")
 	}
 }
+
+func TestPinCurrentWalletKeepsWorkers(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	t.Setenv("OPENAI_API_KEY", "work")
+	c, err := config.New(a.Config.Dir, true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SelectModel(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.EnableActors(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.prepareStandbys(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id := a.standingIDs[0]
+	a.post(id, Item{"message": "keep"}, nil)
+	c.Auth = "api_key"
+	if err := a.SelectModel(c); err != nil {
+		t.Fatal(err)
+	}
+	if w := a.Workers(); len(w) != 1 || w[0].String("id") != id || !a.hasDirectMessage() {
+		t.Fatal("pinning the active wallet discarded a worker or mail", w)
+	}
+	c.Auth = "chatgpt"
+	if err := c.SetModel(c.Model); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SelectModel(c); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Workers()) != 0 || a.hasDirectMessage() {
+		t.Fatal("changing the payer kept old workers or mail")
+	}
+}

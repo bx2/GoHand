@@ -160,7 +160,12 @@ func TestBareModelKeepsPlanOnResume(t *testing.T) {
 	u := sessionApp(t, config.OpenAI)
 	seedWalletPlan(t, true)
 	setAutoWallet(t, u, "OPENAI_API_KEY")
+	u.agents = []Item{{"id": "active"}}
+	u.jobs = []string{"running"}
 	u.submit("/model " + config.PersistentModel)
+	if len(u.agents) != 1 || len(u.jobs) != 1 {
+		t.Fatal("pinning Codex cleared the worker or job view")
+	}
 	seedWalletPlan(t, false)
 	saved, err := u.s.Config()
 	if err != nil || saved.Auth != "chatgpt" || saved.Model != config.PersistentModel || auth.Problem(saved) == nil {
