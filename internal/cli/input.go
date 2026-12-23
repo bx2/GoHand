@@ -44,6 +44,12 @@ func (u *app) draftView() draftView {
 	return d
 }
 
+// The parent prompt and its settings must be visible together before
+// Enter can confirm a recovered draft or a rolled-back selection.
+func (u *app) draftVisible() bool {
+	return u.panel == nil && u.view == nil && !u.searching && !u.shortcuts
+}
+
 // Inspect only the resulting editor state, once per terminal read. A paste
 // followed by Enter in the same batch goes straight to the normal request.
 func (u *app) handleKeys(keys []string) {
@@ -51,16 +57,16 @@ func (u *app) handleKeys(keys []string) {
 	// The screen is painted between reads, never between keys in a read.
 	// A second Enter must not confirm a newly revealed panel or draft.
 	panel, view := u.panel, u.view
-	visible := panel == nil && !u.searching && view == nil
+	visible := u.draftVisible()
 	for _, k := range keys {
 		if u.quitting {
 			return
 		}
-		if k == termui.Enter && (u.panel != panel || u.view != view) {
+		if k == termui.Enter && (u.panel != panel || u.view != view || !visible && u.draftVisible()) {
 			continue
 		}
 		// History recall can replace a recovered prompt without advancing it.
-		if u.reviewingDraft && u.view == nil && u.panel == nil && !u.searching && (!visible || u.draftView() != before) {
+		if u.reviewingDraft && u.draftVisible() && (!visible || u.draftView() != before) {
 			if k == termui.Enter || !u.busy() && (k == termui.Esc || k == "\x03") {
 				continue
 			}
@@ -91,7 +97,7 @@ func (u *app) key(k string) {
 	defer u.pruneDrafts()
 	u.finishLevelSave()
 	// This key may itself have rolled back the displayed speed or effort.
-	if k == termui.Enter && u.levelRollback && u.view == nil && u.panel == nil && !u.searching {
+	if k == termui.Enter && u.levelRollback && u.draftVisible() {
 		return
 	}
 	if strings.HasPrefix(k, "\x1b]") {
@@ -131,7 +137,7 @@ func (u *app) key(k string) {
 		case termui.Up, termui.PgUp:
 			u.page--
 			return
-		case termui.Esc, "?", "\x03":
+		case termui.Enter, termui.Esc, "?", "\x03":
 			u.shortcuts = false
 			return
 		default:
@@ -526,7 +532,7 @@ func (u *app) rememberDraft(raw string, msg agent.Message) string {
 	// Local history and recovered drafts can retain the original bindings.
 	// Don't reinterpret a literal marker as a future screenshot, or try to
 	// reconstruct known bindings from an ambiguous mix of paths and images.
-	bindings := u.bindingsFor(raw)
+	bindings := u.bindingsFor(unquoted(raw))
 	// Preserve literal examples. Only replace markers for real screenshots
 	// left out by the attachment limit.
 	draft := replaceUnquoted(raw, imageMarker, func(key string) string {
@@ -669,12 +675,42 @@ func expandPastes(draft string, pastes map[string]string) string {
 	if len(pastes) == 0 {
 		return draft
 	}
-	return replaceUnquoted(draft, draftMarker, func(key string) string {
-		if body, ok := pastes[key]; ok {
-			return body
+	return expandMarkers(draft, draft, []int{0}, pastes, nil)
+}
+
+// Expand pastes in one pass for the terminal, external editor and model.
+// Only visit markers from the draft, never literal text introduced by
+// expanding a paste or a command template.
+func expandMarkers(args, prompt string, offsets []int, pastes map[string]string, visit func(string)) string {
+	markers := draftMarker.FindAllStringIndex(args, -1)
+	var text strings.Builder
+	last := 0
+	for _, at := range offsets {
+		for _, span := range markers {
+			start, end := at+span[0], at+span[1]
+			text.WriteString(prompt[last:start])
+			last = end
+			key := prompt[start:end]
+			// Check the line as it will be sent. A preceding paste can
+			// introduce a new quote even if the draft had none.
+			prefix := text.String()
+			if !strings.HasPrefix(prefix[strings.LastIndexByte(prefix, '\n')+1:], "> ") {
+				if body, ok := pastes[key]; ok {
+					text.WriteString(body)
+					continue
+				}
+				if visit != nil {
+					visit(key)
+				}
+			}
+			text.WriteString(key)
 		}
-		return key
-	})
+	}
+	if last == 0 {
+		return prompt
+	}
+	text.WriteString(prompt[last:])
+	return text.String()
 }
 
 // Collect only at editor eviction boundaries, not on every keystroke.
@@ -771,9 +807,11 @@ func (u *app) currentDraft() editorDraft {
 	return editorDraft{text: u.editor.Text, bindings: u.bindingsFor(u.editor.Text)}
 }
 
+// Parking or cutting a live draft must keep even temporarily quoted
+// markers. Only submitted history drops the bindings of literal examples.
 func (u *app) bindingsFor(text string) promptBindings {
 	var bindings promptBindings
-	for _, key := range draftMarker.FindAllString(unquoted(text), -1) {
+	for _, key := range draftMarker.FindAllString(text, -1) {
 		if url, ok := u.editor.Images[key]; ok {
 			if bindings.images == nil {
 				bindings.images = make(map[string]string)
@@ -882,7 +920,7 @@ func (u *app) compose(v string) agent.Message {
 // from the draft. Neither template examples nor paste contents can attach
 // a screenshot. File paths can still come from the full expanded prompt.
 func (u *app) composePrompt(args, prompt string, offsets []int) agent.Message {
-	m := agent.Message{Text: prompt}
+	var m agent.Message
 	seen := map[string]bool{}
 	add := func(url string) {
 		if len(m.Images) == maxAttachments {
@@ -891,35 +929,12 @@ func (u *app) composePrompt(args, prompt string, offsets []int) agent.Message {
 		}
 		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
 	}
-	markers := draftMarker.FindAllStringIndex(args, -1)
-	var text strings.Builder
-	last := 0
-	for _, at := range offsets {
-		for _, span := range markers {
-			start, end := at+span[0], at+span[1]
-			text.WriteString(prompt[last:start])
-			last = end
-			key := prompt[start:end]
-			// Check the line as it will be sent. A preceding paste can
-			// introduce a new quote even if the draft had none.
-			prefix := text.String()
-			if !strings.HasPrefix(prefix[strings.LastIndexByte(prefix, '\n')+1:], "> ") {
-				if body, ok := u.editor.Pastes[key]; ok {
-					text.WriteString(body)
-					continue
-				}
-				if url := u.editor.Images[key]; url != "" && !seen[key] {
-					add(url)
-					seen[key] = true
-				}
-			}
-			text.WriteString(key)
+	m.Text = expandMarkers(args, prompt, offsets, u.editor.Pastes, func(key string) {
+		if url := u.editor.Images[key]; url != "" && !seen[key] {
+			add(url)
+			seen[key] = true
 		}
-	}
-	if last != 0 {
-		text.WriteString(prompt[last:])
-		m.Text = text.String()
-	}
+	})
 	for _, raw := range imageName.FindAllString(unquoted(m.Text), -1) {
 		path := u.imagePath(raw)
 		if path == "" || seen[path] {
@@ -1043,6 +1058,11 @@ func (u *app) editDraft(edit func(string) error) {
 		return
 	}
 	draft := strings.TrimRight(string(edited), "\r\n")
+	if draft == strings.TrimRight(expanded, "\r\n") {
+		// An editor that only added a final newline did not change the
+		// draft. Keep its markers, bindings and undo history intact.
+		return
+	}
 	for _, prefix := range []string{"!", "/"} {
 		if strings.HasPrefix(expanded, prefix) && !strings.HasPrefix(u.editor.Text, prefix) && strings.HasPrefix(draft, prefix) {
 			draft = " " + draft

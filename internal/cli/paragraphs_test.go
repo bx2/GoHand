@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"gohand/internal/termui"
 )
 
 func TestDoubleClickQuotesParagraph(t *testing.T) {
@@ -161,5 +163,48 @@ func TestQuoteIntroducedByPasteKeepsNextMarkerLiteral(t *testing.T) {
 	msg := u.compose(u.editor.Text)
 	if msg.Text != body+" [Image #1] " || len(msg.Images) != 0 {
 		t.Fatalf("quoted marker attached %d images to %q", len(msg.Images), msg.Text)
+	}
+}
+
+func TestQuotedDraftSurvivesHistory(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.history, u.historyAt = []string{"old"}, 1
+	u.addImage(shotA)
+	body := strings.Repeat("private\n", 21)
+	u.paste(body)
+	u.editor.Prepend("> ")
+	u.handleKeys([]string{termui.Up, termui.Down})
+	if got := u.compose(u.editor.Text); got.Text != u.editor.Text || len(got.Images) != 0 {
+		t.Fatal("history made a quoted marker active")
+	}
+	u.handleKeys([]string{"\x01", "\x04", "\x04"})
+	if got := u.compose(u.editor.Text); !strings.Contains(got.Text, body) || len(got.Images) != 1 {
+		t.Fatal("history lost the parked draft's bindings")
+	}
+}
+
+func TestConsecutivePastesRespectExpandedQuote(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	if err := os.WriteFile(filepath.Join(u.c.Dir, "private.png"), shotA, 0600); err != nil {
+		t.Fatal(err)
+	}
+	u.paste(strings.Repeat("line\n", 21) + "> quoted")
+	u.paste(strings.Repeat("private\n", 21) + "private.png\n")
+	before := u.compose(u.editor.Text)
+	if len(before.Images) != 0 || !strings.Contains(before.Text, "> quoted [Pasted text #2") {
+		t.Fatal("second paste should stay literal")
+	}
+	if shown := expandPastes(u.editor.Text, u.editor.Pastes); shown != before.Text {
+		t.Error("timeline disagrees with prompt")
+	}
+	u.editDraft(func(name string) error {
+		data, err := os.ReadFile(name)
+		if string(data) != before.Text {
+			t.Error("external editor exposed a quoted paste")
+		}
+		return err
+	})
+	if after := u.compose(u.editor.Text); after.Text != before.Text || len(after.Images) != 0 {
+		t.Error("unchanged external edit attached private data")
 	}
 }

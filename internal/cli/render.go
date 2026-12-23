@@ -208,6 +208,8 @@ func (u *app) footer() string {
 			}
 		}
 		hint = accent + got + dim + " · enter/n older · N newer · esc close"
+	case u.levelRollback && u.pendingSettings == nil:
+		hint = warn + "Setting rejected"
 	case u.flash != "":
 		hint = warn + text(u.flash)
 	case u.editor.Vim && u.editor.Normal:
@@ -233,7 +235,7 @@ func (u *app) footer() string {
 	}
 	if hint != "" && ansi.StringWidth(left+hint+right)+3 <= w-4 {
 		left += reset + "   " + hint
-	} else if u.flash != "" && u.pendingSettings == nil || u.searching {
+	} else if u.flash != "" && u.pendingSettings == nil && !u.levelRollback || u.searching {
 		return ansi.Truncate("  "+hint, w, "…")
 	} else if u.flash != "" && ansi.StringWidth(badge+hint)+3 <= w {
 		// A narrow terminal must still explain a refused edit without
@@ -428,19 +430,14 @@ func (u *app) bottom() (rows []string, x, y int) {
 	y += len(rows)
 	rows = append(rows, draft...)
 	rows = append(rows, line)
-	switch {
-	case !u.searching && len(u.menu) > 0:
-		room := h - len(rows)
-		if u.pendingSettings != nil {
-			room--
-		}
-		rows = append(rows, u.menuRows(room)...)
-		if u.pendingSettings != nil {
-			rows = append(rows, u.footer())
-		}
-	case u.shortcuts:
+	if u.shortcuts {
 		rows = append(rows, u.shortcutRows()...)
-	default:
+	} else {
+		if !u.searching && len(u.menu) > 0 {
+			// Enter can send a completion. Always reserve the last row for
+			// the active model and speed, even after a pending edit fails.
+			rows = append(rows, u.menuRows(h-len(rows)-1)...)
+		}
 		rows = append(rows, u.footer())
 	}
 	// Keep room for the draft, activity and conversation even on short

@@ -110,7 +110,9 @@ func (u *app) levelError(err error) {
 // Only clear a rollback that was just painted. Settling the preview can
 // cause another rollback before the next terminal read.
 func (u *app) afterLevelPaint() bool {
-	u.levelRollback = false
+	if u.draftVisible() {
+		u.levelRollback = false
+	}
 	return u.finishLevelSave()
 }
 

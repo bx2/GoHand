@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 
 	"gohand/internal/config"
@@ -70,5 +71,52 @@ func TestTemporaryModelRollbackWaitsForPaint(t *testing.T) {
 	u.handleKeys([]string{termui.Slower, termui.Enter, termui.Enter})
 	if u.busy() || !u.reviewingDraft || u.c.Speed() != "fast" || u.editor.Text != "only if standard" {
 		t.Fatal("failed synchronous downgrade released the draft before showing Fast")
+	}
+}
+
+func TestRollbackBehindShortcutsAndCompletions(t *testing.T) {
+	for _, overlay := range []string{"shortcuts", "completion"} {
+		t.Run(overlay, func(t *testing.T) {
+			u, request, reply := settingsApp(t)
+			u.screen.Width, u.screen.Height = 80, 16
+			u.opts.flags = Item{"model": "gpt-5.4-mini", "speed": "fast"}
+			u.open(u.s, false, true)
+			u.submit("first")
+			request()
+			u.submit("/speed standard")
+			if overlay == "shortcuts" {
+				u.submit("follow-up")
+				u.key("?")
+			} else {
+				u.key(termui.Paste + "/init")
+				if len(u.menu) == 0 {
+					t.Fatal("expected suggestions")
+				}
+			}
+			reply(model.Assistant(config.Responses, "finished"), 260000)
+			finishImageTurn(t, u)
+			if !u.levelRollback || u.c.Speed() != "fast" {
+				t.Fatal("expected failed downgrade")
+			}
+			rows, _, _ := u.frame()
+			u.afterLevelPaint()
+			if overlay == "shortcuts" {
+				u.handleKeys([]string{termui.Enter, termui.Enter})
+				if u.busy() || u.shortcuts || u.editor.Text != "follow-up" {
+					t.Fatal("closing shortcuts sent the hidden draft")
+				}
+				rows, _, _ = u.frame()
+				u.afterLevelPaint()
+			}
+			if !strings.Contains(visibleLines(rows[len(rows)-1:]), "⚡") || u.levelRollback {
+				t.Fatal("Fast must be visible before confirmation", visibleLines(rows))
+			}
+			u.handleKeys([]string{termui.Enter})
+			if !u.busy() || request()["service_tier"] != "fast" {
+				t.Fatal("fresh Enter did not confirm visible Fast tier")
+			}
+			reply(model.Assistant(config.Responses, "done"), 260010)
+			finishImageTurn(t, u)
+		})
 	}
 }
