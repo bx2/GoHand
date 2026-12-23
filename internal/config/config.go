@@ -141,11 +141,23 @@ type Config struct {
 	Steering       any          `json:"mid_turn_steering,omitempty"`
 	Compaction     obj.Object   `json:"compaction,omitempty"`
 	OptionScope    string       `json:"model_option_scope,omitempty"`
-	ModelOptions   obj.Object   `json:"model_options,omitempty"`
-	Defaults       obj.Object   `json:"model_defaults,omitempty"`
+	// SessionSpeed remembers a startup speed override without writing
+	// it to the session file or personal defaults.
+	SessionSpeed string     `json:"-"`
+	baseTier     string     `json:"-"`
+	ModelOptions obj.Object `json:"model_options,omitempty"`
+	Defaults     obj.Object `json:"model_defaults,omitempty"`
 
 	SystemPromptPath string `json:"system_prompt_path,omitempty"`
 	GlobalAgentsPath string `json:"global_agents_path,omitempty"`
+}
+
+// SaveView hides a startup speed override from the saved session file.
+func (c Config) SaveView() Config {
+	if c.SessionSpeed != "" {
+		c.Tier = c.baseTier
+	}
+	return c
 }
 
 func defaults() Config {
@@ -399,6 +411,7 @@ func (c *Config) SetModel(name string) error {
 	if c.Accelerated() && !slices.Contains(c.Speeds(), c.Speed()) {
 		c.Tier = ""
 	}
+	c.ReapplySessionSpeed()
 	c.Effort = Fit(c.Effort, c.Efforts())
 	return nil
 }

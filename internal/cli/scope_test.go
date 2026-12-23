@@ -100,3 +100,31 @@ func TestTemporarySpeedDoesNotSurviveProviderRoundTrip(t *testing.T) {
 		t.Fatal(u.c.Tier, u.flash)
 	}
 }
+
+func TestStartupSpeedOutlivesModelSwitches(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "personal")
+	u := sessionApp(t, config.OpenAI)
+	u.opts.settings["service_tier"] = "fast"
+	u.open(session.Session{}, false, true)
+	u.opts.flags = Item{"speed": "standard"}
+	u.open(u.s, false, true)
+	if u.c.Speed() != "standard" {
+		t.Fatal(u.c.Speed(), u.flash)
+	}
+	u.submit("/model " + config.PersistentModel)
+	if u.c.Speed() != "standard" {
+		t.Fatal(u.c.Speed(), u.flash)
+	}
+	u.submit("/model " + config.DefaultModel)
+	if u.c.Speed() != "standard" {
+		t.Fatal(u.c.Speed(), u.flash)
+	}
+	saved, err := u.s.Config()
+	if err != nil || saved.SessionSpeed != "" || saved.Speed() != "fast" {
+		t.Fatal("startup speed leaked into the saved session", saved.Speed(), err)
+	}
+	u.open(u.s, false, false)
+	if u.c.Speed() != "fast" {
+		t.Fatal("resume kept an unsaved startup override", u.c.Speed())
+	}
+}
