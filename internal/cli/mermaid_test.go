@@ -68,6 +68,9 @@ func TestMermaidSourceFallback(t *testing.T) {
 	var m markdownCache
 	for _, body := range []string{
 		"> ```mermaid\n> graph LR\n> A --> B\n```go\nnext\n```",
+		"```mermaid\nerDiagram\ngraph TD\nA-->B\n```",
+		"```mermaid\nsequenceDiagram\ngraph TD\nA-->B\n```",
+		"```mermaid\ngraph TD\nA-->B\nerDiagram\n```",
 		"```mermaid\nsequenceDiagram\nA->>B: Ping;B-->>A: Pong\n```",
 		"```mermaid\ngantt\ntitle Example\n```",
 		"```mermaid\ngraph BAD\nA --> B\n```",

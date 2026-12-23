@@ -122,6 +122,21 @@ func inspectMermaid(body string) (*flowCheck, bool) {
 	if strings.Contains(input, `\n`) {
 		return nil, false
 	}
+	// The ER parser is lenient enough to render a mixed-type body as
+	// nonsense entity boxes. Require exactly one diagram declaration.
+	decls := 0
+	for line := range strings.SplitSeq(input, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "%%") {
+			continue
+		}
+		if strings.EqualFold(line, "sequenceDiagram") || strings.EqualFold(line, "erDiagram") || flowHeader.MatchString(line) {
+			decls++
+		}
+	}
+	if decls != 1 {
+		return nil, false
+	}
 	var flow *flowCheck
 	edges, nodes := 0, 0
 	for line := range strings.SplitSeq(input, "\n") {
