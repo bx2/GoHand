@@ -16,8 +16,10 @@ import (
 	"gohand/internal/obj"
 )
 
+// Version is set by build.sh at link time.
+var Version = "dev"
+
 const (
-	Version               = "0.1.0"
 	Responses             = "openai-responses"
 	Chat                  = "openai-chat"
 	OpenAI                = "https://api.openai.com/v1"
