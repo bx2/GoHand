@@ -18,6 +18,7 @@ func TestMermaidReply(t *testing.T) {
 		{"~~~Mermaid\ngraph TD\nA --> B\n~~~", "A"},
 		{"```mermaid\nsequenceDiagram\nAgent->>Dev: Ready?\n```", "Ready?"},
 		{"```mermaid\nerDiagram\nTICKET ||--o{ CHANGE : has\n```", "TICKET"},
+		{"```mermaid\nerDiagram\nCUSTOMER ||--o{ ORDER : places\nCUSTOMER {\nstring name PK\n}\n```", "name"},
 	} {
 		body := "Before\n\n" + tc.source + "\n\nAfter"
 		var m markdownCache
@@ -71,6 +72,9 @@ func TestMermaidSourceFallback(t *testing.T) {
 		"```mermaid\nerDiagram\ngraph TD\nA-->B\n```",
 		"```mermaid\nsequenceDiagram\ngraph TD\nA-->B\n```",
 		"```mermaid\ngraph TD\nA-->B\nerDiagram\n```",
+		"```mermaid\nerDiagram\nA ||--o{ B : has\nnotes here\n```",
+		"```mermaid\nerDiagram\nDROP TABLE\nfoo bar\n```",
+		"```mermaid\nerDiagram\nsee README\n```",
 		"```mermaid\nsequenceDiagram\nA->>B: Ping;B-->>A: Pong\n```",
 		"```mermaid\ngantt\ntitle Example\n```",
 		"```mermaid\ngraph BAD\nA --> B\n```",

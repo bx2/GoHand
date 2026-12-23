@@ -90,6 +90,14 @@ var (
 	flowHeader = regexp.MustCompile(`^(graph|flowchart)(\s+(LR|TD|TB))?;?$`)
 	flowEdge   = regexp.MustCompile(`<-->|-->|-\.->|==>|---|--o|--x`)
 	flowNode   = regexp.MustCompile(`^[\pL\pN_]+(-[\pL\pN_]+)*(\[[^\[\]]+\]|\([^()]+\)|\{[^{}]+\})?$`)
+
+	// The ER parser is lenient: its lone-entity form accepts any one- or
+	// two-word line, turning stray prose into phantom entity boxes. Only
+	// admit a strict subset of the ER grammar; everything else stays source.
+	erEntity    = regexp.MustCompile(`^(?:"[^"]*"|[\pL\pN_]+)(\[[^\[\]]*\])?$`)
+	erBlockOpen = regexp.MustCompile(`^(?:"[^"]*"|[\pL\pN_]+)(\[[^\[\]]*\])?\s*\{$`)
+	erAttr      = regexp.MustCompile(`^(?:"[^"]*"|[\pL\pN_.]+)\s+(?:"[^"]*"|[\pL\pN_.]+)(\s+(PK|FK|UK)(\s*,\s*(PK|FK|UK))*)?(\s+"[^"]*")?$`)
+	erRelation  = regexp.MustCompile(`^(?:"[^"]*"|[\pL\pN_]+)\s+(\|\||\|o|o\||\}o|o\{|\}\||\|\{)\s*(--|\.\.|\-\.|\.\-)\s*(\|\||\|o|o\||\}o|o\{|\}\||\|\{)\s+(?:"[^"]*"|[\pL\pN_]+)\s*:\s*.*$`)
 )
 
 // Crossing or parallel edges can overwrite one another without a render
@@ -148,7 +156,10 @@ func inspectMermaid(body string) (*flowCheck, bool) {
 			// A semicolon can start another statement. The sequence parser
 			// would silently absorb it into the preceding message.
 			if strings.EqualFold(line, "sequenceDiagram") || strings.EqualFold(line, "erDiagram") {
-				return nil, !strings.Contains(input, ";")
+				if strings.Contains(input, ";") {
+					return nil, false
+				}
+				return nil, !strings.EqualFold(line, "erDiagram") || validERBody(input)
 			}
 			if !flowHeader.MatchString(line) {
 				return nil, false
@@ -191,4 +202,36 @@ func inspectMermaid(body string) (*flowCheck, bool) {
 		}
 	}
 	return flow, nodes > 0
+}
+
+// validERBody checks every erDiagram line against a strict grammar: lone or
+// aliased entities, attribute blocks, and crow's-foot relationships with a
+// label. Prose, styling and direction lines fall back to source.
+func validERBody(input string) bool {
+	inBlock := false
+	for line := range strings.SplitSeq(input, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "%%") || strings.EqualFold(line, "erDiagram") {
+			continue
+		}
+		if strings.Contains(line, "%%") {
+			return false
+		}
+		switch {
+		case inBlock:
+			if line == "}" {
+				inBlock = false
+				continue
+			}
+			if !erAttr.MatchString(line) {
+				return false
+			}
+		case erBlockOpen.MatchString(line):
+			inBlock = true
+		case erEntity.MatchString(line), erRelation.MatchString(line):
+		default:
+			return false
+		}
+	}
+	return !inBlock
 }
