@@ -83,6 +83,16 @@ In the parent view, **Esc** during a turn interrupts the parent and all running 
 
 Session totals include worker usage. The context meter shows only the main conversation. For scripts, `-p` lets workers finish before the process exits, without starting another parent review. With `--json`, look for `agent_progress` events.
 
+## Try a follow-up during a slow command
+
+Start `gohand --actors 0` to try background commands with on-demand workers. Ask GoHand to run a slow test. While it runs, send a correction. The model can respond while the test continues. A command in the middle of a batch still finishes before the next one unless the model explicitly runs it in the background. The terminal shows how many jobs are running.
+
+With `gohand --actors 3`, three fresh worker conversations are available when you send the first request. Use `/subagents` to see them. They make no model calls until assigned work. Listing their IDs uses some input tokens. You can choose 0–64 idle workers. That number doesn’t limit how many additional workers can start.
+
+To allow private calls as well, use `gohand --actors 3 --private-lines`. An agent can use `ask_agent` to ask a question in a **new, separately metered conversation** based on an active agent’s latest model input. The caller gets the answer. The original conversation keeps running and doesn’t receive a copy. Use `send_message` instead to update that conversation. Private describes routing, not confidentiality: the branch has the same tools, permissions and files, and its transcript is saved locally.
+
+**Jobs can keep editing files after a reply.** The model can cancel its own jobs or wait for an event. A result alone doesn’t start another model turn. Closing the session stops work, and `-p` waits for it to finish before a successful exit. With `-p`, check stderr for job output, or use `--json` and read the `result` field of each `job_end` event. To review timings, [inspect the root session journal](../internal/agent/testdata/replay/README.md#inspect-the-saved-pilot-without-using-quota). Omit both flags to use the normal execution mode.
+
 ## Choose a model and effort
 
 - Run `gohand status` to see which credentials are available. `gohand models` asks the selected service for its model list. `gohand models --sync` updates the local pricing and limits catalog from models.dev instead.

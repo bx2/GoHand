@@ -38,12 +38,27 @@ func (a *Agent) agentTool(ctx context.Context, name string, args Item) string {
 			return "stop_agent: expected only id"
 		}
 		return a.stop(ctx, args.String("id"))
-	default:
-		return "unknown tool " + name
+	case "ask_agent":
+		if a.team.lines {
+			return a.askAgent(ctx, args)
+		}
+	case "wait_event":
+		if a.team.jobs != nil {
+			return a.waitEvent(ctx, args)
+		}
+	case "cancel_job":
+		if a.team.jobs != nil && len(args) == 1 {
+			return a.cancelJob(args.String("id"))
+		}
 	}
+	return "unknown tool " + name
 }
 
 func (a *Agent) directory() []Item {
+	return a.workerDirectory(false)
+}
+
+func (a *Agent) workerDirectory(terminal bool) []Item {
 	g := a.team
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -53,6 +68,9 @@ func (a *Agent) directory() []Item {
 	}
 	list := []Item{{"id": "root", "status": status, "self": a.self == nil}}
 	for _, j := range g.children {
+		if !terminal && !j.visibleTo(a) {
+			continue
+		}
 		info := j.info("running")
 		if !j.running() {
 			info = j.run.report.Without("result")
@@ -78,11 +96,24 @@ func (a *Agent) send(ctx context.Context, from, id, message string) string {
 		return "Message queued for root"
 	}
 	j := g.find(id)
-	if j == nil {
+	// A child can ask its parent for clarification, even on a private
+	// line. This exception grants no access to the parent's report.
+	toParent := a.self != nil && id == a.self.parent.agentID()
+	if j == nil || from != "user" && !toParent && !j.visibleTo(a) {
 		return "send_message: unknown agent"
 	}
 	if g.stopping || ctx.Err() != nil || j.run.report == nil && j.run.ctx.Err() != nil {
 		return "send_message: agent stopping"
+	}
+	if j.task == "" {
+		j.task = message
+		text := message
+		if from != "user" {
+			text = "[agent] " + obj.Compact(Item{"from": from, "message": message})
+		}
+		incoming := j.worker.route(from, "send_message", Item{"standby": true})
+		j.start(Turn{Message: Message{Text: text}, incoming: incoming, InitialContext: j.worker.initial, HeadlessTask: true})
+		return "Started " + id
 	}
 	j.worker.post(from, Item{"message": message}, nil)
 	if j.run.report != nil {
@@ -96,27 +127,34 @@ func (a *Agent) stop(ctx context.Context, id string) string {
 	g := a.team
 	g.mu.Lock()
 	j := g.find(id)
-	if j == nil {
+	if j == nil || !j.visibleTo(a) {
 		g.mu.Unlock()
 		return "stop_agent: unknown worker"
 	}
 	r := j.run
 	r.cancel()
+	jobs := g.cancelJobs(j.worker)
 	g.mu.Unlock()
+	for _, done := range jobs {
+		<-done
+	}
 	if a == j.worker {
 		return "Stopping"
 	}
 	select {
 	case <-r.done:
-		a.consumeReports([]*agentRun{r})
+		a.consumeReports([]*agentRun{r}, "stop")
 		return obj.Compact(r.report)
 	case <-ctx.Done():
 		return "stop_agent: interrupted"
 	}
 }
 
-func (a *Agent) consumeReports(runs []*agentRun) {
-	a.takeInputs(func(q QueuedInput) bool { return q.mail != nil && slices.Contains(runs, q.mail.completion) })
+func (a *Agent) consumeReports(runs []*agentRun, via string) {
+	consumed := a.takeInputs(func(q QueuedInput) bool { return q.mail != nil && slices.Contains(runs, q.mail.completion) })
+	for _, q := range consumed {
+		a.received(q.incoming, via)
+	}
 }
 
 // Snapshot the selected runs, not just worker IDs. A peer can wake an idle
@@ -127,7 +165,7 @@ func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
 	var selected []*subagent
 	if len(ids) == 0 {
 		for _, j := range g.children {
-			if j.parent == a {
+			if j.parent == a && j.task != "" {
 				selected = append(selected, j)
 			}
 		}
@@ -135,7 +173,7 @@ func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
 		for _, v := range ids {
 			id, _ := v.(string)
 			j := g.find(id)
-			if j == nil || j == a.self || slices.Contains(selected, j) {
+			if j == nil || !j.visibleTo(a) || j == a.self || slices.Contains(selected, j) {
 				g.mu.Unlock()
 				return nil, fmt.Errorf("invalid or duplicate worker %q", id)
 			}
@@ -169,7 +207,7 @@ func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
 			reports = append(reports, selected[i].info("running"))
 		}
 	}
-	a.consumeReports(completed)
+	a.consumeReports(completed, "wait")
 	return reports, nil
 }
 
@@ -179,12 +217,15 @@ func (a *Agent) Workers() []Item {
 	if a.team == nil {
 		return nil
 	}
-	return a.directory()[1:]
+	return a.workerDirectory(true)[1:]
 }
 
 // MessageWorker delivers a terminal follow-up directly, without invoking the
 // parent model. The same handoff handles active, finishing and idle workers.
 func (a *Agent) MessageWorker(ctx context.Context, id, body string) string {
+	if strings.TrimSpace(body) == "" {
+		return "send_message: expected nonempty text"
+	}
 	return a.send(ctx, "user", id, body)
 }
 
@@ -195,5 +236,6 @@ func (a *Agent) StopWorker(id string) {
 	defer g.mu.Unlock()
 	if j := g.find(id); j != nil {
 		j.run.cancel()
+		g.cancelJobs(j.worker)
 	}
 }

@@ -61,12 +61,15 @@ func (o Outcome) OK() bool     { return o.Status == "replied" || o.Status == "do
 func failed(err error) Outcome { return Outcome{"error", err.Error()} }
 
 type Agent struct {
-	team     *agentTeam
-	self     *subagent
-	initial  func() (string, error)
-	notifyMu sync.Mutex
-	trace    session.Recorder
-	timer    responseTimer
+	team        *agentTeam
+	standbys    int
+	standingIDs []string
+	view        *callView
+	self        *subagent
+	initial     func() (string, error)
+	notifyMu    sync.Mutex
+	trace       session.Recorder
+	timer       responseTimer
 	transcript
 	Session            session.Session
 	Config             config.Config
@@ -122,6 +125,8 @@ func (a *Agent) EnableTracing() {
 	}
 }
 
+const builtInTools = "Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and stop_agent."
+
 // Publish the prompt, editable transcript and matching session metadata together.
 // On failure a retry must still see the previous hash and try the full load again.
 func (a *Agent) load(s session.Session) error {
@@ -151,7 +156,7 @@ func (a *Agent) load(s session.Session) error {
 	if a.Config.SystemPromptPath == "" {
 		// Older sessions keep a copy of their original tool list.
 		for _, old := range []string{"Tool: bash.", "Tools: bash and parallel.", "Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and cancel_agent."} {
-			prompt = strings.ReplaceAll(prompt, "\n"+old+"\n", "\nTools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and stop_agent.\n")
+			prompt = strings.ReplaceAll(prompt, "\n"+old+"\n", "\n"+builtInTools+"\n")
 		}
 	}
 	a.prompt = strings.NewReplacer("{transcript_path}", s.File(session.TranscriptFile), "{image_part}", part).Replace(prompt)
@@ -322,6 +327,13 @@ func (a *Agent) request() model.Request {
 	r := model.Request{
 		Config: a.Config, ID: a.Session.CacheID, Prompt: a.prompt, Home: a.Session.Path,
 		Items: a.items, Tools: a.tools, Steerable: a.Terminal, PersistentPrefix: a.Session.State.PersistentPrefix,
+	}
+	if a.team != nil && a.team.jobs != nil && a.Config.SystemPromptPath == "" && strings.Contains(r.Prompt, builtInTools) {
+		names := make([]string, len(a.tools))
+		for i, tool := range a.tools {
+			names[i] = tool.String("name")
+		}
+		r.Prompt = strings.Replace(r.Prompt, builtInTools, "Tools: "+strings.Join(names, ", ")+".", 1)
 	}
 	if a.Session.State.Deadline > 0 {
 		r.Deadline = time.Unix(a.Session.State.Deadline, 0)

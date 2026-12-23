@@ -4,13 +4,22 @@ The replay runs the current GoHand agent against the first parent of each fix in
 
 ## Inspect the saved pilot without using quota
 
-Read the [steering comparison](STEERING.md), [autonomous comparison](AUTONOMOUS.md) or [fixed-assignment pilot](PILOT.md). Recompute the tables from the saved measurements with Python 3.9 or later. Run these commands from the repository root:
+Read the [interruption and private-reply pilot](ACTORS.md), [steering comparison](STEERING.md), [autonomous comparison](AUTONOMOUS.md) or [fixed-assignment pilot](PILOT.md). Recompute the tables from the saved measurements with Python 3.9 or later. Run these commands from the repository root:
 
 ```sh
+python3 internal/agent/testdata/replay/actor_report.py
 python3 internal/agent/testdata/replay/report.py internal/agent/testdata/replay/steering.jsonl
 python3 internal/agent/testdata/replay/report.py internal/agent/testdata/replay/autonomous.jsonl
 python3 internal/agent/testdata/replay/report.py internal/agent/testdata/replay/pilot.jsonl
 ```
+
+For sessions with routing metadata, run the following command on the **root** journal. It already includes worker model calls. Don't add the same calls again from child logs.
+
+```sh
+python3 internal/agent/testdata/replay/actor_report.py --session /path/to/session.jsonl
+```
+
+The local viewer reads the journal without contacting the provider. It shows worker starts and finishes, job time after handoff, message routes, delays and model totals. `first` means the first assignment, `context` means insertion at a model boundary, `steer` means provider commitment, and `wait` or `stop` identifies a report consumed by that tool. An unmatched send has no recorded receipt. It may still be pending. Receipt does not prove that the model understood or acted on it. Summed model time can exceed wall time. Activity rows omit message bodies, but other rows in the same file can contain prompts and commands. Don't share the whole journal.
 
 ## Check the fixtures locally
 
@@ -34,6 +43,27 @@ python3 internal/agent/testdata/replay/report.py results.jsonl
 ```
 
 Choose a new absolute output path for each run. The runner repeats the local controls, then writes one JSON line per completed attempt. It keeps earlier results if interrupted. Ordinary `go test ./...` uses a simulated provider and skips live and platform-specific checks.
+
+## Interrupt commands and compare private replies
+
+Check the two historical fixtures without using quota:
+
+```sh
+GOHAND_ACTOR_STUDY=check go test -count=1 -timeout=5m -v -run '^TestActorStudy$' ./internal/agent
+python3 -B -m unittest discover -s internal/agent/testdata/replay
+```
+
+**The following runs use ChatGPT quota.** Follow the [live pilot precautions](#run-the-live-pilot). Use new absolute paths. The two commands run eight and two trials respectively. The [study](ACTORS.md) links the exact revisions. Current code includes later fixes and added telemetry.
+
+```sh
+GOHAND_ACTOR_STUDY=chatgpt GOHAND_REPLAY_OUT="$PWD/actors.jsonl" \
+  go test -count=1 -timeout=65m -v -run '^TestActorStudy$' ./internal/agent
+GOHAND_ACTOR_STUDY=chatgpt GOHAND_ACTOR_VARIANT=lines GOHAND_REPLAY_OUT="$PWD/pair.jsonl" \
+  go test -count=1 -timeout=24m -v -run '^TestActorStudy$' ./internal/agent
+python3 internal/agent/testdata/replay/actor_report.py --coding actors.jsonl --pair pair.jsonl
+```
+
+The last command uses the saved peer and live-line records unless you supply `--peers` and `--lines`. To run just the separate, paid peer probe, use `GOHAND_PEER_STUDY=chatgpt GOHAND_REPLAY_OUT="$PWD/peer.jsonl" go test -count=1 -timeout=8m -v -run '^TestPeerStudy$' ./internal/agent`. The default compares steering, concurrency and queuing. Set `GOHAND_PEER_VARIANT` to `direct`, `addressed`, `settled` or `native` for other probes. The tested ChatGPT endpoint rejected `native`. The full-tool check uses `GOHAND_LIVE_LINE=chatgpt go test -count=1 -timeout=3m -v -run '^TestLivePrivateLine$' ./internal/agent` and prints timings to the test log.
 
 ## Compare steering on a larger feature
 

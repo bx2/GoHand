@@ -14,8 +14,9 @@ type Turn struct {
 	Message
 	InitialContext func() (string, error) // evaluated only for the first prompt, including after rewind
 	ResumeContext  string                 // optional, e.g. an editor's refreshed server list
-	mailOnly       bool                   // a direct message reactivated a worker
-	HeadlessTask   bool                   // only a new -p task ends in "done" rather than "replied"
+	incoming       *transfer
+	mailOnly       bool // a direct message reactivated a worker
+	HeadlessTask   bool // only a new -p task ends in "done" rather than "replied"
 }
 
 // Submit a plain prompt without adding environment instructions.
@@ -100,6 +101,7 @@ func (a *Agent) beginTurn(t Turn) error {
 	}
 	if !t.mailOnly {
 		a.add(p)
+		a.received(t.incoming, "first")
 	}
 	a.Session.State.Fresh = false
 	return a.save("running")
@@ -125,6 +127,9 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 			turn.InitialContext = sync.OnceValues(turn.InitialContext)
 		}
 		a.initial = turn.InitialContext
+		if err := a.prepareStandbys(ctx); err != nil {
+			return failed(err)
+		}
 		a.team.setActive(true)
 		defer a.team.setActive(false)
 	}
@@ -132,6 +137,9 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 		return failed(err)
 	}
 	result := a.loop(ctx, turn.HeadlessTask)
+	if a.team.lines {
+		a.clearView()
+	}
 	if a.self == nil && ctx.Err() != nil {
 		a.team.stopAll(false)
 	}

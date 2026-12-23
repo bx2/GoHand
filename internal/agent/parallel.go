@@ -45,43 +45,94 @@ func (a *Agent) prepareParallel(args Item, k int) ([]bashJob, string) {
 	return jobs, ""
 }
 
-func (a *Agent) parallel(ctx context.Context, jobs []bashJob, info Item) string {
-	// Share a single tool's output allowance. Each full log remains available.
+type commandResult struct {
+	index int
+	out   Item
+}
+type commandBatch struct {
+	ready   chan commandResult
+	results []Item
+	left    int
+}
+
+func (b *commandBatch) accept(r commandResult) (executed bool) {
+	b.results[r.index] = r.out
+	b.left--
+	return r.out["exit_code"] != nil
+}
+
+func (b *commandBatch) output(info Item) string {
+	if len(b.results) == 1 {
+		if info != nil {
+			for k, v := range b.results[0] {
+				info[k] = v
+			}
+		}
+		return b.results[0].String("result")
+	}
+	if info != nil {
+		info["results"] = b.results
+	}
+	var text strings.Builder
+	for i, out := range b.results {
+		if i > 0 {
+			text.WriteString("\n\n")
+		}
+		fmt.Fprintf(&text, "[%d]\n%s", i+1, out.String("result"))
+	}
+	return text.String()
+}
+
+func (a *Agent) commands(ctx context.Context, jobs []bashJob, info Item, background, last bool) string {
 	c, s := a.Config, a.Session
-	if c.OutputLimit == 0 {
-		c.OutputLimit = shell.DefaultOutputLimit
+	if len(jobs) > 1 {
+		if c.OutputLimit == 0 {
+			c.OutputLimit = shell.DefaultOutputLimit
+		}
+		if c.OutputLimit > 0 {
+			c.OutputLimit = max(1, c.OutputLimit/len(jobs))
+		}
 	}
-	if c.OutputLimit > 0 {
-		c.OutputLimit = max(1, c.OutputLimit/len(jobs))
+	batch := &commandBatch{make(chan commandResult, len(jobs)), make([]Item, len(jobs)), len(jobs)}
+	run := ctx
+	var cancel context.CancelFunc
+	var wake <-chan struct{}
+	// Auto-yield only at a model boundary. Earlier synchronous calls in
+	// this batch may produce files needed by the next one.
+	if a.team.jobs != nil && (last || background) {
+		run, cancel = context.WithCancel(context.WithoutCancel(ctx))
+		wake = a.wake
 	}
-	type completion struct {
-		index int
-		out   Item
-	}
-	done := make(chan completion, len(jobs))
 	for i, job := range jobs {
-		go func() { done <- completion{i, job.run(ctx, c, s)} }()
+		go func() { batch.ready <- commandResult{i, job.run(run, c, s)} }()
 	}
-	// Drain even on cancellation: no child may still be writing when Submit
-	// releases the session lock.
-	results := make([]Item, len(jobs))
-	for n := range jobs {
-		r := <-done
-		results[r.index] = r.out
-		if r.out["exit_code"] != nil {
+	for batch.left > 0 {
+		if wake != nil && (background || a.interruptCommand()) {
+			if a.handoff(ctx, cancel, batch, info, background) {
+				return jobReceipt(info.String("job_id"))
+			}
+			wake = nil
+		}
+		var r commandResult
+		select {
+		case r = <-batch.ready:
+		case <-wake:
+			continue
+		case <-ctx.Done():
+			if cancel != nil {
+				cancel()
+			}
+			r = <-batch.ready
+		}
+		if batch.accept(r) {
 			a.Session.State.Bash++
 		}
-		if n+1 < len(jobs) && ctx.Err() == nil {
-			a.notify("parallel_progress", Item{"id": info["id"], "done": n + 1, "results": slices.Clone(results)})
+		if batch.left > 0 && ctx.Err() == nil {
+			a.notify("parallel_progress", Item{"id": info["id"], "done": len(jobs) - batch.left, "results": slices.Clone(batch.results)})
 		}
 	}
-	info["results"] = results
-	var b strings.Builder
-	for i, out := range results {
-		if i > 0 {
-			b.WriteString("\n\n")
-		}
-		fmt.Fprintf(&b, "[%d]\n%s", i+1, out.String("result"))
+	if cancel != nil {
+		cancel()
 	}
-	return b.String()
+	return batch.output(info)
 }

@@ -25,7 +25,8 @@ func (r ShellOutput) text() string {
 }
 
 type QueuedInput struct {
-	mail *agentMail
+	mail     *agentMail
+	incoming *transfer
 	Message
 	Shell     *ShellOutput
 	ID        int
@@ -44,7 +45,7 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	a.nextInputID++
 	m.ID = a.nextInputID
 	// Never let a later message jump ahead of one waiting for the next call.
-	if (m.mail == nil || m.mail.completion == nil) && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
+	if (m.mail == nil || !m.mail.job && m.mail.completion == nil) && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
 		m.Forwarded = a.Client.Steering.Send(model.Steer{ID: m.ID, Text: m.Text, Images: m.Images})
 	}
 	a.inbox = append(a.inbox, m)
@@ -101,6 +102,7 @@ func (a *Agent) steered(id int) {
 	m := a.inbox[i]
 	a.inbox = slices.Delete(a.inbox, i, i+1)
 	a.inboxMu.Unlock()
+	a.received(m.incoming, "steer")
 	if m.Shell != nil || m.mail != nil {
 		a.recordContext(m.Text, m.Shell)
 	} else {

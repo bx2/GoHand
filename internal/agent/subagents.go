@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"gohand/internal/config"
 	"gohand/internal/files"
@@ -24,6 +25,9 @@ type agentTeam struct {
 	notify           model.Listener
 	mu               sync.Mutex
 	active, stopping bool
+	lines            bool
+	events           teamActivity
+	jobs             map[string]*backgroundJob
 	children         []*subagent // all depths, in spawn order
 	workers          session.WorkerUsage
 	cost             float64
@@ -32,6 +36,7 @@ type agentTeam struct {
 
 type subagent struct {
 	id, task, path, mode string
+	target               string
 	parent               *Agent
 	worker               *Agent
 	run                  *agentRun
@@ -45,6 +50,7 @@ type agentRun struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	report Item
+	id     string
 }
 
 func (a *Agent) initTeam() {
@@ -82,7 +88,11 @@ func (a *Agent) forkChild(s session.Session, c config.Config) error {
 	if c.Model != a.Config.Model {
 		items, _ = model.StripReasoning(items)
 	}
-	if err := model.CopySnapshots(a.Session.Path, s.Path, items); err != nil {
+	return writeFork(a.Session, s, items)
+}
+
+func writeFork(src, s session.Session, items []Item) error {
+	if err := model.CopySnapshots(src.Path, s.Path, items); err != nil {
 		return fmt.Errorf("copying fork attachments: %w", err)
 	}
 	return files.WriteJSON(s.File(session.TranscriptFile), Item{"items": items})
@@ -128,45 +138,80 @@ func (a *Agent) spawn(ctx context.Context, args Item) string {
 			return "spawn_agent: " + err.Error()
 		}
 	}
-	s, err := a.Session.CreateChild(c)
+	j, err := a.prepareWorker(c, task, mode, nil)
 	if err != nil {
 		return "spawn_agent: " + err.Error()
 	}
 	turn := Turn{Message: Message{Text: task}, InitialContext: a.initial, HeadlessTask: true}
 	if mode == "fork" {
-		if err := a.forkChild(s, c); err != nil {
-			os.RemoveAll(s.Path)
-			return "spawn_agent: " + err.Error()
-		}
-		s.State.PersistentPrefix = a.Session.State.PersistentPrefix && c.Model == a.Config.Model
 		turn.InitialContext = func() (string, error) {
 			return "[harness] The preceding conversation is a snapshot of the parent before delegation. Your independent task:\n\n", nil
 		}
 	}
+	return a.launch(ctx, j, turn, "spawn_agent")
+}
+
+func (a *Agent) launch(ctx context.Context, j *subagent, turn Turn, tool string) string {
+	g := a.team
+	g.mu.Lock()
+	if ctx.Err() != nil || g.stopping || g.find(j.id) != nil {
+		g.mu.Unlock()
+		j.discard()
+		return tool + ": session interrupted or duplicate id"
+	}
+	c := j.worker.Config
+	g.children = append(g.children, j)
+	meta := Item{"context": j.mode}
+	if j.target != "" {
+		meta["target_id"] = j.target
+	}
+	turn.incoming = j.worker.route(a.agentID(), tool, meta)
+	j.start(turn)
+	g.mu.Unlock()
+	return obj.Compact(Item{"id": j.id, "status": "started", "context": j.mode, "model": c.Model, "effort": c.Effort, "session": j.path})
+}
+
+func (a *Agent) prepareWorker(c config.Config, task, mode string, view *callView) (*subagent, error) {
+	s, err := a.Session.CreateChild(c)
+	if err != nil {
+		return nil, err
+	}
+	if view != nil {
+		if err := writeFork(view.session, s, view.items); err != nil {
+			os.RemoveAll(s.Path)
+			return nil, err
+		}
+		s.State.PersistentPrefix = view.session.State.PersistentPrefix
+	} else if mode == "fork" {
+		if err := a.forkChild(s, c); err != nil {
+			os.RemoveAll(s.Path)
+			return nil, err
+		}
+		s.State.PersistentPrefix = a.Session.State.PersistentPrefix && c.Model == a.Config.Model
+	}
 	worker, err := New(s, c)
 	if err != nil {
 		os.RemoveAll(s.Path)
-		return "spawn_agent: " + err.Error()
+		return nil, err
 	}
 	worker.Terminal, worker.team, worker.initial = a.Terminal, a.team, a.initial
 	worker.Client.Credentials = a.Client.Credentials
 	worker.Client.HTTP = a.Client.HTTP
+	if a.team.jobs != nil {
+		worker.tools = a.tools
+	}
 	if a.Client.Trace != nil {
 		worker.EnableTracing()
 	}
-	g := a.team
 	j := &subagent{id: s.ID, task: task, path: s.Path, mode: mode, parent: a, worker: worker}
 	worker.self = j
 	worker.Notify = j.observe
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if ctx.Err() != nil || g.stopping || g.find(s.ID) != nil {
-		os.RemoveAll(s.Path)
-		return "spawn_agent: session interrupted or duplicate id"
-	}
-	g.children = append(g.children, j)
-	j.start(turn)
-	return obj.Compact(Item{"id": s.ID, "status": "started", "context": mode, "model": c.Model, "effort": c.Effort, "session": s.Path})
+	return j, nil
+}
+
+func (j *subagent) discard() {
+	j.worker.Client.Close()
+	os.RemoveAll(j.path)
 }
 
 // Called under the team lock. A foreground turn's context is cancelled even
@@ -174,7 +219,7 @@ func (a *Agent) spawn(ctx context.Context, args Item) string {
 // a worker. There is at most one writer for a conversation at a time.
 func (j *subagent) start(turn Turn) {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &agentRun{ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	r := &agentRun{ctx: ctx, cancel: cancel, done: make(chan struct{}), id: files.ID(8)}
 	previous := j.run
 	j.run = r
 	go func() {
@@ -208,6 +253,9 @@ func (j *subagent) observe(kind string, d Item) {
 func (j *subagent) execute(r *agentRun, turn Turn) {
 	a := j.worker
 	g := a.team
+	start := time.Now()
+	run := Item{"agent_id": j.id, "parent": j.parent.agentID(), "run_id": r.id, "context": j.mode}
+	g.activity("worker_started", run)
 	j.progress("running", "Starting")
 	for {
 		out := a.RunTurn(r.ctx, turn)
@@ -229,6 +277,7 @@ func (j *subagent) execute(r *agentRun, turn Turn) {
 		r.cancel()
 		result := obj.Truncate(out.Summary, a.Config.OutputLimit, "\n…[full result in "+j.path+"/session.jsonl]…\n")
 		r.report = j.info(out.Status).With(Item{"result": result, "usage": a.Session.State.UsageFields()})
+		g.activity("worker_finished", run.With(Item{"status": out.Status, "duration_us": time.Since(start).Microseconds()}))
 		j.parent.post(j.id, Item{"status": out.Status, "result": result}, r)
 		g.mu.Unlock()
 		j.progress(out.Status, "")
@@ -253,6 +302,10 @@ func (g *agentTeam) find(id string) *subagent {
 	return nil
 }
 
+func (j *subagent) visibleTo(a *Agent) bool {
+	return j.mode != "line" || j.parent == a || j.worker == a
+}
+
 func (j *subagent) running() bool {
 	select {
 	case <-j.run.done:
@@ -267,6 +320,7 @@ func (a *Agent) InterruptWorkers() {
 	g := a.team
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.cancelJobs(nil)
 	for _, j := range g.children {
 		j.run.cancel()
 	}
@@ -275,11 +329,15 @@ func (a *Agent) InterruptWorkers() {
 func (g *agentTeam) stopAll(closeSession bool) {
 	g.mu.Lock()
 	g.stopping = true
+	jobs := g.cancelJobs(nil)
 	children := g.children
 	for _, j := range children {
 		j.run.cancel()
 	}
 	g.mu.Unlock()
+	for _, done := range jobs {
+		<-done
+	}
 	for _, j := range children {
 		<-j.run.done
 		if closeSession {
@@ -313,6 +371,10 @@ func (a *Agent) Drain(ctx context.Context) {
 	for {
 		g.mu.Lock()
 		var done <-chan struct{}
+		for _, job := range g.jobs {
+			done = job.done
+			break
+		}
 		for _, j := range g.children {
 			if j.running() {
 				done = j.run.done

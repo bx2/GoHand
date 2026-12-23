@@ -1,0 +1,2 @@
+{"cached":0,"calls":2,"commit":"64b9cdd","input":2876,"output":707,"passed":false,"private_ms":null,"public_first_ms":3409,"public_last_ms":15544,"reason":"no_line_branch_observed"}
+{"asked_ms":5756,"cached":3963,"caller_tool_names":["ask_agent","wait_agent"],"calls":5,"commit":"25e77c9","input":7699,"next_caller_ms":8105,"output":762,"passed":true,"private_ms":7966,"public_fields":46,"public_first_ms":2313,"public_last_ms":14719}

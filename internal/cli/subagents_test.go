@@ -116,3 +116,56 @@ func TestSubagentViewDuringIdleParent(t *testing.T) {
 		t.Fatal(u.editor.Text, calls.Load(), u.s.State)
 	}
 }
+
+func TestActorModeAndJobReceipts(t *testing.T) {
+	if _, err := parse([]string{"--private-lines"}); err == nil {
+		t.Fatal("lines without actors")
+	}
+	if o, err := parse([]string{"--actors", "0", "--private-lines"}); err != nil || !o.privateLines || o.actors == nil {
+		t.Fatal("private line opt in")
+	}
+
+	if o, err := parse(nil); err != nil || o.actors != nil {
+		t.Fatal(o.actors, err)
+	}
+	for _, n := range []int{-1, 0, 3, 65} {
+		o, err := parse([]string{"--actors", fmt.Sprint(n), "-p", "test"})
+		if n < 0 || n > 64 {
+			if err == nil {
+				t.Fatal("accepted invalid standby count", n)
+			}
+			continue
+		}
+		if err != nil || o.actors == nil || *o.actors != n || o.task != "test" {
+			t.Fatal(o.actors, o.task, err)
+		}
+	}
+	for _, tool := range []string{"bash", "parallel"} {
+		u := screenApp(t)
+		u.screen.Width, u.screen.Height = 95, 30
+		u.editor.Set("pending draft")
+		cmd := Item{"command": "echo running"}
+		args := cmd
+		if tool == "parallel" {
+			args = Item{"commands": []Item{cmd, cmd}}
+		}
+		call := Item{"id": "call", "name": tool, "args": args}
+		event := Item{"job_id": "abc123", "agent_id": "root"}
+		u.observe("tool_start", call)
+		u.observe("job_start", event)
+		u.observe("tool_end", call.With(Item{"job_id": "abc123", "result": "Running job abc123"}))
+		for _, expanded := range []bool{false, true} {
+			u.expanded = expanded
+			rows, _, _ := u.frame()
+			view := visibleLines(rows)
+			if !strings.Contains(view, "Background jobs") || !strings.Contains(view, "job abc123") || strings.Contains(view, "not run") || strings.Contains(view, "failed") || expanded && !strings.Contains(view, "echo running") {
+				t.Fatal(view)
+			}
+		}
+		u.observe("job_end", event)
+		rows, _, _ := u.frame()
+		if strings.Contains(visibleLines(rows), "Background jobs") || u.editor.Text != "pending draft" {
+			t.Fatal(visibleLines(rows))
+		}
+	}
+}
