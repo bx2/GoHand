@@ -242,7 +242,7 @@ func renderSequence(statements sourceStatements, options Options) (Art, Fallback
 	if !ok {
 		return Art{}, FallbackNone, false
 	}
-	art, reason := layoutSequence(seq, options.MaxWidth)
+	art, reason := layoutSequence(seq, options.layoutLimit())
 	if w := options.checkRows(art); w > 0 {
 		return Art{RequiredWidth: w}, FallbackTooWide, true
 	}

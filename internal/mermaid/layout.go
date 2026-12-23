@@ -38,7 +38,7 @@ type oversize struct {
 // more layout covers all possible widths. Never discard a fitting original.
 func renderGraph(g *graph, kind string, options Options, layout func(*graph, int) (Art, oversize)) (Art, FallbackReason, bool) {
 	attempt := func() (Art, oversize) {
-		art, ov := layout(g, options.MaxWidth)
+		art, ov := layout(g, options.layoutLimit())
 		if w := options.checkRows(art); w > 0 {
 			return Art{}, oversize{reason: FallbackTooWide, width: w}
 		}
@@ -127,7 +127,7 @@ func layoutFlowchart(g *graph, maxWidth int) (Art, oversize) {
 // space span there, mermaid.rs:1576).
 func canvasArt(c *canvas) Art {
 	lines, plainLines := c.toLines()
-	return Art{Lines: lines, PlainLines: plainLines}
+	return Art{Lines: lines, PlainLines: plainLines, canvasWidth: c.w}
 }
 
 // layoutCanvas is the master TD/LR layout (mermaid.rs:1763): rank, order,
@@ -362,7 +362,13 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 	widths := make([]int, len(ranks))
 	for i, e := range g.edges {
 		r := ranks[e.from]
-		if ranks[e.to] != r+1 || incoming[e.to] < 2 || e.label == "" {
+		if ranks[e.to] != r+1 || e.label == "" {
+			continue
+		}
+		w := min(e.labelWidth(), maxLabel)
+		if incoming[e.to] < 2 {
+			// A fan-out labels the destination stems instead.
+			widths[e.to] = max(widths[e.to], w)
 			continue
 		}
 		// Neither end identifies this edge uniquely. Keep the source
@@ -371,7 +377,6 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 			return branchPlan{}, false
 		}
 		p.source[i] = true
-		w := min(e.labelWidth(), maxLabel)
 		if vertical {
 			p.reserve[r] = 1
 			widths[e.from] = max(widths[e.from], w)

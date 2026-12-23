@@ -50,6 +50,7 @@ const (
 // equals the corresponding PlainLines entry. DiagramType is the recognized
 // diagram family on success.
 type Art struct {
+	canvasWidth    int
 	Lines          []Line
 	PlainLines     []string
 	DiagramType    string
@@ -67,11 +68,20 @@ type Options struct {
 	LineWidth func(string) int
 }
 
+// A terminal may count more columns than the canvas. In that case even a
+// rejected layout needs its rows measured to give a usable resize hint.
+func (o Options) layoutLimit() int {
+	if o.LineWidth != nil {
+		return 0
+	}
+	return o.MaxWidth
+}
+
 func (o Options) checkRows(art Art) int {
 	if o.LineWidth == nil || o.MaxWidth <= 0 {
 		return 0
 	}
-	required := 0
+	required := art.canvasWidth
 	for _, line := range art.PlainLines {
 		required = max(required, o.LineWidth(line))
 	}

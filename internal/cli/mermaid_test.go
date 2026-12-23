@@ -161,3 +161,20 @@ func BenchmarkMermaidFallback(b *testing.B) {
 		})
 	}
 }
+
+func TestMermaidResizeHint(t *testing.T) {
+	for _, tc := range []struct {
+		source   string
+		required int
+	}{
+		{"flowchart TD\nA[x\u3164\u3164x]", 8},
+		{"flowchart LR; A[abc" + strings.Repeat("\u3164", 5) + "] --> B[longname]", 16},
+	} {
+		for w := 1; w <= tc.required; w++ {
+			grid, hint := renderMermaid(tc.source, w)
+			if w < tc.required && (grid != "" || hint != tc.required) || w == tc.required && grid == "" {
+				t.Fatalf("width %d: hint %d want %d grid %q", w, hint, tc.required, grid)
+			}
+		}
+	}
+}

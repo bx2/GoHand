@@ -96,9 +96,25 @@ func TestAmbiguousBranchFallback(t *testing.T) {
 		t.Fatalf("ambiguous labels: %+v", art)
 	}
 }
+
 func TestOversizeNotFixedByWidening(t *testing.T) {
 	art, ok := Render("sequenceDiagram\n A->>B: "+strings.Repeat("x", 300000), Options{MaxWidth: 80})
 	if ok || art.RequiredWidth != 0 || art.FallbackReason != FallbackOversize {
 		t.Fatal(art.FallbackReason, art.RequiredWidth)
+	}
+}
+
+func TestFanOutLabelSpacing(t *testing.T) {
+	const source = "flowchart LR; A -->|longlabel| B; A -->|no| C"
+	art, ok := Render(source, Options{MaxWidth: 18, TryAlternate: true})
+	if !ok {
+		if art.RequiredWidth <= 18 {
+			t.Fatal(art.RequiredWidth)
+		}
+		art, ok = Render(source, Options{MaxWidth: art.RequiredWidth, TryAlternate: true})
+	}
+	got := strings.Join(art.PlainLines, "\n")
+	if !ok || !strings.Contains(got, "longlabel") || !strings.Contains(got, "no") {
+		t.Fatal(got)
 	}
 }

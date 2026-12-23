@@ -269,6 +269,7 @@ func layoutSequence(seq *sequence, maxWidth int) (Art, FallbackReason) {
 		}
 	}
 	return Art{
+		canvasWidth: canvasW,
 		Lines:       styled,
 		PlainLines:  plainLines,
 		DiagramType: "sequenceDiagram",
