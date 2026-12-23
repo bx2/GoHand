@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -11,8 +13,10 @@ func TestDoubleClickQuotesParagraph(t *testing.T) {
 	u.screen.Width, u.screen.Height, u.screen.Mouse = 50, 30, true
 	id := u.s.ID
 	u.push("assistant", "First paragraph.\n\nSecond paragraph that wraps across multiple rows without losing spaces.")
-	for _, draft := range []string{"", "Explain this."} {
+	for _, draft := range []string{"", "Explain this.", "!!echo secret", "!pwd", "/new"} {
 		u.editor.Set(draft)
+		at := len(draft) / 2
+		u.editor.At = at
 		u.frame()
 		ps := u.layoutCache.frame.paragraphs
 		if len(ps) != 2 {
@@ -23,9 +27,19 @@ func TestDoubleClickQuotesParagraph(t *testing.T) {
 			mouseAt(u, "down", 5, y)
 			mouseAt(u, "up", 5, y)
 		}
+		if draft != "" && (draft[0] == '!' || draft[0] == '/') {
+			if u.editor.Text != draft || u.editor.At != at || u.busy() {
+				t.Fatal("command changed", u.editor.Text)
+			}
+			continue
+		}
 		want := "> Second paragraph that wraps across multiple rows without losing spaces.\n\n" + draft
-		if u.editor.Text != want || u.editor.At != len(want) || u.s.ID != id || u.busy() || len(u.s.Prompts()) != 0 {
+		if u.editor.Text != want || u.editor.At != len(want)-len(draft)+at || u.s.ID != id || u.busy() || len(u.s.Prompts()) != 0 {
 			t.Fatal(u.editor.Text, u.s.ID, u.log)
+		}
+		u.key("\x1f")
+		if u.editor.Text != draft || u.editor.At != at {
+			t.Fatal("undo lost draft or cursor", u.editor.Text, u.editor.At)
 		}
 	}
 }
@@ -92,5 +106,28 @@ func TestParagraphHoverPaneFocus(t *testing.T) {
 	u.key(move)
 	if u.hover == nil {
 		t.Fatal("hover did not resume")
+	}
+}
+
+func TestQuoteKeepsDraftBindingsLiteral(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	path := filepath.Join(t.TempDir(), "photo.png")
+	if err := os.WriteFile(path, shotA, 0600); err != nil {
+		t.Fatal(err)
+	}
+	const paste = "[Pasted text #1 +3 lines]"
+	u.pastes = map[string]string{paste: "expanded"}
+	u.images = map[string]string{"[Image #1]": "private", "[Image #2]": "attached"}
+	quote := "> " + paste + " [Image #1]\n> " + path + "\n\n"
+	if msg := u.compose(u.expandPastes(quote)); msg.Text != quote || len(msg.Images) != 0 {
+		t.Fatal(msg)
+	}
+	body := quote + "expanded [Image #2]"
+	msg := u.compose(u.expandPastes(quote + paste + " [Image #2]"))
+	if msg.Text != body || len(msg.Images) != 1 || msg.Images[0].String("image_url") != "attached" {
+		t.Fatal(msg)
+	}
+	if got := u.restorePrompt(body, msg.Images); got != body {
+		t.Fatal(got)
 	}
 }

@@ -139,7 +139,7 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 ## Quote a paragraph
 
-When the model finishes, hover over a paragraph in its reply. Double-click the highlighted paragraph to quote it above your draft in the same conversation. Add your question and press Enter to send it.
+When the model finishes, hover over a paragraph in its reply. Double-click the highlighted paragraph to quote it above your draft in the same conversation. Add your question and press Enter to send it. Clear any shell or slash command before quoting. Lines beginning with `> ` are literal: GoHand won’t expand paste markers or attach images from them.
 
 ## Resume, branch, or rewind
 

@@ -330,11 +330,12 @@ func (u *app) mouse(k string) {
 		if strings.HasSuffix(k, "M") {
 			if p := u.paragraphAt(x, y); p != nil && !s.dragging && s.start == s.tip && s.last == (cell{s.top + y, x}) && now.Sub(s.pressed) < 400*time.Millisecond {
 				s.clear()
+				if strings.HasPrefix(u.editor.Text, "!") || strings.HasPrefix(u.editor.Text, "/") {
+					u.show("Clear the command before quoting a paragraph")
+					return
+				}
 				quote := "> " + strings.ReplaceAll(p.text, "\n", "\n> ") + "\n\n"
-				at := u.editor.At
-				u.editor.At = 0
-				u.editor.Insert(quote)
-				u.editor.At += at
+				u.editor.Prepend(quote)
 				u.refreshMenu()
 				return
 			}
