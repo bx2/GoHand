@@ -6,9 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/AlexanderGrooff/mermaid-ascii/pkg/diagram"
-	"github.com/AlexanderGrooff/mermaid-ascii/pkg/render"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/spacedock-dev/mermaidtext"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
 	gmtext "github.com/yuin/goldmark/text"
@@ -55,8 +54,7 @@ func renderMermaid(body string, width int) (grid string) {
 			grid = ""
 		}
 	}()
-	// The library tracks brackets before discarding comment lines. An
-	// unmatched '[' in a comment can otherwise swallow the next edge.
+	// Ignore full-line comments before checking the statement grammar.
 	if strings.Contains(body, "%%") {
 		lines := slices.DeleteFunc(strings.Split(body, "\n"), func(line string) bool {
 			return strings.HasPrefix(strings.TrimSpace(line), "%%")
@@ -67,13 +65,16 @@ func renderMermaid(body string, width int) (grid string) {
 	if !ok {
 		return ""
 	}
-	// Keep natural spacing: tighter layouts can detach return edges or
-	// collapse both arrowheads of a bidirectional edge onto the same cell.
-	out, err := render.RenderDiagram(body, diagram.DefaultConfig())
-	if err != nil || strings.TrimSpace(out) == "" || (flow != nil && !flow.intact(out)) {
+	art, ok := mermaidtext.Render(body, mermaidtext.Options{MaxWidth: width})
+	if !ok || art.Fallback || (flow != nil && !flow.intact(art)) {
 		return ""
 	}
-	grid = strings.TrimRight(text(out), " \n")
+	// Remove empty routing rows, preserving horizontal alignment. Keep the
+	// source if labels were truncated or routing lost an edge.
+	grid = strings.Trim(text(strings.Join(art.PlainLines, "\n")), "\n")
+	if strings.Contains(grid, "…") {
+		return ""
+	}
 	for line := range strings.SplitSeq(grid, "\n") {
 		if ansi.StringWidth(strings.TrimRight(line, " ")) > width {
 			return ""
@@ -82,10 +83,7 @@ func renderMermaid(body string, width int) (grid string) {
 	return grid
 }
 
-// The graph parser silently turns unsupported statements into nodes. Only
-// admit its simple, unambiguous forms: one statement per line, plain chains
-// or a single edge with a pipe-delimited label. In particular, never pass
-// fan-out (&) expressions: they can expand to a Cartesian product of edges.
+// Keep flowcharts to the subset whose edges we can check after layout.
 var (
 	flowHeader = regexp.MustCompile(`^(graph|flowchart)(\s+(LR|TD|TB))?;?$`)
 	flowEdge   = regexp.MustCompile(`<-->|-->|-\.->|==>|---|--o|--x`)
@@ -107,27 +105,37 @@ type flowCheck struct {
 	labels []string
 }
 
-func (f *flowCheck) intact(grid string) bool {
+func (f *flowCheck) intact(art mermaidtext.Art) bool {
 	heads := 0
-	for _, r := range grid {
-		if strings.ContainsRune("▲▼◄►◥◤◢◣●✕", r) {
-			heads++
+	// Count only edge spans: a circle head is an ordinary lowercase o.
+	var labels []string
+	for _, line := range art.Lines {
+		for _, span := range line {
+			switch span.Role {
+			case mermaidtext.RoleEdge:
+				for _, r := range span.Text {
+					if strings.ContainsRune("▲▼◄▶×o", r) {
+						heads++
+					}
+				}
+			case mermaidtext.RoleEdgeLabel:
+				labels = append(labels, strings.TrimSpace(span.Text))
+			}
 		}
 	}
 	if heads != f.heads {
 		return false
 	}
 	for _, label := range f.labels {
-		if !strings.Contains(grid, label) {
+		if !slices.Contains(labels, strings.TrimSpace(label)) {
 			return false
 		}
 	}
 	return true
 }
 
-func inspectMermaid(body string) (*flowCheck, bool) {
-	input, _ := diagram.StripFrontmatter(body)
-	if strings.Contains(input, `\n`) {
+func inspectMermaid(input string) (*flowCheck, bool) {
+	if strings.Contains(input, `\n`) || strings.Contains(input, "<<->>") {
 		return nil, false
 	}
 	// The ER parser is lenient enough to render a mixed-type body as
@@ -171,8 +179,7 @@ func inspectMermaid(body string) (*flowCheck, bool) {
 			return nil, false
 		}
 		parts := flowEdge.Split(line, -1)
-		// The graph parser matches labeled and bidirectional edges before
-		// ordinary arrows, so chaining them can silently change endpoints.
+		// Only count bidirectional heads on standalone edges.
 		if len(parts) > 2 && strings.Contains(line, "<-->") {
 			return nil, false
 		}
@@ -180,9 +187,7 @@ func inspectMermaid(body string) (*flowCheck, bool) {
 		flow.heads += len(parts) - 1 - strings.Count(line, "---") + strings.Count(line, "<-->")
 		edges += len(parts) - 1
 		nodes += len(parts)
-		// The library retains five full canvases per edge. Cap the edge
-		// count more aggressively for long inputs (wide labels) before
-		// layout, even when the result would be too wide to display.
+		// Bound routing work on the interactive redraw path.
 		if edges > 12 || nodes > 24 || len(line) > 160 || len(input) > 512 || edges*len(input) > 2500 {
 			return nil, false
 		}

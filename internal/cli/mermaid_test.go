@@ -13,6 +13,7 @@ func TestMermaidReply(t *testing.T) {
 	u := screenApp(t)
 	for _, tc := range []struct{ source, label string }{
 		{readyFlow, "Ready"},
+		{"```mermaid\ngraph LR\nFoo --o Door\n```", "Door"},
 		{"```mermaid\ngraph TD\nA{Tests pass?} -->|yes| B[Review]\nB --> A\n```", "yes"},
 		{"```mermaid\ngraph LR\nA --> B --> C\n```", "C"},
 		{"~~~Mermaid\ngraph TD\nA --> B\n~~~", "A"},
@@ -24,7 +25,7 @@ func TestMermaidReply(t *testing.T) {
 		var m markdownCache
 		reply := m.lines(0, body, 54)
 		got := visibleLines(reply.rows)
-		if !strings.HasPrefix(got, "Before\n\n┌") || !strings.Contains(got, tc.label) || !strings.HasSuffix(got, "\n\nAfter") || reply.source != body {
+		if !strings.HasPrefix(got, "Before\n\n") || !strings.ContainsAny(got, "┌╭") || !strings.Contains(got, tc.label) || !strings.HasSuffix(got, "\n\nAfter") || reply.source != body {
 			t.Fatalf("%q rendered as:\n%s", tc.source, got)
 		}
 	}
@@ -50,10 +51,10 @@ func TestMermaidStream(t *testing.T) {
 func TestMermaidWidth(t *testing.T) {
 	screenApp(t)
 	var m markdownCache
-	for _, width := range []int{50, 24, 23, 16, 50} {
+	for _, width := range []int{50, 23, 22, 16, 50} {
 		reply := m.lines(0, readyFlow, width)
 		got := visibleLines(reply.rows)
-		if strings.Contains(got, "┌") != (width >= 24) || (width < 24 && !strings.Contains(got, "flowchart")) {
+		if strings.Contains(got, "┌") != (width >= 23) || (width < 23 && !strings.Contains(got, "flowchart")) {
 			t.Fatalf("width %d: %s", width, got)
 		}
 		for _, row := range reply.rows {
@@ -76,6 +77,9 @@ func TestMermaidSourceFallback(t *testing.T) {
 		"```mermaid\nerDiagram\nDROP TABLE\nfoo bar\n```",
 		"```mermaid\nerDiagram\nsee README\n```",
 		"```mermaid\nsequenceDiagram\nA->>B: Ping;B-->>A: Pong\n```",
+		"```mermaid\ngraph TD\nA -->|read| B\nA -->|write| B\nA -->|delete| B\n```",
+		"```mermaid\nerDiagram\nITEM {\n" + strings.Repeat("string field\n", 9) + "}\n```",
+		"```mermaid\nsequenceDiagram\nA<<->>B: Ping\n```",
 		"```mermaid\ngantt\ntitle Example\n```",
 		"```mermaid\ngraph BAD\nA --> B\n```",
 		"```mermaid\ngraph TD\n```",
@@ -114,7 +118,7 @@ func TestMermaidTableClipboard(t *testing.T) {
 	var m markdownCache
 	reply := checkPreview(t, &m, body, body, 50)
 	sel := selection{runs: reply.runs, tip: cell{len(reply.rows), 0}}
-	if got := sel.selected(); !strings.HasPrefix(got, "┌───┐") || !strings.HasSuffix(got, "\nA\nB") {
+	if got := sel.selected(); !strings.HasPrefix(strings.TrimSpace(got), "┌───┐") || !strings.HasSuffix(got, "\nA\nB") {
 		t.Fatalf("selection: %q", got)
 	}
 }
@@ -148,11 +152,11 @@ func TestMermaidResizeKeepsArrows(t *testing.T) {
 	screenApp(t)
 	const body = "```mermaid\nflowchart LR\nA[Client application] <--> B[Backend server]\n```"
 	var m markdownCache
-	for _, width := range []int{45, 44, 41, 40, 45} {
+	for _, width := range []int{45, 44, 43, 40, 45} {
 		reply := m.lines(0, body, width)
 		got := visibleLines(reply.rows)
-		if width >= 45 {
-			if !strings.Contains(got, "◄───►") {
+		if width >= 44 {
+			if !strings.Contains(got, "◄───▶") {
 				t.Errorf("%d: %s", width, got)
 			}
 		} else if !strings.Contains(got, "<-->") {
@@ -167,7 +171,7 @@ func TestMermaidEdgeIntegrity(t *testing.T) {
 		graph string
 		want  []string
 	}{
-		{"graph LR\nA-->B\nB-->A", []string{"└─┬─┘", "▲", "►"}},
+		{"graph LR\nA-->B\nB-->A", []string{"└─┬─┘", "▲", "▶"}},
 		{"graph TD\nA-->B\n  %% process [0,1)\nB-->C", []string{"│ C │", "▼"}},
 		{"graph TD\nA -->|retry| A\nA -->|done| B", []string{"retry", "done"}},
 		{"graph TD\nA -->|read| B\nA -->|write| B\nA -->|delete| B", []string{"read", "write", "delete"}},
