@@ -21,6 +21,7 @@ func windowApp(t *testing.T, base string) *app {
 	t.Helper()
 	u := sessionApp(t, base)
 	models := Item{config.PersistentModel: Item{"context_presets": []int{272000, 500000, 872000}}, "gpt-6.2-sol": Item{"context_presets": []int{500000, 872000}}}
+	u.opts.settings["model"] = config.PersistentModel
 	u.opts.settings["model_options"] = models
 	if err := config.Save(u.opts.settings); err != nil {
 		t.Fatal(err)
