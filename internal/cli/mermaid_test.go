@@ -127,3 +127,17 @@ func TestMermaidTerminalWidth(t *testing.T) {
 		t.Fatalf("grid exceeds terminal width: %q", got)
 	}
 }
+
+func BenchmarkMermaidFallback(b *testing.B) {
+	for _, n := range []int{1024, 2048, 4096} {
+		b.Run(fmt.Sprintf("%dKiB", 2*n/1024), func(b *testing.B) {
+			body := strings.Repeat("z", n) + strings.Repeat("\n", n)
+			b.ReportAllocs()
+			for b.Loop() {
+				if renderMermaid(body, 80) != "" {
+					b.Fatal("expected source fallback")
+				}
+			}
+		})
+	}
+}

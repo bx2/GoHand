@@ -46,7 +46,10 @@ func renderMermaid(body string, width int) (grid string) {
 			grid = ""
 		}
 	}()
-	art, ok := mermaidtext.Render(body, mermaidtext.Options{MaxWidth: width})
+	// mermaidtext pads every fallback row to the first word's width, even
+	// though we discard that frame. Give it a fixed title to avoid quadratic
+	// allocation on malformed input. All diagram parsers ignore the comment.
+	art, ok := mermaidtext.Render("%%\n"+body, mermaidtext.Options{MaxWidth: width})
 	if !ok || art.Fallback {
 		return ""
 	}
