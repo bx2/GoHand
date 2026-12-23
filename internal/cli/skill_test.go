@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"gohand/internal/config"
+	"gohand/internal/termui"
 )
 
 func TestSkillSlashMenu(t *testing.T) {
@@ -50,5 +51,25 @@ func TestSlashMenuRanking(t *testing.T) {
 	want := []choice{u.commands[2], u.commands[1], u.commands[0]}
 	if !slices.Equal(u.menu, want) {
 		t.Fatalf("got %v, want %v", u.menu, want)
+	}
+}
+
+func TestSlashAliasBeforeFuzzySkill(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	u.commands = []choice{{Label: "/skill:status"}}
+	start := len(u.log)
+	u.editor.Set("/status")
+	u.refreshMenu()
+	u.key(termui.Enter)
+	if len(u.log) == start || u.log[start]["text"] != "/status" {
+		t.Fatalf("expected /status command, got %v", u.log)
+	}
+
+	u.editor.Set("/status")
+	u.refreshMenu()
+	u.key(termui.Down)
+	u.key("\t")
+	if u.editor.Text != "/skill:status " {
+		t.Fatalf("selected skill: %q", u.editor.Text)
 	}
 }

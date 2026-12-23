@@ -366,7 +366,8 @@ func (u *app) refreshMenu() {
 	before := u.editor.Before()
 	if strings.HasPrefix(before, "/") && !strings.ContainsAny(before, " \n\t") {
 		u.replace = len(before)
-		query := strings.ToLower(before[1:])
+		label := strings.ToLower(before)
+		query := label[1:]
 		var substrings, subsequences []choice
 		for _, row := range u.commands {
 			name := strings.ToLower(strings.TrimPrefix(row.Label, "/"))
@@ -383,6 +384,15 @@ func (u *app) refreshMenu() {
 		}
 		u.menu = append(u.menu, substrings...)
 		u.menu = append(u.menu, subsequences...)
+		// Hidden aliases must still win on Enter when a suggestion matches.
+		if target, ok := slashAliases[label]; ok && len(u.menu) > 0 {
+			hint := "alias for " + target
+			if target == "" {
+				hint = "use /auth instead"
+			}
+			u.menu = slices.DeleteFunc(u.menu, func(row choice) bool { return row.Label == label })
+			u.menu = slices.Insert(u.menu, 0, choice{Label: label, Hint: hint})
+		}
 		return
 	}
 	word := before[strings.LastIndexAny(before, " \t\n")+1:]

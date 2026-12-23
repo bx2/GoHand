@@ -47,20 +47,23 @@ var builtins = []choice{
 	{Label: "/help", Hint: "commands and keys"},
 }
 
+var slashAliases = map[string]string{
+	"/status": "/session",
+	"/exit":   "/quit",
+	"/clear":  "/new",
+	"/branch": "/fork",
+	"/login":  "", // Retired in favor of /auth.
+	"/logout": "",
+}
+
 func (u *app) slash(cmd, arg string) bool {
 	entered := cmd
-	switch cmd {
-	case "/login", "/logout":
-		u.show("Use /auth to manage credentials.")
-		return true
-	case "/status":
-		cmd = "/session"
-	case "/exit":
-		cmd = "/quit"
-	case "/clear":
-		cmd = "/new"
-	case "/branch":
-		cmd = "/fork"
+	if target, ok := slashAliases[cmd]; ok {
+		if target == "" {
+			u.show("Use /auth to manage credentials.")
+			return true
+		}
+		cmd = target
 	}
 	if !slices.ContainsFunc(builtins, func(v choice) bool { return v.Label == cmd }) {
 		return false
