@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -129,5 +130,24 @@ func TestQuoteKeepsDraftBindingsLiteral(t *testing.T) {
 	}
 	if got := u.restorePrompt(body, msg.Images); got != body {
 		t.Fatal(got)
+	}
+}
+
+func TestPasteInsideQuote(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.editor.Set("> first\n> ")
+	u.paste(strings.Repeat("line\n", 20) + "last")
+	want := "> first\n> " + strings.Repeat("line\n> ", 20) + "last"
+	if u.editor.Text != want || len(u.pastes) != 0 {
+		t.Fatal(u.editor.Text)
+	}
+	u.addImage(shotA)
+	if u.editor.Text != want || !strings.Contains(u.flash, "outside the quote") {
+		t.Fatal(u.editor.Text, u.flash)
+	}
+	u.editor.Insert("\n\n")
+	u.paste(strings.Repeat("line\n", 20))
+	if len(u.pastes) != 1 {
+		t.Fatal("paste after quote was not collapsed")
 	}
 }

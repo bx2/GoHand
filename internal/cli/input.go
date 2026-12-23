@@ -632,8 +632,17 @@ func (u *app) pruneDrafts() {
 	}
 }
 
+func (u *app) inQuote() bool {
+	before := u.editor.Before()
+	return strings.HasPrefix(before[strings.LastIndexByte(before, '\n')+1:], "> ")
+}
+
 func (u *app) paste(data string) {
 	data = strings.ReplaceAll(strings.ReplaceAll(data, "\r\n", "\n"), "\r", "\n")
+	if u.inQuote() {
+		u.editor.Insert(strings.ReplaceAll(text(data), "\n", "\n> "))
+		return
+	}
 	if !strings.Contains(data, "\n") && imageName.MatchString(strings.TrimSpace(data)) {
 		if path := u.imagePath(data); path != "" {
 			if b, err := model.ReadImage(path, model.ImageMax); err == nil {
@@ -653,6 +662,10 @@ func (u *app) paste(data string) {
 }
 
 func (u *app) addImage(data []byte) {
+	if u.inQuote() {
+		u.show("Move outside the quote to attach an image")
+		return
+	}
 	b, err := model.Prepare(data, u.c.ImageLimit)
 	if err != nil {
 		u.show(err.Error())
