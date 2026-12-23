@@ -176,6 +176,8 @@ func (a *Agent) launch(ctx context.Context, j *subagent, turn Turn, tool string)
 }
 
 func (a *Agent) prepareWorker(c config.Config, task, mode string, view *callView) (*subagent, error) {
+	// A child can outlive a change to the shared credential store.
+	c.PinWallet()
 	s, err := a.Session.CreateChild(c)
 	if err != nil {
 		return nil, err

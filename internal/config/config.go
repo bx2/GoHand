@@ -239,6 +239,20 @@ func (c Config) optionScope() string {
 	return "openai"
 }
 
+// PinWallet freezes an already resolved OpenAI subscription or API-key
+// choice. It never consults today's credentials to reinterpret that choice.
+func (c *Config) PinWallet() {
+	if c.Auth != "auto" && c.Auth != "" {
+		return
+	}
+	switch c.OptionScope {
+	case "codex":
+		c.Auth = "chatgpt"
+	case "openai":
+		c.Auth = "api_key"
+	}
+}
+
 // KeepsWorkers reports whether an existing team can continue on its original
 // endpoint and payer. Pinning the wallet already selected by auto is not a
 // switch. Writer validation still compares the exact persisted binding.
@@ -249,11 +263,8 @@ func (c Config) KeepsWorkers(next Config) bool {
 	if c.Auth == next.Auth {
 		return true
 	}
-	if (c.Auth != "auto" && c.Auth != "") || c.OptionScope != next.OptionScope {
-		return false
-	}
-	return c.OptionScope == "codex" && next.Auth == "chatgpt" ||
-		c.OptionScope == "openai" && next.Auth == "api_key"
+	c.PinWallet()
+	return c.OptionScope == next.OptionScope && c.Auth == next.Auth
 }
 
 // CheckScope protects writes from an auto-auth change in another terminal.

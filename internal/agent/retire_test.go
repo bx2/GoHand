@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"gohand/internal/auth"
 	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -204,6 +206,27 @@ func TestPinCurrentWalletKeepsWorkers(t *testing.T) {
 	}
 	if w := a.Workers(); len(w) != 1 || w[0].String("id") != id || !a.hasDirectMessage() {
 		t.Fatal("pinning the active wallet discarded a worker or mail", w)
+	}
+	// Signing in now would change the automatic choice. The retained worker
+	// must still resolve the original key, both in memory and on disk.
+	if err := files.WriteJSON(config.Path("auth.json"), auth.Store{
+		Active: "plan", Accounts: map[string]*auth.Account{"plan": {Plan: true, Refresh: "refresh"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	worker := a.team.children[0].worker
+	saved, err := worker.Session.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cfg := range []config.Config{worker.Config, saved} {
+		if cfg.Auth != "api_key" {
+			t.Fatal("worker did not pin the original key")
+		}
+		key, kind, err := auth.Token(t.Context(), cfg, "")
+		if err != nil || kind != "api_key" || key != "work" {
+			t.Fatal("retained worker lost its original billing key", kind, err)
+		}
 	}
 	c.Auth = "chatgpt"
 	if err := c.SetModel(c.Model); err != nil {
