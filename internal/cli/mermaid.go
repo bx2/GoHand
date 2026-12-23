@@ -58,13 +58,13 @@ func renderMermaid(body string, width int) (grid string) {
 		return ""
 	}
 	cfg := diagram.DefaultConfig()
-	cfg.MaxWidth = width
+	// Keep natural spacing. The library's width fitter can collapse both
+	// arrowheads of a bidirectional edge onto the same cell.
 	cfg.PaddingBetweenY = 2
 	out, err := render.RenderDiagram(body, cfg)
 	if err != nil || strings.TrimSpace(out) == "" {
 		return ""
 	}
-	// Width fitting is best-effort for graphs and absent for sequence/ER.
 	grid = strings.TrimRight(text(out), " \n")
 	for line := range strings.SplitSeq(grid, "\n") {
 		if ansi.StringWidth(strings.TrimRight(line, " ")) > width {
@@ -97,9 +97,10 @@ func supportedMermaid(body string) bool {
 			continue
 		}
 		if !header {
-			// The sequence and ER parsers reject bad statements themselves.
+			// A semicolon can start another statement. The sequence parser
+			// would silently absorb it into the preceding message.
 			if strings.EqualFold(line, "sequenceDiagram") || strings.EqualFold(line, "erDiagram") {
-				return true
+				return !strings.Contains(input, ";")
 			}
 			if !flowHeader.MatchString(line) {
 				return false
@@ -111,11 +112,17 @@ func supportedMermaid(body string) bool {
 			return false
 		}
 		parts := flowEdge.Split(line, -1)
+		// The graph parser matches labeled and bidirectional edges before
+		// ordinary arrows, so chaining them can silently change endpoints.
+		if len(parts) > 2 && strings.Contains(line, "<-->") {
+			return false
+		}
 		edges += len(parts) - 1
 		nodes += len(parts)
-		// The library retains five full canvases per edge. Bound both the
-		// number of edges and canvas dimensions *before* attempting layout.
-		if edges > 16 || nodes > 32 || len(line) > 160 || len(input) > 768 {
+		// The library retains five full canvases per edge. Cap the edge
+		// count more aggressively for long inputs (wide labels) before
+		// layout, even when the result would be too wide to display.
+		if edges > 12 || nodes > 24 || len(line) > 160 || len(input) > 512 || edges*len(input) > 2500 {
 			return false
 		}
 		for i, part := range parts {
@@ -127,7 +134,7 @@ func supportedMermaid(body string) bool {
 				}
 				part = strings.TrimSpace(rest)
 			}
-			if part == "end" || !flowNode.MatchString(part) {
+			if part == "end" || strings.Contains(part, "|") || !flowNode.MatchString(part) {
 				return false
 			}
 		}

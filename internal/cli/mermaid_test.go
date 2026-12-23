@@ -49,10 +49,10 @@ func TestMermaidStream(t *testing.T) {
 func TestMermaidWidth(t *testing.T) {
 	screenApp(t)
 	var m markdownCache
-	for _, width := range []int{50, 20, 16, 50} {
+	for _, width := range []int{50, 24, 23, 16, 50} {
 		reply := m.lines(0, readyFlow, width)
 		got := visibleLines(reply.rows)
-		if strings.Contains(got, "┌") != (width >= 20) || (width < 20 && !strings.Contains(got, "flowchart")) {
+		if strings.Contains(got, "┌") != (width >= 24) || (width < 24 && !strings.Contains(got, "flowchart")) {
 			t.Fatalf("width %d: %s", width, got)
 		}
 		for _, row := range reply.rows {
@@ -68,6 +68,7 @@ func TestMermaidSourceFallback(t *testing.T) {
 	var m markdownCache
 	for _, body := range []string{
 		"> ```mermaid\n> graph LR\n> A --> B\n```go\nnext\n```",
+		"```mermaid\nsequenceDiagram\nA->>B: Ping;B-->>A: Pong\n```",
 		"```mermaid\ngantt\ntitle Example\n```",
 		"```mermaid\ngraph BAD\nA --> B\n```",
 		"```mermaid\ngraph TD\n```",
@@ -112,19 +113,43 @@ func TestMermaidTableClipboard(t *testing.T) {
 }
 
 func TestMermaidGraphFallback(t *testing.T) {
+	wide := "graph TD\nA-->B-->C-->D-->E-->F-->G-->H-->I-->J-->K-->L-->M"
+	for _, id := range []string{"N", "O", "P", "Q"} {
+		wide += "\n" + id + "[" + strings.Repeat("z", 64) + "]"
+	}
 	for _, graph := range []string{
+		wide,
 		"graph LR\nA --> B; A --> C",
 		"graph TD;\nA-->B;\nB-->C;",
 		"graph TD\n" + strings.Repeat("A --o ", 65) + "B",
 		"graph LR\nA -->|pass| B --> C",
+		"graph LR\nA<-->B-->C",
+		"graph LR\nA -->|a| B[has | pipe]",
 		"graph TD\nA -- retry --> B",
 		"flowchart RL\nA --> B",
 		"graph TD\nA -->",
 		"graph TD\n" + strings.Repeat("A --- ", 65) + "B",
 		"graph TD\nA & B & C & D & E --> F & G & H & I & J",
 	} {
-		if grid := renderMermaid(graph, 100); grid != "" {
-			t.Errorf("%q should stay source, got %.80q", graph, grid)
+		if supportedMermaid(graph) {
+			t.Errorf("%q should be rejected before layout", graph)
+		}
+	}
+}
+
+func TestMermaidResizeKeepsArrows(t *testing.T) {
+	screenApp(t)
+	const body = "```mermaid\nflowchart LR\nA[Client application] <--> B[Backend server]\n```"
+	var m markdownCache
+	for _, width := range []int{45, 44, 41, 40, 45} {
+		reply := m.lines(0, body, width)
+		got := visibleLines(reply.rows)
+		if width >= 45 {
+			if !strings.Contains(got, "◄───►") {
+				t.Errorf("%d: %s", width, got)
+			}
+		} else if !strings.Contains(got, "<-->") {
+			t.Errorf("%d: %s", width, got)
 		}
 	}
 }
