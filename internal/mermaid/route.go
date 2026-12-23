@@ -10,7 +10,7 @@ package mermaid
 // routeForward routes a TD forward-adjacent edge down through its bus row
 // (mermaid.rs:2760). One-cell jogs snap straight; a None head leaves a plain
 // line end that does not connect into the target box.
-func routeForward(c *canvas, from, to *placed, e *edge, bus int) {
+func routeForward(c *canvas, from, to *placed, e *edge, bus, labelAt int) {
 	tx := to.cx
 	bx := from.cx
 	if absDiff(from.cx, tx) <= 1 {
@@ -38,16 +38,11 @@ func routeForward(c *canvas, from, to *placed, e *edge, bus int) {
 	}
 
 	if e.label != "" {
-		// Converging arrows share a tip. Use its free left side when
-		// the first label already occupies the right side.
-		label := e.fittedLabel()
-		x := tx + 1
-		if c.inBounds(x, headRow) && c.cls[c.idx(x, headRow)] == clsEdgeLabel {
-			if w := stringWidth(label); w <= tx {
-				x = tx - w
-			}
+		if labelAt > 0 {
+			placeLabel(c, e.fittedLabel(), labelAt, bx+1)
+		} else {
+			placeLabel(c, e.fittedLabel(), headRow, tx+1)
 		}
-		placeLabel(c, label, headRow, x)
 	}
 }
 
@@ -116,7 +111,7 @@ func routeBack(c *canvas, from, to *placed, e *edge, laneX int) {
 // routeForwardLR routes an LR forward-adjacent edge right through its bus
 // column (mermaid.rs:2865). Unlike TD, only exactly-level endpoints skip the
 // jog.
-func routeForwardLR(c *canvas, from, to *placed, e *edge, bus int) {
+func routeForwardLR(c *canvas, from, to *placed, e *edge, bus, labelAt int) {
 	rx := from.x + from.w - 1
 	ry := from.cy
 	ly := to.cy
@@ -141,7 +136,11 @@ func routeForwardLR(c *canvas, from, to *placed, e *edge, bus int) {
 	}
 
 	if e.label != "" {
-		placeLabel(c, e.fittedLabel(), satSub(ly, 1), bus+1)
+		if labelAt > 0 {
+			placeLabel(c, e.fittedLabel(), satSub(ry, 1), labelAt)
+		} else {
+			placeLabel(c, e.fittedLabel(), satSub(ly, 1), bus+1)
+		}
 	}
 }
 

@@ -49,18 +49,14 @@ func renderMermaid(body string, width int) (grid string, required int) {
 			grid, required = "", 0
 		}
 	}()
-	art, ok := mermaid.Render(body, mermaid.Options{MaxWidth: width, TryAlternate: true})
+	art, ok := mermaid.Render(body, mermaid.Options{MaxWidth: width, TryAlternate: true,
+		// Terminal cell widths can differ from the renderer (e.g. U+3164).
+		LineWidth: func(line string) int { return ansi.StringWidth(strings.TrimRight(text(line), " ")) },
+	})
 	if !ok {
 		return "", art.RequiredWidth
 	}
 	// Drop empty routing rows without shifting the diagram horizontally.
 	grid = strings.Trim(text(strings.Join(art.PlainLines, "\n")), "\n")
-	// Terminal cell widths can differ from the renderer (e.g. U+3164).
-	for line := range strings.SplitSeq(grid, "\n") {
-		required = max(required, ansi.StringWidth(strings.TrimRight(line, " ")))
-	}
-	if required > width {
-		return "", required
-	}
 	return grid, 0
 }

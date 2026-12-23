@@ -131,8 +131,20 @@ func TestMermaidTableClipboard(t *testing.T) {
 }
 
 func TestMermaidTerminalWidth(t *testing.T) {
-	if got, _ := renderMermaid("graph TD\nA[\u3164]", 6); got != "" {
-		t.Fatalf("grid exceeds terminal width: %q", got)
+	const source = "flowchart LR; A[\u3164\u3164\u3164] --> B"
+	for _, width := range []int{13, 14, 16} {
+		grid, required := renderMermaid(source, width)
+		if required != 0 || !strings.Contains(grid, "▼") {
+			t.Fatalf("width %d: required %d, grid %q", width, required, grid)
+		}
+		for _, row := range strings.Split(grid, "\n") {
+			if ansi.StringWidth(row) > width {
+				t.Fatal(row)
+			}
+		}
+	}
+	if grid, required := renderMermaid(source, 8); grid != "" || required != 9 {
+		t.Fatalf("got %q, required %d", grid, required)
 	}
 }
 

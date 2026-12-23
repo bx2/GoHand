@@ -63,6 +63,22 @@ type Options struct {
 	MaxWidth int
 	// TryAlternate retries graphs on the other axis only if the authored layout is too wide.
 	TryAlternate bool
+	// LineWidth optionally checks the final rows with the caller's terminal metrics.
+	LineWidth func(string) int
+}
+
+func (o Options) checkRows(art Art) int {
+	if o.LineWidth == nil || o.MaxWidth <= 0 {
+		return 0
+	}
+	required := 0
+	for _, line := range art.PlainLines {
+		required = max(required, o.LineWidth(line))
+	}
+	if required > o.MaxWidth {
+		return required
+	}
+	return 0
 }
 
 // Render returns no lines and ok=false when the caller should keep the source.
