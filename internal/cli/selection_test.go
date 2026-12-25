@@ -340,3 +340,24 @@ func TestSelectionWideStyledRow(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectionSessionNotice(t *testing.T) {
+	u, clip := mouseApp(t)
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	u.s.ID = "test-session"
+	u.submit("/session")
+	rows, _, _ := u.frame()
+	want := "gohand --resume " + u.s.ID
+	for y, row := range rows {
+		if x := strings.Index(ansi.Strip(row), want); x >= 0 {
+			mouseAt(u, "down", x, y)
+			mouseAt(u, "move", x+len(want)-1, y)
+			mouseAt(u, "up", x+len(want)-1, y)
+			if got := clip(); got != want {
+				t.Fatalf("clipboard: %q, want %q", got, want)
+			}
+			return
+		}
+	}
+	t.Fatal("missing resume command")
+}
