@@ -295,11 +295,11 @@ func (u *app) walletChange() func(string, error) queueAction {
 	return func(msg string, err error) queueAction {
 		if err == nil && (c.CheckScope() != nil || auth.Problem(c) != nil) {
 			// Preserve the original payer, even if its credential was removed.
-			pinned := openAIWallet(c, walletName(c))
-			if updateErr := u.a.Update(pinned); updateErr != nil {
+			pinned := openAIWallet(u.c, walletName(c))
+			if updateErr := u.a.UpdateAuth(pinned); updateErr != nil {
 				u.error(updateErr)
 			} else {
-				u.useModel(pinned)
+				u.useModel(u.a.Config)
 			}
 		}
 		return u.walletChanged(msg, err)
@@ -311,6 +311,7 @@ func (u *app) walletChanged(msg string, err error) queueAction {
 		u.error(err)
 		return restoreDraft
 	}
+	u.a.AcknowledgeSettings(true) // Review queued prompts separately after managing credentials.
 	u.a.Client.Close()
 	u.signIn = signInLabel(u.c)
 	u.say(safe(msg) + "\nChoose a wallet and model with /model.")

@@ -13,15 +13,21 @@ import (
 	"gohand/internal/agent"
 	"gohand/internal/config"
 	"gohand/internal/files"
+	"gohand/internal/model"
 	"gohand/internal/session"
 	"gohand/internal/termui"
 )
 
 func windowApp(t *testing.T, base string) *app {
 	t.Helper()
+	return windowModelApp(t, base, config.PersistentModel)
+}
+
+func windowModelApp(t *testing.T, base, name string) *app {
+	t.Helper()
 	u := sessionApp(t, base)
 	models := Item{config.PersistentModel: Item{"context_presets": []int{272000, 500000, 872000}}, "gpt-6.2-sol": Item{"context_presets": []int{500000, 872000}}}
-	u.opts.settings["model"] = config.PersistentModel
+	u.opts.settings["model"] = name
 	u.opts.settings["model_options"] = models
 	if err := config.Save(u.opts.settings); err != nil {
 		t.Fatal(err)
@@ -79,8 +85,13 @@ func TestWindowControls(t *testing.T) {
 	check(872000, "Already at largest configured preset")
 	u.cancel = func() {}
 	u.key(termui.Smaller)
-	check(872000, "once the model is done")
+	if u.c.Window != 500000 || u.a.Config.Window != 872000 || !strings.Contains(ansi.Strip(u.footer()), "pending") {
+		t.Fatal("expected only a preview", u.footer())
+	}
+	u.key(termui.Larger)
 	u.cancel = nil
+	u.finishWork(nil, false)
+	u.s.State.Context = 136000
 	u.submit("/window invalid")
 	check(872000, "16%")
 	u.submit("/status")
@@ -189,10 +200,11 @@ func TestWindowRestartAndDowngrade(t *testing.T) {
 	// This test exercises a personal preference, not an endpoint override.
 	u.opts.settings["api_base"] = srv.URL
 	u.opts.settings.Get("model_options")["small-no-presets"] = Item{"context_window": 272000}
-	u.c.ModelOptions = u.opts.settings.Get("model_options")
 	if err := config.Save(u.opts.settings); err != nil {
 		t.Fatal(err)
 	}
+	// Include the custom model in the session snapshot, not just the UI.
+	u.open(session.Session{}, false, true)
 	u.screen.Width, u.screen.Height = 110, 30
 	u.submit("/model " + config.PersistentModel)
 	u.submit("/window maximum")
@@ -255,5 +267,29 @@ func TestWindowRestartAndDowngrade(t *testing.T) {
 	}
 	if resumed.Config.Window != 872000 || resumed.Session.State.Context != 490000 || requests.Load() != 1 || files.Text(u.s.File(session.TranscriptFile)) != before {
 		t.Fatal("resume lost the original window or changed the conversation", resumed.Config.Window, requests.Load())
+	}
+}
+
+func TestResumeWindowUsesSelectedTools(t *testing.T) {
+	u, request, reply := settingsApp(t)
+	u.submit(strings.Repeat("a", 100000))
+	request()
+	reply(model.Assistant(config.Responses, "ok"), 12000)
+	finishImageTurn(t, u)
+	// Only unchanged tools can reuse the smaller provider measurement.
+	for _, n := range []int{3, 0} {
+		o := u.opts
+		o.actors, o.flags = &n, Item{"window": "35000"}
+		c, err := o.resolved(u.s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := o.start(u.s, c)
+		if a != nil {
+			a.Close()
+		}
+		if n == 0 && err != nil || n > 0 && (err == nil || !strings.Contains(err.Error(), "/compact")) {
+			t.Fatal("unexpected result for standby count", n, err)
+		}
 	}
 }

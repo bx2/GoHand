@@ -56,6 +56,11 @@ func TestSocketSnapshotRevalidation(t *testing.T) {
 	}
 	check(false, true)
 	check(true, true)
+	// The same snapshot has different wire content at a lower limit.
+	r.Config.ImageLimit = len(png) - 1
+	check(false, false)
+	r.Config.ImageLimit = len(png)
+	check(false, true)
 }
 
 func TestSocketLargeFollowup(t *testing.T) {

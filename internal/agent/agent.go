@@ -1,5 +1,5 @@
 // Package agent runs one conversation. Only the goroutine executing Submit
-// mutates the session; a terminal may queue messages and cancel concurrently.
+// mutates the session; a terminal may queue input and settings concurrently.
 package agent
 
 import (
@@ -53,8 +53,9 @@ func CreateSession(c config.Config, interactive bool) (session.Session, error) {
 }
 
 type Message struct {
-	Text   string
-	Images []Item
+	Text         string
+	Images       []Item
+	ImageMarkers []Item // local history only; never part of a provider image
 }
 type Outcome struct{ Status, Summary string }
 
@@ -85,6 +86,11 @@ type Agent struct {
 	issue              error
 	inboxMu            sync.Mutex
 	inbox              []QueuedInput
+	guardShrink        bool // recheck late input until the first request with the smaller window
+	rejected           bool // terminal must reconcile pending previews before delivery
+	settings           *PendingSettings
+	committed          *config.Config // worker selection not yet acknowledged by the UI
+	resumeFrom         string         // saved model behind an explicit --model override
 	nextInputID        int
 	wake               chan struct{}
 	reasoning, partial strings.Builder
@@ -361,7 +367,7 @@ func (a *Agent) request() model.Request {
 	return r
 }
 
-func (a *Agent) update(c config.Config, explicitModel bool) error {
+func (a *Agent) checkUpdate(c config.Config, explicitModel bool) error {
 	if err := c.CheckScope(); err != nil {
 		return err
 	}
@@ -371,14 +377,18 @@ func (a *Agent) update(c config.Config, explicitModel bool) error {
 	old := a.Config
 	// Login may have started before another writer sent the first message.
 	switching := old.Provider != c.Provider || old.Base != c.Base
-	if !explicitModel && !a.Session.Empty() && switching {
+	if switching && !explicitModel && a.HasProviderContext() {
 		return errors.New("this conversation stays on its current provider; switch with /model or start a new one with /new")
 	}
-	if switching || old.Window != c.Window {
-		if err := a.checkWindow(old.Window, c); err != nil {
-			return err
-		}
+	return a.checkWindow(old, c)
+}
+
+func (a *Agent) update(c config.Config, explicitModel bool) error {
+	if err := a.checkUpdate(c, explicitModel); err != nil {
+		return err
 	}
+	old := a.Config
+	switching := old.Provider != c.Provider || old.Base != c.Base
 	// Stage the editable context separately. Neither a rejected write nor a
 	// failed checkpoint should change what the next turn sees.
 	next := &Agent{Session: a.Session, Config: c, tools: a.tools, Estimate: a.Estimate, notes: slices.Clone(a.notes)}
@@ -386,6 +396,9 @@ func (a *Agent) update(c config.Config, explicitModel bool) error {
 	if switching {
 		next.Config, next.transcript = old, a.transcript
 		edit = next.reloadEdit("between turns")
+		if !explicitModel && len(next.items) != 0 {
+			return errors.New("the edited conversation stays on its current provider; switch with /model or start a new one with /new")
+		}
 		if err := next.switchProvider(c, edit); err != nil {
 			return err
 		}
@@ -402,6 +415,7 @@ func (a *Agent) update(c config.Config, explicitModel bool) error {
 		a.Client.Close()
 	}
 	a.Config, a.Session, a.transcript = c, next.Session, next.transcript
+	a.resumeFrom = ""
 	if bindingChanged {
 		a.retireWorkers()
 	}
@@ -458,6 +472,48 @@ func (a *Agent) SelectModel(c config.Config) error {
 	return a.withWriter(func() error { return a.update(c, true) })
 }
 
+// UpdateAuth saves only the session’s credential bindings. A full Update
+// would promote temporary resume flags and overwrite other writers' choices.
+func (a *Agent) UpdateAuth(c config.Config) error {
+	return a.withWriter(func() error {
+		saved, err := config.ReadSnapshot(a.Session.File("config.json"))
+		if err != nil {
+			return err
+		}
+		previous := saved
+		// Resolve both selections independently. The running session may be
+		// using a temporary model or speed which must not be written to disk.
+		next := a.Config
+		for _, target := range []*config.Config{&next, &saved} {
+			target.Auth, target.KeyEnv, target.ProviderAuth = c.Auth, c.KeyEnv, c.ProviderAuth
+			if target.CheckScope() != nil {
+				if err := target.SetModel(target.Model); err != nil {
+					return err
+				}
+			}
+		}
+		if err := a.checkUpdate(next, false); err != nil {
+			return err
+		}
+		if err := saved.Check(); err != nil {
+			return err
+		}
+		if err := a.checkWindow(previous, saved); err != nil {
+			return err
+		}
+		if err := a.Session.SaveConfig(saved); err != nil {
+			return err
+		}
+		changed := !a.Config.KeepsWorkers(next)
+		a.Config = next
+		if changed {
+			a.Client.Close()
+			a.retireWorkers()
+		}
+		return nil
+	})
+}
+
 // ResumeWindow checks a startup model/window change against fresh session
 // state. An explicit preset belongs to this session on the next restart too.
 // Don't save unrelated startup overrides such as --speed or --effort.
@@ -467,21 +523,15 @@ func (a *Agent) ResumeWindow(preset string) error {
 		if err != nil {
 			return err
 		}
-		if err := a.checkWindow(saved.Window, a.Config); err != nil {
-			return err
-		}
-		if preset == "" {
-			return nil
-		}
 		if saved.Model != a.Config.Model {
-			if err := saved.SetModel(a.Config.Model); err != nil {
-				return err
-			}
+			a.resumeFrom = saved.Model
 		}
-		if err := saved.SetWindow(preset); err != nil {
-			return err
+		if preset != "" {
+			// A startup budget can promote a temporary model, but isn't
+			// a /model selection and must not pin automatic billing.
+			return a.saveLevelsLocked(a.Config, false, "context_window")
 		}
-		return a.Session.SaveConfig(saved)
+		return a.checkWindow(saved, a.Config)
 	})
 }
 

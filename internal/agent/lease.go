@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"gohand/internal/config"
 	"gohand/internal/files"
 	"gohand/internal/session"
 )
@@ -78,4 +79,23 @@ func (g *agentTeam) releaseIdle() {
 	}
 	g.lease.Close()
 	g.lease = nil
+}
+
+// SaveLevel is the idle terminal's config-only fast path. Pin the team's
+// existing writer lease if a background job still owns it. Do not refresh
+// history or use a second lock on the same session.
+func (a *Agent) SaveLevel(c config.Config, field string) error {
+	g := a.team
+	if a.self != nil || g == nil {
+		return a.Session.SaveLevel(c, field)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.writing {
+		return files.ErrBusy
+	}
+	if g.lease != nil {
+		return g.root.SaveLevelsLocked(c, field)
+	}
+	return g.root.SaveLevel(c, field)
 }

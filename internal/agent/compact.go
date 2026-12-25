@@ -56,57 +56,106 @@ func chars(v any) int {
 }
 
 func estimate(v any) int { return (chars(v) + 3) / 4 }
-func (a *Agent) signature() string {
-	return fingerprint([]any{a.Config.Model, a.Config.Provider, a.prompt, a.tools})
+func (a *Agent) signature(c config.Config) string {
+	return fingerprint([]any{c.Model, c.Provider, a.prompt, a.upcomingTools()})
 }
 
 func (a *Agent) tokens() int {
 	m := a.Session.State
 	// An external window check may supply a different slice. Only trust
 	// cached digests for the just-persisted transcript, never arbitrary input.
-	if len(a.items) == a.saved && m.Context > 0 && m.Prefix != "" && m.Count == a.encoded.count && m.Prefix == a.encoded.prefix && m.Request == a.signature() {
+	if len(a.items) == a.saved && m.Context > 0 && m.Prefix != "" && m.Count == a.encoded.count && m.Prefix == a.encoded.prefix && m.Request == a.signature(a.Config) {
 		return m.Context + estimate(a.items[m.Count:])
 	}
-	return a.contextTokens(a.items)
+	return a.contextTokens(a.items, a.Config, false)
 }
 
-func (a *Agent) contextTokens(items []Item) int {
+func (a *Agent) contextTokens(items []Item, target config.Config, measuredFloor bool) int {
 	m := a.Session.State
-	if m.Context > 0 && m.Count >= 0 && m.Count <= len(items) && m.Prefix == fingerprint(items[:m.Count]) && m.Request == a.signature() {
-		return m.Context + estimate(items[m.Count:])
+	measured := m.Context
+	if measured > 0 && m.Count >= 0 && m.Count <= len(items) && m.Prefix == fingerprint(items[:m.Count]) {
+		// Usage measures only the prefix sent to the provider. Keep the
+		// subsequent reply and tool results in the floor across model changes.
+		measured += estimate(items[m.Count:])
+		if m.Request == a.signature(target) {
+			return measured
+		}
 	}
-	return estimate(a.prompt) + estimate(a.tools) + estimate(items)
+	used := estimate(a.prompt) + estimate(a.upcomingTools()) + estimate(items)
+	if measuredFloor {
+		return max(used, measured)
+	}
+	return used
 }
+
+func inputLimit(c config.Config) int {
+	_, _, reserve, _ := c.Budgets()
+	return c.Window - reserve
+}
+
+func shrinks(previous, next config.Config) bool {
+	return next.Window > 0 && (previous.Window <= 0 || next.Window < previous.Window || inputLimit(next) < inputLimit(previous))
+}
+
+// A failed window check is distinct from a failed write: other level edits
+// on the active model can still commit without the requested preset.
+type windowError struct{ error }
+
+func (e *windowError) Unwrap() error { return e.error }
 
 // Check the active transcript under the writer lock. Do not silently run a
 // paid summary, accept an offline edit or truncate history on a shortcut.
-func (a *Agent) checkWindow(previous int, next config.Config) error {
-	if next.Window <= 0 || previous > 0 && next.Window >= previous {
-		return nil
-	}
-	items := a.items
-	raw, err := os.ReadFile(a.Session.File(session.TranscriptFile))
-	if err != nil && !(errors.Is(err, os.ErrNotExist) && a.Session.State.Hash == "") {
-		return err
-	}
-	edited := err == nil && sum(raw) != a.hash
-	if edited {
-		items, err = parse(raw)
-		if err != nil {
-			return fmt.Errorf("transcript.json: %w", err)
+func (a *Agent) checkWindow(previous, next config.Config) error {
+	// A model switch after an accepted shrink invalidates the measured
+	// prefix, even if the destination has the same number of tokens.
+	if shrinks(previous, next) || a.guardShrink && next.Window > 0 && previous.Model != next.Model {
+		if err := a.windowFits(next); err != nil {
+			return &windowError{err}
 		}
 	}
-	used := a.contextTokens(items)
-	// The last measured input is a useful floor across a model change,
-	// but becomes stale after an edit, rewind or manual compaction.
-	if !edited && !a.Session.State.Pending {
-		used = max(used, a.Session.State.Context)
+	return nil
+}
+
+func (a *Agent) windowFits(next config.Config) error {
+	used, err := a.windowUsage(next)
+	if err != nil {
+		return err
 	}
+	used += a.pendingTokens(next.Provider)
 	_, _, reserve, _ := next.Budgets()
 	if used > next.Window-reserve {
 		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact or /trim first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))
 	}
 	return nil
+}
+
+// Use the same editable prefix and unsaved suffix as reloadEdit, without
+// accepting the edit while validating a selection or settling a draft.
+func (a *Agent) windowUsage(next config.Config) (int, error) {
+	items := a.items
+	raw, err := os.ReadFile(a.Session.File(session.TranscriptFile))
+	if err != nil && !(errors.Is(err, os.ErrNotExist) && a.Session.State.Hash == "") {
+		return 0, err
+	}
+	edited := err == nil && sum(raw) != a.hash
+	if edited {
+		items, err = parse(raw)
+		if err != nil {
+			return 0, fmt.Errorf("transcript.json: %w", err)
+		}
+		items = append(items, a.items[min(a.saved, len(a.items)):]...)
+	}
+	// Don't impose a stale floor after an edit, rewind or manual compaction.
+	// Use the destination signature: switching models invalidates the
+	// measured prefix, so compaction will use the transcript estimate too.
+	used := a.contextTokens(items, next, !edited && !a.Session.State.Pending)
+	if edited && (a.Session.Status == "running" || a.compacting) {
+		// An edit can race the settings acknowledgement after reload. The
+		// worker may still summarize or send its live snapshot before it
+		// can load the edit. The reduced window must fit both versions.
+		used = max(used, a.contextTokens(a.items, next, !a.Session.State.Pending))
+	}
+	return used, nil
 }
 
 func userStart(it Item) bool {
@@ -119,6 +168,9 @@ func assistant(it Item) bool {
 }
 
 type plan struct {
+	before                int
+	reason                string
+	fallback              bool
 	previous              string
 	history, prefix, kept []Item
 }
@@ -375,7 +427,7 @@ func (a *Agent) Compact(ctx context.Context) error {
 	})
 }
 
-func (a *Agent) compact(ctx context.Context, reason string) bool {
+func (a *Agent) compactionPlan(ctx context.Context, reason string) *plan {
 	enabled, limit, reserve, keep := a.Config.Budgets()
 	if !enabled {
 		limit = 0
@@ -387,51 +439,94 @@ func (a *Agent) compact(ctx context.Context, reason string) bool {
 		}
 	}
 	if reason == "" && limit == 0 {
-		return false
+		return nil
 	}
 	before := a.tokens()
 	if reason == "" {
 		if before <= limit {
-			return false
+			return nil
 		}
 		reason = "threshold"
 		if !enabled {
 			reason = "fallback"
 		}
 	}
-	// Trimming is free and lossless beyond the retained ends. Only reach
-	// for the model when it cannot make enough room on its own.
-	if reason != "manual" {
-		if a.trimOlder(ctx, reason) && reason != "overflow" && a.tokens() <= limit {
-			return true
+	// Try a free reduction before paying for an automatic summary.
+	if reason != "manual" && a.trimOlder(ctx, reason) {
+		before = a.tokens()
+		if reason != "overflow" && before <= limit {
+			return nil
 		}
 	}
-	fail := func(msg string) bool { a.event("compaction_failed", Item{"error": msg}); return false }
 	p := prepare(a.items, keep)
 	if p == nil {
 		if reason == "manual" {
-			return fail("no older messages to summarize safely while keeping the most recent " + Number(keep) + " tokens")
+			a.event("compaction_failed", Item{"error": "no older messages to summarize safely while keeping the most recent " + Number(keep) + " tokens"})
 		}
-		return false
+		return nil
 	}
-	a.notify("compaction_start", Item{"tokens_before": a.tokens(), "reason": reason, "method": "summary"})
+	p.before, p.reason, p.fallback = before, reason, reason != "manual" && !enabled
+	return p
+}
+
+type compactionResult int
+
+const (
+	compactionSkipped compactionResult = iota
+	compactionFailed
+	compactionApplied
+)
+
+func (a *Agent) compact(ctx context.Context, reason string) compactionResult {
+	p := a.compactionPlan(ctx, reason)
+	if p == nil {
+		return compactionSkipped
+	}
+	fail := func(msg string) compactionResult {
+		a.event("compaction_failed", Item{"error": msg})
+		return compactionFailed
+	}
+	a.notify("compaction_start", Item{"tokens_before": p.before, "reason": p.reason, "method": "summary"})
 	a.compacting = true
 	defer func() { a.compacting = false }()
 	hash := a.hash
 	var parts []string
-	for i, items := range [][]Item{p.history, p.prefix} {
-		previous := ""
-		if i == 0 {
-			previous = p.previous
+	for split := false; !split || len(p.prefix) != 0; {
+		// Decide whether to pay for each summary under the settings that
+		// will actually generate it. Overflow retries keep their original plan.
+		if reason != "overflow" {
+			modelID, window := a.Config.Model, a.Config.Window
+			a.applyPendingSettings()
+			if a.Config.Model != modelID || a.Config.Window != window {
+				previous := p
+				p = a.compactionPlan(ctx, reason)
+				if p == nil {
+					return compactionSkipped
+				}
+				// Reuse a summary only when replanning didn't trim or
+				// move the cut. Don't reuse it across a transcript edit.
+				if hash != a.hash || len(p.history) != len(previous.history) {
+					hash = a.hash
+					split, parts = false, nil
+				}
+				continue // Replanning a long transcript can overlap another edit.
+			}
 		}
-		if len(items) == 0 && previous == "" {
-			continue
+		items, previous := p.history, p.previous
+		if split {
+			items, previous = p.prefix, ""
 		}
-		part, err := a.summarize(ctx, items, previous, i == 1)
-		if err != nil {
-			return fail(err.Error())
+		if len(items) != 0 || previous != "" {
+			part, err := a.summarize(ctx, items, previous, split)
+			if err != nil {
+				return fail(err.Error())
+			}
+			parts = append(parts, part)
 		}
-		parts = append(parts, part)
+		if split {
+			break
+		}
+		split = true
 	}
 	summary := strings.Join(parts, "\n\n")
 	if summary == "" {
@@ -449,6 +544,8 @@ func (a *Agent) compact(ctx context.Context, reason string) bool {
 		}
 	}
 	replacement = append(replacement, p.kept...)
-	on, _, _, _ := a.Config.Budgets()
-	return a.commitContext(ctx, a.tokens(), hash, replacement, Item{"reason": reason, "method": "summary", "fallback": reason != "manual" && !on}, "summarizing", "the summary would not reduce the context")
+	if !a.commitContext(ctx, p.before, hash, replacement, Item{"reason": p.reason, "method": "summary", "fallback": p.fallback}, "summarizing", "the summary would not reduce the context") {
+		return compactionFailed
+	}
+	return compactionApplied
 }

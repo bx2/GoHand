@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"gohand/internal/agent"
 	"gohand/internal/auth"
 	"gohand/internal/config"
 	"gohand/internal/mcp"
@@ -68,7 +69,7 @@ func (u *app) slash(cmd, arg string) bool {
 	if !slices.ContainsFunc(builtins, func(v choice) bool { return v.Label == cmd }) {
 		return false
 	}
-	if u.busy() && !slices.Contains([]string{"/quit", "/help", "/thinking", "/theme", "/mouse", "/vim", "/copy", "/usage", "/session", "/subagents", "/skills"}, cmd) {
+	if u.busy() && !slices.Contains([]string{"/quit", "/help", "/thinking", "/theme", "/mouse", "/vim", "/copy", "/usage", "/session", "/subagents", "/skills", "/effort", "/speed", "/window", "/model"}, cmd) {
 		u.editor.Set(strings.TrimSpace(cmd + " " + arg))
 		u.show(cmd + " runs once the model is done; it is back in the input (esc stops the model)")
 		return true
@@ -205,7 +206,7 @@ func (u *app) slash(cmd, arg string) bool {
 				rows[i].Hint = "current"
 			}
 		}
-		u.choose("Reasoning effort", "", rows, slices.Index(levels, u.c.Effort), func(i int, _ string) {
+		u.chooseLevel("Reasoning effort", "", rows, slices.Index(levels, u.c.Effort), func(i int, _ string) {
 			if i >= 0 {
 				u.setEffort(levels[i])
 			}
@@ -350,14 +351,7 @@ func (u *app) modelEndpoint(provider string) (config.Config, error) {
 		}
 		c.ProviderAuth[current] = config.EndpointAuth{Auth: c.Auth, KeyEnv: c.KeyEnv}
 	}
-	c.OptionScope = dst.OptionScope
-	c.Provider, c.Base, c.KeyEnv, c.Auth = dst.Provider, dst.Base, dst.KeyEnv, dst.Auth
-	c.Model, c.Effort, c.Window, c.Tier = dst.Model, dst.Effort, dst.Window, dst.Tier
-	c.MaxOutput, c.ImageLimit, c.Extra = dst.MaxOutput, dst.ImageLimit, dst.Extra
-	c.Defaults, c.ModelOptions = dst.Defaults, dst.ModelOptions
-	c.SendReasoning, c.Steering, c.Cache = dst.SendReasoning, dst.Steering, dst.Cache
-	c.Pricing = nil
-	return c, nil
+	return c.WithEndpoint(dst), nil
 }
 
 // A wallet is a billing choice, not a different transcript format. Keep the
@@ -380,60 +374,83 @@ func walletName(c config.Config) string {
 }
 
 func (u *app) setModel(value string) {
-	c := u.c
+	u.selectModel(value, !u.busy())
+}
+
+// The current-provider picker never authorizes sharing the transcript with
+// a new endpoint, even if the worker has finished by the time Enter arrives.
+func (u *app) selectModel(value string, allowProviderChange bool) {
 	parts := strings.Fields(value)
 	if len(parts) == 0 {
 		return
 	}
-	name := parts[0]
-	if prefix, id, ok := strings.Cut(name, ":"); ok && (prefix == "openai" || prefix == "openrouter" || prefix == "codex" || prefix == modelProvider(c)) {
-		name = id
-		provider := prefix
-		if prefix == "codex" {
-			provider = "openai"
-		}
-		dst, err := u.modelEndpoint(provider)
-		if err != nil {
-			u.error(err)
-			return
-		}
-		if provider == "openai" {
-			dst = openAIWallet(dst, prefix)
-		}
-		if err := auth.Problem(dst); err != nil {
-			u.error(err)
-			return
-		}
-		c = dst
-	} else if modelProvider(c) == "openai" && (c.Auth == "auto" || c.Auth == "") {
-		// An unqualified model must not follow a credential change to a
-		// different payer behind the user's back.
-		if err := c.CheckScope(); err != nil {
-			u.error(err)
-			return
-		}
-		if err := auth.Problem(c); err != nil {
-			u.error(err)
-			return
-		}
-		c = openAIWallet(c, walletName(c))
+	name, wallet := parts[0], ""
+	if prefix, id, ok := strings.Cut(name, ":"); ok && (prefix == "openai" || prefix == "openrouter" || prefix == "codex" || prefix == modelProvider(u.c)) {
+		name, wallet = id, prefix
 	}
-	if err := c.SetModel(name); err != nil {
-		u.error(err)
-		return
-	}
+	change := agent.Settings{Switch: true, Model: name}
 	if len(parts) > 1 {
-		if err := c.SetEffort(parts[1]); err != nil {
-			u.error(err)
+		change.Effort = parts[1]
+	}
+	u.chooseModel(change, wallet, allowProviderChange)
+}
+
+func (u *app) chooseModel(change agent.Settings, wallet string, allowProviderChange bool) {
+	u.modelChoice++
+	c := u.c
+	// Bare IDs, including catalog rows, always stay on this wallet. A
+	// qualified ID may also select the current wallet explicitly.
+	if wallet == "" || wallet == walletName(c) && c.CheckScope() == nil && !(wallet == "openai" && c.Auth == "none") {
+		if err := c.CheckScope(); err != nil {
+			u.levelError(err)
 			return
 		}
-	}
-	if err := u.a.SelectModel(c); err != nil {
-		u.error(err)
+		if wallet != "" || modelProvider(c) == "openai" && (c.Auth == "auto" || c.Auth == "") {
+			if err := auth.Problem(c); err != nil {
+				u.levelError(err)
+				return
+			}
+		}
+		u.queueSettings(change)
 		return
 	}
+	// Never convert the transcript or change who pays during a turn.
+	if !allowProviderChange {
+		u.levelError(errors.New("Switch wallets or providers between turns. The current wallet is unchanged."))
+		u.show("Wallets: between turns")
+		return
+	}
+	provider := wallet
+	if wallet == "codex" {
+		provider = "openai"
+	}
+	c, err := u.modelEndpoint(provider)
+	if provider == "openai" {
+		c = openAIWallet(c, wallet)
+	}
+	if err == nil {
+		err = auth.Problem(c)
+	}
+	if err == nil {
+		err = c.SetModel(change.Model)
+	}
+	if err == nil && change.Effort != "" {
+		err = c.SetEffort(change.Effort)
+	}
+	if err == nil {
+		err = u.a.SelectModel(c)
+	}
+	if err != nil {
+		u.levelError(err)
+		return
+	}
+	u.s = u.a.Session
 	u.useModel(c)
 	u.signIn = signInLabel(c)
+	u.showModel(c)
+}
+
+func (u *app) showModel(c config.Config) {
 	u.show("Model: " + walletName(c) + ":" + c.Model + " · " + c.Effort)
 }
 
@@ -468,7 +485,23 @@ func (u *app) modelWallets(store auth.Store) ([]config.Config, error) {
 }
 
 func (u *app) modelPicker() {
+	u.modelChoice++
+	choiceID := u.modelChoice
 	c := u.c
+	if u.busy() {
+		// Use the local catalog instead of starting another foreground job.
+		ids := config.ModelNames(c)
+		u.chooseLevel("Model", "Current wallet only. Switch wallets between turns.", choices(ids), slices.Index(ids, c.Model), func(i int, value string) {
+			if i >= 0 && i < len(ids) && ids[i] == value {
+				// Catalog IDs are opaque, even when they start with a wallet name.
+				u.chooseModel(agent.Settings{Switch: true, Model: value}, "", false)
+			} else if i >= 0 {
+				u.selectModel(value, false)
+			}
+		})
+		u.panel.Filter, u.panel.AllowNew = true, true
+		return
+	}
 	store, err := auth.Read()
 	if err != nil {
 		u.error(err)
@@ -518,6 +551,9 @@ func (u *app) modelPicker() {
 			}
 		}
 		return func() queueAction {
+			if u.panel != nil || choiceID != u.modelChoice {
+				return restoreDraft
+			}
 			for _, warning := range warnings {
 				u.say(warning)
 			}
@@ -526,7 +562,7 @@ func (u *app) modelPicker() {
 				u.c = u.a.Config
 			}
 			current := slices.Index(values, walletName(c)+":"+c.Model)
-			u.choose("Model", "Filter or enter wallet:model. Switching shares context with that provider.", choices(values), current, func(i int, s string) {
+			u.chooseLevel("Model", "Filter or enter wallet:model. Switching shares context with that provider.", choices(values), current, func(i int, s string) {
 				if i >= 0 {
 					u.setModel(s)
 				}

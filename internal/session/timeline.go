@@ -9,9 +9,9 @@ import (
 // Turn is a primary user prompt, not a model call. Queued prompts and shared
 // context are part of the current turn, not new rewind targets.
 type Turn struct {
-	Text, Checkpoint string
-	Attachments      []Event
-	prompt, event    int // offsets before the turn, for truncating both views
+	Text, Checkpoint          string
+	Attachments, ImageMarkers []Event
+	prompt, event             int // offsets before the turn, for truncating both views
 }
 
 // Timeline projects the append-only log onto the current conversation.
@@ -101,9 +101,12 @@ func (s Session) readTimeline(render bool) (Timeline, error) {
 				turn := Turn{Text: e.Text, Checkpoint: e.Checkpoint, prompt: len(t.prompts), event: len(t.keys)}
 				if !render && strings.Contains(e.Text, "[Image #") {
 					// Rewind restores this draft after truncating its history.
-					var saved struct{ Attachments []Event }
+					var saved struct {
+						Attachments  []Event
+						ImageMarkers []Event `json:"image_markers"`
+					}
 					if json.Unmarshal(line, &saved) == nil {
-						turn.Attachments = saved.Attachments
+						turn.Attachments, turn.ImageMarkers = saved.Attachments, saved.ImageMarkers
 					}
 				}
 				t.Turns = append(t.Turns, turn)

@@ -58,7 +58,7 @@ func TestTimelineImagesSendAndResume(t *testing.T) {
 	finishImageTurn(t, u)
 	check()
 	u.open(u.s, false, false)
-	if len(u.images) != 0 {
+	if len(u.editor.Images) != 0 {
 		t.Fatal("injected old attachments into draft")
 	}
 	waitThumbnails(t, u)

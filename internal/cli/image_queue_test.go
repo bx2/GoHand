@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -348,5 +352,132 @@ func TestImageQueueAfterFinalAnswer(t *testing.T) {
 	}
 	if !slices.Equal(u.s.Prompts(), []string{"question", caption, caption, "compare them"}) {
 		t.Fatal(u.s.Prompts())
+	}
+}
+
+func TestQueuedImageModelLimit(t *testing.T) {
+	const target, limit = "gpt-6.2-sol", 8192
+	// Opaque noise keeps this small PNG larger than the destination limit.
+	im := image.NewRGBA(image.Rect(0, 0, 320, 240))
+	rand.NewChaCha8([32]byte{}).Read(im.Pix)
+	for i := 3; i < len(im.Pix); i += 4 {
+		im.Pix[i] = 255
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, im); err != nil {
+		t.Fatal(err)
+	}
+	original := buf.Bytes()
+	resized, err := model.Prepare(original, limit)
+	if err != nil || len(original) <= limit || len(resized) > limit {
+		t.Fatal("expected a resizable screenshot", len(original), len(resized), err)
+	}
+	for _, flow := range []string{"tool", "final"} {
+		for _, outcome := range []string{"resize", "cannot resize", "switch rejected"} {
+			t.Run(flow+"/"+outcome, func(t *testing.T) {
+				u, request, reply := settingsApp(t)
+				opts := Item{"image_max_bytes": limit}
+				if outcome == "cannot resize" {
+					opts["image_max_bytes"] = 512
+				}
+				if outcome == "switch rejected" {
+					opts["context_window"] = 32768
+				}
+				u.c.ModelOptions = u.c.ModelOptions.With(Item{target: opts})
+				if err := u.a.Update(u.c); err != nil {
+					t.Fatal(err)
+				}
+				existing := previewPNG(t, 12, 12)
+				u.addImage(existing)
+				u.editor.Insert("first")
+				first := u.editor.Text
+				u.key(termui.Enter)
+				if request()["model"] != "gpt-6.1-sol" {
+					t.Fatal("unexpected starting model")
+				}
+
+				path := u.c.Dir + "/queued.png"
+				if err := os.WriteFile(path, original, 0600); err != nil {
+					t.Fatal(err)
+				}
+				u.addImage(original)
+				u.editor.Insert("compare")
+				draft := u.editor.Text
+				u.key(termui.Enter)
+				const caption = "also explain queued.png"
+				u.submit(caption)
+				marker, file := u.queued[0].Images, u.queued[1].Images
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				u.submit("/model " + target)
+				u.editor.Set("unsent")
+				answer := model.Assistant(config.Responses, "answer")
+				if flow == "tool" {
+					reply(Item{"type": "function_call", "name": "bash", "call_id": "c", "arguments": `{"command":"printf done"}`}, 40000)
+				} else {
+					reply(answer, 40000)
+				}
+				reply(answer, 40100)
+				finishImageTurn(t, u)
+				url := model.DataURL(original)
+				if len(marker) != 1 || len(file) != 1 || marker[0]["image_url"] != url || file[0]["image_url"] != url {
+					t.Fatal("modified the original queue attachments")
+				}
+				wantModel := target
+				if outcome == "switch rejected" {
+					wantModel = "gpt-6.1-sol"
+				}
+				if u.c.Model != wantModel {
+					t.Fatal("unexpected committed model", u.c.Model)
+				}
+				if outcome != "resize" {
+					if !slices.Equal(u.s.Prompts(), []string{first}) || u.editor.Text != draft || u.editor.Images["[Image #2]"] != url {
+						t.Fatal("sent or lost a rejected draft", u.s.Prompts(), u.editor.Text)
+					}
+					if len(u.recovered) != 2 || u.recovered[0].text != caption || u.recovered[1].text != "unsent" {
+						t.Fatal("lost or merged later drafts")
+					}
+					if outcome == "cannot resize" {
+						if !strings.Contains(visibleLines(u.conversation()), "too large") {
+							t.Fatal("image preparation failure not explained")
+						}
+						u.key(termui.Enter)
+						if u.busy() || u.editor.Text != draft || u.editor.Images["[Image #2]"] != url || len(u.recovered) != 2 {
+							t.Fatal("reconfirming an oversized screenshot lost the draft")
+						}
+					}
+					if flow == "final" {
+						if u.s.State.Calls != 1 {
+							t.Fatal("started a follow-up despite rejection")
+						}
+						return
+					}
+				}
+				next := request()
+				if next["model"] != wantModel || u.s.State.Calls != 2 {
+					t.Fatal("wrong destination or request count", next["model"], u.s.State.Calls)
+				}
+				var users []Item
+				for _, m := range next.Objects("input") {
+					if m["role"] == "user" && !strings.HasPrefix(model.Text(m["content"]), "[job] ") {
+						users = append(users, m)
+					}
+				}
+				if len(users) == 0 || !strings.HasSuffix(model.Text(users[0]["content"]), first) {
+					t.Fatal("lost the original prompt")
+				}
+				checkImages(t, users[0], model.Text(users[0]["content"]), existing)
+				if outcome == "resize" {
+					if len(users) != 3 || u.editor.Text != "unsent" {
+						t.Fatal("wrong queued prompts or changed draft", len(users), u.editor.Text)
+					}
+					checkImages(t, users[1], draft, resized)
+					checkImages(t, users[2], caption, resized)
+				} else if len(users) != 1 {
+					t.Fatal("included rejected draft in tool continuation")
+				}
+			})
+		}
 	}
 }

@@ -73,12 +73,18 @@ func (c *Config) SetWindow(name string) error {
 			return fmt.Errorf("invalid window %q for %s: choose %s", name, c.Model, strings.Join(names, " or "))
 		}
 	}
+	c.SetWindowTokens(tokens)
+	return nil
+}
+
+// SetWindowTokens saves the resolved budget, even for custom sizes or when
+// another terminal has changed the preset names in the saved session.
+func (c *Config) SetWindowTokens(tokens int) {
 	c.Window = tokens
 	// Copy on write: a rejected session update must leave the prior settings intact.
 	key := c.OptionKey()
 	opts := c.ModelOptions.Get(key).With(obj.Object{"context_window": tokens})
 	c.ModelOptions = c.ModelOptions.With(obj.Object{key: opts})
-	return nil
 }
 
 // Save only this model's window, preserving edits made outside this session.

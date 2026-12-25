@@ -181,6 +181,13 @@ func (u *app) footer() string {
 		}
 		badge = " · " + badge + reset
 	}
+	if u.pendingSettings != nil {
+		if w >= 48 {
+			badge += dim + " · pending"
+		} else {
+			badge += dim + " …"
+		}
+	}
 	// Keep the icons together when shortening a long model name. On the
 	// smallest screens, keep the paid speed ahead of the effort icon.
 	modelLabel := func(room int) string {
@@ -201,6 +208,8 @@ func (u *app) footer() string {
 			}
 		}
 		hint = accent + got + dim + " · enter/n older · N newer · esc close"
+	case u.levelRollback && u.pendingSettings == nil && u.flash == "":
+		hint = warn + "Setting rejected"
 	case u.flash != "":
 		hint = warn + text(u.flash)
 	case u.editor.Vim && u.editor.Normal:
@@ -226,8 +235,13 @@ func (u *app) footer() string {
 	}
 	if hint != "" && ansi.StringWidth(left+hint+right)+3 <= w-4 {
 		left += reset + "   " + hint
-	} else if u.flash != "" || u.searching {
+	} else if u.flash != "" && u.pendingSettings == nil && !u.levelRollback || u.searching {
 		return ansi.Truncate("  "+hint, w, "…")
+	} else if u.flash != "" && ansi.StringWidth(badge+hint)+3 <= w {
+		// A narrow terminal must still explain a refused edit without
+		// hiding the pending paid tier. Keep the effort icon if it fits.
+		room := w - ansi.StringWidth(badge+hint) - 3
+		return dim + modelLabel(room) + badge + reset + "   " + hint
 	} else if size != "" && ansi.StringWidth(left+right) > w-4 {
 		room := w - 4 - ansi.StringWidth(badge+right)
 		if room < 4 {
@@ -406,18 +420,24 @@ func (u *app) bottom() (rows []string, x, y int) {
 		color = shellColor
 	}
 	line := color + strings.Repeat("─", w)
-	rows = append(rows, "", line)
+	var recovery string
+	if n := len(u.recovered); n > 0 {
+		recovery = dim + ansi.Truncate(fmt.Sprintf(" %d more unsent · review one at a time", n), w, "") + reset
+	}
+	rows = append(rows, recovery, line)
 	at := len(rows)
 	draft, x, y := u.draftRows(max(1, min(12, h-len(rows)-3)))
 	y += len(rows)
 	rows = append(rows, draft...)
 	rows = append(rows, line)
-	switch {
-	case !u.searching && len(u.menu) > 0:
-		rows = append(rows, u.menuRows(h-len(rows))...)
-	case u.shortcuts:
+	if u.shortcuts {
 		rows = append(rows, u.shortcutRows()...)
-	default:
+	} else {
+		if !u.searching && len(u.menu) > 0 {
+			// Enter can send a completion. Always reserve the last row for
+			// the active model and speed, even after a pending edit fails.
+			rows = append(rows, u.menuRows(h-len(rows)-1)...)
+		}
 		rows = append(rows, u.footer())
 	}
 	// Keep room for the draft, activity and conversation even on short

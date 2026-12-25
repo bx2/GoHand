@@ -77,3 +77,18 @@ func TestSecretEntry(t *testing.T) {
 		t.Fatal("secret rendered")
 	}
 }
+
+func TestPrependKeepsCursorAcrossMarkerRename(t *testing.T) {
+	const quote = "> [Image #9]\n\n"
+	for _, before := range []string{"", "é", "é[Image #9]", "é[Image #9]月"} {
+		e := Editor{LastImage: 8}
+		e.Insert("é" + e.BindImage("attached", "") + "月")
+		e.At = len(before)
+		e.Prepend(quote)
+		e.Insert("x")
+		want := before + "x" + "é[Image #9]月"[len(before):]
+		if e.Text != quote+strings.ReplaceAll(want, "#9", "#10") || e.Images["[Image #10]"] != "attached" {
+			t.Errorf("cursor after %q: %q, %v", before, e.Text, e.Images)
+		}
+	}
+}

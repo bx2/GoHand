@@ -99,8 +99,9 @@ type EndpointAuth struct {
 }
 
 type Config struct {
-	ProviderAuth map[string]EndpointAuth `json:"provider_auth,omitempty"`
-	SessionTiers obj.Object              `json:"session_tiers,omitempty"`
+	temporaryEffort bool
+	ProviderAuth    map[string]EndpointAuth `json:"provider_auth,omitempty"`
+	SessionTiers    obj.Object              `json:"session_tiers,omitempty"`
 
 	Model          string       `json:"model"`
 	Provider       string       `json:"provider"`
@@ -317,13 +318,21 @@ func (c *Config) Apply(changes obj.Object) error {
 	return json.Unmarshal(b, c)
 }
 
-func Read(path string) (Config, error) {
+// ReadSnapshot loads the saved levels before automatic login resolution.
+// Credential changes need the original wallet, not the one a newly added
+// credential would select. Use Read for a session that's about to run.
+func ReadSnapshot(path string) (Config, error) {
 	c := defaults()
 	err := files.ReadJSON(path, &c)
+	c.Provider = Provider(c.Provider)
+	return c, err
+}
+
+func Read(path string) (Config, error) {
+	c, err := ReadSnapshot(path)
 	if err != nil {
 		return c, err
 	}
-	c.Provider = Provider(c.Provider)
 	previous := c.OptionScope
 	c.OptionScope = ""
 	c.OptionScope = c.optionScope()
@@ -408,7 +417,23 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 	return c, c.Check()
 }
 
+// WithEndpoint keeps session policy but discards overrides tied to the old provider.
+func (c Config) WithEndpoint(dst Config) Config {
+	c.OptionScope = dst.OptionScope
+	c.Provider, c.Base, c.KeyEnv, c.Auth = dst.Provider, dst.Base, dst.KeyEnv, dst.Auth
+	c.Model, c.Effort, c.Window, c.Tier = dst.Model, dst.Effort, dst.Window, dst.Tier
+	c.MaxOutput, c.ImageLimit, c.Extra = dst.MaxOutput, dst.ImageLimit, dst.Extra
+	c.Defaults, c.ModelOptions, c.SendReasoning = dst.Defaults, dst.ModelOptions, dst.SendReasoning
+	c.Pricing = nil
+	c.Steering, c.Cache = dst.Steering, dst.Cache
+	c.KeepSpeedOverride(dst)
+	c.temporaryEffort = false
+	return c
+}
+
 func (c *Config) SetModel(name string) error {
+	// Re-resolve on top of the saved settings, never a startup tier.
+	c.Tier = c.SaveView().Tier
 	c.Model = name
 	c.OptionScope = ""
 	c.OptionScope = c.optionScope()
@@ -433,6 +458,9 @@ func (c *Config) SetModel(name string) error {
 				opts[k] = c.Defaults[k]
 			}
 		}
+		if opts["reasoning_effort"] != nil {
+			c.temporaryEffort = false
+		}
 		c.Extra = nil
 		if err := c.Apply(opts); err != nil {
 			return err
@@ -451,6 +479,18 @@ func (c *Config) SetModel(name string) error {
 	return nil
 }
 
+// OverrideEffort tracks a resume-only flag separately from an inherited
+// fallback, which should follow the user's next explicit model selection.
+func (c *Config) OverrideEffort(effort string) error {
+	if err := c.SetEffort(effort); err != nil {
+		return err
+	}
+	c.temporaryEffort = true
+	return nil
+}
+
+func (c Config) TemporaryEffort() bool { return c.temporaryEffort }
+
 func (c *Config) SetEffort(effort string) error {
 	return c.SetOfferedEffort(effort, c.Efforts())
 }
@@ -466,6 +506,7 @@ func (c *Config) SetOfferedEffort(effort string, offered []string) error {
 		return fmt.Errorf("%s takes the reasoning effort %s.", c.Model, strings.Join(offered, ", "))
 	}
 	c.Effort = effort
+	c.temporaryEffort = false
 	return nil
 }
 

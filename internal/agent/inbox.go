@@ -28,15 +28,36 @@ type QueuedInput struct {
 	mail     *agentMail
 	incoming *transfer
 	Message
-	Shell     *ShellOutput
-	ID        int
-	Forwarded bool
+	InitialContext func() (string, error) // lazy first-prompt prefix, shared with the eventual turn
+	Shell          *ShellOutput
+	ID             int
+	Forwarded      bool
+	Restore        bool  // hold for review in the editor
+	ImageErr       error // a captured attachment could not be prepared for delivery
+	OverBudget     bool  // arrived after validation and no longer fits the new window
 }
+
+func (m QueuedInput) isPrompt() bool { return m.Shell == nil && m.mail == nil }
 
 func (a *Agent) Queue(m Message) QueuedInput { return a.enqueue(QueuedInput{Message: m}) }
 
+func (a *Agent) QueueTurn(t Turn) QueuedInput {
+	return a.enqueue(QueuedInput{Message: t.Message, InitialContext: t.InitialContext})
+}
+
 func (a *Agent) QueueShell(result ShellOutput) QueuedInput {
 	return a.enqueue(QueuedInput{Message: Message{Text: result.text()}, Shell: &result})
+}
+
+// HasProviderContext is for the current agent owner. Session.Empty only
+// counts prompts, not shared shell results or other context-only inputs.
+func (a *Agent) HasProviderContext() bool {
+	if !a.Session.Empty() || len(a.items) != 0 {
+		return true
+	}
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	return slices.ContainsFunc(a.inbox, func(m QueuedInput) bool { return m.Shell != nil })
 }
 
 func (a *Agent) enqueue(m QueuedInput) QueuedInput {
@@ -44,8 +65,10 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	defer a.inboxMu.Unlock()
 	a.nextInputID++
 	m.ID = a.nextInputID
-	// Never let a later message jump ahead of one waiting for the next call.
-	if (m.mail == nil || !m.mail.job && m.mail.completion == nil) && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
+	// A steer inherits the in-flight model and tier. Keep input behind a
+	// pending settings change or any earlier message waiting for the next call.
+	steerable := m.mail == nil || !m.mail.job && m.mail.completion == nil
+	if steerable && a.settings == nil && !a.inputHeld() && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
 		m.Forwarded = a.Client.Steering.Send(model.Steer{ID: m.ID, Text: m.Text, Images: m.Images})
 	}
 	a.inbox = append(a.inbox, m)
@@ -56,14 +79,239 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	return m
 }
 
-func (a *Agent) hasPending() bool {
+// A rejection must block terminal input until the terminal sees it, even
+// if the inbox was empty when the worker rejected the change.
+// Called with inboxMu held.
+func (a *Agent) inputHeld() bool {
+	return a.rejected || slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return q.Restore })
+}
+
+// InputHeld lets the terminal distinguish queued messages from drafts that
+// will need confirmation, including messages submitted after the rejection.
+func (a *Agent) InputHeld() bool {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
-	return len(a.inbox) > 0
+	return a.inputHeld()
+}
+
+// AcknowledgeSettings is called only after the terminal settles its latest
+// preview. Hold all input submitted under a rejected or superseded preview
+// until then. Retracting those drafts frees subsequent messages.
+func (a *Agent) AcknowledgeSettings(failed bool) {
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	a.committed = nil
+	if !failed && !a.rejected {
+		return
+	}
+	a.rejected = false
+	for i, m := range a.inbox {
+		if m.isPrompt() {
+			a.inbox[i].Restore = true
+		}
+	}
+}
+
+// Only terminal input belongs to a settings preview. Workers and jobs can
+// still reach the next model step while drafts await confirmation.
+// Called with inboxMu held.
+func (a *Agent) eligibleInputs() func(QueuedInput) bool {
+	if a.inputHeld() {
+		return isMail
+	}
+	return allInputs
+}
+
+// A smaller window must also fit the follow-ups waiting at this boundary.
+// Estimate the same user items as addPendingInput without draining the queue,
+// snapshotting images to disk or blocking new edits during the estimate.
+func (a *Agent) pendingTokens(provider string) int {
+	a.inboxMu.Lock()
+	match, pending := a.budgetedInputs(), slices.Clone(a.inbox)
+	a.inboxMu.Unlock()
+	return queuedTokens(provider, pending, match) + a.firstPromptTokens(pending, match)
+}
+
+// A prompt queued behind a foreground command may start the session. Count
+// its environment and instructions once, never for a tool continuation.
+// Resolve the CLI's memoized context outside the inbox lock.
+func (a *Agent) firstPromptTokens(pending []QueuedInput, match func(QueuedInput) bool) int {
+	if !a.First() {
+		return 0
+	}
+	for _, q := range pending {
+		if !q.isPrompt() || !match(q) {
+			continue
+		}
+		if q.InitialContext != nil {
+			initial, err := q.InitialContext()
+			if err == nil {
+				return estimate(initial)
+			}
+		}
+		break
+	}
+	return 0
+}
+
+// A held prompt returns to the editor, but shared shell results are saved
+// at settlement even when only mail can reach the next inference.
+func (a *Agent) budgetedInputs() func(QueuedInput) bool {
+	if a.inputHeld() {
+		return func(q QueuedInput) bool { return !q.isPrompt() }
+	}
+	return allInputs
+}
+
+func queuedTokens(provider string, pending []QueuedInput, match func(QueuedInput) bool) int {
+	n := 0
+	for _, m := range pending {
+		if !match(m) {
+			continue
+		}
+		parts := append([]Item{model.Input(m.Text)}, m.Images...)
+		n += estimate(model.User(provider, parts))
+	}
+	return n
+}
+
+// Check the batch about to be drained with inboxMu held. Late input cannot
+// force a summary under the just-reduced window or turn mail into a draft.
+func (a *Agent) guardInput(used int) func(QueuedInput) bool {
+	if !a.guardShrink || a.Config.Window <= 0 || len(a.inbox) == 0 {
+		return a.eligibleInputs()
+	}
+	remaining := inputLimit(a.Config) - used
+	if n := queuedTokens(a.Config.Provider, a.inbox, a.budgetedInputs()); n == 0 || n <= remaining {
+		return a.eligibleInputs()
+	}
+	// Hold terminal prompts and shell output for review or persistence.
+	// Deliver mail separately if it fits, otherwise leave it in the inbox.
+	for i, m := range a.inbox {
+		if !isMail(m) {
+			a.inbox[i].Restore, a.inbox[i].OverBudget = true, true
+		}
+	}
+	if queuedTokens(a.Config.Provider, a.inbox, isMail) <= remaining {
+		return isMail
+	}
+	return nil
+}
+
+// FitImages leaves the editor and an uncommitted steer on the original
+// bytes. Don't replace any part of the message if a later image fails.
+func (m *Message) FitImages(limit int) error {
+	var images []Item
+	for i, part := range m.Images {
+		ref := part.String("image_url")
+		ready, err := model.FitInline(ref, limit)
+		if err != nil {
+			return fmt.Errorf("could not prepare image %d: %w", i+1, err)
+		}
+		if ready != ref {
+			if images == nil {
+				images = slices.Clone(m.Images)
+			}
+			images[i] = part.With(Item{"image_url": ready})
+		}
+	}
+	if images != nil {
+		m.Images = images
+	}
+	return nil
+}
+
+func (m *QueuedInput) PrepareImages(limit int) {
+	if !m.Restore {
+		m.ImageErr = m.FitImages(limit)
+		m.Restore = m.ImageErr != nil
+	}
+}
+
+// Settle settings and prepare images at the same boundary. A second edit
+// can arrive during a save or a resize; never deliver a stale batch.
+func (a *Agent) preparePendingInputLocked(ctx context.Context) {
+	for ctx.Err() == nil {
+		if a.settings != nil {
+			a.inboxMu.Unlock() // Never hold the inbox lock during I/O or notification.
+			a.applyPendingSettings()
+			a.inboxMu.Lock()
+			continue
+		}
+		if !slices.ContainsFunc(a.inbox, func(m QueuedInput) bool { return len(m.Images) != 0 }) || a.inputHeld() {
+			return
+		}
+		// Resizing can be slow. Leave the queue retractable and restart if
+		// the destination or the queued messages change in the meantime.
+		pending := slices.Clone(a.inbox)
+		a.inboxMu.Unlock()
+		failed := -1
+		for i := range pending {
+			pending[i].PrepareImages(a.Config.ImageLimit)
+			if pending[i].ImageErr != nil || ctx.Err() != nil {
+				failed = i
+				break
+			}
+		}
+		a.inboxMu.Lock()
+		if a.settings != nil || !slices.EqualFunc(a.inbox, pending, func(x, y QueuedInput) bool { return x.ID == y.ID }) {
+			continue
+		}
+		if ctx.Err() != nil || a.inputHeld() {
+			return
+		}
+		if failed >= 0 {
+			// Hold the batch without replacing any earlier captured bytes.
+			a.inbox[failed] = pending[failed]
+		} else {
+			a.inbox = pending
+		}
+		return
+	}
+}
+
+func (a *Agent) addPendingInput(ctx context.Context) bool {
+	a.inboxMu.Lock()
+	a.preparePendingInputLocked(ctx)
+	var used int
+	if a.guardShrink && len(a.inbox) > 0 {
+		used = a.contextTokens(a.items, a.Config, !a.Session.State.Pending)
+	}
+	match := a.guardInput(used)
+	if ctx.Err() != nil || match == nil {
+		a.inboxMu.Unlock()
+		return false
+	}
+	messages := a.takeInputsLocked(match)
+	a.inboxMu.Unlock()
+	for _, msg := range messages {
+		if !msg.isPrompt() {
+			a.appendContext(msg.Text, msg.Shell)
+			a.received(msg.incoming, "context")
+		} else {
+			a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
+		}
+	}
+	return len(messages) > 0
 }
 
 func (a *Agent) TakePending() []QueuedInput {
-	return a.takeInputs(func(q QueuedInput) bool { return q.mail == nil })
+	a.inboxMu.Lock()
+	defer a.inboxMu.Unlock()
+	if a.guardShrink && len(a.inbox) > 0 {
+		pending, match := slices.Clone(a.inbox), a.budgetedInputs()
+		a.inboxMu.Unlock()
+		used, err := a.windowUsage(a.Config)
+		if err != nil {
+			used = a.Config.Window // don't release prompts on an unreadable edit
+		}
+		used += a.firstPromptTokens(pending, match)
+		a.inboxMu.Lock()
+		a.guardInput(used)
+	}
+	// A final response can leave the new window unused. Keep guarding
+	// model switches and late input until the loop starts the next request.
+	return a.takeInputsLocked(func(q QueuedInput) bool { return q.mail == nil })
 }
 
 // A successor can be interrupted or retried after committing a steer. Its
@@ -103,7 +351,7 @@ func (a *Agent) steered(id int) {
 	a.inbox = slices.Delete(a.inbox, i, i+1)
 	a.inboxMu.Unlock()
 	a.received(m.incoming, "steer")
-	if m.Shell != nil || m.mail != nil {
+	if !m.isPrompt() {
 		a.recordContext(m.Text, m.Shell)
 	} else {
 		m.Images = model.SnapshotParts(a.Session.Path, m.Images)
@@ -120,7 +368,7 @@ func (a *Agent) requeue(id int) {
 	for i, m := range a.inbox {
 		if m.Forwarded && (id == 0 || m.ID == id) {
 			a.inbox[i].Forwarded = false
-			if m.Shell == nil && m.mail == nil {
+			if m.isPrompt() {
 				ids = append(ids, m.ID)
 			}
 		}
@@ -133,16 +381,18 @@ func (a *Agent) requeue(id int) {
 
 // A forwarded message could already be on the wire, even before its
 // acknowledgement. Don't offer it for retraction or confuse two captions.
-func (a *Agent) Unqueue(id int) bool {
+// Return the current inbox entry, including any rejection after enqueue.
+func (a *Agent) Unqueue(id int) (QueuedInput, bool) {
 	a.inboxMu.Lock()
 	defer a.inboxMu.Unlock()
 	for i, m := range a.inbox {
-		if m.ID == id && m.Shell == nil && m.mail == nil && !m.Forwarded {
+		if m.ID == id && m.isPrompt() && !m.Forwarded {
 			a.inbox = slices.Delete(a.inbox, i, i+1)
-			return true
+			m.Restore = m.Restore || a.rejected
+			return m, true
 		}
 	}
-	return false
+	return QueuedInput{}, false
 }
 
 func (a *Agent) recordContext(text string, shell *ShellOutput) {

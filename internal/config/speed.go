@@ -92,7 +92,13 @@ func (c *Config) OverrideSpeed(speed string) error {
 // A model that cannot offer it keeps its own tier until the choice returns;
 // an explicit /speed replaces the choice. It is never serialized.
 func (c *Config) ReapplySessionSpeed() {
-	if c.speedOverride == "" || !slices.Contains(c.Speeds(), c.speedOverride) {
+	if c.speedOverride == "" {
+		return
+	}
+	// Save the destination's own resolved tier, even on models where
+	// the temporary speed is unavailable.
+	c.baseTier = c.Tier
+	if !slices.Contains(c.Speeds(), c.speedOverride) {
 		return
 	}
 	c.Tier = c.speedOverride

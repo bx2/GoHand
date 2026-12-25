@@ -335,12 +335,30 @@ func Expand(c Config, text string) (string, bool) {
 	if !ok {
 		return text, false
 	}
-	body := cmd.Body
-	args = strings.TrimSpace(args)
-	if strings.Contains(body, "$ARGUMENTS") {
-		body = strings.ReplaceAll(body, "$ARGUMENTS", args)
-	} else if args != "" {
-		body = strings.TrimRight(body, "\t\n ") + "\n\n" + args
+	expanded, _ := cmd.Expand(strings.TrimSpace(args))
+	return expanded, true
+}
+
+// Expand also reports where each copy of args starts. The terminal must
+// distinguish the user's attachment markers from examples in the template.
+func (cmd Command) Expand(args string) (string, []int) {
+	body := strings.TrimSpace(cmd.Body)
+	if args == "" {
+		return strings.TrimSpace(strings.ReplaceAll(body, "$ARGUMENTS", "")), nil
 	}
-	return strings.TrimSpace(body), true
+	parts := strings.Split(body, "$ARGUMENTS")
+	if len(parts) == 1 {
+		if body != "" {
+			body += "\n\n"
+		}
+		return body + args, []int{len(body)}
+	}
+	var offsets []int
+	at := 0
+	for _, part := range parts[:len(parts)-1] {
+		at += len(part)
+		offsets = append(offsets, at)
+		at += len(args)
+	}
+	return strings.Join(parts, args), offsets
 }
