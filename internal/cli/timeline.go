@@ -230,7 +230,7 @@ func (t *timeline) note(body, color string) {
 	if t.inTurn {
 		prefix = rule + rest + reset
 	}
-	t.gutter(prefix, prefix, color+text(body))
+	t.content(prefix+color, prefix+color, text(body))
 }
 
 func (u *app) conversation() []string { return u.layout().rows }
