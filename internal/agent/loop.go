@@ -56,11 +56,20 @@ func tokenCount(v any) (int, bool) {
 	return 0, false
 }
 
-func (a *Agent) account(u Item, purpose string) {
-	a.accountResponse(u, purpose, a.timer.next(), a.Session.State.Auth)
+type modelCharge struct {
+	usage     Item
+	stats     session.ResponseStats
+	auth      string
+	turn      int
+	completed time.Time
 }
 
-func (a *Agent) accountResponse(u Item, purpose string, last session.ResponseStats, authKind string) {
+func (a *Agent) account(u Item, purpose string) {
+	a.accountResponse(modelCharge{u, a.timer.next(), a.Session.State.Auth, a.Session.State.Turn, time.Now()}, purpose)
+}
+
+func (a *Agent) accountResponse(call modelCharge, purpose string) {
+	u, last := call.usage, call.stats
 	m := &a.Session.State
 	in, hasInput := tokenCount(u["input_tokens"])
 	out, hasOutput := tokenCount(u["output_tokens"])
@@ -98,7 +107,7 @@ func (a *Agent) accountResponse(u Item, purpose string, last session.ResponseSta
 		m.Context = in
 		a.Estimate = 0
 	}
-	data := Item{"model": a.Config.Model, "input_tokens": in, "cached_tokens": cached, "cache_write_tokens": written, "output_tokens": out, "cost_usd": nil, "auth": authKind}
+	data := Item{"model": a.Config.Model, "input_tokens": in, "cached_tokens": cached, "cache_write_tokens": written, "output_tokens": out, "cost_usd": nil, "auth": call.auth}
 	if !last.CacheReported {
 		data["cached_tokens"] = nil
 		data["missing_cache"] = true
@@ -134,9 +143,11 @@ func (a *Agent) accountResponse(u Item, purpose string, last session.ResponseSta
 	if purpose != "" {
 		data["purpose"] = purpose
 	}
-	a.record("model_call", data)
+	if a.issue == nil {
+		a.issue = a.Session.AppendModelCall(data, call.turn, call.completed)
+	}
 	if a.self != nil {
-		a.publishUsage(data)
+		a.publishUsage(data, call.turn, call.completed)
 	} else if a.team != nil {
 		a.team.chargeRoot(cost, known)
 		a.syncWorkers()
@@ -235,6 +246,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			a.record("progress_reminder", Item{"count": sent})
 		}
 		if len(a.items) != a.saved || m.Hash != a.hash {
+			background.collect(a)
 			if err := a.save("running"); err != nil {
 				return failed(err)
 			}
@@ -254,9 +266,16 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			if !errors.As(err, &e) {
 				return failed(err)
 			}
-			if e.Overflow() && !compacted && (background.finish(ctx, a, true) || ctx.Err() == nil && a.issue == nil && a.compact(ctx, "overflow")) {
-				compacted = true
-				continue
+			if e.Overflow() && !compacted {
+				// An older snapshot may leave too much recent work. Keep one
+				// foreground recovery available for the updated conversation.
+				if background.finish(ctx, a, true) {
+					continue
+				}
+				if ctx.Err() == nil && a.issue == nil && a.compact(ctx, "overflow") {
+					compacted = true
+					continue
+				}
 			}
 			pending := m.Pending
 			if result := a.failure(e); result.Status != "" {
@@ -266,6 +285,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 				// Retry the restored input before attempting a new summary.
 				compacted = true
 			}
+			background.collect(a)
 			if err = a.save("running"); err != nil {
 				return failed(err)
 			}
@@ -305,6 +325,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 					a.items = append(a.items, it)
 				}
 			}
+			background.collect(a)
 			if err = a.save("running"); err != nil {
 				return failed(err)
 			}
@@ -338,6 +359,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			a.event("assistant", Item{"text": r.Text})
 		}
 		if len(r.Calls) != 0 {
+			background.collect(a)
 			if err := a.beginTools(acceptedEdit); err != nil {
 				return failed(err)
 			}
@@ -355,6 +377,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if c.StatusLine {
 			a.note(a.status())
 		}
+		background.collect(a)
 		if err = a.save("running"); err != nil {
 			return failed(err)
 		}

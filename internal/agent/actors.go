@@ -187,7 +187,7 @@ func (a *Agent) handoff(ctx context.Context, cancel context.CancelFunc, batch *c
 		finished := event.With(nil)
 		result := batch.output(finished)
 		if delta.Bash > 0 {
-			if err := g.appendUsage(turn, "worker_usage", Item{"agent_id": a.agentID(), "job_id": id}, delta); err != nil {
+			if err := g.appendUsage(turn, time.Time{}, Item{"agent_id": a.agentID(), "job_id": id}, delta); err != nil {
 				result += "\nFailed to save job usage: " + err.Error()
 			}
 		}

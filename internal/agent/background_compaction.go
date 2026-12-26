@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"time"
 
 	"gohand/internal/model"
 	"gohand/internal/session"
@@ -15,20 +16,14 @@ type compactionLoop struct {
 }
 
 type summaryJob struct {
-	cut    int
-	prefix string
-	cancel context.CancelFunc
-	done   chan struct{}
+	cut     int
+	prefix  string
+	cancel  context.CancelFunc
+	done    chan struct{}
+	charges chan modelCharge
 	// Written by the worker, read only after done closes.
-	charges []summaryCharge
 	summary string
 	err     error
-}
-
-type summaryCharge struct {
-	usage Item
-	stats session.ResponseStats
-	auth  string
 }
 
 func (b *compactionLoop) beforeCall(ctx context.Context, a *Agent) {
@@ -65,7 +60,9 @@ func (b *compactionLoop) beforeCall(ctx context.Context, a *Agent) {
 	parts := p.inputs(a.Config.Provider)
 	cut := len(a.items) - len(p.kept)
 	run, cancel := context.WithCancel(ctx)
-	job := &summaryJob{cut: cut, prefix: fingerprint(a.items[:cut]), cancel: cancel, done: make(chan struct{})}
+	turn := a.Session.State.Turn
+	job := &summaryJob{cut: cut, prefix: fingerprint(a.items[:cut]), cancel: cancel,
+		done: make(chan struct{}), charges: make(chan modelCharge, len(parts))}
 	b.job, b.attempted = job, true
 	// A separate client owns its socket, retries, timer and listener. Do
 	// not forward summary deltas, steering or retries into the main reply.
@@ -82,7 +79,7 @@ func (b *compactionLoop) beforeCall(ctx context.Context, a *Agent) {
 		defer close(job.done)
 		defer client.Close()
 		job.summary, job.err = worker.runSummary(run, parts, func(u Item) {
-			job.charges = append(job.charges, summaryCharge{u, worker.timer.next(), client.Kind})
+			job.charges <- modelCharge{usage: u, stats: worker.timer.next(), auth: client.Kind, turn: turn, completed: time.Now()}
 		})
 	}()
 }
@@ -94,10 +91,20 @@ func (b *compactionLoop) stop(a *Agent) {
 	}
 	j.cancel()
 	<-j.done
+	b.collect(a)
 	b.job = nil
-	// Even discarded work may have completed one or both summary calls.
-	for _, c := range j.charges {
-		a.accountResponse(c.usage, "compaction", c.stats, c.auth)
+}
+
+// Drain completed parts before journaling a tool batch or checkpoint. Never
+// wait for the rest of a split summary while the foreground can still work.
+func (b *compactionLoop) collect(a *Agent) {
+	for b.job != nil {
+		select {
+		case c := <-b.job.charges:
+			a.accountResponse(c, "compaction")
+		default:
+			return
+		}
 	}
 }
 

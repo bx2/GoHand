@@ -265,7 +265,7 @@ func (j *subagent) execute(r *agentRun, turn Turn) {
 	j.progress("running", "Starting")
 	for {
 		out := a.RunTurn(r.ctx, turn)
-		a.publishUsage(nil) // tools since the last call, including interrupted work
+		a.publishUsage(nil, a.Session.State.Turn, time.Time{}) // tools since the last call, including interrupted work
 		if a.issue != nil {
 			out = failed(a.issue)
 		}

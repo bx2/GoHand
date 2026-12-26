@@ -189,44 +189,76 @@ func TestBackgroundCompactionGuards(t *testing.T) {
 }
 
 func TestBackgroundCompactionOverflow(t *testing.T) {
-	for _, failFirst := range []bool{false, true} {
-		a := nearLimit(t)
-		var summaries, regular int
-		a.Client.HTTP.Transport = transport(func(r *http.Request) (*http.Response, error) {
-			defer r.Body.Close()
-			var body Item
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				return nil, err
-			}
-			response := func(status int, content string) (*http.Response, error) {
-				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(content))}, nil
-			}
-			reply := "done"
-			if len(body.Objects("tools")) == 0 {
-				summaries++
-				reply = "recovered context"
-				if failFirst && summaries == 1 {
-					reply = ""
+	for _, tc := range []struct {
+		name                          string
+		overflows, summaries, regular int
+		status                        string
+	}{
+		{"reuse", 1, 1, 3, "replied"},
+		{"empty", 1, 2, 3, "replied"},
+		{"insufficient", 2, 2, 4, "replied"},
+		{"bounded", 3, 2, 4, "context_full"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := nearLimit(t)
+			var summaries, regular int
+			release := make(chan struct{})
+			a.Client.HTTP.Transport = transport(func(r *http.Request) (*http.Response, error) {
+				defer r.Body.Close()
+				var body Item
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					return nil, err
 				}
-			} else {
-				regular++
-				if regular == 1 {
-					return response(400, `{"error":{"code":"context_length_exceeded","message":"context length exceeded"}}`)
+				response := func(status int, content string) (*http.Response, error) {
+					return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(content))}, nil
 				}
-				if !strings.Contains(obj.Compact(body["input"]), "recovered context") {
-					t.Error("retry didn't use summary")
+				reply := say("done")
+				if len(body.Objects("tools")) == 0 {
+					summaries++
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return nil, r.Context().Err()
+					}
+					reply = say("recovered context")
+					if tc.name == "empty" && summaries == 1 {
+						reply = say("")
+					}
+				} else {
+					regular++
+					if regular == 1 {
+						a.Queue(Message{Text: "keep this correction"})
+						reply = call("subsequent", "printf '%0500d' 1")
+					} else {
+						if regular == 2 {
+							close(release)
+						}
+						if regular <= tc.overflows+1 {
+							return response(400, `{"error":{"code":"context_length_exceeded","message":"context length exceeded"}}`)
+						}
+						input := obj.Compact(body["input"])
+						if !strings.Contains(input, "recovered context") || !strings.Contains(input, "keep this correction") {
+							t.Error("retry lost the summary or the current input")
+						}
+					}
+				}
+				return response(200, obj.Compact(Item{"status": "completed", "output": []Item{reply}, "usage": Item{"input_tokens": 20, "output_tokens": 2}}))
+			})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			got := a.Submit(ctx, Message{Text: "retry me"}, false)
+			if regular != tc.regular || summaries != tc.summaries || got.Status != tc.status || a.Session.State.Calls != summaries+regular-tc.overflows {
+				t.Fatal(regular, summaries, got, a.Session.State)
+			}
+			for _, e := range trimEvents(t, a, "model_call") {
+				if e.String("purpose") == "compaction" {
+					if e.Int("turn") != 1 {
+						t.Fatal("wrong launch turn", e)
+					}
+					break
 				}
 			}
-			return response(200, obj.Compact(Item{"status": "completed", "output": []Item{say(reply)}, "usage": Item{"input_tokens": 20, "output_tokens": 2}}))
 		})
-		submit(t, a, "retry me")
-		want := 1
-		if failFirst {
-			want++
-		}
-		if regular != 2 || summaries != want || a.Session.State.Calls != want+1 {
-			t.Fatal(regular, summaries, a.Session.State)
-		}
 	}
 }
 
@@ -292,5 +324,48 @@ func TestBackgroundCompactionCancelledAtThreshold(t *testing.T) {
 	b.beforeCall(ctx, a)
 	if b.job != nil || starts != 0 || a.Session.State.Calls != 0 {
 		t.Fatal("unexpected blocking fallback after cancellation")
+	}
+}
+
+func TestBackgroundSummaryChargeBeforeToolBatch(t *testing.T) {
+	a := nearLimit(t)
+	a.items = append(a.items, call("id", "echo ok"), model.ToolResult(a.Config.Provider, "id", "ok"))
+	// Keep the new question plus the previous tool result. The second
+	// summary request will be blocked when the foreground starts a tool.
+	a.Config.Compaction["keep_recent_tokens"] = estimate(studyUser("go")) + 1
+	if err := a.save("idle"); err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan struct{})
+	teamProvider(t, a, func(ctx context.Context, req Item, input string, results map[string]string) []Item {
+		if len(req.Objects("tools")) == 0 {
+			if strings.Contains(input, "retained question") {
+				close(second)
+				<-ctx.Done()
+				return nil
+			}
+			return []Item{say("first summary")}
+		}
+		if len(results) == 1 {
+			select {
+			case <-second:
+			case <-ctx.Done():
+				return nil
+			}
+			return []Item{call("later", "true")}
+		}
+		return []Item{say("finished")}
+	})
+	a.Notify = func(kind string, _ Item) {
+		if kind == "tool_start" {
+			s, err := session.Open(a.Session.Path)
+			if err != nil || !s.HasToolProgress() || s.State.Calls != 2 {
+				t.Error("missing journaled summary charge", s.State, err)
+			}
+		}
+	}
+	submit(t, a, "go")
+	if a.Session.State.Calls != 3 {
+		t.Fatal("double charged", a.Session.State)
 	}
 }

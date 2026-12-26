@@ -259,3 +259,24 @@ func TestModelCallIndexCutoff(t *testing.T) {
 		}
 	}
 }
+
+func TestDelayedModelCallCutoff(t *testing.T) {
+	s := newSession(t)
+	cutoff := time.Now().Add(time.Hour)
+	later := cutoff.Add(time.Second)
+	if err := s.AppendModelCall(Event{"model": "foreground"}, 3, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendModelCall(Event{"model": "summary"}, 2, cutoff.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := Open(s.Path)
+	if err != nil || !fresh.Updated.Equal(later) {
+		t.Fatal(fresh.Updated, err)
+	}
+	var got []string
+	err = fresh.ModelCalls(cutoff, func(name string, _ Usage, _ bool) { got = append(got, name) })
+	if err != nil || !slices.Equal(got, []string{"foreground"}) {
+		t.Fatal(got, err)
+	}
+}

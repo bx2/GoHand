@@ -121,6 +121,12 @@ func (s Session) AppendActivity(fields Event) error {
 	return appendEvent(s.File(HistoryFile), fields.With(Event{"type": "agent_activity", "timestamp": time.Now().UTC().Format(time.RFC3339Nano)}))
 }
 
+// AppendModelCall preserves when the response finished and which turn
+// requested it, even when the owner collects background usage later.
+func (s Session) AppendModelCall(fields Event, turn int, completed time.Time) error {
+	return appendEvent(s.File(HistoryFile), fields.With(Event{"type": "model_call", "timestamp": completed.UTC().Format(time.RFC3339Nano), "turn": turn}))
+}
+
 func (s Session) Append(kind string, fields Event) error {
 	if kind == "trace_request" {
 		fields = s.storeTrace(fields)
@@ -281,7 +287,7 @@ type metadata struct {
 }
 
 func (s *Session) apply(e metadata) {
-	if !e.Timestamp.IsZero() {
+	if e.Timestamp.After(s.Updated) {
 		s.Updated = e.Timestamp
 	}
 	switch e.Type {
