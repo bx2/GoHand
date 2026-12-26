@@ -127,7 +127,7 @@ func (a *Agent) EnableTracing() {
 	}
 }
 
-const builtInTools = "Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and stop_agent."
+const builtInTools = "Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent, stop_agent and session_search."
 
 // Publish the prompt, editable transcript and matching session metadata together.
 // On failure a retry must still see the previous hash and try the full load again.
@@ -167,7 +167,12 @@ func (a *Agent) setPrompt(s session.Session, prompt string) {
 	}
 	if a.Config.SystemPromptPath == "" {
 		// Older sessions keep a copy of their original tool list.
-		for _, old := range []string{"Tool: bash.", "Tools: bash and parallel.", "Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and cancel_agent."} {
+		for _, old := range []string{
+			"Tool: bash.",
+			"Tools: bash and parallel.",
+			"Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and cancel_agent.",
+			"Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and stop_agent.",
+		} {
 			prompt = strings.ReplaceAll(prompt, "\n"+old+"\n", "\n"+builtInTools+"\n")
 		}
 	}

@@ -11,6 +11,19 @@ import (
 
 func (a *Agent) agentTool(ctx context.Context, name string, args Item) string {
 	switch name {
+	case "session_search":
+		cursor := args.Int("cursor")
+		if _, ok := args["cursor"]; ok && (cursor < 1 || float64(cursor) != args.Number("cursor")) {
+			return "session_search: expected a positive integer cursor"
+		}
+		if len(args.Without("query", "cursor")) != 0 {
+			return "session_search: expected query and optional cursor"
+		}
+		page, err := a.Session.Search(args.String("query"), cursor)
+		if err != nil {
+			return "session_search: " + err.Error()
+		}
+		return obj.Compact(page)
 	case "spawn_agent":
 		return a.spawn(ctx, args)
 	case "list_agents":

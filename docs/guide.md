@@ -150,6 +150,12 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 When the model finishes, hover over a paragraph in its reply. Double-click the highlighted paragraph to quote it above your draft in the same conversation. Add your question and press Enter to send it. Clear any shell or slash command before quoting. Lines beginning with `> ` are literal: GoHand won’t expand paste markers or attach images from them.
 
+## Recover an earlier detail
+
+After `/trim` or `/compact`, ask GoHand to find a detail in the original conversation. For example, “Search this session for `retry_limit` and tell me what value the first test run used.”
+
+GoHand can use `session_search` to find text in recorded messages, shared context, tool calls, and results. It searches only the current conversation and skips turns you rewound. Editing `/context` changes what the model sees next, but doesn't remove the original text from search.
+
 ## Resume, branch, or rewind
 
 Run `gohand` to start a new conversation. To return to a saved conversation, run the `gohand --resume ID` command printed when you quit. Enter `/session` (also `/status`) before you quit to see the resume command, session title, start time, model, working directory, and where GoHand saves the session.
