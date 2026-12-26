@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -43,7 +44,8 @@ func (s Session) Search(query string, cursor int) (SearchPage, error) {
 			}
 			text = e.String("result")
 			if kind == "tool_call" {
-				text = e.String("name") + " " + obj.Compact(e.Get("args"))
+				// JSON escaping would hide literal quotes and newlines in commands.
+				text = e.String("name") + " " + fmt.Sprint(e.Get("args"))
 			}
 		default:
 			continue

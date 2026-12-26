@@ -73,3 +73,27 @@ func TestSearchPagesWithinLongOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchLiteralToolArguments(t *testing.T) {
+	s := newSession(t)
+	const detail = `export RETRY_LIMIT="37"
+printf '%s\n' "$RETRY_LIMIT"`
+	for name, args := range map[string]Event{
+		"bash":         {"command": detail},
+		"parallel":     {"commands": []Event{{"command": "true"}, {"command": detail}}},
+		"send_message": {"id": "root", "message": detail},
+	} {
+		if err := s.Append("tool_call", Event{"name": name, "args": args}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.Search(detail, 0)
+	if err != nil || len(page.Matches) != 3 {
+		t.Fatal(page, err)
+	}
+	for _, m := range page.Matches {
+		if !strings.Contains(m.String("text"), detail) {
+			t.Fatal(m)
+		}
+	}
+}
