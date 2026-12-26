@@ -91,6 +91,10 @@ func runRecoveryTrial(t *testing.T, c config.Config, m migration, arm, boundary 
 		if !a.trimOlder(ctx, "manual") {
 			t.Fatal("did not trim", a.issue)
 		}
+	case "mask":
+		if !maskForPilot(ctx, a) {
+			t.Fatal("did not mask", a.issue)
+		}
 	case "compact":
 		if !a.compact(ctx, "manual") {
 			t.Fatal("did not compact", a.issue)
@@ -101,7 +105,7 @@ func runRecoveryTrial(t *testing.T, c config.Config, m migration, arm, boundary 
 	prep := time.Since(start)
 	a.items = append(a.items, studyUser("Resume and make the edit now."))
 	var r model.Result
-	var searches, hits int
+	var searches, hits, firstInput int
 	for {
 		var err error
 		r, err = a.call(ctx)
@@ -109,6 +113,9 @@ func runRecoveryTrial(t *testing.T, c config.Config, m migration, arm, boundary 
 			t.Fatal(err)
 		}
 		a.account(r.Usage, "")
+		if searches == 0 {
+			firstInput = a.Session.State.LastResponse.Input
+		}
 		// Only pure search rounds may continue; score the first proposed
 		// edit, text-only response, mixed call or exhausted budget as-is.
 		if !search || r.Status != "completed" || r.Refused || len(r.Calls) == 0 || searches+len(r.Calls) > 6 {
@@ -141,19 +148,28 @@ func runRecoveryTrial(t *testing.T, c config.Config, m migration, arm, boundary 
 		"case": m.name, "boundary": boundary, "arm": arm, "searches": searches, "legacy_hits": hits,
 		"prep_ms": prep.Milliseconds(), "total_ms": time.Since(start).Milliseconds(), "usage": a.Session.State.UsageFields(),
 	})
+	row["first_input_tokens"] = firstInput
 	t.Log("trial", obj.Compact(row))
 }
 
 func TestLiveRecovery(t *testing.T) {
-	if os.Getenv("GOHAND_LIVE_RECOVERY") != "chatgpt" {
-		t.Skip("opt in with GOHAND_LIVE_RECOVERY=chatgpt; uses plan quota")
+	liveComparison(t, "GOHAND_LIVE_RECOVERY", []string{"intact", "trim", "trim+search", "compact", "compact+search"})
+}
+
+func TestLiveMasking(t *testing.T) {
+	liveComparison(t, "GOHAND_LIVE_MASKING", []string{"trim+search", "mask+search"})
+}
+
+func liveComparison(t *testing.T, option string, arms []string) {
+	t.Helper()
+	if os.Getenv(option) != "chatgpt" {
+		t.Skipf("opt in with %s=chatgpt; uses plan quota", option)
 	}
 	c, err := config.New(t.TempDir(), false, nil, Item{"model": config.PersistentModel, "auth": "chatgpt", "reasoning_effort": "medium", "service_tier": "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.Pricing = Item{"input": 8e-6, "cached_input": 0.4e-6, "cache_write": 10e-6, "output": 40e-6}
-	arms := []string{"intact", "trim", "trim+search", "compact", "compact+search"}
 	for block, boundary := range []string{"turn", "split"} {
 		for i, m := range migrations {
 			for j := range arms {
