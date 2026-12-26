@@ -7,7 +7,7 @@ import (
 
 func TestDiscardBindings(t *testing.T) {
 	u := screenApp(t)
-	u.pastes = map[string]string{}
+	u.editor.Pastes = map[string]string{}
 	u.thumbnails = map[string]*previewImage{}
 	u.addImage(shotA)
 	u.thumbnails["[Image #1]"] = &previewImage{}
@@ -15,11 +15,11 @@ func TestDiscardBindings(t *testing.T) {
 	u.key("\x7f")
 	u.key("\x7f")
 	u.key("\x1f")
-	if len(u.pastes) != 1 {
+	if len(u.editor.Pastes) != 1 {
 		t.Fatal("paste lost on undo")
 	}
 	u.key("\x03")
-	if len(u.images)+len(u.pastes)+len(u.thumbnails) != 0 {
+	if len(u.editor.Images)+len(u.editor.Pastes)+len(u.thumbnails) != 0 {
 		t.Fatal("retained discarded bindings")
 	}
 	u.addImage(shotB)
@@ -34,7 +34,7 @@ func TestDraftRestoredAndThenDiscarded(t *testing.T) {
 	u.historyAt = 1
 	u.addImage(shotA)
 	u.key("\x1b[A")
-	if u.editor.Text != "old" || len(u.images) != 1 {
+	if u.editor.Text != "old" || len(u.editor.Images) != 0 || len(u.savedDraft.bindings.images) != 1 {
 		t.Fatal("draft lost during recall")
 	}
 	u.key("\x1b[B")
@@ -42,7 +42,7 @@ func TestDraftRestoredAndThenDiscarded(t *testing.T) {
 		t.Fatal(u.editor.Text)
 	}
 	u.key("\x03")
-	if len(u.images) != 0 {
+	if len(u.editor.Images) != 0 {
 		t.Fatal("draft copy retained")
 	}
 }

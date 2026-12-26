@@ -220,16 +220,43 @@ func Capture(c config.Config, home string, items []Item) []Item {
 	})
 }
 
-func Outgoing(provider, home string, items []Item) []Item {
-	return outgoing(provider, home, items, nil)
+// FitInline checks the captured image, never a path that may since have
+// changed. Only decode when the base64 data could exceed the new limit.
+func FitInline(raw string, limit int) (string, error) {
+	if limit <= 0 || limit >= ImageMax || !strings.HasPrefix(raw, "data:image/") {
+		return raw, nil
+	}
+	_, payload, ok := strings.Cut(raw, ";base64,")
+	if !ok || len(payload) <= limit/3*4 {
+		return raw, nil
+	}
+	data, err := inlineImage(raw)
+	if err != nil || len(data) <= limit {
+		return raw, err
+	}
+	ready, err := Prepare(data, limit)
+	if err != nil {
+		return "", err
+	}
+	return DataURL(ready), nil
 }
 
-func outgoing(provider, home string, items []Item, refs map[string]files.Version) []Item {
+func Outgoing(provider, home string, items []Item) []Item {
+	return outgoing(provider, home, items, nil, 0)
+}
+
+// Fit only the wire copy. Reopening on a model with a larger limit must
+// recover the original captured bytes, even after a failed resize.
+func outgoing(provider, home string, items []Item, refs map[string]files.Version, limit int) []Item {
 	cache := map[string]string{}
 	return replaceImages(provider, items, func(_ Item, raw string) (string, error) {
 		hash, ok := snapshotHash(raw)
 		if !ok {
-			return "", nil
+			link, err := FitInline(raw, limit)
+			if link == raw {
+				return "", err // leave native parts and provider options intact
+			}
+			return link, err
 		}
 		if link := cache[hash]; link != "" {
 			return link, nil
@@ -246,6 +273,12 @@ func outgoing(provider, home string, items []Item, refs map[string]files.Version
 				refs[hash] = files.Version{}
 			}
 			return "", err
+		}
+		if limit > 0 && len(b) > limit {
+			b, err = Prepare(b, limit)
+			if err != nil {
+				return "", err
+			}
 		}
 		cache[hash] = DataURL(b)
 		return cache[hash], nil

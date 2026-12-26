@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"gohand/internal/agent"
 	"gohand/internal/config"
 )
 
@@ -26,7 +27,7 @@ func (u *app) windowPicker() {
 	if u.c.WindowName() == "custom" && u.c.Window > 0 {
 		subtitle = "Current: " + count(u.c.Window) + ". " + subtitle
 	}
-	u.choose("Context window", subtitle, rows, at, func(i int, _ string) {
+	u.chooseLevel("Context window", subtitle, rows, at, func(i int, _ string) {
 		if i >= 0 {
 			u.setWindow(levels[i].Name)
 		}
@@ -35,10 +36,6 @@ func (u *app) windowPicker() {
 }
 
 func (u *app) window(step int) {
-	if u.busy() {
-		u.show("Change the context window once the model is done")
-		return
-	}
 	levels := u.c.Windows()
 	if len(levels) == 0 {
 		u.show("Context window presets are unavailable for " + u.c.Model + ". Use /window TOKENS.")
@@ -66,20 +63,5 @@ func (u *app) window(step int) {
 }
 
 func (u *app) setWindow(name string) {
-	c := u.c
-	if err := c.SetWindow(name); err != nil {
-		u.error(err)
-		return
-	}
-	if err := u.a.Update(c); err != nil {
-		u.flash = ""
-		u.error(err)
-		return
-	}
-	u.c = c
-	if err := c.SaveWindow(u.opts.settings); err != nil {
-		u.error(err)
-		return
-	}
-	u.flash = "" // The footer shows the new size immediately.
+	u.queueSettings(agent.Settings{Window: name})
 }

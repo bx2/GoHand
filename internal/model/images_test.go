@@ -1,8 +1,11 @@
 package model
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,5 +120,48 @@ func TestCaptureOnlyRoundtrippableInlineImages(t *testing.T) {
 		if obj.Compact(Capture(c, "", input)) != before {
 			t.Fatal("storage failure changed the image")
 		}
+	}
+}
+
+func TestReplayImageLimit(t *testing.T) {
+	// The padding survives a verbatim replay, not a resize.
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 16, 16))); err != nil {
+		t.Fatal(err)
+	}
+	original := append(pngData.Bytes(), make([]byte, 1024)...)
+	resized, err := Prepare(original, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{config.Responses, config.Chat} {
+		t.Run(provider, func(t *testing.T) {
+			r := Request{Home: t.TempDir(), Config: config.Config{Provider: provider, Model: "example", ImageLimit: 1024}}
+			image := Item{"type": "input_image", "image_url": DataURL(original), "detail": "auto"}
+			prompt := User(provider, []Item{Input("look"), image})
+			r.Items = append(SnapshotImages(r.Home, []Item{prompt}), prompt)
+			before := obj.Compact(r.Items)
+			for _, limit := range []int{1024, 512, 2048} {
+				r.Config.ImageLimit = limit
+				body := obj.Compact(r.Body(false, false))
+				switch limit {
+				case 1024:
+					if strings.Count(body, DataURL(resized)) != 2 {
+						t.Fatal("oversized history was not resized")
+					}
+				case 512:
+					if strings.Contains(body, "data:image/") || strings.Count(body, "image not sent") != 2 {
+						t.Fatal("unresizable history was not explained")
+					}
+				case 2048:
+					if strings.Count(body, DataURL(original)) != 2 {
+						t.Fatal("switching back did not restore the original images")
+					}
+				}
+				if obj.Compact(r.Items) != before {
+					t.Fatal("modified the transcript on replay")
+				}
+			}
+		})
 	}
 }

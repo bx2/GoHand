@@ -182,11 +182,11 @@ func (a *Agent) emptyReply(r model.Result) bool {
 
 func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 	m := &a.Session.State
-	c := a.Config
+	c := &a.Config
 	first := m.Turn
 	empty, silent, sent := 0, 0, 0
 	since := time.Now()
-	compacted := false
+	compacted, retrying := false, false
 	for ctx.Err() == nil {
 		if c.Persistent() && m.Deadline > 0 && time.Now().Unix() >= m.Deadline {
 			return Outcome{"error", "The persistent reasoning deadline expired."}
@@ -197,7 +197,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if stop := a.costStop(); stop != "" {
 			return Outcome{"stopped_max_cost", stop}
 		}
-		if a.ApplyCatalog(ctx, a.Config.Window == 0) {
+		if !retrying && a.ApplyCatalog(ctx, a.Config.Window == 0) {
 			a.notify("context_window", Item{"window": a.Config.Window})
 		}
 		if ctx.Err() != nil {
@@ -205,50 +205,64 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		a.reload("before the call")
 		a.flush()
-		for _, msg := range a.takeInputs(allInputs) {
-			if msg.Shell != nil || msg.mail != nil {
-				a.appendContext(msg.Text, msg.Shell)
-				a.received(msg.incoming, "context")
-			} else {
-				a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
-			}
+		// Empty replies and provider recovery retry the same logical request.
+		if !retrying {
+			a.addPendingInput(ctx)
 		}
 		a.syncWorkers()
 		m.Turn++
-		if !compacted {
-			a.compact(ctx, "")
-		}
-		if stop := a.costStop(); stop != "" {
-			return Outcome{"stopped_max_cost", stop}
-		}
-		if c.Progress && sent < 3 && silent > 0 && (silent >= 5 || time.Since(since) >= time.Minute) {
-			a.note(prompts["reminder"])
-			silent = 0
-			sent++
-			since = time.Now()
-			a.record("progress_reminder", Item{"count": sent})
-		}
-		if len(a.items) != a.saved || m.Hash != a.hash {
-			if err := a.save("running"); err != nil {
-				return failed(err)
+		// Late input may cross the threshold, but must not buy another
+		// attempt at a failed summary. A new model has its own policy.
+		var failedSummaryModel string
+		for {
+			if !compacted && !retrying && c.Model != failedSummaryModel {
+				if a.compact(ctx, "") == compactionFailed {
+					failedSummaryModel = c.Model
+				}
+			}
+			modelID, window := c.Model, c.Window
+			if stop := a.costStop(); stop != "" {
+				return Outcome{"stopped_max_cost", stop}
+			}
+			if c.Progress && sent < 3 && silent > 0 && (silent >= 5 || time.Since(since) >= time.Minute) {
+				a.note(prompts["reminder"])
+				silent = 0
+				sent++
+				since = time.Now()
+				a.record("progress_reminder", Item{"count": sent})
+			}
+			if len(a.items) != a.saved || m.Hash != a.hash {
+				if err := a.save("running"); err != nil {
+					return failed(err)
+				}
+			}
+			if a.issue != nil {
+				return failed(a.issue)
+			}
+			// A summary or save can overlap fresh input or a change to the
+			// model's compaction policy. Recheck both before the continuation.
+			if retrying || !a.addPendingInput(ctx) && c.Model == modelID && c.Window == window {
+				break
 			}
 		}
-		if a.issue != nil {
-			return failed(a.issue)
+		if ctx.Err() != nil {
+			return failed(ctx.Err())
 		}
+		a.guardShrink = false // The next request now owns the reduced window.
 		if a.team.lines {
 			a.publishView()
 		}
 		a.notify("model_call", Item{"turn": m.Turn})
-		count, prefix, request := len(a.items), a.inputFingerprint(), a.signature()
+		count, prefix, request := len(a.items), a.inputFingerprint(), a.signature(a.Config)
 		a.partial.Reset()
+		retrying = true
 		r, err := a.call(ctx)
 		if err != nil {
 			var e *model.Failure
 			if !errors.As(err, &e) {
 				return failed(err)
 			}
-			if e.Overflow() && !compacted && a.compact(ctx, "overflow") {
+			if e.Overflow() && !compacted && a.compact(ctx, "overflow") == compactionApplied {
 				compacted = true
 				continue
 			}
@@ -313,6 +327,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			}
 			continue
 		}
+		retrying = false
 		empty = 0
 		if strings.TrimSpace(r.Text) != "" {
 			silent, sent = 0, 0

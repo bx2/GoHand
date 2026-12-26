@@ -1,6 +1,8 @@
 package termui
 
 import (
+	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,15 +23,68 @@ type Editor struct {
 	undo        []draft
 	redo        []draft
 	dropped     bool
+	// A marker is live only in the draft where it was inserted. Share the
+	// maps with undo snapshots until a binding changes, not on every key.
+	Images, Pastes       map[string]string
+	LastImage, lastPaste int
+	Revision             uint64 // identifies edits that can change the meaning of identical text
 }
 type draft struct {
-	text string
-	at   int
+	text           string
+	at             int
+	images, pastes map[string]string
+}
+
+func (e *Editor) snapshot() draft { return draft{e.Text, e.At, e.Images, e.Pastes} }
+
+// A binding may be allocated just before inserting a marker. Filter on
+// restore as well as deletion so undoing that insert restores plain text.
+func visibleBindings(s string, bindings map[string]string) map[string]string {
+	for key := range bindings {
+		if !strings.Contains(s, key) {
+			bindings = maps.Clone(bindings)
+			maps.DeleteFunc(bindings, func(k, _ string) bool { return !strings.Contains(s, k) })
+			break
+		}
+	}
+	return bindings
+}
+
+func (e *Editor) PruneBindings() {
+	e.Images = visibleBindings(e.Text, e.Images)
+	e.Pastes = visibleBindings(e.Text, e.Pastes)
+}
+
+// Reserve literal examples in the draft and in any clipboard text being
+// inserted. Keep numbering monotonic across history and parked drafts.
+func (e *Editor) BindImage(url, reserved string) string {
+	return e.bind(&e.Images, &e.LastImage, "[Image #%d]", url, reserved)
+}
+
+func (e *Editor) BindPaste(body, reserved string) string {
+	format := fmt.Sprintf("[Pasted text #%%d +%d lines]", strings.Count(body, "\n")+1)
+	return e.bind(&e.Pastes, &e.lastPaste, format, body, reserved)
+}
+
+func (e *Editor) bind(bindings *map[string]string, id *int, format, value, reserved string) string {
+	for {
+		*id++
+		key := fmt.Sprintf(format, *id)
+		if strings.Contains(reserved, key) || e.Retains(key) {
+			continue
+		}
+		next := make(map[string]string, len(*bindings)+1)
+		maps.Copy(next, *bindings)
+		next[key] = value
+		*bindings = next
+		return key
+	}
 }
 
 func (e *Editor) Before() string { return e.Text[:e.At] }
 func (e *Editor) After() string  { return e.Text[e.At:] }
 func (e *Editor) Set(s string) {
+	e.Revision++
 	e.dropped = true
 	e.Text = s
 	e.At = len(s)
@@ -40,7 +95,8 @@ func (e *Editor) Set(s string) {
 }
 
 func (e *Editor) edit(start, end int, s string) {
-	e.undo = append(e.undo, draft{e.Text, e.At})
+	e.Revision++
+	e.undo = append(e.undo, e.snapshot())
 	if len(e.undo) > 200 {
 		e.dropped = e.dropped || strings.Contains(e.undo[0].text, "[")
 		e.undo[0] = draft{}
@@ -48,16 +104,40 @@ func (e *Editor) edit(start, end int, s string) {
 	}
 	e.dropped = e.dropped || len(e.redo) != 0
 	e.redo = nil
-	e.Text = e.Text[:start] + s + e.Text[end:]
-	e.At = start + len(s)
+	left, right := e.Text[:start], e.Text[end:]
+	// Prepending a quote leaves the cursor in the untouched suffix. Count
+	// any bytes gained by renumbering markers before that cursor only.
+	offset := max(0, e.At-end)
+	next := left + s + right
+	// Only occurrences outside the edited range retain their attachment.
+	// If this edit also creates an identical literal (even across a join),
+	// renumber the surviving attachments, never the newly typed text.
+	rebind := func(bindings *map[string]string, bind func(string, string) string) {
+		for key, value := range *bindings {
+			// Search only the insertion and markers straddling its edges.
+			start := max(0, len(left)-len(key)+1)
+			end := min(len(next), len(left)+len(s)+len(key)-1)
+			if !strings.Contains(next[start:end], key) || !strings.Contains(e.Text, key) {
+				continue
+			}
+			replacement := bind(value, next)
+			left = strings.ReplaceAll(left, key, replacement)
+			offset += strings.Count(right[:offset], key) * (len(replacement) - len(key))
+			right = strings.ReplaceAll(right, key, replacement)
+			next = left + s + right
+			delete(*bindings, key) // bind has already cloned this map
+		}
+	}
+	rebind(&e.Images, e.BindImage)
+	rebind(&e.Pastes, e.BindPaste)
+	e.Text, e.At = next, len(left)+len(s)+offset
+	if end > start {
+		e.PruneBindings()
+	}
 }
 
 // Prepend keeps the cursor in place relative to the original draft.
-func (e *Editor) Prepend(s string) {
-	at := e.At
-	e.edit(0, 0, s)
-	e.At += at
-}
+func (e *Editor) Prepend(s string) { e.edit(0, 0, s) }
 
 func (e *Editor) Insert(s string)         { e.edit(e.At, e.At, s) }
 func (e *Editor) Replace(n int, s string) { e.edit(e.At-n, e.At, s) }
@@ -168,13 +248,32 @@ func (e *Editor) history(from, to *[]draft) {
 	if len(*from) == 0 {
 		return
 	}
-	*to = append(*to, draft{e.Text, e.At})
+	e.Revision++
+	*to = append(*to, e.snapshot())
 	d := (*from)[len(*from)-1]
 	*from = slices.Delete(*from, len(*from)-1, len(*from))
 	e.Text, e.At = d.text, d.at
+	e.Images, e.Pastes = d.images, d.pastes
+	e.PruneBindings()
 }
 
-func (e *Editor) Key(k string) bool {
+// Clipboard lets the prompt editor keep attachment data with cut text.
+// Plain text fields use the editor's own string buffer instead.
+type Clipboard interface {
+	Cut(string)
+	Yank() string
+}
+
+func (e *Editor) Key(k string) bool { return e.KeyWithClipboard(k, nil) }
+
+func (e *Editor) KeyWithClipboard(k string, clipboard Clipboard) bool {
+	cut := func(s string) {
+		if clipboard != nil {
+			clipboard.Cut(s)
+		} else {
+			e.cut = s
+		}
+	}
 	if e.Vim && e.Normal && !strings.HasPrefix(k, Esc) {
 		prev := e.last
 		e.last = ""
@@ -187,7 +286,7 @@ func (e *Editor) Key(k string) bool {
 			k = map[string]string{"a": Right, "A": "\x05", "I": "\x01"}[k]
 		case "d", "c":
 			if prev == k {
-				e.cut = e.Text
+				cut(e.Text)
 				e.edit(0, len(e.Text), "")
 				if k == "c" {
 					e.Normal = false
@@ -249,17 +348,21 @@ func (e *Editor) Key(k string) bool {
 			e.edit(e.At, e.At+next(e.After()), "")
 		}
 	case "\x0b":
-		e.cut = e.After()
+		cut(e.After())
 		e.edit(e.At, len(e.Text), "")
 	case "\x15":
-		e.cut = e.Before()
+		cut(e.Before())
 		e.edit(0, e.At, "")
 	case "\x17", "\x1b\x7f":
 		start := e.word(-1)
-		e.cut = e.Text[start:e.At]
+		cut(e.Text[start:e.At])
 		e.edit(start, e.At, "")
 	case "\x19":
-		e.Insert(e.cut)
+		if clipboard == nil {
+			e.Insert(e.cut)
+		} else {
+			e.Insert(clipboard.Yank())
+		}
 	case "\x1f":
 		e.history(&e.undo, &e.redo)
 	case "\x1b_":
@@ -273,6 +376,13 @@ func (e *Editor) Key(k string) bool {
 		e.Insert(k)
 	}
 	return true
+}
+
+// Retains reports whether a string can reappear through undo or redo.
+// A new attachment marker must not give an old literal a new meaning.
+func (e *Editor) Retains(s string) bool {
+	contains := func(d draft) bool { return strings.Contains(d.text, s) }
+	return strings.Contains(e.Text, s) || slices.ContainsFunc(e.undo, contains) || slices.ContainsFunc(e.redo, contains)
 }
 
 // VisitRetained lets the caller release external data when the editor

@@ -32,8 +32,23 @@ type event struct {
 	done   func()
 }
 type queuedMessage struct {
-	Draft string
+	History   int // one-based position of this submission, zero if not in history
+	Draft     string
+	Recovered bool
 	agent.QueuedInput
+}
+
+// Disk history uses saved attachment references. Locally submitted drafts
+// already know which markers (not paths) belonged to this particular prompt.
+type promptBindings struct {
+	saved, markers []Item
+	images, pastes map[string]string
+}
+
+// A literal marker in one draft must never acquire a binding from another.
+type editorDraft struct {
+	text     string
+	bindings promptBindings
 }
 
 type app struct {
@@ -76,11 +91,14 @@ type app struct {
 	a                         *agent.Agent
 	// The worker has exclusive access to mutable Agent state until it posts
 	// its completion. Rendering and non-blocking commands use this snapshot.
-	c         config.Config
-	efforts   []string
-	levelSave func() error
-	s         session.Session
-	events    chan event
+	c               config.Config
+	efforts         []string
+	levelSave       func() error
+	levelRollback   bool
+	pendingSettings *agent.PendingSettings
+	modelChoice     uint64
+	s               session.Session
+	events          chan event
 	foreground
 	quitting                                bool
 	log                                     []Item
@@ -92,15 +110,15 @@ type app struct {
 	find                                    termui.Editor
 	flash                                   string
 	history                                 []string
-	historyImages                           map[int][]Item
-	savedDraft                              string
+	historyBindings                         map[int]promptBindings
+	savedDraft, cutDraft                    editorDraft
 	historyAt                               int
-	pastes, images                          map[string]string
-	nextPaste, nextImage                    int
 	commands                                []choice
 	menu                                    []choice
 	menuAt, replace                         int
 	queued                                  []queuedMessage
+	reviewingDraft                          bool
+	recovered                               []editorDraft // additional drafts awaiting individual confirmation
 	files                                   []string
 	rows                                    []string
 	selection                               selection
@@ -202,21 +220,22 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
 	u.a, u.s = a, a.Session
-	u.useModel(c)
+	u.useModel(a.Config)
 	u.estimate, u.bodyLines = a.Estimate, 0
 	u.signIn = signInLabel(c)
 	u.reloadHistory()
 	u.resetStreams()
 	u.output, u.tail, u.flash = "", "", ""
-	u.queued = nil
+	u.queued, u.recovered = nil, nil
+	u.reviewingDraft = false
 	u.resetWorkers()
 	u.panel = nil
 	u.searching = false
 	u.find.Set("")
+	u.cutDraft = editorDraft{}
 	u.editor = termui.Editor{Vim: u.opts.settings["editor_mode"] == "vim"}
-	u.nextPaste, u.nextImage = 0, 0
-	u.pastes = map[string]string{}
-	u.images = map[string]string{}
+	u.editor.Pastes = map[string]string{}
+	u.editor.Images = map[string]string{}
 	u.thumbnails = map[string]*previewImage{}
 	u.files = nil
 	u.resetMenu()
@@ -341,7 +360,7 @@ func (u *app) run() {
 		}
 		if dirty {
 			u.screen.Paint(u.rows, x, y, u.cursorStyle(), u.placements)
-			dirty = u.finishLevelSave()
+			dirty = u.afterLevelPaint()
 		}
 		timeout := 25
 		if u.activityRow >= 0 && accent != "" {
@@ -380,19 +399,19 @@ func (u *app) error(err error) {
 func (u *app) reloadHistory() {
 	u.selection = selection{}
 	u.log, u.history = u.s.VisibleWithPrompts()
-	u.historyImages = make(map[int][]Item)
+	u.historyBindings = make(map[int]promptBindings)
 	index := 0
 	for _, e := range u.log {
 		if e["type"] != "user" || e.Bool("context_only") {
 			continue
 		}
-		if imageMarker.MatchString(e.String("text")) {
-			u.historyImages[index] = e.Objects("attachments")
+		if text := e.String("text"); imageMarker.MatchString(text) || hasCommandPrefix(text) {
+			u.historyBindings[index] = promptBindings{saved: e.Objects("attachments"), markers: e.Objects("image_markers")}
 		}
 		index++
 	}
 	u.historyAt = len(u.history)
-	u.savedDraft = ""
+	u.savedDraft = editorDraft{}
 	u.sentImages = nil
 	u.layoutCache = layoutCache{}
 	u.markdown = markdownCache{}
@@ -425,9 +444,13 @@ func (u *app) ask(title, sub, initial string, secret bool, done func(string)) {
 }
 
 func (u *app) startTurn(m agent.Message) {
+	u.startPreparedTurn(cliTurn(u.c, m))
+}
+
+func (u *app) startPreparedTurn(turn agent.Turn) {
 	a, c := u.a, u.c
 	u.work("Thinking", func(ctx context.Context) completion {
-		result := a.RunTurn(ctx, cliTurn(c, m))
+		result := a.RunTurn(ctx, turn)
 		shell.Hook(ctx, "post_turn", c.Dir, a.Session.ID, Item{"status": result.Status, "summary": result.Summary})
 		return func() queueAction {
 			took := time.Since(u.started)
@@ -481,7 +504,11 @@ func (u *app) observe(kind string, d Item) {
 	case "login_url":
 		u.say("Open this link to continue with ChatGPT:\n" + d.String("url"))
 	case "context_window":
-		u.c.Window = d.Int("window")
+		if s := u.pendingSettings; s == nil || !s.Switch && s.Window == "" {
+			u.c.Window = d.Int("window")
+		}
+	case "settings":
+		u.settingsApplied(d["result"].(agent.SettingsResult))
 	case "usage":
 		if total, ok := d["usage"].(session.Usage); ok {
 			u.s.State.Usage = total
@@ -668,10 +695,6 @@ func (u *app) useModel(c config.Config) {
 }
 
 func (u *app) effort(step int) {
-	if u.busy() {
-		u.show("Change reasoning effort once the model is done")
-		return
-	}
 	offered := u.efforts
 	at := slices.Index(offered, u.c.Effort)
 	switch {

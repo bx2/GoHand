@@ -82,7 +82,7 @@ func (r Request) Body(plan, skipOptions bool) Item {
 		return r.chat(skipOptions)
 	}
 	body, reminder := r.responses(plan)
-	body["input"] = Outgoing(r.Config.Provider, r.Home, body.Objects("input"))
+	body["input"] = outgoing(r.Config.Provider, r.Home, body.Objects("input"), nil, r.Config.ImageLimit)
 	if reminder != "" {
 		body["input"] = append(body.Objects("input"), Note(r.Config.Provider, reminder))
 	}
@@ -215,7 +215,7 @@ func (r Request) chat(skipOptions bool) Item {
 	caps := c.ChatCapabilities()
 	send := sendsReasoning(c, caps, r.Items)
 	messages := []Item{{"role": "system", "content": r.Prompt}}
-	for _, it := range Outgoing(c.Provider, r.Home, r.Items) {
+	for _, it := range outgoing(c.Provider, r.Home, r.Items, nil, c.ImageLimit) {
 		m := maps.Clone(it)
 		if blocks := m.Objects("content"); blocks != nil {
 			parts := make([]Item, len(blocks))

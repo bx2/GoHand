@@ -55,8 +55,13 @@ func TestSpeedControls(t *testing.T) {
 	check("ultrafast")
 	u.cancel = func() {}
 	u.key(termui.Slower)
-	check("ultrafast")
+	if u.c.Speed() != "fast" || u.a.Config.Speed() != "ultrafast" || !strings.Contains(ansi.Strip(u.footer()), "pending") {
+		t.Fatal("expected only a preview", u.footer())
+	}
+	u.key(termui.Faster)
 	u.cancel = nil
+	u.finishWork(nil, false)
+	check("ultrafast")
 	u.submit("/status")
 	if !strings.Contains(visibleLines(u.conversation()), "speed: ultrafast") {
 		t.Fatal(visibleLines(u.conversation()))

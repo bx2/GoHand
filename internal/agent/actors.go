@@ -72,6 +72,16 @@ func (a *Agent) prepareStandbys(ctx context.Context) error {
 	return nil
 }
 
+// A window check can run before the first turn creates the standbys.
+// Reserve the same space as their eight-character IDs, without starting
+// workers or reusing measured usage for a different tool list.
+func (a *Agent) upcomingTools() []Item {
+	if a.standbys == 0 {
+		return a.tools
+	}
+	return actorTools(a.tools, slices.Repeat([]string{"????????"}, a.standbys))
+}
+
 func actorTools(tools []Item, ids []string) []Item {
 	tools = slices.Clone(tools)
 	for i, t := range tools {

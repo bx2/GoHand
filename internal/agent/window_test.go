@@ -123,3 +123,149 @@ func TestWindowGuardIncludesOfflineEdit(t *testing.T) {
 		t.Fatal("window check changed the offline edit")
 	}
 }
+
+func TestWindowChangeChecksSavedLimit(t *testing.T) {
+	a, _ := conversation(t, Item{"model": config.PersistentModel, "context_window": 272000})
+	other := a.Config
+	if err := other.SetWindow("872000"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Session.SaveConfig(other); err != nil {
+		t.Fatal(err)
+	}
+	a.Session.State.Context = 490000
+	a.Queue(Message{Text: "wait for approval"})
+	if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "500000", Speed: "standard"}); err != nil {
+		t.Fatal(err)
+	}
+	r := a.FinishSettings()
+	saved, err := a.Session.Config()
+	if err != nil || r.Err == nil || !strings.Contains(r.Err.Error(), "/compact") || saved.Window != 872000 || saved.Tier != "default" {
+		t.Fatal("saved reduction not validated independently", err, r.Err, saved.Window, saved.Tier)
+	}
+}
+
+func TestSwitchSavesThePreviewedWindow(t *testing.T) {
+	a, _ := conversation(t, Item{"model": "gpt-6.2-sol", "model_options": Item{config.PersistentModel: Item{"context_window": 872000}}})
+	other := a.Config
+	if err := other.SetModel(config.PersistentModel); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.SetWindow("272000"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Session.SaveConfig(other); err != nil {
+		t.Fatal(err)
+	}
+	a.Session.State.Context = 300000
+	p, err := a.QueueSettings(a.Config, Settings{Model: config.PersistentModel, Switch: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := a.FinishSettings()
+	saved, err := a.Session.Config()
+	if err != nil || r.Err != nil || saved.Window != p.Preview.Window || saved.Window != 872000 || r.Config.Window != saved.Window {
+		t.Fatal("switch saved a different window", err, r.Err, p.Preview.Window, saved.Window, r.Config.Window)
+	}
+}
+
+func TestEditedContextFitsBothWindowChecks(t *testing.T) {
+	a, _ := conversation(t, Item{"model": config.PersistentModel, "context_window": 500000, "compaction": Item{"reserve_tokens": 262000}})
+	if err := a.AddContext(strings.Repeat("old ", 16000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.WriteJSON(a.Session.File(session.TranscriptFile), Item{"items": []Item{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "272000"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := a.FinishSettings(); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	a.Queue(Message{Text: "short"})
+	if q := a.TakePending(); len(q) != 1 || q[0].Restore {
+		t.Fatal("rechecked against the old transcript", q)
+	}
+}
+
+func TestTemporaryModelPromotionChecksRuntimeWindow(t *testing.T) {
+	const mini = "gpt-5.4-mini"
+	a, requests := conversation(t, Item{"context_window": 500000, "model_options": Item{mini: Item{"context_window": 272000}}})
+	other := a.Config
+	if err := a.Config.SetModel(mini); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ResumeWindow(""); err != nil {
+		t.Fatal(err)
+	}
+	// Another terminal increases Mini's budget and switches back to Sol.
+	if err := other.SetModel(mini); err != nil {
+		t.Fatal(err)
+	}
+	other.SetWindowTokens(500000)
+	if err := other.SetModel(config.DefaultModel); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Session.SaveConfig(other); err != nil {
+		t.Fatal(err)
+	}
+	a.Session.State.Context = 250000
+	a.Queue(Message{Text: strings.Repeat("word ", 10000)})
+	change := Settings{Model: mini, Effort: "low"}
+	if _, err := a.QueueSettings(a.Config, change); err != nil {
+		t.Fatal(err)
+	}
+	r := a.FinishSettings()
+	if r.Err == nil || !strings.Contains(r.Err.Error(), "/compact") || !a.TemporaryModel() || len(*requests) != 0 {
+		t.Fatal("promotion ignored the smaller runtime window", r.Err, a.Config.Window)
+	}
+	a.AcknowledgeSettings(true)
+	if q := a.TakePending(); len(q) != 1 || !q[0].Restore {
+		t.Fatal("oversized input was released")
+	}
+	if _, err := a.QueueSettings(a.Config, change); err != nil {
+		t.Fatal(err)
+	}
+	r = a.FinishSettings()
+	saved, err := a.Session.Config()
+	if err != nil || r.Err != nil || saved.Model != mini || saved.Window != 272000 || saved.Window != a.Config.Window {
+		t.Fatal("promotion saved a different budget", err, r.Err, saved.Window)
+	}
+}
+
+func TestWindowShrinkDuringTranscriptEdit(t *testing.T) {
+	a, requests := conversation(t, Item{"context_window": 200000, "compaction": Item{"keep_recent_tokens": 1}}, []Item{say("answer")}, []Item{say("unexpected")})
+	if err := a.AddContext(strings.Repeat("older ", 17000)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Effort: "low"}); err != nil {
+		t.Fatal(err)
+	}
+	var checked bool
+	a.Notify = func(kind string, d Item) {
+		if kind != "settings" {
+			return
+		}
+		r := d["result"].(SettingsResult)
+		if r.Change.Window != "" {
+			checked = true
+			if r.Err == nil || !strings.Contains(r.Err.Error(), "/compact") {
+				t.Errorf("window ignored the larger live request: %v", r.Err)
+			}
+			return
+		}
+		// The worker already loaded its request. A second edit must not
+		// authorize a summary using a different snapshot of the conversation.
+		if err := files.WriteJSON(a.Session.File(session.TranscriptFile), Item{"items": []Item{say("shorter")}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.QueueSettings(a.Config, Settings{Model: a.Config.Model, Window: "30000"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit(t, a, "question")
+	if !checked || len(*requests) != 1 || a.Config.Window != 200000 || len((*requests)[0].Objects("tools")) == 0 {
+		t.Fatal("requested a paid summary after a concurrent edit", checked, len(*requests), a.Config.Window)
+	}
+}

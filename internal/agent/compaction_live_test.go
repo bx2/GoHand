@@ -166,7 +166,7 @@ func TestCompactionPilot(t *testing.T) {
 
 			a, requests := conversation(t, nil, []Item{say("old history")}, []Item{say("early progress")})
 			a.items = slices.Clone(items)
-			if !a.compact(t.Context(), "manual") {
+			if a.compact(t.Context(), "manual") != compactionApplied {
 				t.Fatal("fixture did not compact")
 			}
 			if (split && len(*requests) != 2) || (!split && len(*requests) != 1) {
@@ -263,7 +263,7 @@ func runCompactionTrial(t *testing.T, c config.Config, m migration, items []Item
 				t.Log(d.String("error"))
 			}
 		}
-		if !a.compact(ctx, "manual") {
+		if a.compact(ctx, "manual") != compactionApplied {
 			t.Fatal("GoHand did not compact", a.issue)
 		}
 	case "trim":

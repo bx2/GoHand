@@ -38,7 +38,9 @@ func (u *app) rewind() {
 			u.resetWorkers()
 			u.estimate = 0
 			u.reloadHistory()
-			u.editor.Set(u.restorePrompt(turns[index].Text, turns[index].Attachments))
+			u.setDraft(editorDraft{})
+			turn := turns[index]
+			u.editor.Set(u.restorePrompt(turn.Text, turn.Attachments, turn.ImageMarkers))
 			u.say("Rewound to before “" + label + "”.")
 		})
 	})

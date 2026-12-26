@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,13 +27,49 @@ import (
 	"gohand/internal/termui"
 )
 
+// A recovered draft's Enter action depends on the selected completion as
+// well as the text. History can restore identical text with a different menu.
+type draftView struct {
+	text, completion string
+	id               uint64 // two drafts can have identical markers but different attachments
+	reviewing        bool
+	remaining        int
+}
+
+func (u *app) draftView() draftView {
+	d := draftView{id: u.editor.Revision, text: u.editor.Text, reviewing: u.reviewingDraft, remaining: len(u.recovered)}
+	if len(u.menu) != 0 {
+		d.completion = u.menu[u.menuAt].Label
+	}
+	return d
+}
+
+// The parent prompt and its settings must be visible together before
+// Enter can confirm a recovered draft or a rolled-back selection.
+func (u *app) draftVisible() bool {
+	return u.panel == nil && u.view == nil && !u.searching && !u.shortcuts
+}
+
 // Inspect only the resulting editor state, once per terminal read. A paste
 // followed by Enter in the same batch goes straight to the normal request.
 func (u *app) handleKeys(keys []string) {
-	before := u.editor.Text
+	before := u.draftView()
+	// The screen is painted between reads, never between keys in a read.
+	// A second Enter must not confirm a newly revealed panel or draft.
+	panel, view := u.panel, u.view
+	visible := u.draftVisible()
 	for _, k := range keys {
 		if u.quitting {
 			return
+		}
+		if k == termui.Enter && (u.panel != panel || u.view != view || !visible && u.draftVisible()) {
+			continue
+		}
+		// History recall can replace a recovered prompt without advancing it.
+		if u.reviewingDraft && u.draftVisible() && (!visible || u.draftView() != before) {
+			if k == termui.Enter || !u.busy() && (k == termui.Esc || k == "\x03") {
+				continue
+			}
 		}
 		u.key(k)
 	}
@@ -40,7 +77,7 @@ func (u *app) handleKeys(keys []string) {
 	if u.busy() || u.quitting || u.a == nil || u.opts.settings["preconnect"] == false {
 		return
 	}
-	if before == u.editor.Text {
+	if before.text == u.editor.Text {
 		return
 	}
 	text := strings.TrimSpace(u.editor.Text)
@@ -59,6 +96,10 @@ func (u *app) key(k string) {
 	}
 	defer u.pruneDrafts()
 	u.finishLevelSave()
+	// This key may itself have rolled back the displayed speed or effort.
+	if k == termui.Enter && u.levelRollback && u.draftVisible() {
+		return
+	}
 	if strings.HasPrefix(k, "\x1b]") {
 		u.background(k)
 		return
@@ -96,7 +137,7 @@ func (u *app) key(k string) {
 		case termui.Up, termui.PgUp:
 			u.page--
 			return
-		case termui.Esc, "?", "\x03":
+		case termui.Enter, termui.Esc, "?", "\x03":
 			u.shortcuts = false
 			return
 		default:
@@ -209,21 +250,22 @@ func (u *app) key(k string) {
 		u.effort(step)
 		return
 	case "\x1bp":
-		if !u.busy() {
-			u.modelPicker()
-		} else {
-			u.show("Change model once the model is done")
-		}
+		u.modelPicker()
 		return
 	case "\x07":
-		u.editDraft()
+		u.editDraft(u.edit)
 		return
 	case "\x12":
 		var values []choice
 		for i := len(u.history) - 1; i >= 0; i-- {
-			values = append(values, choice{Label: strings.ReplaceAll(u.history[i], "\n", " ")})
+			values = append(values, choice{Label: strings.ReplaceAll(expandPastes(u.history[i], u.historyBindings[i].pastes), "\n", " ")})
 		}
+		draft := u.draftView()
 		u.choose("Message history", "", values, 0, func(i int, _ string) {
+			if i >= 0 && u.reviewingDraft && u.draftView() != draft {
+				u.show("Draft restored · reopen history to replace it")
+				return
+			}
 			if i >= 0 {
 				u.recall(len(u.history) - 1 - i)
 				u.refreshMenu()
@@ -255,6 +297,7 @@ func (u *app) key(k string) {
 			} else {
 				ed.Set("")
 				u.menu = nil
+				u.nextRecovered()
 			}
 			return
 		}
@@ -264,6 +307,7 @@ func (u *app) key(k string) {
 		if time.Since(u.lastEsc) < time.Second {
 			if ed.Text != "" {
 				ed.Set("")
+				u.nextRecovered()
 			} else {
 				u.rewind()
 			}
@@ -290,17 +334,19 @@ func (u *app) key(k string) {
 		}
 		draft := ed.Text
 		ed.Set("")
-		u.savedDraft = ""
+		u.savedDraft = editorDraft{}
 		u.menu = nil
 		u.historyAt = len(u.history)
 		u.scroll = 0
 		u.submit(draft)
+		u.nextRecovered()
 		return
 	case termui.Up:
 		if ed.Text == "" && u.busy() && len(u.queued) > 0 {
 			n := len(u.queued) - 1
-			if u.a.Unqueue(u.queued[n].ID) {
-				ed.Set(u.queued[n].Draft)
+			if m, ok := u.a.Unqueue(u.queued[n].ID); ok {
+				u.setDraft(u.queuedDraft(u.queued[n]))
+				u.reviewingDraft = m.Restore || u.queued[n].Recovered
 				u.queued = u.queued[:n]
 			} else {
 				u.show("That message is already on its way.")
@@ -310,29 +356,41 @@ func (u *app) key(k string) {
 	}
 	if data, pasted := strings.CutPrefix(k, termui.Paste); pasted {
 		u.paste(data)
-	} else if !ed.Key(k) {
+	} else if !ed.KeyWithClipboard(k, u) {
 		switch k {
 		case termui.Up, "\x10":
-			if u.historyAt == len(u.history) && len(u.history) > 0 {
-				u.savedDraft = ed.Text
-			}
 			if u.historyAt > 0 {
-				u.historyAt--
-				u.recall(u.historyAt)
+				u.recall(u.historyAt - 1)
 			}
 		case termui.Down, "\x0e":
 			if u.historyAt < len(u.history) {
-				u.historyAt++
-				if u.historyAt == len(u.history) {
-					ed.Set(u.savedDraft)
-					u.savedDraft = ""
+				if u.historyAt+1 == len(u.history) {
+					u.historyAt++
+					u.setDraft(u.savedDraft)
+					u.savedDraft = editorDraft{}
 				} else {
-					u.recall(u.historyAt)
+					u.recall(u.historyAt + 1)
 				}
 			}
 		}
 	}
 	u.refreshMenu()
+}
+
+// Advance only after a deliberate submit or discard, never on a worker event.
+func (u *app) nextRecovered() {
+	if u.editor.Text != "" {
+		return
+	}
+	// Enter or discard ends this draft even if the editor retains a cut buffer.
+	u.editor.Images, u.editor.Pastes = nil, nil
+	u.reviewingDraft = len(u.recovered) != 0
+	if u.reviewingDraft {
+		u.historyAt, u.savedDraft = len(u.history), editorDraft{}
+		u.setDraft(u.recovered[0])
+		u.recovered = u.recovered[1:]
+		u.menu = nil
+	}
 }
 
 func (u *app) resetMenu() {
@@ -474,13 +532,14 @@ func (u *app) submit(raw string) {
 		u.userShell(v)
 		return
 	}
-	modelText := raw
+	args, prompt, offsets := raw, raw, []int{0}
 	if !literal && strings.HasPrefix(v, "/") {
 		if u.slash(cmd, rest) {
 			return
 		}
-		if expanded, ok := config.Expand(u.c, v); ok {
-			modelText = expanded
+		if template, ok := config.Commands(u.c)[cmd[1:]]; ok {
+			args = rest
+			prompt, offsets = template.Expand(args)
 		} else if !strings.Contains(cmd[1:], "/") && !files.Exists(cmd) {
 			u.say("No command " + cmd + ". /help lists them; a space first sends it to the model.")
 			u.editor.Set(raw)
@@ -492,28 +551,50 @@ func (u *app) submit(raw string) {
 		u.auth()
 		return
 	}
-	modelText = u.expandPastes(modelText)
-	raw = u.expandPastes(raw)
-	msg := u.compose(modelText)
-	if imageMarker.MatchString(raw) {
-		if u.historyImages == nil {
-			u.historyImages = make(map[int][]Item)
-		}
-		u.historyImages[len(u.history)] = msg.Images
-	}
-	u.history = append(u.history, raw)
-	u.historyAt = len(u.history)
-	if u.busy() {
-		u.queue(raw, msg)
+	msg, omitted := u.composePrompt(args, prompt, offsets)
+	// A recalled or recovered draft may predate the current model. Check
+	// before taking it out of the editor or forwarding a live steer.
+	if err := msg.FitImages(u.c.ImageLimit); err != nil {
+		u.error(err)
+		u.editor.Set(raw)
 		return
 	}
-	u.addUser(Item{"text": strings.TrimSpace(raw), "attachments": msg.Images})
+	draft := u.rememberDraft(raw, omitted)
+	if u.busy() {
+		u.queue(draft, msg)
+		return
+	}
+	u.addUser(Item{"text": strings.TrimSpace(expandPastes(raw, u.editor.Pastes)), "attachments": msg.Images})
 	u.startTurn(msg)
 }
 
-func (u *app) queue(draft string, msg agent.Message) {
-	u.queued = append(u.queued, queuedMessage{Draft: draft, QueuedInput: u.a.Queue(msg)})
+func (u *app) rememberDraft(raw string, omitted []string) string {
+	// Keep the typed form and its bindings. Only the expanded command
+	// determines which markers are quoted, and the user may edit the draft
+	// before resending. Drop only screenshots actually refused by the limit.
+	draft := raw
+	for _, key := range omitted {
+		draft = strings.ReplaceAll(draft, key, "[reattach image]")
+	}
+	bindings := u.bindingsFor(draft)
+	if bindings.images != nil || bindings.pastes != nil {
+		if u.historyBindings == nil {
+			u.historyBindings = make(map[int]promptBindings)
+		}
+		u.historyBindings[len(u.history)] = bindings
+	}
+	// Keep the typed form for recall. Expanding a pasted ! or / here would
+	// turn literal model input into an executable command on the next Enter.
+	u.history = append(u.history, draft)
+	u.historyAt = len(u.history)
+	return draft
 }
+
+func (u *app) queue(draft string, msg agent.Message) {
+	u.queued = append(u.queued, queuedMessage{Draft: draft, History: len(u.history), Recovered: u.reviewingDraft, QueuedInput: u.a.QueueTurn(cliTurn(u.c, msg))})
+}
+
+const shellShared = "The model will see this output with your next message (!! runs without sharing)."
 
 func (u *app) userShell(s string) {
 	share := !strings.HasPrefix(s, "!!")
@@ -523,11 +604,18 @@ func (u *app) userShell(s string) {
 	}
 	c := u.c
 	c.Shell = nil
-	origin := u.s
+	origin, a, background := u.s, u.a, u.busy()
 	file := origin.File(".shell-" + files.ID(4))
 	run := func(ctx context.Context) completion {
 		r, err := shell.Run(ctx, c, "", command, file, 86400)
 		os.Remove(file)
+		out := obj.Truncate(r.Output, c.OutputLimit, "\n…[output truncated]…\n")
+		result := agent.ShellOutput{Command: command, Output: out, Exit: r.Code}
+		// A foreground command finishes before the terminal settles settings.
+		// Include its output in the same budget check as typed follow-ups.
+		if !background && share && err == nil {
+			a.QueueShell(result)
+		}
 		return func() queueAction {
 			// A background command may outlive its turn and the selected session.
 			active := u.s.ID == origin.ID
@@ -537,8 +625,6 @@ func (u *app) userShell(s string) {
 				}
 				return restoreDraft
 			}
-			out := obj.Truncate(r.Output, c.OutputLimit, "\n…[output truncated]…\n")
-			result := agent.ShellOutput{Command: command, Output: out, Exit: r.Code}
 			if active {
 				u.log = append(u.log, result.Event().With(Item{"type": "shell"}))
 			}
@@ -549,7 +635,7 @@ func (u *app) userShell(s string) {
 				// Reopen without UI callbacks: even a context-edit notice from
 				// the original session must not appear in the new conversation.
 				cfg, err := origin.Config()
-				if err != nil {
+				if err != nil || cfg.Provider != c.Provider || cfg.Base != c.Base {
 					return restoreDraft
 				}
 				if a, err := agent.New(origin, cfg); err == nil {
@@ -557,22 +643,30 @@ func (u *app) userShell(s string) {
 				}
 				return restoreDraft
 			}
-			later := "with your next message"
+			if c.Provider != u.c.Provider || c.Base != u.c.Base {
+				u.say("Provider changed. This shell output was not shared.")
+				return restoreDraft
+			}
+			if !background {
+				return sendQueued // settlement reports whether the save succeeded
+			}
 			if u.busy() {
 				u.a.QueueShell(result)
-				later = "at its next step"
+				u.say("Shell output queued for the model (!! runs without sharing).")
 			} else {
+				// A delayed shell event may arrive before the idle save's next paint.
+				u.finishLevelSave()
 				if err := u.a.ShareShell(result); err != nil {
 					u.error(err)
 					return restoreDraft
 				}
 				u.s = u.a.Session
+				u.say(shellShared)
 			}
-			u.say("The model will see this output " + later + " (!! runs without sharing).")
 			return sendQueued
 		}
 	}
-	if u.busy() {
+	if background {
 		// A background result may update its session, never settle the
 		// foreground worker's queued input.
 		go func() {
@@ -612,23 +706,51 @@ func replaceUnquoted(text string, pattern *regexp.Regexp, replace func(string) s
 
 var draftMarker = regexp.MustCompile(`\[(?:Image #\d+|Pasted text #\d+ \+\d+ lines)\]`)
 
-func (u *app) expandPastes(draft string) string {
-	if len(u.pastes) == 0 {
+func expandPastes(draft string, pastes map[string]string) string {
+	if len(pastes) == 0 {
 		return draft
 	}
-	return replaceUnquoted(draft, draftMarker, func(key string) string {
-		if body, ok := u.pastes[key]; ok {
-			return body
+	return expandMarkers(draft, draft, []int{0}, pastes, nil)
+}
+
+// Expand pastes in one pass for the terminal, external editor and model.
+// Only visit markers from the draft, never literal text introduced by
+// expanding a paste or a command template.
+func expandMarkers(args, prompt string, offsets []int, pastes map[string]string, visit func(key string, at int, quoted bool)) string {
+	markers := draftMarker.FindAllStringIndex(args, -1)
+	var text strings.Builder
+	last := 0
+	for _, at := range offsets {
+		for _, span := range markers {
+			start, end := at+span[0], at+span[1]
+			text.WriteString(prompt[last:start])
+			last = end
+			key := prompt[start:end]
+			// Check the line as it will be sent. A preceding paste can
+			// introduce a new quote even if the draft had none.
+			prefix := text.String()
+			quoted := strings.HasPrefix(prefix[strings.LastIndexByte(prefix, '\n')+1:], "> ")
+			if body, ok := pastes[key]; ok && !quoted {
+				text.WriteString(body)
+				continue
+			}
+			if visit != nil {
+				visit(key, text.Len(), quoted)
+			}
+			text.WriteString(key)
 		}
-		return key
-	})
+	}
+	if last == 0 {
+		return prompt
+	}
+	text.WriteString(prompt[last:])
+	return text.String()
 }
 
 // Collect only at editor eviction boundaries, not on every keystroke.
-// A restored prompt can still name live bindings; unresolved history
-// entries have their own authoritative attachment references instead.
+// Parked drafts and history keep their own bindings, outside the editor.
 func (u *app) pruneDrafts() {
-	if len(u.pastes)+len(u.images) == 0 {
+	if len(u.thumbnails) == 0 {
 		return
 	}
 	var keep map[string]bool
@@ -643,24 +765,11 @@ func (u *app) pruneDrafts() {
 	if !u.editor.VisitRetained(mark) {
 		return
 	}
-	mark(u.savedDraft)
-	for _, m := range u.queued {
-		mark(m.Draft)
-	}
-	for i, h := range u.history {
-		if _, unresolved := u.historyImages[i]; !unresolved && strings.Contains(h, "[Image #") {
-			mark(h)
-		}
-	}
-	for k := range u.images {
-		if !keep[k] {
-			delete(u.images, k)
+	// Prepared thumbnails can move to a delivered prompt without making
+	// the queued images available to the active editor.
+	for k := range u.thumbnails {
+		if !keep[k] && !slices.ContainsFunc(u.queued, func(q queuedMessage) bool { return strings.Contains(q.Draft, k) }) {
 			delete(u.thumbnails, k)
-		}
-	}
-	for k := range u.pastes {
-		if !keep[k] {
-			delete(u.pastes, k)
 		}
 	}
 }
@@ -686,12 +795,33 @@ func (u *app) paste(data string) {
 	}
 	lines := strings.Count(data, "\n") + 1
 	if len(data) > 1500 && utf8.RuneCountInString(data) > 1500 || lines > 20 {
-		u.nextPaste = max(u.nextPaste, len(u.pastes)) + 1
-		key := fmt.Sprintf("[Pasted text #%d +%d lines]", u.nextPaste, lines)
-		u.pastes[key] = data
-		data = key + " "
+		data = u.editor.BindPaste(data, "") + " "
 	}
 	u.editor.Insert(text(data))
+}
+
+// A cut buffer outlives Enter and history navigation, but its markers are
+// not active in a new draft until the user deliberately yanks the text.
+func (u *app) Cut(s string) {
+	u.cutDraft = editorDraft{text: s, bindings: u.bindingsFor(s)}
+}
+
+func (u *app) Yank() string {
+	bindings := u.cutDraft.bindings
+	rebound := make(map[string]string)
+	return draftMarker.ReplaceAllStringFunc(u.cutDraft.text, func(key string) string {
+		if k, ok := rebound[key]; ok {
+			return k
+		}
+		k := key
+		if url, ok := bindings.images[key]; ok {
+			k = u.editor.BindImage(url, u.cutDraft.text)
+		} else if body, ok := bindings.pastes[key]; ok {
+			k = u.editor.BindPaste(body, u.cutDraft.text)
+		}
+		rebound[key] = k
+		return k
+	})
 }
 
 func (u *app) addImage(data []byte) {
@@ -704,32 +834,108 @@ func (u *app) addImage(data []byte) {
 		u.show(err.Error())
 		return
 	}
-	u.editor.Insert(u.bindImage(model.DataURL(b)) + " ")
+	u.editor.Insert(u.editor.BindImage(model.DataURL(b), "") + " ")
 }
 
-func (u *app) bindImage(url string) string {
-	if u.images == nil {
-		u.images = map[string]string{}
+func (u *app) currentDraft() editorDraft {
+	return editorDraft{text: u.editor.Text, bindings: u.bindingsFor(u.editor.Text)}
+}
+
+// Keep even temporarily quoted markers. Quotes suppress expansion, not
+// the draft's ownership of the attachment.
+func (u *app) bindingsFor(text string) promptBindings {
+	var bindings promptBindings
+	for _, key := range draftMarker.FindAllString(text, -1) {
+		if url, ok := u.editor.Images[key]; ok {
+			if bindings.images == nil {
+				bindings.images = make(map[string]string)
+			}
+			bindings.images[key] = url
+		}
+		if body, ok := u.editor.Pastes[key]; ok {
+			if bindings.pastes == nil {
+				bindings.pastes = make(map[string]string)
+			}
+			bindings.pastes[key] = body
+		}
 	}
-	u.nextImage = max(u.nextImage, len(u.images)) + 1
-	key := fmt.Sprintf("[Image #%d]", u.nextImage)
-	u.images[key] = url
-	return key
+	return bindings
+}
+
+func (u *app) queuedDraft(q queuedMessage) editorDraft {
+	return editorDraft{text: q.Draft, bindings: u.historyBindings[q.History-1]}
+}
+
+func (u *app) setDraft(d editorDraft) {
+	u.editor.Set(d.text)
+	u.editor.Images, u.editor.Pastes = map[string]string{}, map[string]string{}
+	maps.Copy(u.editor.Images, d.bindings.images)
+	maps.Copy(u.editor.Pastes, d.bindings.pastes)
 }
 
 func (u *app) recall(index int) {
-	if attachments, ok := u.historyImages[index]; ok {
-		// Draft bindings live until the session switches. Resolve only on
-		// first recall, without modifying the visible conversation.
-		u.history[index] = u.restorePrompt(u.history[index], attachments)
-		delete(u.historyImages, index)
+	if u.historyAt == len(u.history) {
+		u.savedDraft = u.currentDraft()
 	}
-	u.editor.Set(u.history[index])
+	u.historyAt = index
+	bindings, ok := u.historyBindings[index]
+	u.setDraft(editorDraft{text: u.history[index], bindings: bindings})
+	if ok && bindings.images == nil && bindings.pastes == nil {
+		// Restore persisted prompts only on first recall. Keep their
+		// bindings in history, not in the parked or next draft.
+		u.history[index] = u.restorePrompt(u.history[index], bindings.saved, bindings.markers)
+		u.editor.Set(u.history[index])
+		if restored := u.currentDraft().bindings; restored.images != nil {
+			u.historyBindings[index] = restored
+		} else {
+			delete(u.historyBindings, index) // resolved literal, not a legacy entry on the next recall
+		}
+	}
 }
 
-// Marker numbers belong to a draft, not to the session. compose saves
-// unique markers in first-use order, before any file path attachments.
-func (u *app) restorePrompt(text string, attachments []Item) string {
+func hasCommandPrefix(text string) bool {
+	return strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/")
+}
+
+// Disk history contains expanded model input, not typed commands. Escape
+// it only after resolving image markers at their original byte offsets.
+func (u *app) restorePrompt(text string, attachments, markers []Item) string {
+	text = u.restoreImages(text, attachments, markers)
+	if hasCommandPrefix(text) {
+		return " " + text
+	}
+	return text
+}
+
+// Pasted examples and templates may spell a real marker verbatim. Restore
+// only its recorded occurrences; never bind the example to the screenshot.
+func (u *app) restoreImages(text string, attachments, markers []Item) string {
+	if markers != nil {
+		var out strings.Builder
+		bound := map[int]string{0: "[reattach image]"}
+		last := 0
+		for _, m := range markers {
+			at, key, n := m.Int("at"), m.String("marker"), m.Int("image")
+			if at < last || at > len(text) || !strings.HasPrefix(text[at:], key) || imageMarker.FindString(key) != key || key == "" {
+				continue
+			}
+			if _, ok := bound[n]; !ok {
+				bound[n] = "[reattach image]"
+				if n > 0 && n <= min(len(attachments), maxAttachments) {
+					ref := attachments[n-1].String("image_url")
+					if data, _, err := model.Attachment(u.s.Path, ref); err == nil {
+						bound[n] = u.editor.BindImage(model.DataURL(data), text)
+					}
+				}
+			}
+			out.WriteString(text[last:at])
+			out.WriteString(bound[n])
+			last = at + len(key)
+		}
+		out.WriteString(text[last:])
+		return out.String()
+	}
+	// Legacy sessions saved unique markers in first-use order, then paths.
 	bindings := map[string]string{}
 	var keys []string
 	body := unquoted(text)
@@ -747,10 +953,10 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(body) {
 		for i, key := range keys {
 			ref := attachments[i].String("image_url")
-			if ref != "" && u.images[key] == ref {
+			if ref != "" && u.editor.Images[key] == ref {
 				bindings[key] = key
 			} else if data, _, err := model.Attachment(u.s.Path, ref); err == nil {
-				bindings[key] = u.bindImage(model.DataURL(data))
+				bindings[key] = u.editor.BindImage(model.DataURL(data), text)
 			}
 		}
 	}
@@ -785,23 +991,44 @@ func (u *app) imagePath(raw string) string {
 }
 
 func (u *app) compose(v string) agent.Message {
-	m := agent.Message{Text: v}
-	v = unquoted(v)
+	msg, _ := u.composePrompt(v, v, []int{0})
+	return msg
+}
+
+// Use the final line layout for quotes, but only bind markers that came
+// from the draft. Neither template examples nor paste contents can attach
+// a screenshot. File paths can still come from the full expanded prompt.
+func (u *app) composePrompt(args, prompt string, offsets []int) (m agent.Message, omitted []string) {
 	seen := map[string]bool{}
-	add := func(url string) {
+	add := func(url string) bool {
 		if len(m.Images) == maxAttachments {
 			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
-			return
+			return false
 		}
 		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
+		return true
 	}
-	for _, marker := range imageMarker.FindAllString(v, -1) {
-		if url := u.images[marker]; url != "" && !seen[marker] {
-			add(url)
-			seen[marker] = true
+	indices := map[string]int{} // one-based; zero means refused by the limit
+	m.Text = expandMarkers(args, prompt, offsets, u.editor.Pastes, func(key string, at int, quoted bool) {
+		url := u.editor.Images[key]
+		if quoted || url == "" {
+			return
 		}
+		n, ok := indices[key]
+		if !ok {
+			if add(url) {
+				n = len(m.Images)
+			} else {
+				omitted = append(omitted, key)
+			}
+			indices[key] = n
+		}
+		m.ImageMarkers = append(m.ImageMarkers, Item{"at": at, "marker": key, "image": n})
+	})
+	if m.ImageMarkers == nil && imageMarker.MatchString(m.Text) {
+		m.ImageMarkers = []Item{} // all literal, unlike a legacy prompt with unknown bindings
 	}
-	for _, raw := range imageName.FindAllString(v, -1) {
+	for _, raw := range imageName.FindAllString(unquoted(m.Text), -1) {
 		path := u.imagePath(raw)
 		if path == "" || seen[path] {
 			continue
@@ -820,7 +1047,7 @@ func (u *app) compose(v string) agent.Message {
 			break
 		}
 	}
-	return m
+	return m, omitted
 }
 
 func (u *app) pasteImage() {
@@ -887,20 +1114,49 @@ func (u *app) edit(path string) error {
 	return err
 }
 
-func (u *app) editDraft() {
+// Only unexpanded (quoted) paste markers should keep their bindings.
+// A paste can itself contain a literal marker, so resolve collisions while
+// we can still tell the real marker in the draft from the pasted example.
+func externalDraft(ed *termui.Editor) string {
+	draft, pastes := ed.Text, ed.Pastes
+	ed.Pastes = make(map[string]string)
+	expanded := expandMarkers(draft, draft, []int{0}, pastes, func(key string, _ int, _ bool) {
+		if body, ok := pastes[key]; ok {
+			ed.Pastes[key] = body
+		}
+	})
+	rename := func(bindings *map[string]string, bind func(string, string) string) {
+		for key, value := range *bindings {
+			if strings.Count(expanded, key) > 1 {
+				ed.Text = strings.ReplaceAll(ed.Text, key, bind(value, expanded))
+				delete(*bindings, key) // bind copied the map
+			}
+		}
+	}
+	rename(&ed.Images, ed.BindImage)
+	rename(&ed.Pastes, ed.BindPaste)
+	if ed.Text != draft {
+		return expandPastes(ed.Text, pastes)
+	}
+	return expanded
+}
+
+func (u *app) editDraft(edit func(string) error) {
 	f, err := os.CreateTemp("", "gohand-*.md")
 	if err != nil {
 		u.error(err)
 		return
 	}
 	defer os.Remove(f.Name())
-	expanded := u.expandPastes(u.editor.Text)
+	// Work on a copy: an unchanged or cancelled edit preserves undo history.
+	ed := u.editor
+	expanded := externalDraft(&ed)
 	_, err = f.WriteString(expanded)
 	if err := errors.Join(err, f.Close()); err != nil {
 		u.error(err)
 		return
 	}
-	if err := u.edit(f.Name()); err != nil {
+	if err := edit(f.Name()); err != nil {
 		u.error(err)
 		return
 	}
@@ -910,11 +1166,18 @@ func (u *app) editDraft() {
 		return
 	}
 	draft := strings.TrimRight(string(edited), "\r\n")
+	if draft == strings.TrimRight(expanded, "\r\n") {
+		// An editor that only added a final newline did not change the
+		// draft. Keep its markers, bindings and undo history intact.
+		return
+	}
 	for _, prefix := range []string{"!", "/"} {
 		if strings.HasPrefix(expanded, prefix) && !strings.HasPrefix(u.editor.Text, prefix) && strings.HasPrefix(draft, prefix) {
 			draft = " " + draft
 		}
 	}
-	u.editor.Set(draft)
+	ed.Set(draft)
+	ed.PruneBindings()
+	u.editor = ed
 	u.refreshMenu()
 }
