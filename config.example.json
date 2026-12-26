@@ -69,6 +69,7 @@
 
   "compaction": {
     "use_custom_threshold": false,
+    "background": false,
     "threshold_tokens": null,
     "reserve_tokens": 16384,
     "keep_recent_tokens": 20000,

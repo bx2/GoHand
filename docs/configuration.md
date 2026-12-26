@@ -163,11 +163,18 @@ Set these keys inside `compaction`. GoHand can still compact at the model window
 
 | Key | Default | How to use it |
 | --- | --- | --- |
+| `background` | `false` | Try automatic compaction early while the current task continues. See below. |
 | `use_custom_threshold` | `false` | Enable an earlier custom threshold. |
 | `threshold_tokens` | `null` | Use the window minus the reserve. Set a positive token count for an earlier threshold. |
 | `reserve_tokens` | `16384` | Leave this much room for the reply. |
 | `keep_recent_tokens` | `20000` | Target amount of recent context to retain without summarizing. |
 | `model_overrides` | `{}` | Override the three token settings by `provider/model`, for example `openai-responses/gpt-6.3-astra`. |
+
+### Start compaction in the background
+
+Set `compaction.background` to `true` to try trimming when context reaches 95% of the automatic threshold. If there's nothing to trim, GoHand can start one summary in parallel with the current task. It keeps recent messages, new messages and tool results, and discards a summary if the earlier context changes. If you reach the threshold or the provider reports an overflow, GoHand waits for the summary and falls back to normal compaction if needed.
+
+This can use extra quota. GoHand cancels unfinished summaries when the task ends. Completed summary calls count toward usage even if GoHand discards the result. A session cost cap or request tracing turns off early compaction. `/trim` and `/compact` still run immediately in the foreground.
 
 ## Customize the terminal
 

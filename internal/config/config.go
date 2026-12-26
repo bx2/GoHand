@@ -499,6 +499,11 @@ func validateCompaction(value any) error {
 		}
 		return nil
 	}
+	if v, ok := m["background"]; ok {
+		if _, ok := v.(bool); !ok {
+			return errors.New("compaction.background must be true or false")
+		}
+	}
 	if v, ok := m["enabled"]; ok {
 		if _, ok := v.(bool); !ok {
 			return errors.New("compaction.use_custom_threshold must be true or false")
@@ -517,7 +522,7 @@ func validateCompaction(value any) error {
 			}
 		}
 	}
-	return budgets(m.Without("enabled", "model_overrides"))
+	return budgets(m.Without("enabled", "background", "model_overrides"))
 }
 
 func (c Config) Budgets() (enabled bool, threshold, reserve, keep int) {

@@ -205,12 +205,15 @@ func serialize(items []Item, provider string) string {
 	return strings.Join(lines, "\n\n")
 }
 
-func (a *Agent) summarize(ctx context.Context, items []Item, previous string, split bool) (string, error) {
-	if stop := a.costStop(); stop != "" {
-		return "", fmt.Errorf("session cost limit: %s", stop)
-	}
-	c := a.Config
-	text := "<conversation>\n" + serialize(items, c.Provider) + "\n</conversation>\n\n"
+// The owner renders the input before starting any concurrent request. Neither
+// the editable transcript nor its nested provider maps cross that boundary.
+type summaryPart struct {
+	text  string
+	split bool
+}
+
+func summaryInput(provider string, items []Item, previous string, split bool) summaryPart {
+	text := "<conversation>\n" + serialize(items, provider) + "\n</conversation>\n\n"
 	if previous != "" {
 		text += "<previous-summary>\n" + previous + "\n</previous-summary>\n\n"
 	}
@@ -219,7 +222,41 @@ func (a *Agent) summarize(ctx context.Context, items []Item, previous string, sp
 	} else {
 		text += prompts["format"]
 	}
-	input := []Item{model.User(c.Provider, []Item{model.Input(text)})}
+	return summaryPart{text, split}
+}
+
+func (p *plan) inputs(provider string) []summaryPart {
+	var parts []summaryPart
+	if len(p.history) > 0 || p.previous != "" {
+		parts = append(parts, summaryInput(provider, p.history, p.previous, false))
+	}
+	if len(p.prefix) > 0 {
+		parts = append(parts, summaryInput(provider, p.prefix, "", true))
+	}
+	return parts
+}
+
+func (a *Agent) runSummary(ctx context.Context, parts []summaryPart, charge func(Item)) (string, error) {
+	var replies []string
+	for _, part := range parts {
+		if stop := a.costStop(); stop != "" {
+			return "", fmt.Errorf("session cost limit: %s", stop)
+		}
+		reply, err := a.summaryReply(ctx, part, charge)
+		if err != nil {
+			return "", err
+		}
+		replies = append(replies, reply)
+	}
+	if len(replies) == 0 {
+		return "", errors.New("the summary would not reduce the context")
+	}
+	return strings.Join(replies, "\n\n"), nil
+}
+
+func (a *Agent) summaryReply(ctx context.Context, part summaryPart, charge func(Item)) (string, error) {
+	c := a.Config
+	input := []Item{model.User(c.Provider, []Item{model.Input(part.text)})}
 	if c.MaxOutput <= 0 {
 		c.MaxOutput = 16384
 	}
@@ -238,12 +275,12 @@ func (a *Agent) summarize(ctx context.Context, items []Item, previous string, sp
 	if err != nil {
 		return "", err
 	}
-	a.account(r.Usage, "compaction")
+	charge(r.Usage)
 	reply := strings.TrimSpace(r.Text)
 	if r.Status != "completed" || r.Refused || len(r.Calls) > 0 || reply == "" {
 		return "", errors.New("the summary was empty, incomplete, refused, or contained tool calls")
 	}
-	if split {
+	if part.split {
 		reply = "## Current Task (Early Messages)\n" + reply
 	}
 	return reply, nil
@@ -375,8 +412,8 @@ func (a *Agent) Compact(ctx context.Context) error {
 	})
 }
 
-func (a *Agent) compact(ctx context.Context, reason string) bool {
-	enabled, limit, reserve, keep := a.Config.Budgets()
+func (a *Agent) compactionLimit() int {
+	enabled, limit, reserve, _ := a.Config.Budgets()
 	if !enabled {
 		limit = 0
 	}
@@ -386,6 +423,12 @@ func (a *Agent) compact(ctx context.Context, reason string) bool {
 			limit = cap
 		}
 	}
+	return limit
+}
+
+func (a *Agent) compact(ctx context.Context, reason string) bool {
+	enabled, _, _, keep := a.Config.Budgets()
+	limit := a.compactionLimit()
 	if reason == "" && limit == 0 {
 		return false
 	}
@@ -418,37 +461,26 @@ func (a *Agent) compact(ctx context.Context, reason string) bool {
 	a.compacting = true
 	defer func() { a.compacting = false }()
 	hash := a.hash
-	var parts []string
-	for i, items := range [][]Item{p.history, p.prefix} {
-		previous := ""
-		if i == 0 {
-			previous = p.previous
-		}
-		if len(items) == 0 && previous == "" {
-			continue
-		}
-		part, err := a.summarize(ctx, items, previous, i == 1)
-		if err != nil {
-			return fail(err.Error())
-		}
-		parts = append(parts, part)
+	summary, err := a.runSummary(ctx, p.inputs(a.Config.Provider), func(u Item) { a.account(u, "compaction") })
+	if err != nil {
+		return fail(err.Error())
 	}
-	summary := strings.Join(parts, "\n\n")
-	if summary == "" {
-		return fail("the summary would not reduce the context")
-	}
+	return a.applySummary(ctx, hash, reason, summary, len(a.items)-len(p.kept))
+}
+
+func (a *Agent) applySummary(ctx context.Context, hash, reason, summary string, cut int) bool {
 	replacement := []Item{model.User(a.Config.Provider, []Item{model.Input(summaryPrefix + summary + summarySuffix)})}
 	if a.Config.Persistent() {
 		for i := len(a.items) - 1; i >= 0; i-- {
 			if a.items[i].String("type") == "reasoning_deadline" {
-				if i < len(a.items)-len(p.kept) {
+				if i < cut {
 					replacement = append(replacement, a.items[i])
 				}
 				break
 			}
 		}
 	}
-	replacement = append(replacement, p.kept...)
+	replacement = append(replacement, a.items[cut:]...)
 	on, _, _, _ := a.Config.Budgets()
 	return a.commitContext(ctx, a.tokens(), hash, replacement, Item{"reason": reason, "method": "summary", "fallback": reason != "manual" && !on}, "summarizing", "the summary would not reduce the context")
 }

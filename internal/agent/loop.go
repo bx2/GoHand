@@ -13,6 +13,7 @@ import (
 	"gohand/internal/auth"
 	"gohand/internal/model"
 	"gohand/internal/obj"
+	"gohand/internal/session"
 )
 
 func Number(n int) string {
@@ -56,6 +57,10 @@ func tokenCount(v any) (int, bool) {
 }
 
 func (a *Agent) account(u Item, purpose string) {
+	a.accountResponse(u, purpose, a.timer.next(), a.Session.State.Auth)
+}
+
+func (a *Agent) accountResponse(u Item, purpose string, last session.ResponseStats, authKind string) {
 	m := &a.Session.State
 	in, hasInput := tokenCount(u["input_tokens"])
 	out, hasOutput := tokenCount(u["output_tokens"])
@@ -87,14 +92,13 @@ func (a *Agent) account(u Item, purpose string) {
 	m.Reasoning += u.Get("output_tokens_details").Int("reasoning_tokens")
 	m.Cost = math.RoundToEven((m.Cost+cost)*1e6) / 1e6
 	m.Calls++
-	last := a.timer.next()
 	last.Input, last.Cached, last.CacheReported = in, cached, reported
 	if purpose == "" {
 		m.LastResponse = last
 		m.Context = in
 		a.Estimate = 0
 	}
-	data := Item{"model": a.Config.Model, "input_tokens": in, "cached_tokens": cached, "cache_write_tokens": written, "output_tokens": out, "cost_usd": nil, "auth": m.Auth}
+	data := Item{"model": a.Config.Model, "input_tokens": in, "cached_tokens": cached, "cache_write_tokens": written, "output_tokens": out, "cost_usd": nil, "auth": authKind}
 	if !last.CacheReported {
 		data["cached_tokens"] = nil
 		data["missing_cache"] = true
@@ -187,6 +191,8 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 	empty, silent, sent := 0, 0, 0
 	since := time.Now()
 	compacted := false
+	var background compactionLoop
+	defer background.stop(a)
 	for ctx.Err() == nil {
 		if c.Persistent() && m.Deadline > 0 && time.Now().Unix() >= m.Deadline {
 			return Outcome{"error", "The persistent reasoning deadline expired."}
@@ -216,7 +222,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		a.syncWorkers()
 		m.Turn++
 		if !compacted {
-			a.compact(ctx, "")
+			background.beforeCall(ctx, a)
 		}
 		if stop := a.costStop(); stop != "" {
 			return Outcome{"stopped_max_cost", stop}
@@ -248,7 +254,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			if !errors.As(err, &e) {
 				return failed(err)
 			}
-			if e.Overflow() && !compacted && a.compact(ctx, "overflow") {
+			if e.Overflow() && !compacted && (background.finish(ctx, a, true) || ctx.Err() == nil && a.issue == nil && a.compact(ctx, "overflow")) {
 				compacted = true
 				continue
 			}
@@ -353,6 +359,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			return failed(err)
 		}
 		if len(r.Calls) == 0 && r.Status != "incomplete" {
+			background.finish(ctx, a, false)
 			status := "replied"
 			if task {
 				status = "done"

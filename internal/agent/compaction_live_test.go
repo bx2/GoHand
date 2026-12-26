@@ -239,6 +239,12 @@ func trimOldResults(items []Item, p *plan) []Item {
 	return out
 }
 
+// These comparison arms submit one region rather than a full plan.
+func (a *Agent) summarize(ctx context.Context, items []Item, previous string, split bool) (string, error) {
+	part := summaryInput(a.Config.Provider, items, previous, split)
+	return a.runSummary(ctx, []summaryPart{part}, func(u Item) { a.account(u, "compaction") })
+}
+
 func runCompactionTrial(t *testing.T, c config.Config, m migration, items []Item, p *plan, arm, boundary string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)

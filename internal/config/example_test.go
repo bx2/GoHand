@@ -210,3 +210,17 @@ func TestGroupedSubagents(t *testing.T) {
 		}
 	}
 }
+
+func TestBackgroundCompactionSetting(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	for _, v := range []any{true, false, "yes", 1, nil} {
+		if err := files.WriteJSON(config.Path("config.json"), obj.Object{"compaction": obj.Object{"background": v}}); err != nil {
+			t.Fatal(err)
+		}
+		s, err := config.Load()
+		want, valid := v.(bool)
+		if (err == nil) != valid || valid && s.Get("compaction")["background"] != want {
+			t.Fatal(v, s, err)
+		}
+	}
+}
