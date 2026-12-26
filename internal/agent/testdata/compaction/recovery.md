@@ -36,7 +36,7 @@ GOHAND_LIVE_RECOVERY=chatgpt go test ./internal/agent -run '^TestLiveRecovery$' 
 jq -s '
   def median: sort | length as $n | (.[($n-1)/2|floor] + .[$n/2|floor])/2;
   group_by(.arm)[] | {arm:.[0].arm, n:length, correct:map(select(.pass))|length,
-    searched:map(select(.searches>0))|length, recovered:map(select(.legacy_hits>0))|length,
+    searched:map(select(.searches>0))|length, with_legacy_hit:map(select(.legacy_hits>0))|length,
     input:map(.usage.input_tokens)|median, output:map(.usage.output_tokens)|median,
     total_ms:map(.total_ms)|median, model_calls:map(.usage.model_calls)|add}
 ' internal/agent/testdata/compaction/recovery.jsonl
