@@ -102,6 +102,13 @@ func (a *Agent) checkWindow(previous int, next config.Config) error {
 	if !edited && !a.Session.State.Pending {
 		used = max(used, a.Session.State.Context)
 	}
+	return checkFit(next, used)
+}
+
+func checkFit(next config.Config, used int) error {
+	if next.Window <= 0 {
+		return nil
+	}
 	_, _, reserve, _ := next.Budgets()
 	if used > next.Window-reserve {
 		return fmt.Errorf("%s tokens won't fit: about %s in use + %s reserved for the reply. Run /compact or /trim first or keep the larger window.", Number(next.Window), Number(used), Number(reserve))

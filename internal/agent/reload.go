@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 
-	"gohand/internal/config"
 	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/session"
@@ -12,15 +11,22 @@ import (
 
 // Reload publishes the new prompt, settings and context together. Never edit
 // an earlier user message: it may have been summarized or edited by hand.
-func (a *Agent) Reload(c config.Config, block string) error {
+func (a *Agent) Reload(settings Item, block string) error {
 	return a.withWriter(func() error {
-		if !a.Config.KeepsWorkers(c) || c.Dir != a.Config.Dir {
-			return errors.New("reload cannot move a conversation")
-		}
-		if err := c.CheckScope(); err != nil {
+		if err := a.Config.CheckScope(); err != nil {
 			return err
 		}
-		if err := a.checkWindow(a.Config.Window, c); err != nil {
+		c, err := a.Config.ReloadPolicy(settings)
+		if err != nil {
+			return err
+		}
+		// Resume flags apply to the live agent, not the saved session.
+		saved, err := a.Session.Config()
+		if err != nil {
+			return err
+		}
+		saved, err = saved.ReloadPolicy(settings)
+		if err != nil {
 			return err
 		}
 		prompt, err := sessionPrompt(c, a.Session.Interactive)
@@ -44,11 +50,14 @@ func (a *Agent) Reload(c config.Config, block string) error {
 			}
 			next.appendUser([]Item{model.Input("[harness] /reload: this context replaces all previous environment, instruction file, skill and MCP server lists, including removed entries.\n" + block)})
 		}
+		if err := checkFit(c, next.tokens()); err != nil {
+			return err
+		}
 		err = next.Session.WithTranscriptBackup(true, func() error {
 			if err := files.Write(next.Session.File("prompt.md"), []byte(prompt)); err != nil {
 				return err
 			}
-			if err := next.Session.SaveConfig(c); err != nil {
+			if err := next.Session.SaveConfig(saved); err != nil {
 				return err
 			}
 			if next.First() {

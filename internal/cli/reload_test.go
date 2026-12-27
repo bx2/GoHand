@@ -89,3 +89,61 @@ func TestReloadBeforeFirstAndInvalidSettings(t *testing.T) {
 		t.Fatal("invalid reload changed the session", err)
 	}
 }
+
+func TestReloadKeepsSessionChoices(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	defer u.closeAgent()
+	u.opts.settings["model_options"] = Item{"openai:*": Item{"service_tier": "fast"}}
+	u.open(session.Session{}, false, true)
+	u.submit("/speed standard")
+	u.finishLevelSave()
+	saved, err := u.s.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.opts.flags = Item{"model": config.PersistentModel}
+	u.open(u.s, false, true)
+	if err := u.reloadSession(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := u.s.Config()
+	if err != nil || after.Model != saved.Model || u.c.Model != config.PersistentModel || after.Window != saved.Window {
+		t.Fatal("reload lost session or resume choices", err, after.Model, saved.Model, u.c.Model, u.c.Window, u.flash)
+	}
+	u.submit("/model " + saved.Model)
+	if u.c.Model != saved.Model || u.c.Speed() != "standard" {
+		t.Fatal("lost speed choice", u.c.Speed(), u.flash)
+	}
+	u.opts.flags = Item{"window": "120000"}
+	u.open(u.s, false, true)
+	if err := u.reloadSession(); err != nil || u.c.Window != 120000 {
+		t.Fatal("lost window", err, u.c.Window)
+	}
+}
+
+func TestReloadRejectsWalletChange(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	u := sessionApp(t, config.OpenAI)
+	defer u.closeAgent()
+	setAutoWallet(t, u, "OPENAI_API_KEY")
+	seedWalletPlan(t, true)
+	if err := u.reloadSession(); err == nil || !strings.Contains(err.Error(), "login changed") {
+		t.Fatal("expected login change error", err)
+	}
+}
+
+func TestReloadChecksNewPromptFits(t *testing.T) {
+	u := sessionApp(t, config.OpenAI)
+	defer u.closeAgent()
+	u.submit("/window 30000")
+	path := config.Path("SYSTEM.md")
+	if err := files.Write(path, []byte(strings.Repeat("a", 150000))); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(Item{"system_prompt_path": path}); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.reloadSession(); err == nil || !strings.Contains(err.Error(), "won't fit") {
+		t.Fatal("expected window error", err, u.c.Window)
+	}
+}

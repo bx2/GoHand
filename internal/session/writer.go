@@ -69,7 +69,7 @@ func (s Session) RecordSwitch(edit Event) error {
 	return appendEvent(s.File(HistoryFile), checkpoint)
 }
 
-// WithTranscriptBackup protects rewind and provider changes. The writer replaces
+// WithTranscriptBackup protects rewind, reload and provider changes. The writer replaces
 // files by rename, so hard links retain the originals without copying a long
 // transcript. Roll back only entries that actually changed.
 func (s Session) WithTranscriptBackup(includeConfig bool, write func() error) error {

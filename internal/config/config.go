@@ -337,6 +337,25 @@ func Read(path string) (Config, error) {
 	return c, c.Check()
 }
 
+var policyKeys = []string{"system_prompt_path", "global_agents_path", "max_cost_usd", "bash_timeout_s", "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates"}
+
+// ReloadPolicy refreshes the non-model settings of an interactive session.
+// Start from defaults so removing a key or a nested policy takes effect.
+func (c Config) ReloadPolicy(settings obj.Object) (Config, error) {
+	d := defaults()
+	c.SystemPromptPath, c.GlobalAgentsPath = "", ""
+	c.Progress = true
+	c.MaxCost, c.Shell, c.Budget, c.Compaction = nil, nil, nil, nil
+	c.BashTimeout, c.IdleMS = d.BashTimeout, d.IdleMS
+	c.RequestRetries, c.StreamRetries, c.Unbounded = d.RequestRetries, d.StreamRetries, d.Unbounded
+	trusted, _ := Trust(settings, c.Dir)
+	c.Project = c.Project && trusted
+	if err := c.Apply(settings.Pick(policyKeys...)); err != nil {
+		return c, err
+	}
+	return c, c.Check()
+}
+
 func New(dir string, interactive bool, settings, flags obj.Object) (Config, error) {
 	c := defaults()
 	name := Provider(settings.String("provider"))
@@ -348,7 +367,7 @@ func New(dir string, interactive bool, settings, flags obj.Object) (Config, erro
 		c.Base = OpenRouter
 		c.Model = RouterModel
 	}
-	keys := []string{"system_prompt_path", "global_agents_path", "reasoning_effort", "max_cost_usd", "bash_timeout_s", "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries", "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates"}
+	keys := append(policyKeys, "reasoning_effort")
 	if Provider(settings.String("provider")) == name {
 		keys = append(keys, "api_base", "auth", "api_key_env", "model", "request_extra", "max_output_tokens", "context_window", "image_max_bytes", "model_options", "service_tier", "mid_turn_steering", "prompt_cache_key", "send_reasoning")
 	} else {
