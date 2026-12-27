@@ -29,6 +29,7 @@ var builtins = []choice{
 	{Label: "/thinking", Hint: "show the model's reasoning summaries (full) or leave them out"},
 	{Label: "/export", Hint: "save this session as a web page (or Markdown: /export notes.md)"},
 	{Label: "/new", Hint: "start a new session in this directory"},
+	{Label: "/reload", Hint: "refresh instructions, skills, MCP and settings without starting over"},
 	{Label: "/rename", Hint: "give this session a title"},
 	{Label: "/session", Hint: "session details, model, usage and resume command (also /status)"},
 	{Label: "/subagents", Hint: "view, message or stop a background agent"},
@@ -40,7 +41,7 @@ var builtins = []choice{
 	{Label: "/usage", Hint: "tokens, cost, cache reuse and response timing"},
 	{Label: "/auth", Hint: "manage your wallets: ChatGPT sign-in and saved API keys"},
 	{Label: "/mcp", Hint: "your MCP servers and their tools"},
-	{Label: "/skills", Hint: "the skills a new session here is told about"},
+	{Label: "/skills", Hint: "available skills (use /reload to refresh this session)"},
 	{Label: "/theme", Hint: "dark or light colours, or auto (the terminal's)"},
 	{Label: "/vim", Hint: "vim keys in the input, or back to the usual ones"},
 	{Label: "/mouse", Hint: "turn mouse capture off (the terminal selects) or back on (wheel scrolls, drag copies)"},
@@ -80,12 +81,14 @@ func (u *app) slash(cmd, arg string) bool {
 	case "/help":
 		var b strings.Builder
 		for i, v := range u.commands {
-			if group := map[int]string{0: "Conversation", 10: "Session", 15: "Model", 20: "Setup", len(builtins): "Your commands"}[i]; group != "" {
+			if group := map[int]string{0: "Conversation", 10: "Session", 16: "Model", 21: "Setup", len(builtins): "Your commands"}[i]; group != "" {
 				fmt.Fprintf(&b, "\n%s\n", group)
 			}
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
 		}
 		u.say(strings.TrimSpace(b.String()) + "\n? for shortcuts · pgup to scroll")
+	case "/reload":
+		u.error(u.reloadSession())
 	case "/new":
 		// This terminal may have outlived a change to project trust.
 		settings, err := config.Load()

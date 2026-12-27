@@ -85,7 +85,7 @@ func (s Session) WithTranscriptBackup(includeConfig bool, write func() error) er
 	}()
 	names := []string{TranscriptFile, RecoveryFile}
 	if includeConfig {
-		names = append(names, "config.json")
+		names = append(names, "config.json", "prompt.md")
 	}
 	for _, name := range names {
 		if err := os.Link(s.File(name), filepath.Join(backup, name)); err != nil && !errors.Is(err, os.ErrNotExist) {

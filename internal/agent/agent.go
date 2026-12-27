@@ -39,9 +39,17 @@ func init() {
 }
 
 func CreateSession(c config.Config, interactive bool) (session.Session, error) {
-	prompt, err := c.SessionPrompt()
+	prompt, err := sessionPrompt(c, interactive)
 	if err != nil {
 		return session.Session{}, err
+	}
+	return session.Create(c, interactive, prompt)
+}
+
+func sessionPrompt(c config.Config, interactive bool) (string, error) {
+	prompt, err := c.SessionPrompt()
+	if err != nil {
+		return "", err
 	}
 	if prompt == "" {
 		prompt = basePrompt
@@ -49,7 +57,7 @@ func CreateSession(c config.Config, interactive bool) (session.Session, error) {
 	if interactive {
 		prompt += prompts["interactive"]
 	}
-	return session.Create(c, interactive, prompt)
+	return prompt, nil
 }
 
 type Message struct {
