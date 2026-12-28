@@ -171,7 +171,7 @@ func TestAnchoredParagraphClicks(t *testing.T) {
 	if got := ansi.Strip(layout.rows[ps[0].first]); got != "A00 First." {
 		t.Fatalf("gutter: %q", got)
 	}
-	for i, want := range []string{"dr[A00v1]aft", "dr[A00v2]aft", "> Unmarked.\n\ndraft"} {
+	for i, want := range []string{"dr[A00/v1]aft", "dr[A00/v2]aft", "> Unmarked.\n\ndraft"} {
 		x, y := 1, ps[i].end-1-u.selection.top
 		if i == 1 {
 			x = 7 // continuation row
@@ -238,7 +238,7 @@ func TestMixedAnchorAndQuoteClicks(t *testing.T) {
 				mouseAt(u, "up", 5, y)
 			}
 		}
-		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || !strings.Contains(msg.Text, "> [Image #1]") || !strings.Contains(msg.Text, "[A00v1]") {
+		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || !strings.Contains(msg.Text, "> [Image #1]") || !strings.Contains(msg.Text, "[A00/v1]") {
 			t.Fatal(u.editor.Text, msg)
 		}
 	}
@@ -247,7 +247,7 @@ func TestMixedAnchorAndQuoteClicks(t *testing.T) {
 func TestAnchorMarkerIsolation(t *testing.T) {
 	u := screenApp(t)
 	reply := u.markdown.completed(0, "&#1;#1v1 Literal\n\n[#1v1] Actual", 50, true)
-	if len(reply.refs) != 1 || reply.refs[len(reply.rows)-1] != "A00v1" || reply.refs[0] != "" {
+	if len(reply.refs) != 1 || reply.refs[len(reply.rows)-1] != "A00/v1" || reply.refs[0] != "" {
 		t.Fatal(reply.rows, reply.refs)
 	}
 	// An empty rendered first paragraph is trimmed. Never transfer its ID.
@@ -291,7 +291,7 @@ func TestAnchorAtQuoteBoundary(t *testing.T) {
 	u.observe("assistant", Item{"text": "[#45v1] Idea.", "anchored": true})
 	const before = "Café\n"
 	const quoted = "> [Image #1]"
-	for offset, want := range []string{"[A44v1]\n> [Image #1]", "> [A44v1] [Image #1]", "> [A44v1][Image #1]"} {
+	for offset, want := range []string{"[A44/v1]\n> [Image #1]", "> [A44/v1] [Image #1]", "> [A44/v1][Image #1]"} {
 		u.editor.Set(before + quoted)
 		u.editor.At = len(before) + offset
 		u.images = map[string]string{"[Image #1]": "private"}

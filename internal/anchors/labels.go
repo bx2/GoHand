@@ -51,18 +51,3 @@ func markerID(base string) int {
 	}
 	return 1 + offset + 10*26 + (mid-10)*36 + last
 }
-
-// Display preserves the revision suffix. Beyond the fixed namespace,
-// omit the gutter reference rather than recycling an earlier label.
-func Display(ref string) string {
-	base, version, _ := strings.Cut(strings.TrimPrefix(ref, "#"), "v")
-	id, err := strconv.Atoi(base)
-	if err != nil {
-		return ""
-	}
-	s := label(id)
-	if s != "" && version != "" {
-		s += "v" + version
-	}
-	return s
-}

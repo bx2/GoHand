@@ -14,7 +14,7 @@ func TestAnchorHistory(t *testing.T) {
 	a.Anchors = true
 	submit(t, a, "ideas?")
 	submit(t, a, "#1v1 change that")
-	if !strings.Contains((*req)[0].String("instructions"), "Conversation anchors") || !strings.Contains(obj.Compact((*req)[1]), "anchors in order: #1v1=A00v1 #2v1=A01v1") {
+	if !strings.Contains((*req)[0].String("instructions"), "Conversation anchors") || !strings.Contains(obj.Compact((*req)[1]), "anchors in order: #1v1=A00/v1 #2v1=A01/v1") {
 		t.Fatal(*req)
 	}
 	if err := a.Rewind(1); err != nil {

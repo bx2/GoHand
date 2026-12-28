@@ -21,7 +21,7 @@ func TestParagraphProtocol(t *testing.T) {
 }
 
 func TestDisplay(t *testing.T) {
-	for ref, want := range map[string]string{"#1v1": "A00v1", "#40v12": "A39v12", "#100": "A99", "#101": "B00", "#2600": "Z99", "#2601": "A0A", "#2860": "A9Z", "#2861": "AA0", "#3796": "AZZ", "#3797": "B0A", "#33696": "ZZZ", "#33697": ""} {
+	for ref, want := range map[string]string{"#1v1": "A00/v1", "#40v12": "A39/v12", "#100": "A99", "#101": "B00", "#2600": "Z99", "#2601": "A0A", "#2860": "A9Z", "#2861": "AA0", "#3796": "AZZ", "#3797": "B0A", "#33696": "ZZZ", "#33697": ""} {
 		if got := Display(ref); got != want {
 			t.Errorf("%s: %s, want %s", ref, got, want)
 		}
