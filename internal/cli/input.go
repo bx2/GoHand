@@ -304,8 +304,9 @@ func (u *app) key(k string) {
 			n := len(u.queued) - 1
 			last := u.queued[n]
 			if last.ID == 0 || u.a.Unqueue(last.ID) {
-				ed.Set(last.Draft)
 				u.discardPaths(u.queued[n:])
+				u.finalizeQueuedImages(&last)
+				ed.Set(last.Draft)
 				u.queued = slices.Delete(u.queued, n, n+1)
 				for _, result := range last.following {
 					u.queueShell(result)
@@ -322,7 +323,7 @@ func (u *app) key(k string) {
 	} else if !ed.Key(k) {
 		switch k {
 		case termui.Up, "\x10":
-			if u.historyAt == len(u.history) && len(u.history) > 0 {
+			if u.historyAt == len(u.history) && len(u.history) > 0 && u.savedDraft == "" {
 				u.savedDraft = ed.Text
 			}
 			if u.historyAt > 0 {
@@ -330,8 +331,8 @@ func (u *app) key(k string) {
 				u.recall(u.historyAt)
 			}
 		case termui.Down, "\x0e":
-			if u.historyAt < len(u.history) {
-				u.historyAt++
+			if u.historyAt < len(u.history) || u.savedDraft != "" {
+				u.historyAt = min(u.historyAt+1, len(u.history))
 				if u.historyAt == len(u.history) {
 					ed.Set(u.savedDraft)
 					u.savedDraft = ""
@@ -663,6 +664,11 @@ func (u *app) pruneDrafts() {
 	mark(u.savedDraft)
 	for _, m := range u.queued {
 		mark(m.Draft)
+		for _, part := range m.Images {
+			if marker, ok := part["image_url"].(pendingImage); ok && marker != "" {
+				mark(string(marker))
+			}
+		}
 	}
 	for i, h := range u.history {
 		if parts, unresolved := u.historyImages[i]; (!unresolved || preparingImages(parts)) && strings.Contains(h, "[Image #") {
@@ -674,6 +680,12 @@ func (u *app) pruneDrafts() {
 			delete(u.images, k)
 			delete(u.thumbnails, k)
 		}
+	}
+	if len(u.uploads) > 1 {
+		running := u.uploads[0]
+		u.uploads = slices.DeleteFunc(u.uploads, func(job *imageUpload) bool {
+			return job != running && job.marker != "" && !keep[job.marker]
+		})
 	}
 	for k := range u.pastes {
 		if !keep[k] {
@@ -743,9 +755,7 @@ func (u *app) bindImage(url string) string {
 func (u *app) recall(index int) {
 	// The submitted slots can still change if decoding fails. Keep their
 	// association with history until dispatch finalizes the message.
-	if parts := u.historyImages[index]; len(parts) != 0 && slices.ContainsFunc(u.queued, func(q queuedMessage) bool {
-		return q.ID == 0 && sameImageSlots(q.Images, parts)
-	}) {
+	if parts := u.historyImages[index]; preparingImages(parts) || u.stagedSlots(parts) {
 		u.editor.Set(u.restorePrompt(u.history[index], parts))
 		return
 	}

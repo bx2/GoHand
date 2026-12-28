@@ -87,13 +87,9 @@ func (u *app) commandResult(err error) queueAction {
 }
 
 func (u *app) settleQueue(action queueAction) {
-	if action == sendQueued && u.staged() {
-		u.waitForImages()
-		return
-	}
 	// An idle submission starts a turn of its own. Leave later prompts and
 	// shared shell output in the inbox in their original interleaving.
-	if action == sendQueued && len(u.queued) != 0 && u.queued[0].initial {
+	if action == sendQueued && u.initialReady() {
 		first := u.queued[0]
 		if u.a.Unqueue(first.ID) {
 			u.queued = slices.Delete(u.queued, 0, 1)
@@ -102,6 +98,10 @@ func (u *app) settleQueue(action queueAction) {
 			return
 		}
 	}
+	if action == sendQueued && u.staged() {
+		u.waitForImages()
+		return
+	}
 	pending := u.a.TakePending()
 	queued := u.queued
 	u.discardPaths(queued)
@@ -109,7 +109,9 @@ func (u *app) settleQueue(action queueAction) {
 	// Interrupted before preparation: these never reached the inbox.
 	for _, q := range queued {
 		if q.ID == 0 {
-			pending = append(pending, q.QueuedInput)
+			if u.finalizeQueuedImages(&q) {
+				pending = append(pending, q.QueuedInput)
+			}
 			for _, result := range q.following {
 				pending = append(pending, agent.QueuedInput{Shell: &result})
 			}

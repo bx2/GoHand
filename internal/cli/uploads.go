@@ -140,6 +140,7 @@ func (u *app) finishImage(job *imageUpload, url string, err error) {
 		} else if _, live := u.images[job.marker]; live {
 			u.images[job.marker] = url
 			if err != nil {
+				u.rejectPaste(job.marker)
 				u.show(err.Error())
 			}
 		}
@@ -158,66 +159,119 @@ func finalizeImages(m *agent.Message, draft *string) bool {
 	}
 	var images []Item
 	var rejected []string
+	pending := preparingImages(m.Images)
 	for _, part := range m.Images {
 		if marker, bad := part["image_url"].(failedImage); bad {
 			if marker != "" {
 				rejected = append(rejected, string(marker))
 			}
-		} else if len(images) < maxAttachments {
+		} else if pending || len(images) < maxAttachments {
 			images = append(images, part)
 		}
 	}
 	m.Images = images
 	if len(rejected) != 0 {
-		strip := func(marker string) string {
-			if slices.Contains(rejected, marker) {
-				return ""
-			}
-			return marker
-		}
-		m.Text = replaceUnquoted(m.Text, imageMarker, strip)
-		*draft = replaceUnquoted(*draft, imageMarker, strip)
+		m.Text = stripRejected(m.Text, rejected...)
+		*draft = stripRejected(*draft, rejected...)
 	}
 	return len(images) > 0 || strings.TrimSpace(m.Text) != ""
+}
+
+func stripRejected(text string, rejected ...string) string {
+	body := replaceUnquoted(text, imageMarker, func(key string) string {
+		if slices.Contains(rejected, key) {
+			return ""
+		}
+		return key
+	})
+	// Never turn newly exposed prompt text into a shell or slash command.
+	if strings.HasPrefix(text, "[Image #") && (strings.HasPrefix(body, "!") || strings.HasPrefix(body, "/")) {
+		return " " + body
+	}
+	return body
 }
 
 func sameImageSlots(a, b []Item) bool {
 	return len(a) != 0 && len(a) == len(b) && &a[0] == &b[0]
 }
 
-// Captions and marker text can repeat, so match the exact submitted slots.
-func (u *app) updateUploadHistory(before []Item, q queuedMessage, send bool) {
-	if len(before) == len(q.Images) {
-		return
-	}
-	for i, parts := range u.historyImages {
-		if !sameImageSlots(parts, before) {
+func (u *app) stagedSlots(parts []Item) bool {
+	return len(parts) > 0 && slices.ContainsFunc(u.queued, func(q queuedMessage) bool {
+		return q.ID == 0 && sameImageSlots(q.Images, parts)
+	})
+}
+
+// A paste may fail after Up or Escape has returned it to the editor. Only
+// clean up history that captured that exact attachment, not literal markers.
+func (u *app) rejectPaste(marker string) {
+	for i := len(u.history) - 1; i >= 0; i-- {
+		parts := u.historyImages[i]
+		if !slices.ContainsFunc(parts, func(p Item) bool { return p["image_url"] == failedImage(marker) }) || u.stagedSlots(parts) {
 			continue
 		}
-		if send {
-			u.history[i], u.historyImages[i] = q.Draft, q.Images
-			return
+		msg := agent.Message{Text: u.history[i], Images: parts}
+		draft := u.history[i]
+		if finalizeImages(&msg, &draft) {
+			u.history[i], u.historyImages[i] = draft, msg.Images
+		} else {
+			u.removeHistory(i)
 		}
-		// A failed paste alone shouldn't add an empty entry to Up / Ctrl+R.
-		u.history = slices.Delete(u.history, i, i+1)
-		if u.historyAt > i {
-			u.historyAt--
+	}
+	u.savedDraft = stripRejected(u.savedDraft, marker)
+	// Keep the cursor and undo stack intact if the user continued editing.
+	if text := stripRejected(u.editor.Text, marker); text != u.editor.Text {
+		if strings.TrimSpace(text) == "" {
+			text = ""
 		}
-		delete(u.historyImages, i)
-		for j := i + 1; j <= len(u.history); j++ {
-			if images, ok := u.historyImages[j]; ok {
-				u.historyImages[j-1] = images
-				delete(u.historyImages, j)
+		u.editor.At = min(len(stripRejected(u.editor.Before(), marker)), len(text))
+		u.editor.Text = text
+		u.menu = nil
+	}
+}
+
+func (u *app) removeHistory(i int) {
+	// If the selected row disappears, Down must still reach savedDraft.
+	if u.historyAt > i {
+		u.historyAt--
+	}
+	u.history = slices.Delete(u.history, i, i+1)
+	delete(u.historyImages, i)
+	for j := i + 1; j <= len(u.history); j++ {
+		if images, ok := u.historyImages[j]; ok {
+			u.historyImages[j-1] = images
+			delete(u.historyImages, j)
+		}
+	}
+}
+
+// A submitted paste can fail while blocked behind a different prompt.
+func (u *app) finalizeQueuedImages(q *queuedMessage) bool {
+	before := q.Images
+	send := finalizeImages(&q.Message, &q.Draft)
+	if len(before) != len(q.Images) {
+		// Captions and marker text can repeat, so match the exact slots.
+		for i, parts := range u.historyImages {
+			if sameImageSlots(parts, before) {
+				if send {
+					u.history[i], u.historyImages[i] = q.Draft, q.Images
+				} else {
+					u.removeHistory(i)
+				}
+				break
 			}
 		}
-		return
 	}
+	return send
 }
 
 // Entries without an inbox ID form a suffix: no later prompt or shared
 // shell result may steer ahead of an image that's still being resized.
 func (u *app) staged() bool {
 	return len(u.queued) > 0 && u.queued[len(u.queued)-1].ID == 0
+}
+
+func (u *app) initialReady() bool {
+	return len(u.queued) != 0 && u.queued[0].initial && u.queued[0].ID != 0
 }
 
 func (u *app) queueShell(result agent.ShellOutput) {
@@ -239,15 +293,12 @@ func (u *app) dispatchReady() {
 			continue
 		}
 		if preparingImages(q.Images) {
-			return
+			break
 		}
-		before := q.Images
-		if readyCount(before) > maxAttachments {
+		if readyCount(q.Images) > maxAttachments {
 			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
 		}
-		send := finalizeImages(&q.Message, &q.Draft)
-		u.updateUploadHistory(before, *q, send)
-		if send {
+		if u.finalizeQueuedImages(q) {
 			q.QueuedInput = u.a.Queue(q.Message)
 		}
 		for _, result := range q.following {
@@ -259,7 +310,7 @@ func (u *app) dispatchReady() {
 			i--
 		}
 	}
-	if u.imagesReady != nil {
+	if u.imagesReady != nil && (!u.staged() || u.initialReady()) {
 		close(u.imagesReady)
 		u.imagesReady = nil
 	}

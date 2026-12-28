@@ -361,3 +361,120 @@ func TestRejectedPathsCountTowardCaptureLimit(t *testing.T) {
 		t.Fatal("unbounded file capture after rejected images", u.flash)
 	}
 }
+
+func TestReadyPromptDoesNotWaitForNextPaste(t *testing.T) {
+	u, requests := uploadSession(t)
+	wide := previewPNG(t, 2304, 30)
+	u.addImage(wide)
+	u.key(termui.Enter)
+	first := nextUploadEvent(t, u)
+	u.addImage(wide)
+	u.key(termui.Enter)
+	// The next resize cannot finish until the first request is on the wire.
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	resize := u.uploads[1].resize
+	u.uploads[1].resize = func() ([]byte, error) {
+		<-release
+		return resize()
+	}
+	first.done()
+	nextUploadEvent(t, u).done()
+	select {
+	case req := <-requests:
+		items := req.Objects("input")
+		if !strings.Contains(model.Text(items[len(items)-1]["content"]), "[Image #1]") {
+			t.Fatal("wrong first request")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("first message waited for later upload")
+	}
+	close(release)
+	finishImageTurn(t, u)
+	if len(u.s.Prompts()) != 2 || !strings.Contains(u.s.Prompts()[1], "[Image #2]") {
+		t.Fatal("lost second prompt", u.s.Prompts())
+	}
+}
+
+func TestDiscardPasteQueue(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	wide := previewPNG(t, 2304, 30)
+	for range 3 {
+		u.addImage(wide)
+	}
+	u.key("\x03")
+	if len(u.uploads) != 1 || len(u.images) != 0 {
+		t.Fatal("discarded images still in resize queue")
+	}
+	u.addImage(wide)
+	nextUploadEvent(t, u).done()
+	nextUploadEvent(t, u).done()
+	if u.images["[Image #4]"] == "" || len(u.images) != 1 {
+		t.Fatal("discarded jobs delayed or replaced new image")
+	}
+}
+
+func TestLatePasteFailure(t *testing.T) {
+	broken := previewPNG(t, 2304, 30)[:33]
+	for _, how := range []string{"withdraw", "escape", "selected", "edited"} {
+		t.Run(how, func(t *testing.T) {
+			u := sessionApp(t, "http://127.0.0.1:1")
+			u.history, u.historyAt = []string{"previous"}, 1
+			u.addImage(broken)
+			u.key(termui.Enter)
+			failed := nextUploadEvent(t, u)
+			switch how {
+			case "withdraw":
+				u.key(termui.Up)
+				finishImageTurn(t, u)
+			case "escape":
+				u.key(termui.Esc)
+				finishImageTurn(t, u)
+			case "selected", "edited":
+				u.editor.Set("saved draft")
+				u.key(termui.Up)
+				if how == "edited" {
+					u.editor.Insert("new text")
+				}
+			}
+			failed.done()
+			finishImageTurn(t, u)
+			if !slices.Equal(u.history, []string{"previous"}) || imageMarker.MatchString(u.editor.Text) {
+				t.Fatal("failed paste left a phantom prompt", u.history, u.editor.Text)
+			}
+			if how == "edited" && !strings.Contains(u.editor.Before(), "new text") {
+				t.Fatal("lost concurrent edits", u.editor.Text)
+			}
+			if how == "selected" || how == "edited" {
+				u.key(termui.Down)
+				if u.editor.Text != "saved draft" {
+					t.Fatal("lost draft while navigating failed prompt", u.editor.Text)
+				}
+			}
+			u.key(termui.Up)
+			if u.editor.Text != "previous" {
+				t.Fatal("previous prompt unreachable")
+			}
+		})
+	}
+}
+
+func TestFailedPasteDoesNotExposeCommand(t *testing.T) {
+	broken := previewPNG(t, 2304, 30)[:33]
+	for _, suffix := range []string{"/quit", "!literal"} {
+		u := sessionApp(t, "http://127.0.0.1:1")
+		u.addImage(broken)
+		u.key("\x7f") // remove the marker's trailing space
+		u.editor.Insert(suffix)
+		nextUploadEvent(t, u).done()
+		if u.editor.Before() != " "+suffix || u.editor.After() != "" {
+			t.Fatal("paste failure changed command interpretation", u.editor.Text)
+		}
+	}
+}
