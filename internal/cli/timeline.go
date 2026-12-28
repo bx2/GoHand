@@ -177,7 +177,8 @@ func (t *timeline) reply(reply renderedReply) {
 		lead := rule + prefix + padding
 		if ref := reply.refs[row]; ref != "" {
 			label, _, _ := strings.Cut(ref, "v")
-			lead = dim + fmt.Sprintf("%*s ", gutter-1, label)
+			digits := strings.TrimPrefix(label, "#")
+			lead = rule + " ├" + strings.Repeat("─", gutter-3-len(digits)) + dim + digits + " "
 		}
 		t.rows = append(t.rows, lead+reset+line)
 		prefix = rest

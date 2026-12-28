@@ -168,7 +168,7 @@ func TestAnchoredParagraphClicks(t *testing.T) {
 	if len(ps) != 3 || ps[1].end-ps[1].first < 2 {
 		t.Fatal(ps, visibleLines(layout.rows))
 	}
-	if got := ansi.Strip(layout.rows[ps[0].first]); got != " #1 First." {
+	if got := ansi.Strip(layout.rows[ps[0].first]); got != " ├───1 First." {
 		t.Fatalf("gutter: %q", got)
 	}
 	for i, prefix := range []string{"#1v1 ", "#1v2 ", "> Unmarked.\n\n"} {
@@ -197,7 +197,7 @@ func TestAnchoredParagraphSelection(t *testing.T) {
 	u.observe("assistant", Item{"anchored": true, "text": "[#1v1] " + prose + "\n\n```\n[#123v2] literal\n```\n\n[#123v2] Last."})
 	u.frame()
 	layout := u.layoutCache.frame
-	if len(layout.paragraphs) != 3 || !strings.HasPrefix(visibleLines(layout.rows), "  #1 Café") || !strings.HasSuffix(visibleLines(layout.rows), "#123 Last.") || !strings.Contains(visibleLines(layout.rows), "[#123v2] literal") {
+	if len(layout.paragraphs) != 3 || !strings.HasPrefix(visibleLines(layout.rows), " ├───1 Café") || !strings.HasSuffix(visibleLines(layout.rows), " ├─123 Last.") || !strings.Contains(visibleLines(layout.rows), "[#123v2] literal") {
 		t.Fatal(visibleLines(layout.rows))
 	}
 	p := layout.paragraphs[0]
@@ -206,7 +206,7 @@ func TestAnchoredParagraphSelection(t *testing.T) {
 	if got := clipboard(); got != prose {
 		t.Fatalf("copied %q", got)
 	}
-	if layout.runs[0].col != 5 {
+	if layout.runs[0].col != 7 {
 		t.Fatal(layout.runs[0])
 	}
 }
@@ -254,5 +254,25 @@ func TestAnchorMarkerIsolation(t *testing.T) {
 	empty := u.markdown.appendMarkedRows(renderedReply{}, "tag#1v1 \n\nPlain", nil, anchors.Parse("[#1v1] x"), "tag")
 	if len(empty.refs) != 0 {
 		t.Fatal(empty)
+	}
+}
+
+func TestAnchorTreeContinuity(t *testing.T) {
+	u := screenApp(t)
+	for _, tc := range []struct{ ref, first, next string }{
+		{"#12v3", " ├──12 ", " │     "},
+		{"#1234v1", " ├─1234 ", " │      "},
+	} {
+		reply := u.markdown.completed(0, "["+tc.ref+"] First words that wrap across several lines.\n\n[#2v1] Last.", 18, true)
+		var frame timeline
+		frame.reply(reply)
+		if len(frame.rows) < 4 || !strings.HasPrefix(ansi.Strip(frame.rows[0]), tc.first) || !strings.HasPrefix(ansi.Strip(frame.rows[1]), tc.next) {
+			t.Fatal(visibleLines(frame.rows))
+		}
+		for _, row := range frame.rows {
+			if line := ansi.Strip(row); !strings.HasPrefix(line, pipe) && !strings.HasPrefix(line, " ├") || ansi.StringWidth(line) > 22 {
+				t.Fatal(line)
+			}
+		}
 	}
 }

@@ -105,8 +105,10 @@ func (m *markdownCache) completed(pos int, source string, width int, anchored bo
 	if anchored {
 		for _, marker := range anchors.Parse(source) {
 			if label, _, canonical := strings.Cut(marker.Ref, "v"); canonical {
+				digits := strings.TrimPrefix(label, "#")
 				markers = append(markers, marker)
-				gutter = max(gutter, len(label)+1)
+				// Reserve three digit positions and at least one branch stroke.
+				gutter = max(gutter, 7, 4+len(digits))
 			}
 		}
 	}
