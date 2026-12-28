@@ -180,7 +180,7 @@ func TestBackgroundAnimation(t *testing.T) {
 		}
 		for i, line := range u.rows {
 			if ansi.Strip(line) == " ● "+label+suffix {
-				if !strings.HasPrefix(line, accent+" ● ") || !strings.HasPrefix(before[i], accent+" ● ") || line == before[i] || !strings.HasSuffix(line, dim+suffix) {
+				if !strings.HasPrefix(line, warn+" ● ") || !strings.HasPrefix(before[i], warn+" ● ") || line == before[i] || !strings.HasSuffix(line, dim+suffix) {
 					t.Fatalf("expected only label to animate: %q", line)
 				}
 				return

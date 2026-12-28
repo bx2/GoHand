@@ -57,7 +57,7 @@ func (u *app) activityLine(now time.Time) string {
 func (u *app) activityLines(now time.Time) (primary, jobs string) {
 	background := func(label, suffix string) string {
 		age := time.Duration(now.UnixNano())
-		return ansi.Truncate(accent+" ● "+activitySweep(label, age)+dim+suffix, u.screen.Width, "…")
+		return ansi.Truncate(warn+" ● "+activitySweep(label, age)+dim+suffix, u.screen.Width, "…")
 	}
 	switch {
 	case !u.busy() && len(u.agents) > 0:
