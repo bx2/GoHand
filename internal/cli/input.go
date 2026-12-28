@@ -224,7 +224,9 @@ func (u *app) key(k string) {
 			values = append(values, choice{Label: strings.ReplaceAll(u.history[i], "\n", " ")})
 		}
 		u.choose("Message history", "", values, 0, func(i int, _ string) {
-			if i >= 0 {
+			if i >= 0 && len(values) != len(u.history) {
+				u.show("History changed. Open it again to select a message.")
+			} else if i >= 0 {
 				u.recall(len(u.history) - 1 - i)
 				u.refreshMenu()
 			}
@@ -246,6 +248,7 @@ func (u *app) key(k string) {
 				u.quit()
 				return
 			}
+			u.discardPaths(u.queued)
 			u.interrupt()
 			return
 		}
@@ -292,16 +295,32 @@ func (u *app) key(k string) {
 		ed.Set("")
 		u.savedDraft = ""
 		u.menu = nil
-		u.historyAt = len(u.history)
+		u.historyAt, u.historyGap = len(u.history), false
 		u.scroll = 0
 		u.submit(draft)
 		return
 	case termui.Up:
 		if ed.Text == "" && u.busy() && len(u.queued) > 0 {
 			n := len(u.queued) - 1
-			if u.a.Unqueue(u.queued[n].ID) {
-				ed.Set(u.queued[n].Draft)
-				u.queued = u.queued[:n]
+			last := u.queued[n]
+			if last.ID == 0 || u.a.Unqueue(last.ID) {
+				u.discardPaths(u.queued[n:])
+				u.finalizeQueuedImages(&last)
+				ed.Set(last.Draft)
+				u.queued = slices.Delete(u.queued, n, n+1)
+				if u.starting && n == 0 && last.ID != 0 {
+					// No turn has started and the only prompt was withdrawn.
+					// Its remaining shell results precede any resubmission.
+					for _, pending := range u.a.TakePending() {
+						if pending.Shell != nil {
+							u.leadingShell = append(u.leadingShell, *pending.Shell)
+						}
+					}
+				}
+				for _, result := range last.following {
+					u.queueShell(result)
+				}
+				u.dispatchReady()
 			} else {
 				u.show("That message is already on its way.")
 			}
@@ -313,16 +332,20 @@ func (u *app) key(k string) {
 	} else if !ed.Key(k) {
 		switch k {
 		case termui.Up, "\x10":
-			if u.historyAt == len(u.history) && len(u.history) > 0 {
+			if u.historyAt == len(u.history) && len(u.history) > 0 && !u.historyGap {
 				u.savedDraft = ed.Text
 			}
 			if u.historyAt > 0 {
+				u.historyGap = false
 				u.historyAt--
 				u.recall(u.historyAt)
 			}
 		case termui.Down, "\x0e":
-			if u.historyAt < len(u.history) {
-				u.historyAt++
+			if u.historyAt < len(u.history) || u.historyGap {
+				if !u.historyGap {
+					u.historyAt++
+				}
+				u.historyGap = false
 				if u.historyAt == len(u.history) {
 					ed.Set(u.savedDraft)
 					u.savedDraft = ""
@@ -460,6 +483,20 @@ func indexFiles(dir string) []string {
 	return list
 }
 
+// A leading slash can name a file rather than a command. Use the same
+// lowercased token in submission and asynchronous draft cleanup.
+func slashPath(cmd string) bool {
+	return strings.Contains(cmd[1:], "/") || files.Exists(cmd)
+}
+
+func commandDraft(text string) bool {
+	if !strings.HasPrefix(text, "/") {
+		return strings.HasPrefix(text, "!")
+	}
+	cmd, _, _ := strings.Cut(strings.TrimSpace(text), " ")
+	return !slashPath(strings.ToLower(cmd))
+}
+
 func (u *app) submit(raw string) {
 	u.finishLevelSave()
 	v := strings.TrimSpace(raw)
@@ -481,7 +518,7 @@ func (u *app) submit(raw string) {
 		}
 		if expanded, ok := config.Expand(u.c, v); ok {
 			modelText = expanded
-		} else if !strings.Contains(cmd[1:], "/") && !files.Exists(cmd) {
+		} else if !slashPath(cmd) {
 			u.say("No command " + cmd + ". /help lists them; a space first sends it to the model.")
 			u.editor.Set(raw)
 			return
@@ -493,8 +530,16 @@ func (u *app) submit(raw string) {
 		return
 	}
 	modelText = u.expandPastes(modelText)
-	raw = u.expandPastes(raw)
+	if expanded := u.expandPastes(raw); expanded != raw {
+		if !strings.HasPrefix(raw, "/") {
+			expanded = literalDraft(expanded)
+		}
+		raw = expanded
+	}
 	msg := u.compose(modelText)
+	if !preparingImages(msg.Images) && !finalizeImages(&msg, &raw) {
+		return
+	}
 	if imageMarker.MatchString(raw) {
 		if u.historyImages == nil {
 			u.historyImages = make(map[int][]Item)
@@ -502,9 +547,13 @@ func (u *app) submit(raw string) {
 		u.historyImages[len(u.history)] = msg.Images
 	}
 	u.history = append(u.history, raw)
-	u.historyAt = len(u.history)
-	if u.busy() {
+	u.historyAt, u.historyGap = len(u.history), false
+	if u.busy() || preparingImages(msg.Images) {
 		u.queue(raw, msg)
+		if !u.busy() {
+			u.starting = true
+			u.waitForImages()
+		}
 		return
 	}
 	u.addUser(Item{"text": strings.TrimSpace(raw), "attachments": msg.Images})
@@ -512,7 +561,8 @@ func (u *app) submit(raw string) {
 }
 
 func (u *app) queue(draft string, msg agent.Message) {
-	u.queued = append(u.queued, queuedMessage{Draft: draft, QueuedInput: u.a.Queue(msg)})
+	u.queued = append(u.queued, queuedMessage{Draft: draft, QueuedInput: agent.QueuedInput{Message: msg}})
+	u.dispatchReady()
 }
 
 func (u *app) userShell(s string) {
@@ -559,7 +609,7 @@ func (u *app) userShell(s string) {
 			}
 			later := "with your next message"
 			if u.busy() {
-				u.a.QueueShell(result)
+				u.queueShell(result)
 				later = "at its next step"
 			} else {
 				if err := u.a.ShareShell(result); err != nil {
@@ -646,9 +696,14 @@ func (u *app) pruneDrafts() {
 	mark(u.savedDraft)
 	for _, m := range u.queued {
 		mark(m.Draft)
+		for _, part := range m.Images {
+			if marker, ok := part["image_url"].(pendingImage); ok && marker != "" {
+				mark(string(marker))
+			}
+		}
 	}
 	for i, h := range u.history {
-		if _, unresolved := u.historyImages[i]; !unresolved && strings.Contains(h, "[Image #") {
+		if parts, unresolved := u.historyImages[i]; (!unresolved || preparingImages(parts)) && strings.Contains(h, "[Image #") {
 			mark(h)
 		}
 	}
@@ -657,6 +712,12 @@ func (u *app) pruneDrafts() {
 			delete(u.images, k)
 			delete(u.thumbnails, k)
 		}
+	}
+	if len(u.uploads) > 1 {
+		running := u.uploads[0]
+		u.uploads = slices.DeleteFunc(u.uploads, func(job *imageUpload) bool {
+			return job != running && job.marker != "" && !keep[job.marker]
+		})
 	}
 	for k := range u.pastes {
 		if !keep[k] {
@@ -699,25 +760,70 @@ func (u *app) addImage(data []byte) {
 		u.show("Move outside the quote to attach an image")
 		return
 	}
-	b, err := model.Prepare(data, u.c.ImageLimit)
+	resize, err := model.PlanResize(data, u.c.ImageLimit)
 	if err != nil {
 		u.show(err.Error())
 		return
 	}
-	u.editor.Insert(u.bindImage(model.DataURL(b)) + " ")
+	if resize == nil {
+		u.editor.Insert(u.bindImage(model.DataURL(data)) + " ")
+		return
+	}
+	key := u.bindImage("")
+	u.editor.Insert(key + " ")
+	u.scheduleImage(resize, key, "", nil)
 }
 
 func (u *app) bindImage(url string) string {
 	if u.images == nil {
 		u.images = map[string]string{}
 	}
-	u.nextImage = max(u.nextImage, len(u.images)) + 1
-	key := fmt.Sprintf("[Image #%d]", u.nextImage)
+	key := u.newImageKey()
 	u.images[key] = url
 	return key
 }
 
+// Escape can combine queued prompts with the current draft. Never turn a
+// pre-existing literal in any of those texts into a reference to a new paste.
+func (u *app) newImageKey() string {
+	u.nextImage = max(u.nextImage, len(u.images)) + 1
+	key := fmt.Sprintf("[Image #%d]", u.nextImage)
+	texts := []string{u.editor.Text, u.savedDraft}
+	for _, q := range u.queued {
+		texts = append(texts, q.Draft, q.Text)
+	}
+	for _, paste := range u.pastes {
+		texts = append(texts, paste)
+	}
+	if !slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(s, key) }) {
+		return key
+	}
+	occupied := map[string]bool{}
+	for _, draft := range texts {
+		for _, marker := range imageMarker.FindAllString(draft, -1) {
+			occupied[marker] = true
+		}
+	}
+	for occupied[key] {
+		u.nextImage++
+		key = fmt.Sprintf("[Image #%d]", u.nextImage)
+	}
+	return key
+}
+
 func (u *app) recall(index int) {
+	// The submitted slots can still change if decoding fails. Keep their
+	// association with history until dispatch finalizes the message.
+	if parts := u.historyImages[index]; preparingImages(parts) || u.stagedSlots(parts) {
+		draft := u.history[index]
+		m := agent.Message{Text: draft, Images: parts}
+		if finalizeImages(&m, &draft) {
+			u.editor.Set(u.restorePrompt(draft, m.Images))
+		} else {
+			u.editor.Set("")
+		}
+		return
+	}
 	if attachments, ok := u.historyImages[index]; ok {
 		// Draft bindings live until the session switches. Resolve only on
 		// first recall, without modifying the visible conversation.
@@ -746,6 +852,10 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 	// includes images from paths. Never open an arbitrary URL or path.
 	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(body) {
 		for i, key := range keys {
+			if pending, ok := attachments[i]["image_url"].(pendingImage); ok && string(pending) == key {
+				bindings[key] = key
+				continue
+			}
 			ref := attachments[i].String("image_url")
 			if ref != "" && u.images[key] == ref {
 				bindings[key] = key
@@ -788,35 +898,46 @@ func (u *app) compose(v string) agent.Message {
 	m := agent.Message{Text: v}
 	v = unquoted(v)
 	seen := map[string]bool{}
-	add := func(url string) {
-		if len(m.Images) == maxAttachments {
-			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
-			return
+	// A pending candidate might still fail. Capture at most one spare set
+	// now, rather than reopening changed files after a resize fails.
+	full := func() bool {
+		if len(seen) == 2*maxAttachments {
+			u.show(fmt.Sprintf("Only the first %d image candidates were considered.", len(seen)))
+			return true
 		}
-		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
+		if readyCount(m.Images) == maxAttachments {
+			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
+			return true
+		}
+		return false
 	}
 	for _, marker := range imageMarker.FindAllString(v, -1) {
-		if url := u.images[marker]; url != "" && !seen[marker] {
-			add(url)
-			seen[marker] = true
+		url, bound := u.images[marker]
+		if !bound || seen[marker] {
+			continue
 		}
+		if full() {
+			break
+		}
+		seen[marker] = true
+		m.Images = append(m.Images, u.pastePart(marker, url))
 	}
 	for _, raw := range imageName.FindAllString(v, -1) {
 		path := u.imagePath(raw)
 		if path == "" || seen[path] {
 			continue
 		}
-		seen[path] = true
-		b, err := model.ReadImage(path, model.ImageMax)
-		if err == nil {
-			b, err = model.Prepare(b, u.c.ImageLimit)
+		if full() {
+			break
 		}
+		seen[path] = true
+		part, err := u.pathImage(path, raw, m.Images)
 		if err != nil {
 			u.say(raw + " was not attached (" + err.Error() + ")")
 			continue
 		}
-		add(model.DataURL(b))
-		if len(m.Images) == maxAttachments {
+		m.Images = append(m.Images, part)
+		if readyCount(m.Images) == maxAttachments {
 			break
 		}
 	}

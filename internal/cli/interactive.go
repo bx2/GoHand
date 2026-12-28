@@ -35,6 +35,7 @@ type event struct {
 type queuedMessage struct {
 	Draft string
 	agent.QueuedInput
+	following []agent.ShellOutput // shared shell results waiting behind this draft
 }
 
 type app struct {
@@ -100,12 +101,17 @@ type app struct {
 	historyImages                           map[int][]Item
 	savedDraft                              string
 	historyAt                               int
+	historyGap                              bool // selected paste was rejected; Down visits its successor
 	pastes, images                          map[string]string
 	nextPaste, nextImage                    int
 	commands                                []choice
 	menu                                    []choice
 	menuAt, replace                         int
 	queued                                  []queuedMessage
+	uploads                                 []*imageUpload
+	imagesReady                             chan struct{}
+	starting                                bool // preparing the first prompt of an idle turn
+	leadingShell                            []agent.ShellOutput
 	files                                   []string
 	rows                                    []string
 	selection                               selection
@@ -216,6 +222,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.resetStreams()
 	u.output, u.tail, u.flash = "", "", ""
 	u.queued = nil
+	u.uploads = nil
 	u.resetWorkers()
 	u.panel = nil
 	u.searching = false
@@ -412,7 +419,7 @@ func (u *app) reloadHistory() {
 		}
 		index++
 	}
-	u.historyAt = len(u.history)
+	u.historyAt, u.historyGap = len(u.history), false
 	u.savedDraft = ""
 	u.sentImages = nil
 	u.layoutCache = layoutCache{}

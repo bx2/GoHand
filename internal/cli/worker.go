@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -85,9 +86,60 @@ func (u *app) commandResult(err error) queueAction {
 	return sendQueued
 }
 
+// Expanded paste or prompt text must not become executable when restored.
+func literalDraft(text string) string {
+	if strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/") {
+		return " " + text
+	}
+	return text
+}
+
 func (u *app) settleQueue(action queueAction) {
+	if action == sendQueued && u.staged() && !u.initialReady() {
+		u.waitForImages()
+		return
+	}
+	firstReady := u.initialReady()
+	u.starting = false
+	share := func(result agent.ShellOutput) {
+		if err := u.a.ShareShell(result); err != nil {
+			u.error(err)
+			action = restoreDraft
+		}
+		u.s = u.a.Session
+	}
+	if !u.quitting {
+		for _, result := range u.leadingShell {
+			share(result)
+		}
+	}
+	u.leadingShell = nil
+	// An idle submission starts a turn of its own. Leave later prompts and
+	// shared shell output in the inbox in their original interleaving.
+	if action == sendQueued && firstReady {
+		first := u.queued[0]
+		if u.a.Unqueue(first.ID) {
+			u.queued = slices.Delete(u.queued, 0, 1)
+			u.addUser(Item{"text": strings.TrimSpace(first.Draft), "attachments": first.Images})
+			u.startTurn(first.Message)
+			return
+		}
+	}
 	pending := u.a.TakePending()
+	queued := u.queued
+	u.discardPaths(queued)
 	u.queued = nil
+	// Interrupted before preparation: these never reached the inbox.
+	for _, q := range queued {
+		if q.ID == 0 {
+			if u.finalizeQueuedImages(&q) {
+				pending = append(pending, q.QueuedInput)
+			}
+			for _, result := range q.following {
+				pending = append(pending, agent.QueuedInput{Shell: &result})
+			}
+		}
+	}
 	if len(pending) == 0 || u.quitting {
 		return
 	}
@@ -103,28 +155,32 @@ func (u *app) settleQueue(action queueAction) {
 		}
 		// If the previous turn ended before its next model step, keep the
 		// result for the next prompt. Never let a failed save send the prompt.
-		if err := u.a.ShareShell(*m.Shell); err != nil {
-			u.error(err)
-			action = restoreDraft
-		}
-		u.s = u.a.Session
+		share(*m.Shell)
 	}
 	if len(lines) == 0 {
 		return
 	}
 	text := strings.Join(lines, "\n\n")
 	if action != sendQueued {
+		// Never turn a private command into part of a recovered prompt.
+		if commandDraft(u.editor.Text) {
+			for _, m := range messages {
+				u.keepLiveDraft(m.Images)
+			}
+			u.show("Kept command in input · ↑ or ctrl+r recalls interrupted prompts")
+			return
+		}
 		if u.editor.Text != "" {
 			text += "\n\n" + u.editor.Text
 		}
-		u.editor.Set(text)
+		u.editor.Set(literalDraft(text))
 		return
 	}
 	if images {
 		// Keep each caption and its captured bytes together. Queue the rest
 		// before starting the worker so the first call includes every message.
 		for _, m := range messages[1:] {
-			u.queue(m.Text, m)
+			u.queue(literalDraft(m.Text), m)
 		}
 		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
 		u.startTurn(messages[0])
