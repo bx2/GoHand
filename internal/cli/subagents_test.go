@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"gohand/internal/obj"
+	"gohand/internal/session"
 	"gohand/internal/termui"
 )
 
@@ -30,6 +32,101 @@ func TestSubagentActivity(t *testing.T) {
 	u.observe("agent_progress", Item{"id": "1", "status": "done"})
 	if got := view(); strings.Contains(got, "Agent 1") || !strings.Contains(got, "Agent 3") || strings.Contains(got, "more running") {
 		t.Fatal(got)
+	}
+}
+
+func TestWorkerViewCache(t *testing.T) {
+	u := screenApp(t)
+	s := session.Session{Path: t.TempDir()}
+	add := func(kind string, e Item) {
+		t.Helper()
+		if err := s.Append(kind, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frame := func() string {
+		rows, _, _ := u.frame()
+		return visibleLines(rows)
+	}
+	add("user", Item{"text": "shared", "context_only": true})
+	add("user", Item{"text": "first"})
+	add("assistant", Item{"text": "**original** reply"})
+	v := &workerView{id: "selected", path: s.Path, input: termui.Panel{Prompt: true, WrapInput: true}}
+	u.view = v
+	v.refresh("running")
+	if got := frame(); !strings.Contains(got, "shared") || !strings.Contains(got, "original reply") {
+		t.Fatal(got)
+	}
+	rows, reply := &v.rows[0], &v.markdown.replies[2].rows[0]
+	add("model_call", Item{"model": "worker"})
+	u.observe("agent_progress", Item{"id": v.id, "status": "done"})
+	u.workerKey(termui.Paste + "draft")
+	if got := frame(); !strings.Contains(got, "draft") || !strings.Contains(got, "done") || &v.rows[0] != rows {
+		t.Fatal("draft/status update rebuilt the worker history", got)
+	}
+	add("tool_call", Item{"name": "spawn_agent", "args": Item{"task": "nested"}})
+	u.observe("agent_progress", Item{"id": "other", "status": "running"})
+	if got := frame(); strings.Contains(got, "nested") || v.status != "done" {
+		t.Fatal("unrelated progress refreshed the open worker", got)
+	}
+	u.workerEvents = []event{{kind: "agent_progress", data: Item{"id": v.id, "status": "running"}}}
+	u.flushWorkers()
+	if got := frame(); !strings.Contains(got, "spawn_agent") || &v.markdown.replies[2].rows[0] != reply {
+		t.Fatal("late append lost the cached reply or folded an agent call", got)
+	}
+	add("rewind", Item{"users": 0})
+	add("user", Item{"text": "second"})
+	add("assistant", Item{"text": "replacement"})
+	add("finish", Item{"outcome": "replied"})
+	v.refresh("done")
+	if got := frame(); !strings.Contains(got, "replacement") || strings.Contains(got, "original") || !strings.Contains(got, "shared") {
+		t.Fatal("same-length rewind left stale rows", got)
+	}
+	defer palette(false)
+	for _, change := range []func(){
+		func() { u.screen.Width /= 2 }, func() { u.screen.Height-- },
+		func() { u.c.Dir = t.TempDir() }, func() { palette(true) },
+	} {
+		before := &v.rows[0]
+		change()
+		if got := frame(); !strings.Contains(got, "replacement") || &v.rows[0] == before {
+			t.Fatal("screen, directory or palette change reused stale layout", got)
+		}
+	}
+}
+
+func TestWorkerLayoutPrefix(t *testing.T) {
+	u := screenApp(t)
+	v := &workerView{input: termui.Panel{Prompt: true}}
+	u.view = v
+	call := func(id string) Item {
+		return Item{"type": "tool_call", "id": id, "name": "bash", "args": Item{"command": "cat " + id}}
+	}
+	result := func(id string) Item {
+		return Item{"type": "tool_result", "id": id, "name": "bash", "result": "missing " + id + "\n[exit 1, 0.1s]"}
+	}
+	for i, e := range []Item{
+		{"type": "user", "text": "first"},
+		{"type": "assistant", "text": "one"}, {"type": "assistant", "text": "two"},
+		call("a"), result("a"), call("b"), call("c"),
+		{"type": "notice", "text": "interleaved"}, result("c"), result("b"),
+		{"type": "tool_call", "name": "session_search", "id": "search"},
+		{"type": "tool_result", "id": "search", "result": "found"},
+		call("pending"), {"type": "interrupt"}, result("pending"),
+		{"type": "user", "text": "next", "timestamp": "2026-01-01T10:00:00Z"},
+		{"type": "assistant", "text": "**new** reply"}, {"type": "notice", "text": "done"},
+		{"type": "finish", "outcome": "replied", "timestamp": "2026-01-01T10:00:13Z"},
+	} {
+		v.log = append(v.log, e)
+		u.frame()
+		fresh := &app{log: v.log}
+		fresh.screen.Width, fresh.screen.Height = u.screen.Width, u.screen.Height
+		if want := fresh.layoutHistory(false).rows; !slices.Equal(v.rows, want) {
+			t.Fatalf("after event %d: got %q, want %q", i, v.rows, want)
+		}
+	}
+	if v.prefix.events != len(v.log)-1 {
+		t.Fatal("finished commands kept invalidating earlier rows", v.prefix.events)
 	}
 }
 

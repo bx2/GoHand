@@ -61,7 +61,12 @@ func (s Session) Prompts() []string {
 // references for marker-bearing prompts, not the contents of image blobs.
 func (s Session) readTimeline(render bool) (Timeline, error) {
 	var t Timeline
-	err := s.conversation(func(line []byte) {
+	err := s.conversation(t.replay(render))
+	return t, err
+}
+
+func (t *Timeline) replay(render bool) func([]byte) {
+	return func(line []byte) {
 		var e timelineRecord
 		if json.Unmarshal(line, &e) != nil {
 			return // tolerate torn log entries as in visit
@@ -70,11 +75,11 @@ func (s Session) readTimeline(render bool) (Timeline, error) {
 		case "rewind":
 			if e.Users >= 0 && e.Users < len(t.Turns) {
 				at := t.Turns[e.Users]
-				t.Turns = t.Turns[:e.Users]
-				t.prompts = t.prompts[:at.prompt]
-				t.keys = t.keys[:at.event]
+				t.Turns = slices.Delete(t.Turns, e.Users, len(t.Turns))
+				t.prompts = slices.Delete(t.prompts, at.prompt, len(t.prompts))
+				t.keys = slices.Delete(t.keys, at.event, len(t.keys))
 				if render {
-					t.visible = t.visible[:at.event]
+					t.visible = slices.Delete(t.visible, at.event, len(t.visible))
 				}
 			}
 			return
@@ -111,6 +116,5 @@ func (s Session) readTimeline(render bool) (Timeline, error) {
 			t.prompts = append(t.prompts, e.Text)
 		}
 		t.keys = append(t.keys, e.eventKey)
-	})
-	return t, err
+	}
 }

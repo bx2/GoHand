@@ -329,6 +329,20 @@ func quietCheckEnd(events []Item, start int, busy bool) int {
 }
 
 func (u *app) layoutHistory(foldAgents bool) timeline {
+	return u.layoutFrom(foldAgents, nil)
+}
+
+// Only the worker view can resume with just the displayed rows: it doesn't
+// use selection, image placements, paragraph anchors or folded agent groups.
+type workerPrefix struct {
+	events  int
+	rows    []string
+	last    string
+	inTurn  bool
+	started time.Time
+}
+
+func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 	w := u.screen.Width
 	t := timeline{width: w}
 	if !u.expanded {
@@ -355,7 +369,20 @@ func (u *app) layoutHistory(foldAgents bool) timeline {
 	}
 	quietUntil := 0
 	links := linkCommands(u.log, outcomes)
-	for pos := 0; pos < len(u.log); pos++ {
+	first, pending := 0, len(u.log)
+	if prefix != nil {
+		first, started = prefix.events, prefix.started
+		t.rows, t.last, t.inTurn = prefix.rows, prefix.last, prefix.inTurn
+		for _, pos := range links.pending {
+			pending = min(pending, pos)
+		}
+	}
+	for pos := first; pos < len(u.log); pos++ {
+		// A result can change an earlier pending command, and a new command
+		// can extend the final group. Resume before either affected group.
+		if prefix != nil && pos <= pending {
+			*prefix = workerPrefix{pos, t.rows, t.last, t.inTurn, started}
+		}
 		e := u.log[pos]
 		body := e.String("text")
 		if pos < quietUntil && (e["type"] == "tool_call" || e["type"] == "tool_result" || e["type"] == "reasoning" || e["type"] == "compaction" || e.Bool("check_notice")) {
@@ -469,6 +496,10 @@ func (u *app) layoutHistory(foldAgents bool) timeline {
 		case "notice":
 			t.note(body, dim)
 		}
+	}
+	if prefix != nil {
+		// The tail may have grown into a new backing array.
+		prefix.rows = t.rows[:len(prefix.rows)]
 	}
 	return t
 }
