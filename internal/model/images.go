@@ -95,13 +95,18 @@ func imageURL(p Item) string {
 	return p.String("path")
 }
 
-func imagePart(provider string, p Item, link string) Item {
+func imageDetail(p Item) string {
 	detail := p.String("detail")
 	if d := p.Get("image_url").String("detail"); d != "" {
 		detail = d
 	}
+	return detail
+}
+
+func imagePart(provider string, p Item, link string) Item {
+	detail := imageDetail(p)
 	opts := Item{}
-	if slices.Contains([]string{"high", "low", "auto"}, detail) {
+	if slices.Contains([]string{"high", "low", "auto"}, detail) || provider == config.Responses && detail == "original" {
 		opts["detail"] = detail
 	}
 	if provider == config.Responses {
@@ -184,11 +189,7 @@ func local(c config.Config, home, raw string) ([]byte, error) {
 		}
 		rel, err := filepath.Rel(root, target)
 		if err == nil && filepath.IsLocal(rel) && rel != "." {
-			limit := ImageMax
-			if c.ImageLimit > 0 {
-				limit = min(limit, c.ImageLimit)
-			}
-			return ReadImage(target, limit)
+			return ReadImage(target, ImageMax)
 		}
 	}
 	return nil, errors.New("image is outside the working, attachment and temporary directories.")
@@ -221,17 +222,34 @@ func Capture(c config.Config, home string, items []Item) []Item {
 }
 
 func Outgoing(provider, home string, items []Item) []Item {
-	return outgoing(provider, home, items, nil)
+	return outgoing(config.Config{Provider: provider}, home, items, nil)
 }
 
-func outgoing(provider, home string, items []Item, refs map[string]files.Version) []Item {
-	cache := map[string]string{}
-	return replaceImages(provider, items, func(_ Item, raw string) (string, error) {
+func outgoing(c config.Config, home string, items []Item, refs map[string]files.Version) []Item {
+	type cacheKey struct {
+		hash     string
+		original bool
+	}
+	cache := map[cacheKey]string{}
+	return replaceImages(c.Provider, items, func(part Item, raw string) (string, error) {
+		original := c.Provider == config.Responses && imageDetail(part) == "original"
 		hash, ok := snapshotHash(raw)
 		if !ok {
-			return "", nil
+			if !strings.HasPrefix(raw, "data:image/") {
+				return "", nil
+			}
+			data, err := inlineImage(raw)
+			if err != nil {
+				return "", nil
+			}
+			prepared, err := prepareImage(data, c.ImageLimit, original)
+			if err != nil || bytes.Equal(data, prepared) {
+				return "", err
+			}
+			return DataURL(prepared), nil
 		}
-		if link := cache[hash]; link != "" {
+		key := cacheKey{hash, original}
+		if link := cache[key]; link != "" {
 			return link, nil
 		}
 		// Record the version *before* validation. A failed read or concurrent
@@ -247,8 +265,12 @@ func outgoing(provider, home string, items []Item, refs map[string]files.Version
 			}
 			return "", err
 		}
-		cache[hash] = DataURL(b)
-		return cache[hash], nil
+		b, err = prepareImage(b, c.ImageLimit, original)
+		if err != nil {
+			return "", err
+		}
+		cache[key] = DataURL(b)
+		return cache[key], nil
 	})
 }
 
