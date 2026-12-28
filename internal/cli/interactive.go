@@ -84,6 +84,7 @@ type app struct {
 	events    chan event
 	foreground
 	quitting, remindersPaused               bool
+	reminderRetry                           time.Time
 	log                                     []Item
 	live, reasoning, activity, tail, output string
 	started, lastEsc, flashUntil            time.Time
@@ -204,6 +205,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "reasoning_effort")
 	u.a, u.s = a, a.Session
 	u.remindersPaused = false
+	u.reminderRetry = time.Time{}
 	u.useModel(c)
 	u.estimate, u.bodyLines = a.Estimate, 0
 	u.signIn = signInLabel(c)
@@ -434,7 +436,7 @@ func (u *app) startReminders() bool {
 	// Only the idle UI owns the agent. RunTurn rechecks the deadline under
 	// the writer lock, in case another terminal already handled it.
 	if u.busy() || u.a == nil || u.quitting || u.ctx.Err() != nil || u.remindersPaused || u.levelSave != nil ||
-		u.panel != nil || u.view != nil || u.searching || u.editor.Text != "" || len(u.queued) != 0 {
+		u.panel != nil || u.view != nil || u.searching || time.Now().Before(u.reminderRetry) || len(u.queued) != 0 {
 		return false
 	}
 	if !u.a.Session.State.Due(time.Now()) {
@@ -442,7 +444,9 @@ func (u *app) startReminders() bool {
 	}
 	turn := cliTurn(u.c, agent.Message{})
 	turn.Reminders = true
+	scroll := u.scroll
 	u.runTurn(turn)
+	u.scroll = scroll
 	return true
 }
 
@@ -454,6 +458,9 @@ func (u *app) runTurn(turn agent.Turn) {
 	a, c := u.a, u.c
 	u.work("Thinking", func(ctx context.Context) completion {
 		result := a.RunTurn(ctx, turn)
+		if result.Status == "deferred" {
+			return func() queueAction { u.reminderRetry = time.Now().Add(5 * time.Second); return sendQueued }
+		}
 		if result.Status == "silent" {
 			return func() queueAction { return sendQueued }
 		}

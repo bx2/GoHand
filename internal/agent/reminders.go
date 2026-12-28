@@ -11,7 +11,7 @@ import (
 )
 
 var reminderTools = []Item{
-	{"type": "function", "name": "remind_self", "description": "Proactively schedule a one-time follow-up on unfinished work before ending your turn. Use a short task key; the same key replaces a pending check. Omit both after_s and message to cancel that key. Runs when this terminal session is idle or resumed, not while closed.", "parameters": Item{"type": "object", "properties": Item{"key": Item{"type": "string"}, "after_s": Item{"type": "integer", "minimum": 1, "maximum": 86400}, "message": Item{"type": "string"}}, "required": []string{"key"}, "additionalProperties": false}},
+	{"type": "function", "name": "remind_self", "strict": false, "description": "Proactively schedule a one-time follow-up on unfinished work before ending your turn. Use a short task key; the same key replaces a pending check. Omit both after_s and message to cancel that key. Runs when this terminal session is idle or resumed, not while closed.", "parameters": Item{"type": "object", "properties": Item{"key": Item{"type": "string"}, "after_s": Item{"type": "integer", "minimum": 1, "maximum": 86400}, "message": Item{"type": "string"}}, "required": []string{"key"}, "additionalProperties": false}},
 	{"type": "function", "name": "end_turn_silently", "description": "Only on an automatic reminder check with nothing meaningful to report. Schedule another check first if work is unfinished. Call this last, without text.", "parameters": Item{"type": "object", "properties": Item{}, "additionalProperties": false}},
 }
 
@@ -40,6 +40,7 @@ func (a *Agent) schedule(args Item) string {
 // reminder text out of developer instructions and the person's prompt history.
 func (a *Agent) beginChecks(now time.Time) {
 	m := &a.Session.State
+	a.record("reminder_start", nil)
 	var pending []session.Reminder
 	for _, r := range m.Reminders {
 		if r.At.After(now) {

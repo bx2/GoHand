@@ -82,7 +82,7 @@ func (s Session) readTimeline(render bool) (Timeline, error) {
 			if e.Outcome == "interrupted" {
 				return
 			}
-		case "user", "assistant", "reasoning", "tool_call", "tool_result", "context_edit", "interrupt", "compaction", "shell":
+		case "reminder_start", "user", "assistant", "reasoning", "tool_call", "tool_result", "context_edit", "interrupt", "compaction", "shell":
 		default:
 			return
 		}

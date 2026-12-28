@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"gohand/internal/model"
 	"gohand/internal/obj"
 	"gohand/internal/session"
 )
@@ -90,5 +91,35 @@ func TestReminderSafety(t *testing.T) {
 	a.Terminal = false
 	if strings.Contains(obj.Compact(a.request().Tools), "remind_self") {
 		t.Fatal("headless reminder tool")
+	}
+}
+
+func TestReminderJournalBeforeCheckpoint(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	for i, args := range []Item{{"key": "run", "after_s": 60, "message": "check"}, {"key": "run"}} {
+		if err := a.beginTools(false); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.tool(t.Context(), model.Call{ID: "id", Name: "remind_self", Args: args}, 1, true); err != nil {
+			t.Fatal(err)
+		}
+		restored, err := session.Open(a.Session.Path)
+		if err != nil || len(restored.State.Reminders) != 1-i {
+			t.Fatal(err, restored.State.Reminders)
+		}
+	}
+}
+
+func TestReminderVisibleTextStillNotifies(t *testing.T) {
+	a, _ := conversation(t, nil, []Item{say("started")}, []Item{say("failure detected"), reminderCall("1", "end_turn_silently", Item{})})
+	defer a.Close()
+	submit(t, a, "monitor")
+	a.Session.State.Reminders = []session.Reminder{{Key: "job", At: time.Now(), Message: "check"}}
+	if err := a.saveStatus("idle"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.RunTurn(t.Context(), Turn{Reminders: true}); got.Status != "replied" || got.Summary != "failure detected" {
+		t.Fatal(got)
 	}
 }

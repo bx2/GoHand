@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
+	"gohand/internal/files"
 	"gohand/internal/model"
 )
 
@@ -32,6 +34,9 @@ func (a *Agent) RunTurn(ctx context.Context, turn Turn) Outcome {
 		result = a.submit(ctx, turn)
 		return nil
 	})
+	if turn.Reminders && errors.Is(err, files.ErrBusy) {
+		return Outcome{Status: "deferred"}
+	}
 	if err != nil {
 		return failed(err)
 	}

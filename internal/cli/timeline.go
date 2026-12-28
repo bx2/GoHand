@@ -335,6 +335,8 @@ func (u *app) layoutHistory(foldAgents bool) timeline {
 		switch e.String("type") {
 		case "command":
 			t.message(body, false)
+		case "reminder_start":
+			started, _ = time.Parse(time.RFC3339Nano, e.String("timestamp"))
 		case "user":
 			if e.Bool("context_only") {
 				continue

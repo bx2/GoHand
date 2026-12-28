@@ -135,7 +135,12 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 	}
 	a.items = append(a.items, model.ImageToolResult(a.Config.Provider, call.ID, result, image))
 	info["result"] = result
-	a.record("tool_result", info.With(Item{"bash_calls": m.Bash}))
+	journal := info.With(Item{"bash_calls": m.Bash})
+	// The result and the new schedule must survive a crash together.
+	if name == "remind_self" {
+		journal["state"] = session.State{Reminders: m.Reminders}
+	}
+	a.record("tool_result", journal)
 	a.notify("tool_end", data.With(info))
 	return a.issue
 }

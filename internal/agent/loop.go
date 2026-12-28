@@ -185,6 +185,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 	m := &a.Session.State
 	c := a.Config
 	first := m.Turn
+	var visibleReply string
 	empty, silent, sent := 0, 0, 0
 	since := time.Now()
 	compacted := false
@@ -316,6 +317,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		empty = 0
 		if strings.TrimSpace(r.Text) != "" {
+			visibleReply = r.Text
 			silent, sent = 0, 0
 			since = time.Now()
 		} else {
@@ -368,6 +370,9 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if a.silentEnd {
 			a.silentEnd = false
 			if r.Status != "incomplete" && !a.hasPending() {
+				if visibleReply != "" {
+					return Outcome{"replied", visibleReply}
+				}
 				return Outcome{Status: "silent"}
 			}
 		}

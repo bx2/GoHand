@@ -323,6 +323,9 @@ func (s *Session) apply(e metadata) {
 		s.State.Tools++
 	case "tool_result":
 		s.State.Bash = max(s.State.Bash, e.Bash)
+		if e.State != nil {
+			s.State.Reminders = e.State.Reminders
+		}
 	case "tool_batch", "checkpoint", "finish", "fork":
 		if e.State != nil {
 			workers := s.State.Workers

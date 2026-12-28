@@ -32,10 +32,7 @@ func TestIdleReminderStaleAfterRefresh(t *testing.T) {
 	u := reminderApp(t, "http://127.0.0.1:1")
 	defer u.interrupt()
 	u.editor.Set("draft")
-	if u.startReminders() || u.editor.Text != "draft" {
-		t.Fatal("started over draft")
-	}
-	u.editor.Set("")
+	u.scroll = 7
 	u.panel = &termui.Panel{}
 	if u.startReminders() {
 		t.Fatal("started over panel")
@@ -51,6 +48,9 @@ func TestIdleReminderStaleAfterRefresh(t *testing.T) {
 	before := len(u.log)
 	if !u.startReminders() || !u.busy() || u.startReminders() {
 		t.Fatal("expected exactly one foreground turn")
+	}
+	if u.editor.Text != "draft" || u.scroll != 7 {
+		t.Fatal("disturbed draft or scroll")
 	}
 	u.editor.Set("new draft")
 	u.observe("text", Item{"delta": "transient"})
@@ -76,9 +76,14 @@ func TestReminderWriterFailureDoesNotSpin(t *testing.T) {
 		t.Fatal("expected due reminder")
 	}
 	finishImageTurn(t, u)
-	if !u.a.Session.State.Due(time.Now()) || u.startReminders() {
-		t.Fatal("expected failed reminder to remain pending without retrying")
+	if !u.a.Session.State.Due(time.Now()) || !u.reminderRetry.After(time.Now()) || u.startReminders() {
+		t.Fatal("expected backoff while locked")
 	}
+	u.reminderRetry = time.Time{}
+	if !u.startReminders() {
+		t.Fatal("did not retry")
+	}
+	finishImageTurn(t, u)
 }
 
 func TestReminderReplyNotifiesWithoutUserPrompt(t *testing.T) {
