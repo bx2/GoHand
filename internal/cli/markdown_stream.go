@@ -173,7 +173,7 @@ type tablePreview struct {
 	header string
 }
 
-// A pipe-led continuation can't interrupt the table or define references.
+// With a pipe-led header, more pipe-led rows can't interrupt the table.
 // Let Goldmark parse just those lines with the previous column widths.
 func (m *markdownCache) extendTable(body string) bool {
 	p := &m.stream.table

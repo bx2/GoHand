@@ -143,6 +143,17 @@ func TestMarkdownStreamTableSelectionFallback(t *testing.T) {
 	}
 }
 
+func TestMarkdownStreamTableBecomesReference(t *testing.T) {
+	screenApp(t)
+	for _, indent := range []string{"", "  "} {
+		var m markdownCache
+		body := indent + "[Label | ID\n---|---\n| apple | 1 |\n"
+		checkPreview(t, &m, body, body, 50)
+		body += "|]: x\n"
+		checkPreview(t, &m, body, body, 50)
+	}
+}
+
 func TestMarkdownStreamTableLinks(t *testing.T) {
 	screenApp(t)
 	const head = "| Link | Index |\n|---|---|\n| [one](https://one.test) | 1 |\n"

@@ -244,6 +244,11 @@ type tableText struct {
 // alignment line. Squeezed columns depend on the distribution of all rows.
 // Build this before consume advances through the lines and cells.
 func (g *tableText) previewHeader(t *gfm.Table, src []byte) string {
+	// Without a leading pipe, a later row could complete a multiline
+	// reference definition that started in the header instead.
+	if pos := t.FirstChild().Pos(); pos < 0 || pos >= len(src) || src[pos] != '|' {
+		return ""
+	}
 	first := t.FirstChild().NextSibling()
 	if first == nil || first.Pos() <= 0 || src[first.Pos()-1] != '\n' || bytes.Contains(src, []byte("&#")) {
 		return ""
