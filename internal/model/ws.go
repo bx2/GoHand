@@ -25,11 +25,11 @@ func (m Steer) user() Item {
 	return User(config.Responses, append([]Item{Input(m.Text)}, m.Images...))
 }
 
-func (m Steer) input() any {
+func (m Steer) input(r Request) any {
 	if len(m.Images) == 0 {
 		return m.Text
 	}
-	return []Item{m.user()}
+	return outgoing(r.Config, r.Home, []Item{m.user()}, nil)
 }
 
 // Only the exchange goroutine writes to the socket. Never block the terminal
@@ -115,7 +115,7 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 		case m := <-send:
 			steered = true
 			ws.SetWriteDeadline(time.Now().Add(min(timeout, 30*time.Second)))
-			if err := ws.WriteJSON(Item{"type": "response.steer", "previous_response_id": id, "input": m.input()}); err != nil {
+			if err := ws.WriteJSON(Item{"type": "response.steer", "previous_response_id": id, "input": m.input(r)}); err != nil {
 				// The reader may still deliver the original response. Don't try
 				// to reuse a WebSocket after a failed write.
 				cl.Steering.set(nil)

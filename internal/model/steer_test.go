@@ -56,7 +56,7 @@ func TestImageSteerMixedAcks(t *testing.T) {
 			ws.WriteJSON(Item{"type": "response.steer.accepted", "steer": Item{"id": id, "previous_response_id": "parent"}})
 		}
 		ws.WriteJSON(completed("parent"))
-		ws.WriteJSON(Item{"type": "response.steer.failed", "steer": Item{"id": "a", "previous_response_id": "parent", "input": first.input()}})
+		ws.WriteJSON(Item{"type": "response.steer.failed", "steer": Item{"id": "a", "previous_response_id": "parent", "input": first.input(Request{Config: config.Config{Provider: config.Responses}})}})
 		ws.WriteJSON(Item{"type": "response.created", "response": Item{"id": "successor"}})
 		ws.WriteJSON(completed("successor", Assistant(config.Responses, "ok")))
 	}))

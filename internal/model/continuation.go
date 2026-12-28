@@ -53,6 +53,7 @@ func handshakeScope(endpoint, id, kind string, headers http.Header) socketScope 
 
 type socketKey struct {
 	socketScope
+	imageLimit    int
 	keepReasoning bool
 	settings      [sha256.Size]byte
 }
@@ -189,7 +190,7 @@ func (r Request) socketCreate(scope socketScope) (Item, socketKey, error) {
 		return nil, socketKey{}, err
 	}
 	key := socketKey{
-		socketScope: scope, keepReasoning: r.Config.KeepReasoning,
+		socketScope: scope, imageLimit: r.Config.ImageLimit, keepReasoning: r.Config.KeepReasoning,
 		settings: sha256.Sum256(settings),
 	}
 	create["input"] = body["input"]
@@ -251,7 +252,7 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 		if refs == nil {
 			refs = make(map[string]files.Version)
 		}
-		create["input"] = outgoing(r.Config.Provider, r.Home, send, refs)
+		create["input"] = outgoing(r.Config, r.Home, send, refs)
 		payload, err := obj.JSON(create, "")
 		if err != nil {
 			if s != nil {
