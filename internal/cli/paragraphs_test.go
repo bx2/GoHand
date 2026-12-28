@@ -159,7 +159,7 @@ func TestAnchoredParagraphClicks(t *testing.T) {
 	u.screen.Width, u.screen.Height, u.screen.Mouse = 36, 35, true
 	u.observe("text", Item{"delta": "[#] First."})
 	u.frame()
-	u.observe("assistant", Item{"anchored": true, "text": "[#1v1] **First.**\n\n[#1v2] Second paragraph that wraps across multiple rows.\n\nUnmarked."})
+	u.observe("assistant", Item{"anchored": true, "text": "[#A00/v1] **First.**\n\n[#A00/v2] Second paragraph that wraps across multiple rows.\n\nUnmarked."})
 	u.editor.Set("draft")
 	u.editor.At = 2
 	u.frame()
@@ -171,7 +171,7 @@ func TestAnchoredParagraphClicks(t *testing.T) {
 	if got := ansi.Strip(layout.rows[ps[0].first]); got != "A00 First." {
 		t.Fatalf("gutter: %q", got)
 	}
-	for i, want := range []string{"dr[A00v1]aft", "dr[A00v2]aft", "> Unmarked.\n\ndraft"} {
+	for i, want := range []string{"dr[A00/v1]aft", "dr[A00/v2]aft", "> Unmarked.\n\ndraft"} {
 		x, y := 1, ps[i].end-1-u.selection.top
 		if i == 1 {
 			x = 7 // continuation row
@@ -194,10 +194,10 @@ func TestAnchoredParagraphSelection(t *testing.T) {
 	u, clipboard := mouseApp(t)
 	u.screen.Width = 32
 	const prose = "Café with enough words to wrap across multiple rows."
-	u.observe("assistant", Item{"anchored": true, "text": "[#1v1] " + prose + "\n\n```\n[#123v2] literal\n```\n\n[#123v2] Last."})
+	u.observe("assistant", Item{"anchored": true, "text": "[#A00/v1] " + prose + "\n\n```\n[#B22/v2] literal\n```\n\n[#B22/v2] Last."})
 	u.frame()
 	layout := u.layoutCache.frame
-	if len(layout.paragraphs) != 3 || !strings.HasPrefix(visibleLines(layout.rows), "A00 Café") || !strings.HasSuffix(visibleLines(layout.rows), "B22 Last.") || !strings.Contains(visibleLines(layout.rows), "[#123v2] literal") {
+	if len(layout.paragraphs) != 3 || !strings.HasPrefix(visibleLines(layout.rows), "A00 Café") || !strings.HasSuffix(visibleLines(layout.rows), "B22 Last.") || !strings.Contains(visibleLines(layout.rows), "[#B22/v2] literal") {
 		t.Fatal(visibleLines(layout.rows))
 	}
 	p := layout.paragraphs[0]
@@ -213,11 +213,11 @@ func TestAnchoredParagraphSelection(t *testing.T) {
 
 func TestAnchorRequiresCanonicalEvent(t *testing.T) {
 	u := screenApp(t)
-	const body = "[#1v1] First.\n\n[#] Raw.\n\n[#2] Unversioned."
+	const body = "[#A00/v1] First.\n\n[#] Raw.\n\n[#A01] Unversioned."
 	for _, enabled := range []bool{false, true, false} {
 		reply := u.markdown.completed(0, body, 50, enabled)
 		shown := visibleLines(reply.rows)
-		if strings.Contains(shown, "[#1v1]") == enabled || !strings.Contains(shown, "[#] Raw.") || !strings.Contains(shown, "[#2] Unversioned.") {
+		if strings.Contains(shown, "[#A00/v1]") == enabled || !strings.Contains(shown, "[#] Raw.") || !strings.Contains(shown, "[#A01] Unversioned.") {
 			t.Fatal(enabled, shown)
 		}
 	}
@@ -226,7 +226,7 @@ func TestAnchorRequiresCanonicalEvent(t *testing.T) {
 func TestMixedAnchorAndQuoteClicks(t *testing.T) {
 	u := sessionApp(t, "http://127.0.0.1:1")
 	u.screen.Width, u.screen.Height, u.screen.Mouse = 60, 35, true
-	u.observe("assistant", Item{"text": "[#1v1] Idea.\n\n[Image #1]", "anchored": true})
+	u.observe("assistant", Item{"text": "[#A00/v1] Idea.\n\n[Image #1]", "anchored": true})
 	u.frame()
 	for _, first := range []int{0, 1} {
 		u.editor.Set("")
@@ -238,7 +238,7 @@ func TestMixedAnchorAndQuoteClicks(t *testing.T) {
 				mouseAt(u, "up", 5, y)
 			}
 		}
-		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || !strings.Contains(msg.Text, "> [Image #1]") || !strings.Contains(msg.Text, "[A00v1]") {
+		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || !strings.Contains(msg.Text, "> [Image #1]") || !strings.Contains(msg.Text, "[A00/v1]") {
 			t.Fatal(u.editor.Text, msg)
 		}
 	}
@@ -246,12 +246,12 @@ func TestMixedAnchorAndQuoteClicks(t *testing.T) {
 
 func TestAnchorMarkerIsolation(t *testing.T) {
 	u := screenApp(t)
-	reply := u.markdown.completed(0, "&#1;#1v1 Literal\n\n[#1v1] Actual", 50, true)
-	if len(reply.refs) != 1 || reply.refs[len(reply.rows)-1] != "A00v1" || reply.refs[0] != "" {
+	reply := u.markdown.completed(0, "&#1;A00/v1 Literal\n\n[#A00/v1] Actual", 50, true)
+	if len(reply.refs) != 1 || reply.refs[len(reply.rows)-1] != "A00/v1" || reply.refs[0] != "" {
 		t.Fatal(reply.rows, reply.refs)
 	}
 	// An empty rendered first paragraph is trimmed. Never transfer its ID.
-	empty := u.markdown.appendMarkedRows(renderedReply{}, "tag#1v1 \n\nPlain", nil, anchors.Parse("[#1v1] x"), "tag")
+	empty := u.markdown.appendMarkedRows(renderedReply{}, "tagA00/v1 \n\nPlain", nil, anchors.Parse("[#A00/v1] x"), "tag")
 	if len(empty.refs) != 0 {
 		t.Fatal(empty)
 	}
@@ -261,23 +261,23 @@ func TestAnchorGutterWidth(t *testing.T) {
 	u := screenApp(t)
 	const body = "Words long enough to wrap across several lines.\n\n```\nexample\n```"
 	plain := u.markdown.lines(0, body, 16)
-	for id, label := range map[string]string{"1": "A00", "100": "A99", "101": "B00", "1000": "J99", "2600": "Z99", "2601": "A0A", "33696": "ZZZ"} {
-		reply := u.markdown.completed(1, "[#"+id+"v2] "+body, 16, true)
+	for _, label := range []string{"A00", "A99", "B00", "J99", "Z99", "A0A", "ZZZ"} {
+		reply := u.markdown.completed(1, "[#"+label+"/v2] "+body, 16, true)
 		var frame timeline
 		frame.reply(reply)
 		width := 4
 		if visibleLines(reply.rows) != visibleLines(plain.rows) {
-			t.Fatalf("%s changed wrapping: %q", id, reply.rows)
+			t.Fatalf("%s changed wrapping: %q", label, reply.rows)
 		}
 		if frame.runs[0].col != width || !strings.HasPrefix(ansi.Strip(frame.rows[0]), label+" Words") {
-			t.Fatal(id, visibleLines(frame.rows))
+			t.Fatal(label, visibleLines(frame.rows))
 		}
 	}
 }
 
 func TestAnchorExhaustion(t *testing.T) {
 	u := screenApp(t)
-	reply := u.markdown.completed(0, "[#32v2] First.\n\n[#33697v1] Next.", 40, true)
+	reply := u.markdown.completed(0, "[#A31/v2] First.\n\nNext.", 40, true)
 	var frame timeline
 	frame.reply(reply)
 	if got := visibleLines(frame.rows); got != "A31 First.\n │\n │  Next." {
@@ -288,10 +288,10 @@ func TestAnchorExhaustion(t *testing.T) {
 func TestAnchorAtQuoteBoundary(t *testing.T) {
 	u := sessionApp(t, "http://127.0.0.1:1")
 	u.screen.Width, u.screen.Height, u.screen.Mouse = 60, 35, true
-	u.observe("assistant", Item{"text": "[#45v1] Idea.", "anchored": true})
+	u.observe("assistant", Item{"text": "[#A44/v1] Idea.", "anchored": true})
 	const before = "Café\n"
 	const quoted = "> [Image #1]"
-	for offset, want := range []string{"[A44v1]\n> [Image #1]", "> [A44v1] [Image #1]", "> [A44v1][Image #1]"} {
+	for offset, want := range []string{"[A44/v1]\n> [Image #1]", "> [A44/v1] [Image #1]", "> [A44/v1][Image #1]"} {
 		u.editor.Set(before + quoted)
 		u.editor.At = len(before) + offset
 		u.images = map[string]string{"[Image #1]": "private"}

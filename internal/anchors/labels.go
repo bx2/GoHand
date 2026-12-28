@@ -1,7 +1,6 @@
 package anchors
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -32,13 +31,8 @@ func label(id int) string {
 	return string([]byte{first, alphabet[10+suffix/36], alphabet[suffix%36]})
 }
 
-// markerID accepts numeric history references and case-insensitive aliases.
-// The marker grammar has already validated the three ASCII characters.
+// markerID decodes a validated three-character topic label.
 func markerID(base string) int {
-	if len(base) != 3 || base[0] < 'A' {
-		id, _ := strconv.Atoi(base)
-		return id
-	}
 	base = strings.ToUpper(base)
 	first := int(base[0] - 'A')
 	mid, last := strings.IndexByte(alphabet, base[1]), strings.IndexByte(alphabet, base[2])
@@ -50,19 +44,4 @@ func markerID(base string) int {
 		return 1 + offset + mid*26 + last - 10
 	}
 	return 1 + offset + 10*26 + (mid-10)*36 + last
-}
-
-// Display preserves the revision suffix. Beyond the fixed namespace,
-// omit the gutter reference rather than recycling an earlier label.
-func Display(ref string) string {
-	base, version, _ := strings.Cut(strings.TrimPrefix(ref, "#"), "v")
-	id, err := strconv.Atoi(base)
-	if err != nil {
-		return ""
-	}
-	s := label(id)
-	if s != "" && version != "" {
-		s += "v" + version
-	}
-	return s
 }

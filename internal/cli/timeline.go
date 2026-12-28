@@ -174,7 +174,7 @@ func (t *timeline) reply(reply renderedReply) {
 		}
 		lead := rule + prefix
 		if ref := reply.refs[row]; ref != "" {
-			label, _, _ := strings.Cut(ref, "v")
+			label, _, _ := strings.Cut(ref, "/")
 			lead = dim + label + " "
 		}
 		t.rows = append(t.rows, lead+reset+line)

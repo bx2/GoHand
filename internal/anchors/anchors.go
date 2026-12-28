@@ -3,9 +3,6 @@
 package anchors
 
 import (
-	"fmt"
-	"regexp"
-
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -16,10 +13,8 @@ import (
 
 type Marker struct {
 	Start, End int
-	Ref        string
+	Ref        Reference
 }
-
-var prefix = regexp.MustCompile(`^\[(#(?:(?:[1-9][0-9]*|[A-Za-z][A-Za-z0-9]{2})(?:v[1-9][0-9]*)?)?)\] `)
 
 // Parse only top-level paragraph starts, never examples in code, quotes,
 // lists or tables, nor inline references in the middle of prose.
@@ -39,10 +34,18 @@ func Parse(body string) []Marker {
 		if line.Start > 0 && body[line.Start-1] != '\n' {
 			continue
 		}
-		match := prefix.FindStringSubmatch(body[line.Start:line.Stop])
-		if match != nil && strings.TrimSpace(body[line.Start+len(match[0]):line.Stop]) != "" {
-			markers = append(markers, Marker{line.Start, line.Start + len(match[0]), match[1]})
+		raw, bodyText, ok := strings.Cut(body[line.Start:line.Stop], "] ")
+		if !ok || !strings.HasPrefix(raw, "[#") || strings.TrimSpace(bodyText) == "" {
+			continue
 		}
+		var ref Reference
+		if raw != "[#" {
+			ref, ok = parsePath(raw[2:])
+			if !ok {
+				continue
+			}
+		}
+		markers = append(markers, Marker{line.Start, line.Start + len(raw) + 2, ref})
 	}
 	return markers
 }
@@ -62,24 +65,21 @@ func (v *Versions) Assign(body string) (string, []int, []string) {
 	var refs []string
 	start := 0
 	for _, m := range markers {
-		base := m.Ref[1:]
-		if len(base) >= 3 && base[0] >= 'A' {
-			base = base[:3]
-		} else {
-			base, _, _ = strings.Cut(base, "v")
-		}
-		id := markerID(base)
-		if id <= 0 || id > len(*v) {
+		out.WriteString(body[start:m.Start])
+		start = m.End
+		id := m.Ref.ID
+		if id == 0 || id > len(*v) {
+			if len(*v) >= capacity {
+				continue
+			}
 			*v = append(*v, 0)
 			id = len(*v)
 		}
 		(*v)[id-1]++
-		ref := fmt.Sprintf("#%dv%d", id, (*v)[id-1])
+		ref := Reference{ID: id, Revision: (*v)[id-1]}.String()
 		ids = append(ids, id)
 		refs = append(refs, ref)
-		out.WriteString(body[start:m.Start])
-		out.WriteString("[" + ref + "] ")
-		start = m.End
+		out.WriteString("[#" + ref + "] ")
 	}
 	out.WriteString(body[start:])
 	return out.String(), ids, refs
