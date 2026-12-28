@@ -68,3 +68,26 @@ func TestDraftBudgetPrunesBindings(t *testing.T) {
 		t.Fatal("retained bindings after byte-budget eviction")
 	}
 }
+
+func TestDraftBudgetKeepsImmediateRedo(t *testing.T) {
+	u := screenApp(t)
+	const image, paste = "[Image #1]", "[Pasted text #1 +8 lines]"
+	u.images = map[string]string{image: "image"}
+	u.pastes = map[string]string{paste: "paste"}
+	u.editor.Set(strings.Repeat("x", (4<<20)-len(image)) + image)
+	u.editor.Key("\x7f")
+	u.editor.Insert(paste)
+	u.pruneDrafts()
+
+	// The larger paste pushes history over budget when moved to redo.
+	// Discard the older image, not the paste we just undid.
+	u.editor.Key("\x1f")
+	u.pruneDrafts()
+	if len(u.images) != 0 || u.pastes[paste] != "paste" {
+		t.Fatal("discarded the wrong binding at the history limit")
+	}
+	u.editor.Key("\x1b_")
+	if !strings.HasSuffix(u.editor.Text, paste) {
+		t.Fatal("lost immediate redo")
+	}
+}

@@ -1,6 +1,7 @@
 package termui
 
 import (
+	"math/bits"
 	"regexp"
 	"slices"
 	"strings"
@@ -43,12 +44,17 @@ func (e *Editor) Set(s string) {
 
 const maxHistoryBytes = 8 << 20
 
-// Undo and redo share a budget. A transfer can replace a small snapshot
-// with a large one, so trim the receiving stack on every push.
-func (e *Editor) remember(stack *[]draft) {
-	*stack = append(*stack, draft{e.Text, e.At})
+// A transfer can replace a small snapshot with a large one. Evict the
+// farthest step first, favoring the new inverse on ties. If it can't fit
+// even on its own, clear that direction so history never skips a step.
+func (e *Editor) remember(to, from *[]draft) {
+	*to = append(*to, draft{e.Text, e.At})
 	e.historyBytes += len(e.Text)
-	for len(*stack) > 200 || e.historyBytes > maxHistoryBytes {
+	for len(*to) > 200 || e.historyBytes > maxHistoryBytes {
+		stack := to
+		if len(e.Text) <= maxHistoryBytes && len(*from) >= len(*to) {
+			stack = from
+		}
 		old := (*stack)[0]
 		e.historyBytes -= len(old.text)
 		e.dropped = e.dropped || strings.Contains(old.text, "[")
@@ -63,8 +69,14 @@ func (e *Editor) edit(start, end int, s string) {
 		e.historyBytes -= len(d.text)
 	}
 	e.redo = nil
-	e.remember(&e.undo)
-	e.Text = e.Text[:start] + s + e.Text[end:]
+	e.remember(&e.undo, &e.redo)
+	text := e.Text[:start] + s + e.Text[end:]
+	// An edge deletion can leave a tiny substring pinning the whole draft.
+	// Detach at powers of two rather than copying on every backspace.
+	if s == "" && (start == 0 || end == len(e.Text)) && bits.Len(uint(len(text))) < bits.Len(uint(len(e.Text))) {
+		text = strings.Clone(text)
+	}
+	e.Text = text
 	e.At = start + len(s)
 }
 
@@ -187,7 +199,7 @@ func (e *Editor) history(from, to *[]draft) {
 	d := (*from)[len(*from)-1]
 	*from = slices.Delete(*from, len(*from)-1, len(*from))
 	e.historyBytes -= len(d.text)
-	e.remember(to)
+	e.remember(to, from)
 	e.Text, e.At = d.text, d.at
 }
 
