@@ -755,22 +755,36 @@ func (u *app) bindImage(url string) string {
 	if u.images == nil {
 		u.images = map[string]string{}
 	}
+	key := u.newImageKey()
+	u.images[key] = url
+	return key
+}
+
+// Escape can combine queued prompts with the current draft. Never turn a
+// pre-existing literal in any of those texts into a reference to a new paste.
+func (u *app) newImageKey() string {
 	u.nextImage = max(u.nextImage, len(u.images)) + 1
 	key := fmt.Sprintf("[Image #%d]", u.nextImage)
-	// Never bind a new paste to an unrelated literal in either draft.
-	if strings.Contains(u.editor.Text, key) || strings.Contains(u.savedDraft, key) {
-		occupied := map[string]bool{}
-		for _, draft := range []string{u.editor.Text, u.savedDraft} {
-			for _, marker := range imageMarker.FindAllString(draft, -1) {
-				occupied[marker] = true
-			}
-		}
-		for occupied[key] {
-			u.nextImage++
-			key = fmt.Sprintf("[Image #%d]", u.nextImage)
+	texts := []string{u.editor.Text, u.savedDraft}
+	for _, q := range u.queued {
+		texts = append(texts, q.Draft, q.Text)
+	}
+	for _, paste := range u.pastes {
+		texts = append(texts, paste)
+	}
+	if !slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(s, key) }) {
+		return key
+	}
+	occupied := map[string]bool{}
+	for _, draft := range texts {
+		for _, marker := range imageMarker.FindAllString(draft, -1) {
+			occupied[marker] = true
 		}
 	}
-	u.images[key] = url
+	for occupied[key] {
+		u.nextImage++
+		key = fmt.Sprintf("[Image #%d]", u.nextImage)
+	}
 	return key
 }
 
@@ -778,7 +792,13 @@ func (u *app) recall(index int) {
 	// The submitted slots can still change if decoding fails. Keep their
 	// association with history until dispatch finalizes the message.
 	if parts := u.historyImages[index]; preparingImages(parts) || u.stagedSlots(parts) {
-		u.editor.Set(u.restorePrompt(u.history[index], parts))
+		draft := u.history[index]
+		m := agent.Message{Text: draft, Images: parts}
+		if finalizeImages(&m, &draft) {
+			u.editor.Set(u.restorePrompt(draft, m.Images))
+		} else {
+			u.editor.Set("")
+		}
 		return
 	}
 	if attachments, ok := u.historyImages[index]; ok {

@@ -537,3 +537,58 @@ func TestRecoveredExpandedPasteStaysLiteral(t *testing.T) {
 		}
 	}
 }
+
+func TestPasteKeyAvoidsRecoverableText(t *testing.T) {
+	wide := previewPNG(t, 2304, 30)
+	for _, kind := range []string{"failed", "deleted"} {
+		t.Run(kind, func(t *testing.T) {
+			u := sessionApp(t, "http://127.0.0.1:1")
+			if err := os.WriteFile(filepath.Join(u.c.Dir, "shot.png"), wide, 0600); err != nil {
+				t.Fatal(err)
+			}
+			const original = "keep [Image #1] shot.png"
+			u.submit(original)
+			file := nextUploadEvent(t, u)
+			if kind == "failed" {
+				u.addImage(wide[:33])
+			} else {
+				u.addImage(wide)
+				u.key("\x7f")
+				u.key("\x7f")
+			}
+			u.key(termui.Esc)
+			finishImageTurn(t, u)
+			file.done()
+			nextUploadEvent(t, u).done()
+			if strings.TrimSpace(u.editor.Text) != original || len(u.compose("[Image #1]").Images) != 0 {
+				t.Fatal("paste changed a literal in the withdrawn prompt", u.editor.Text)
+			}
+		})
+	}
+	t.Run("collapsed", func(t *testing.T) {
+		u, _ := uploadSession(t)
+		text := "keep [Image #1]" + strings.Repeat("\nline", 20)
+		u.key(termui.Paste + text)
+		u.addImage(wide[:33])
+		u.key(termui.Enter)
+		finishImageTurn(t, u)
+		if len(u.s.Prompts()) != 1 || strings.TrimSpace(u.s.Prompts()[0]) != text {
+			t.Fatal("failed paste changed a collapsed literal", u.s.Prompts())
+		}
+	})
+}
+
+func TestRecallWhileAnotherPasteIsPending(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	wide := previewPNG(t, 2304, 30)
+	u.addImage(wide[:33])
+	u.addImage(wide)
+	u.key(termui.Enter)
+	nextUploadEvent(t, u).done()
+	u.key("\x10") // recall, rather than withdraw with Up
+	if strings.TrimSpace(u.editor.Text) != "[Image #2]" || !preparingImages(u.compose(u.editor.Text).Images) {
+		t.Fatal("failed slot displaced the remaining paste on recall", u.editor.Text)
+	}
+	u.key(termui.Esc)
+	finishImageTurn(t, u)
+}
