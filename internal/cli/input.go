@@ -295,7 +295,7 @@ func (u *app) key(k string) {
 		ed.Set("")
 		u.savedDraft = ""
 		u.menu = nil
-		u.historyAt = len(u.history)
+		u.historyAt, u.historyGap = len(u.history), false
 		u.scroll = 0
 		u.submit(draft)
 		return
@@ -323,16 +323,20 @@ func (u *app) key(k string) {
 	} else if !ed.Key(k) {
 		switch k {
 		case termui.Up, "\x10":
-			if u.historyAt == len(u.history) && len(u.history) > 0 && u.savedDraft == "" {
+			if u.historyAt == len(u.history) && len(u.history) > 0 && !u.historyGap {
 				u.savedDraft = ed.Text
 			}
 			if u.historyAt > 0 {
+				u.historyGap = false
 				u.historyAt--
 				u.recall(u.historyAt)
 			}
 		case termui.Down, "\x0e":
-			if u.historyAt < len(u.history) || u.savedDraft != "" {
-				u.historyAt = min(u.historyAt+1, len(u.history))
+			if u.historyAt < len(u.history) || u.historyGap {
+				if !u.historyGap {
+					u.historyAt++
+				}
+				u.historyGap = false
 				if u.historyAt == len(u.history) {
 					ed.Set(u.savedDraft)
 					u.savedDraft = ""
@@ -503,7 +507,12 @@ func (u *app) submit(raw string) {
 		return
 	}
 	modelText = u.expandPastes(modelText)
-	raw = u.expandPastes(raw)
+	if expanded := u.expandPastes(raw); expanded != raw {
+		if !strings.HasPrefix(raw, "/") {
+			expanded = literalDraft(expanded)
+		}
+		raw = expanded
+	}
 	msg := u.compose(modelText)
 	if !preparingImages(msg.Images) && !finalizeImages(&msg, &raw) {
 		return
@@ -515,7 +524,7 @@ func (u *app) submit(raw string) {
 		u.historyImages[len(u.history)] = msg.Images
 	}
 	u.history = append(u.history, raw)
-	u.historyAt = len(u.history)
+	u.historyAt, u.historyGap = len(u.history), false
 	if u.busy() || preparingImages(msg.Images) {
 		u.queue(raw, msg)
 		if !u.busy() {
@@ -748,6 +757,19 @@ func (u *app) bindImage(url string) string {
 	}
 	u.nextImage = max(u.nextImage, len(u.images)) + 1
 	key := fmt.Sprintf("[Image #%d]", u.nextImage)
+	// Never bind a new paste to an unrelated literal in either draft.
+	if strings.Contains(u.editor.Text, key) || strings.Contains(u.savedDraft, key) {
+		occupied := map[string]bool{}
+		for _, draft := range []string{u.editor.Text, u.savedDraft} {
+			for _, marker := range imageMarker.FindAllString(draft, -1) {
+				occupied[marker] = true
+			}
+		}
+		for occupied[key] {
+			u.nextImage++
+			key = fmt.Sprintf("[Image #%d]", u.nextImage)
+		}
+	}
 	u.images[key] = url
 	return key
 }

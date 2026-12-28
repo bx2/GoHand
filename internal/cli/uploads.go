@@ -138,8 +138,10 @@ func (u *app) finishImage(job *imageUpload, url string, err error) {
 		if job.path != "" && err != nil {
 			u.say(job.path + " was not attached (" + err.Error() + ")")
 		} else if _, live := u.images[job.marker]; live {
-			u.images[job.marker] = url
-			if err != nil {
+			if err == nil {
+				u.images[job.marker] = url
+			} else {
+				delete(u.images, job.marker)
 				u.rejectPaste(job.marker)
 				u.show(err.Error())
 			}
@@ -185,8 +187,8 @@ func stripRejected(text string, rejected ...string) string {
 		return key
 	})
 	// Never turn newly exposed prompt text into a shell or slash command.
-	if strings.HasPrefix(text, "[Image #") && (strings.HasPrefix(body, "!") || strings.HasPrefix(body, "/")) {
-		return " " + body
+	if strings.HasPrefix(text, "[Image #") {
+		return literalDraft(body)
 	}
 	return body
 }
@@ -233,6 +235,8 @@ func (u *app) removeHistory(i int) {
 	// If the selected row disappears, Down must still reach savedDraft.
 	if u.historyAt > i {
 		u.historyAt--
+	} else if u.historyAt == i {
+		u.historyGap = true
 	}
 	u.history = slices.Delete(u.history, i, i+1)
 	delete(u.historyImages, i)

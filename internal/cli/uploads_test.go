@@ -478,3 +478,62 @@ func TestFailedPasteDoesNotExposeCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectedPasteDoesNotOwnLiteralMarkers(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.history, u.historyAt = []string{"older"}, 1
+	const literal = "keep [Image #1] [Image #2]"
+	u.editor.Set(literal)
+	u.key(termui.Up)
+	u.addImage(previewPNG(t, 2304, 30)[:33])
+	if !strings.Contains(u.editor.Text, "[Image #3]") {
+		t.Fatal("paste bound a saved literal", u.editor.Text)
+	}
+	nextUploadEvent(t, u).done()
+	if len(u.images) != 0 || len(u.compose("[Image #3]").Images) != 0 {
+		t.Fatal("rejected image remained bound")
+	}
+	u.key(termui.Down)
+	if u.editor.Text != literal {
+		t.Fatal("literal draft changed", u.editor.Text)
+	}
+}
+
+func TestRejectedHistorySelectionKeepsNextPrompt(t *testing.T) {
+	u, _ := uploadSession(t)
+	u.addImage(previewPNG(t, 2304, 30)[:33])
+	u.key(termui.Enter)
+	u.submit("later")
+	u.editor.Set("saved")
+	u.key(termui.Up)
+	u.key(termui.Up)
+	finishImageTurn(t, u)
+	u.key(termui.Down)
+	if u.editor.Text != "later" {
+		t.Fatal("Down skipped next prompt", u.editor.Text)
+	}
+	u.key(termui.Down)
+	if u.editor.Text != "saved" {
+		t.Fatal("Down lost saved draft", u.editor.Text)
+	}
+}
+
+func TestRecoveredExpandedPasteStaysLiteral(t *testing.T) {
+	for _, key := range []string{termui.Up, termui.Esc} {
+		u := sessionApp(t, "http://127.0.0.1:1")
+		if err := os.WriteFile(filepath.Join(u.c.Dir, "shot.png"), previewPNG(t, 2304, 30), 0600); err != nil {
+			t.Fatal(err)
+		}
+		body := "!literal\nshot.png" + strings.Repeat("\nline", 20)
+		u.key(termui.Paste + body)
+		u.key(termui.Enter)
+		if len(u.queued) != 1 || !strings.HasPrefix(u.queued[0].Text, body) {
+			t.Fatal("expanded model text changed")
+		}
+		u.key(key)
+		finishImageTurn(t, u)
+		if !strings.HasPrefix(u.editor.Text, " "+body) {
+			t.Fatal("exposed a command on withdrawal", u.editor.Text)
+		}
+	}
+}

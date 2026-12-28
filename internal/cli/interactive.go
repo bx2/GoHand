@@ -101,6 +101,7 @@ type app struct {
 	historyImages                           map[int][]Item
 	savedDraft                              string
 	historyAt                               int
+	historyGap                              bool // selected paste was rejected; Down visits its successor
 	pastes, images                          map[string]string
 	nextPaste, nextImage                    int
 	commands                                []choice
@@ -416,7 +417,7 @@ func (u *app) reloadHistory() {
 		}
 		index++
 	}
-	u.historyAt = len(u.history)
+	u.historyAt, u.historyGap = len(u.history), false
 	u.savedDraft = ""
 	u.sentImages = nil
 	u.layoutCache = layoutCache{}

@@ -86,6 +86,14 @@ func (u *app) commandResult(err error) queueAction {
 	return sendQueued
 }
 
+// Expanded paste or prompt text must not become executable when restored.
+func literalDraft(text string) string {
+	if strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/") {
+		return " " + text
+	}
+	return text
+}
+
 func (u *app) settleQueue(action queueAction) {
 	// An idle submission starts a turn of its own. Leave later prompts and
 	// shared shell output in the inbox in their original interleaving.
@@ -146,14 +154,14 @@ func (u *app) settleQueue(action queueAction) {
 		if u.editor.Text != "" {
 			text += "\n\n" + u.editor.Text
 		}
-		u.editor.Set(text)
+		u.editor.Set(literalDraft(text))
 		return
 	}
 	if images {
 		// Keep each caption and its captured bytes together. Queue the rest
 		// before starting the worker so the first call includes every message.
 		for _, m := range messages[1:] {
-			u.queue(m.Text, m)
+			u.queue(literalDraft(m.Text), m)
 		}
 		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
 		u.startTurn(messages[0])
