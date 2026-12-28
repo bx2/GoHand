@@ -299,9 +299,14 @@ func (u *app) key(k string) {
 	case termui.Up:
 		if ed.Text == "" && u.busy() && len(u.queued) > 0 {
 			n := len(u.queued) - 1
-			if u.a.Unqueue(u.queued[n].ID) {
-				ed.Set(u.queued[n].Draft)
-				u.queued = u.queued[:n]
+			last := u.queued[n]
+			if last.ID == 0 || u.a.Unqueue(last.ID) {
+				ed.Set(last.Draft)
+				u.queued = slices.Delete(u.queued, n, n+1)
+				for _, result := range last.following {
+					u.queueShell(result)
+				}
+				u.dispatchReady()
 			} else {
 				u.show("That message is already on its way.")
 			}
@@ -495,6 +500,9 @@ func (u *app) submit(raw string) {
 	modelText = u.expandPastes(modelText)
 	raw = u.expandPastes(raw)
 	msg := u.compose(modelText)
+	if u.failedPasteOnly(msg) {
+		return
+	}
 	if imageMarker.MatchString(raw) {
 		if u.historyImages == nil {
 			u.historyImages = make(map[int][]Item)
@@ -503,8 +511,12 @@ func (u *app) submit(raw string) {
 	}
 	u.history = append(u.history, raw)
 	u.historyAt = len(u.history)
-	if u.busy() {
+	if u.busy() || preparingImages(msg.Images) {
 		u.queue(raw, msg)
+		if !u.busy() {
+			u.queued[0].initial = true
+			u.waitForImages()
+		}
 		return
 	}
 	u.addUser(Item{"text": strings.TrimSpace(raw), "attachments": msg.Images})
@@ -512,7 +524,8 @@ func (u *app) submit(raw string) {
 }
 
 func (u *app) queue(draft string, msg agent.Message) {
-	u.queued = append(u.queued, queuedMessage{Draft: draft, QueuedInput: u.a.Queue(msg)})
+	u.queued = append(u.queued, queuedMessage{Draft: draft, QueuedInput: agent.QueuedInput{Message: msg}})
+	u.dispatchReady()
 }
 
 func (u *app) userShell(s string) {
@@ -559,7 +572,7 @@ func (u *app) userShell(s string) {
 			}
 			later := "with your next message"
 			if u.busy() {
-				u.a.QueueShell(result)
+				u.queueShell(result)
 				later = "at its next step"
 			} else {
 				if err := u.a.ShareShell(result); err != nil {
@@ -648,7 +661,7 @@ func (u *app) pruneDrafts() {
 		mark(m.Draft)
 	}
 	for i, h := range u.history {
-		if _, unresolved := u.historyImages[i]; !unresolved && strings.Contains(h, "[Image #") {
+		if parts, unresolved := u.historyImages[i]; (!unresolved || preparingImages(parts)) && strings.Contains(h, "[Image #") {
 			mark(h)
 		}
 	}
@@ -699,12 +712,18 @@ func (u *app) addImage(data []byte) {
 		u.show("Move outside the quote to attach an image")
 		return
 	}
-	b, err := model.Prepare(data, u.c.ImageLimit)
+	resize, err := model.PlanResize(data, u.c.ImageLimit)
 	if err != nil {
 		u.show(err.Error())
 		return
 	}
-	u.editor.Insert(u.bindImage(model.DataURL(b)) + " ")
+	if resize == nil {
+		u.editor.Insert(u.bindImage(model.DataURL(data)) + " ")
+		return
+	}
+	key := u.bindImage("")
+	u.editor.Insert(key + " ")
+	u.scheduleImage(resize, key, "")
 }
 
 func (u *app) bindImage(url string) string {
@@ -746,6 +765,10 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 	// includes images from paths. Never open an arbitrary URL or path.
 	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(body) {
 		for i, key := range keys {
+			if pending, ok := attachments[i]["image_url"].(pendingImage); ok && string(pending) == key {
+				bindings[key] = key
+				continue
+			}
 			ref := attachments[i].String("image_url")
 			if ref != "" && u.images[key] == ref {
 				bindings[key] = key
@@ -788,17 +811,25 @@ func (u *app) compose(v string) agent.Message {
 	m := agent.Message{Text: v}
 	v = unquoted(v)
 	seen := map[string]bool{}
-	add := func(url string) {
+	for _, marker := range imageMarker.FindAllString(v, -1) {
+		url, bound := u.images[marker]
+		if !bound || seen[marker] {
+			continue
+		}
 		if len(m.Images) == maxAttachments {
 			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
-			return
+			break
 		}
-		m.Images = append(m.Images, Item{"type": "input_image", "detail": "auto", "image_url": url})
-	}
-	for _, marker := range imageMarker.FindAllString(v, -1) {
-		if url := u.images[marker]; url != "" && !seen[marker] {
-			add(url)
-			seen[marker] = true
+		seen[marker] = true
+		if url != "" {
+			m.Images = append(m.Images, imagePart(url))
+		} else {
+			for _, job := range u.uploads {
+				if job.marker == marker {
+					m.Images = append(m.Images, job.part)
+					break
+				}
+			}
 		}
 	}
 	for _, raw := range imageName.FindAllString(v, -1) {
@@ -806,16 +837,17 @@ func (u *app) compose(v string) agent.Message {
 		if path == "" || seen[path] {
 			continue
 		}
-		seen[path] = true
-		b, err := model.ReadImage(path, model.ImageMax)
-		if err == nil {
-			b, err = model.Prepare(b, u.c.ImageLimit)
+		if len(m.Images) == maxAttachments {
+			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
+			break
 		}
+		seen[path] = true
+		part, err := u.pathImage(path, raw)
 		if err != nil {
 			u.say(raw + " was not attached (" + err.Error() + ")")
 			continue
 		}
-		add(model.DataURL(b))
+		m.Images = append(m.Images, part)
 		if len(m.Images) == maxAttachments {
 			break
 		}

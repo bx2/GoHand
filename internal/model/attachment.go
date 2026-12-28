@@ -39,6 +39,23 @@ func Prepare(b []byte, limit int) ([]byte, error) {
 }
 
 func prepareImage(b []byte, limit int, originalDetail bool) ([]byte, error) {
+	resize, err := planResize(b, limit, originalDetail)
+	if err != nil {
+		return nil, err
+	}
+	if resize == nil {
+		return b, nil
+	}
+	return resize()
+}
+
+// PlanResize checks the prompt budget without decoding pixels. A nil function
+// means the original bytes are ready. Otherwise keep b immutable until it runs.
+func PlanResize(b []byte, limit int) (func() ([]byte, error), error) {
+	return planResize(b, limit, false)
+}
+
+func planResize(b []byte, limit int, originalDetail bool) (func() ([]byte, error), error) {
 	if len(b) > ImageMax {
 		return nil, errors.New("too large · limit 20 MB")
 	}
@@ -54,13 +71,13 @@ func prepareImage(b []byte, limit int, originalDetail bool) ([]byte, error) {
 		// unsupported variants whose dimensions we cannot budget.
 		var unsupported png.UnsupportedError
 		if len(b) <= limit && kind == "png" && !errors.As(err, &unsupported) {
-			return b, nil
+			return nil, nil
 		}
 		return nil, err
 	}
 	targetW, targetH := promptSize(size.Width, size.Height, originalDetail)
 	if len(b) <= limit && targetW == size.Width && targetH == size.Height {
-		return b, nil
+		return nil, nil
 	}
 	if limit < 1024 {
 		return nil, errors.New("too large")
@@ -68,7 +85,14 @@ func prepareImage(b []byte, limit int, originalDetail bool) ([]byte, error) {
 	if int64(size.Width)*int64(size.Height) > 40000000 {
 		return nil, errors.New("too many pixels · limit 40 MP")
 	}
+	return func() ([]byte, error) {
+		return resizeImage(b, kind, targetW, targetH, limit, originalDetail)
+	}, nil
+}
+
+func resizeImage(b []byte, kind string, targetW, targetH, limit int, originalDetail bool) ([]byte, error) {
 	var original image.Image
+	var err error
 	if kind == "jpeg" {
 		// Re-encoding strips EXIF. Apply its orientation before scaling.
 		original, err = imaging.Decode(bytes.NewReader(b), imaging.AutoOrientation(true))

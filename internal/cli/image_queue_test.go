@@ -61,8 +61,14 @@ func checkImages(t *testing.T, msg Item, caption string, images ...[]byte) {
 
 func TestImageSteer(t *testing.T) {
 	wide, tall := previewPNG(t, 180, 90), previewPNG(t, 80, 160)
-	for _, outcome := range []string{"commit", "reject", "withdraw rejected", "late failure", "interrupt", "interrupt after commit", "drop after commit"} {
+	for _, outcome := range []string{"commit", "resize", "reject", "withdraw rejected", "late failure", "interrupt", "interrupt after commit", "drop after commit"} {
 		t.Run(outcome, func(t *testing.T) {
+			input, wide := wide, wide
+			if outcome == "resize" {
+				input = previewPNG(t, 2304, 120)
+				wide = resized(t, input)
+				outcome = "commit"
+			}
 			var dials atomic.Int32
 			ready, received := make(chan struct{}), make(chan Item, 1)
 			proceed := make(chan struct{})
@@ -143,10 +149,18 @@ func TestImageSteer(t *testing.T) {
 				t.Fatal("no original response")
 			}
 			u.editor.Set("here is a reference: ")
-			u.addImage(wide)
+			u.addImage(input)
 			u.addImage(tall)
 			draft := u.editor.Text
 			u.key(termui.Enter)
+			for u.staged() {
+				ev := nextUploadEvent(t, u)
+				if ev.done != nil {
+					ev.done()
+				} else {
+					u.observe(ev.kind, ev.data)
+				}
+			}
 			if len(u.queued) != 1 || u.editor.Text != "" || u.flash != "" || !u.queued[0].Forwarded {
 				t.Fatal("image not forwarded", u.flash)
 			}

@@ -86,8 +86,22 @@ func (u *app) commandResult(err error) queueAction {
 }
 
 func (u *app) settleQueue(action queueAction) {
+	if action == sendQueued && u.staged() {
+		u.waitForImages()
+		return
+	}
 	pending := u.a.TakePending()
+	queued := u.queued
 	u.queued = nil
+	// Interrupted before preparation: these never reached the inbox.
+	for _, q := range queued {
+		if q.ID == 0 {
+			pending = append(pending, q.QueuedInput)
+			for _, result := range q.following {
+				pending = append(pending, agent.QueuedInput{Shell: &result})
+			}
+		}
+	}
 	if len(pending) == 0 || u.quitting {
 		return
 	}
@@ -126,7 +140,11 @@ func (u *app) settleQueue(action queueAction) {
 		for _, m := range messages[1:] {
 			u.queue(m.Text, m)
 		}
-		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
+		caption := messages[0].Text
+		if len(queued) != 0 && queued[0].initial {
+			caption = strings.TrimSpace(queued[0].Draft)
+		}
+		u.addUser(Item{"text": caption, "attachments": messages[0].Images})
 		u.startTurn(messages[0])
 		return
 	}

@@ -35,6 +35,8 @@ type event struct {
 type queuedMessage struct {
 	Draft string
 	agent.QueuedInput
+	initial   bool                // submitted while idle, before image preparation
+	following []agent.ShellOutput // shared shell results waiting behind this draft
 }
 
 type app struct {
@@ -105,6 +107,8 @@ type app struct {
 	menu                                    []choice
 	menuAt, replace                         int
 	queued                                  []queuedMessage
+	uploads                                 []*imageUpload
+	imagesReady                             chan struct{}
 	files                                   []string
 	rows                                    []string
 	selection                               selection
@@ -215,6 +219,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.resetStreams()
 	u.output, u.tail, u.flash = "", "", ""
 	u.queued = nil
+	u.uploads = nil
 	u.resetWorkers()
 	u.panel = nil
 	u.searching = false
