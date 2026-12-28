@@ -24,19 +24,13 @@ func command(ctx context.Context, o options) int {
 	case "gc":
 		return cleanup(o)
 	case "update":
-		tag, err := update.Check(ctx, config.Version)
+		message, _, err := runUpdate(ctx, func(tag string) {
+			fmt.Printf("Updating GoHand %s → %s…\n", config.Version, tag)
+		})
 		if err != nil {
 			return failure(err)
 		}
-		if tag == "" {
-			fmt.Printf("GoHand %s is up to date.\n", config.Version)
-			return 0
-		}
-		fmt.Printf("Updating GoHand %s → %s…\n", config.Version, tag)
-		if err := update.Install(ctx, tag); err != nil {
-			return failure(err)
-		}
-		fmt.Println("Updated. Restart GoHand to use the new version.")
+		fmt.Println(message)
 		return 0
 	case "models", "check":
 		return modelCommand(ctx, o)
@@ -128,4 +122,21 @@ func sessionsCommand(o options) int {
 		return 0
 	}
 	return problem(fmt.Errorf("unknown sessions command: %s", f.Arg(0)))
+}
+
+func runUpdate(ctx context.Context, progress func(string)) (message string, installed bool, err error) {
+	tag, err := update.Check(ctx, config.Version)
+	if err != nil {
+		return "", false, err
+	}
+	if tag == "" {
+		return "GoHand " + config.Version + " is up to date.", false, nil
+	}
+	if progress != nil {
+		progress(tag)
+	}
+	if err := update.Install(ctx, tag); err != nil {
+		return "", false, err
+	}
+	return "Updated to GoHand " + tag + ". Restart GoHand to use the new version.", true, nil
 }

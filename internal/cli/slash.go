@@ -18,6 +18,7 @@ import (
 	"gohand/internal/mcp"
 	"gohand/internal/model"
 	"gohand/internal/session"
+	"gohand/internal/update"
 )
 
 var builtins = []choice{
@@ -45,6 +46,8 @@ var builtins = []choice{
 	{Label: "/theme", Hint: "dark or light colours, or auto (the terminal's)"},
 	{Label: "/vim", Hint: "vim keys in the input, or back to the usual ones"},
 	{Label: "/mouse", Hint: "turn mouse capture off (the terminal selects) or back on (wheel scrolls, drag copies)"},
+	{Label: "/changelog", Hint: "show the latest GoHand release notes"},
+	{Label: "/update", Hint: "verify and install the latest GoHand release (restart required)"},
 	{Label: "/help", Hint: "commands and keys"},
 }
 
@@ -87,6 +90,38 @@ func (u *app) slash(cmd, arg string) bool {
 			fmt.Fprintf(&b, "%-13s %s\n", v.Label, v.Hint)
 		}
 		u.say(strings.TrimSpace(b.String()) + "\n? for shortcuts · pgup to scroll")
+	case "/update", "/changelog":
+		if arg != "" {
+			u.show("Usage: " + cmd)
+			return true
+		}
+		if cmd == "/update" && u.updated {
+			u.say("Already updated. Restart GoHand to use the new version.")
+			return true
+		}
+		label := "Reading release notes"
+		if cmd == "/update" {
+			label = "Updating GoHand"
+		}
+		u.work(label, func(ctx context.Context) completion {
+			var message string
+			var installed bool
+			var err error
+			if cmd == "/update" {
+				message, installed, err = runUpdate(ctx, nil)
+			} else {
+				message, err = update.Changelog(ctx)
+			}
+			return func() queueAction {
+				if installed {
+					u.updated = true
+				}
+				if err == nil {
+					u.say(message)
+				}
+				return u.commandResult(err)
+			}
+		})
 	case "/reload":
 		u.error(u.reloadSession())
 	case "/new":

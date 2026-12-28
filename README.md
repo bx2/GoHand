@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/bx2/GoHand/main/install.sh | sh
 
 The installer checks the download against the release's SHA-256 checksum and installs `~/.local/bin/gohand`. Add `~/.local/bin` to your `PATH` if needed. Run `gohand --version`, then continue with step 2 below, using `gohand` instead of `./gohand`.
 
-Interactive sessions check GitHub for newer releases in the background. Run `gohand update` to verify and replace the executable, then restart GoHand.
+Interactive sessions check GitHub for newer releases in the background. Use `/changelog` to read the latest release notes. Run `/update` in the session or `gohand update` in your shell to verify and install the latest release, then restart GoHand.
 
 ## Build and start
 

@@ -90,3 +90,19 @@ func TestInstall(t *testing.T) {
 		})
 	}
 }
+
+func TestChangelog(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{"First\r\nSecond\r\n", "First\nSecond"},
+		{" ", "No release notes published."},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"tag_name":"v1.2.3","body":%q}`, tc.body)
+		}))
+		got, err := changelog(t.Context(), server.URL)
+		server.Close()
+		if err != nil || got != "GoHand v1.2.3\n"+tc.want {
+			t.Fatalf("got %q, %v", got, err)
+		}
+	}
+}
