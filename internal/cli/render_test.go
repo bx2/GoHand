@@ -331,3 +331,45 @@ func TestNarrowAndBusyFrames(t *testing.T) {
 		}
 	}
 }
+
+func TestDraftViewport(t *testing.T) {
+	u := screenApp(t)
+	u.screen.Width = 10
+	check := func(at, lines int, want string, wx, wy int) {
+		t.Helper()
+		u.editor.At = at
+		rows, x, y := u.draftRows(lines)
+		if got := ansi.Strip(strings.Join(rows, "\n")); got != want || x != wx || y != wy {
+			t.Fatalf("at %d: %q cursor %d,%d, want %q cursor %d,%d", at, got, x, y, want, wx, wy)
+		}
+	}
+	const first = "abcdefg界x\n"
+	u.editor.Set(first + "12345678")
+	check(len(u.editor.Text), 2, "  12345678\n  ", 2, 1)
+	check(len(u.editor.Text), 1, "  ", 2, 0)
+	check(7, 3, "› abcdefg\n  界x\n  12345678", 9, 0)
+	check(len("abcdefg界"), 2, "› abcdefg\n  界x", 4, 1)
+	check(len(first), 2, "  界x\n  12345678", 2, 1)
+	u.screen.Width = 12
+	check(len(first), 2, "› abcdefg界x\n  12345678", 2, 1)
+
+	u.screen.Width = 10
+	u.editor.Set("!!1234567z")
+	check(1, 2, "!! 1234567\n  z", 1, 0)
+	check(2, 2, "!! 1234567\n  z", 3, 0)
+	check(9, 2, "!! 1234567\n  z", 2, 1)
+	const before = "!a\tb\x1b[31m"
+	u.editor.Set(before + "界")
+	check(len(before), 2, "! a    b界", 8, 0)
+	check(len(u.editor.Text), 2, "! a    b界\n  ", 2, 1)
+}
+
+func BenchmarkDraftRedraw(b *testing.B) {
+	u := &app{}
+	u.screen.Width = 100
+	u.editor.Set(strings.Repeat("sample output. \n", 64*1024))
+	u.draftRows(12)
+	for b.Loop() {
+		u.draftRows(12)
+	}
+}

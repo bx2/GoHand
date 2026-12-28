@@ -1,6 +1,7 @@
 package termui
 
 import (
+	"math/bits"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,14 +14,15 @@ import (
 // Editor uses byte offsets at grapheme boundaries, not screen columns. Long
 // paste markers and attached images are edited as a single unit.
 type Editor struct {
-	Text        string
-	At          int
-	Vim, Normal bool
-	cut, last   string
-	count       int
-	undo        []draft
-	redo        []draft
-	dropped     bool
+	Text         string
+	At           int
+	Vim, Normal  bool
+	cut, last    string
+	count        int
+	undo         []draft
+	redo         []draft
+	historyBytes int
+	dropped      bool
 }
 type draft struct {
 	text string
@@ -35,21 +37,60 @@ func (e *Editor) Set(s string) {
 	e.At = len(s)
 	e.undo = nil
 	e.redo = nil
+	e.historyBytes = 0
 	e.last = ""
 	e.Normal = false
 }
 
-func (e *Editor) edit(start, end int, s string) {
-	e.undo = append(e.undo, draft{e.Text, e.At})
-	if len(e.undo) > 200 {
-		e.dropped = e.dropped || strings.Contains(e.undo[0].text, "[")
-		e.undo[0] = draft{}
-		e.undo = e.undo[1:]
+const maxHistoryBytes = 8 << 20
+
+// A transfer can replace a small snapshot with a large one. Evict the
+// farthest step first, favoring the new inverse on ties. If it can't fit
+// even on its own, clear that direction so history never skips a step.
+func (e *Editor) remember(to, from *[]draft) {
+	*to = append(*to, draft{e.Text, e.At})
+	e.historyBytes += len(e.Text)
+	for len(*to) > 200 || e.historyBytes > maxHistoryBytes {
+		stack := to
+		if len(e.Text) <= maxHistoryBytes && len(*from) >= len(*to) {
+			stack = from
+		}
+		old := (*stack)[0]
+		e.historyBytes -= len(old.text)
+		e.dropped = e.dropped || strings.Contains(old.text, "[")
+		(*stack)[0] = draft{}
+		*stack = (*stack)[1:]
 	}
+}
+
+func (e *Editor) edit(start, end int, s string) {
 	e.dropped = e.dropped || len(e.redo) != 0
+	for _, d := range e.redo {
+		e.historyBytes -= len(d.text)
+	}
 	e.redo = nil
-	e.Text = e.Text[:start] + s + e.Text[end:]
+	e.remember(&e.undo, &e.redo)
+	text := e.Text[:start] + s + e.Text[end:]
+	if s == "" && (start == 0 || end == len(e.Text)) {
+		text = e.detach(text)
+	}
+	e.Text = text
 	e.At = start + len(s)
+}
+
+// An edge deletion or cut can leave a tiny substring pinning the whole
+// draft. Detach at powers of two rather than copying on every backspace.
+func (e *Editor) detach(part string) string {
+	if bits.Len(uint(len(part))) < bits.Len(uint(len(e.Text))) {
+		return strings.Clone(part)
+	}
+	return part
+}
+
+func (e *Editor) cutRange(start, end int) {
+	e.dropped = e.dropped || strings.Contains(e.cut, "[")
+	e.cut = e.detach(e.Text[start:end])
+	e.edit(start, end, "")
 }
 
 // Prepend keeps the cursor in place relative to the original draft.
@@ -168,9 +209,10 @@ func (e *Editor) history(from, to *[]draft) {
 	if len(*from) == 0 {
 		return
 	}
-	*to = append(*to, draft{e.Text, e.At})
 	d := (*from)[len(*from)-1]
 	*from = slices.Delete(*from, len(*from)-1, len(*from))
+	e.historyBytes -= len(d.text)
+	e.remember(to, from)
 	e.Text, e.At = d.text, d.at
 }
 
@@ -187,8 +229,7 @@ func (e *Editor) Key(k string) bool {
 			k = map[string]string{"a": Right, "A": "\x05", "I": "\x01"}[k]
 		case "d", "c":
 			if prev == k {
-				e.cut = e.Text
-				e.edit(0, len(e.Text), "")
+				e.cutRange(0, len(e.Text))
 				if k == "c" {
 					e.Normal = false
 				}
@@ -249,15 +290,11 @@ func (e *Editor) Key(k string) bool {
 			e.edit(e.At, e.At+next(e.After()), "")
 		}
 	case "\x0b":
-		e.cut = e.After()
-		e.edit(e.At, len(e.Text), "")
+		e.cutRange(e.At, len(e.Text))
 	case "\x15":
-		e.cut = e.Before()
-		e.edit(0, e.At, "")
+		e.cutRange(0, e.At)
 	case "\x17", "\x1b\x7f":
-		start := e.word(-1)
-		e.cut = e.Text[start:e.At]
-		e.edit(start, e.At, "")
+		e.cutRange(e.word(-1), e.At)
 	case "\x19":
 		e.Insert(e.cut)
 	case "\x1f":

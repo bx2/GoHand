@@ -74,6 +74,7 @@ type app struct {
 	commandKinds              map[string]int
 	agentOutcomes             map[agentBlock]agentOutcome
 	editor                    termui.Editor
+	draftLayout               draftLayout
 	panel                     *termui.Panel
 	a                         *agent.Agent
 	// The worker has exclusive access to mutable Agent state until it posts
