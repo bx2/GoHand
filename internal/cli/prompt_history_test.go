@@ -210,3 +210,27 @@ func TestSnapshotRemovedBeforeSend(t *testing.T) {
 		t.Fatal("should preserve the draft instead of sending without the image", u.editor.Text)
 	}
 }
+
+func TestSnapshotRemovedInCollapsedPaste(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	defer u.interrupt()
+	parts := model.SnapshotParts(u.s.Path, []Item{{"type": "input_image", "image_url": model.DataURL(shotA)}})
+	u.history = []string{"[Image #1]"}
+	u.historyImages[0] = parts
+	u.historyAt = 1
+	u.key(termui.Up)
+	body := "!literal\n" + u.editor.Text + strings.Repeat("\nline", 20)
+	u.key(termui.Down)
+	u.key(termui.Paste + body)
+	draft := u.editor.Text
+	if !strings.HasPrefix(draft, "[Pasted text #") || !strings.HasPrefix(u.expandPastes(draft), body) {
+		t.Fatal("expected collapsed text")
+	}
+	if err := os.RemoveAll(u.s.File("image-blobs")); err != nil {
+		t.Fatal(err)
+	}
+	u.key(termui.Enter)
+	if u.busy() || len(u.history) != 1 || u.editor.Text != draft || !strings.HasPrefix(u.expandPastes(draft), body) {
+		t.Fatal("missing image was submitted or collapsed paste was lost", u.editor.Text)
+	}
+}

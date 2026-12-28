@@ -492,11 +492,15 @@ func (u *app) submit(raw string) {
 		u.auth()
 		return
 	}
-	// A recalled snapshot could have disappeared while editing the draft.
-	if checked := u.checkDraftImages(modelText, false); checked != modelText {
-		u.editor.Set(u.checkDraftImages(raw, false))
-		u.show("Image unavailable. Reattach it before sending.")
-		return
+	// A collapsed paste can also contain a recalled marker. Check the
+	// expanded input, but keep the original draft editable on failure.
+	if len(u.images) != 0 {
+		expanded := u.expandPastes(modelText)
+		if u.checkDraftImages(expanded, false) != expanded {
+			u.editor.Set(u.checkDraftImages(raw, false))
+			u.show("Image unavailable. Reattach it before sending.")
+			return
+		}
 	}
 	modelText = u.expandPastes(modelText)
 	raw = u.expandPastes(raw)
