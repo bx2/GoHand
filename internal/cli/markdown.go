@@ -64,7 +64,6 @@ func syntaxStyles(light bool) *md.Chroma {
 
 type renderedReply struct {
 	anchored bool
-	gutter   int
 	refs     map[int]string // first rendered row → canonical reference
 	source   string
 	rows     []string
@@ -101,27 +100,19 @@ func (m *markdownCache) completed(pos int, source string, width int, anchored bo
 		return cached
 	}
 	var markers []anchors.Marker
-	gutter := 4
 	if anchored {
 		for _, marker := range anchors.Parse(source) {
-			if label, _, canonical := strings.Cut(marker.Ref, "v"); canonical {
+			if strings.Contains(marker.Ref, "v") && marker.Ref[1] >= '1' && marker.Ref[1] <= '9' {
 				markers = append(markers, marker)
-				gutter = max(gutter, len(label)+1)
 			}
 		}
-	}
-	// Don't invalidate the whole history cache for a wider label.
-	layout := m
-	if gutter > 4 {
-		layout = &markdownCache{dir: m.dir}
-		layout.prepare(width - (gutter - 4))
 	}
 	tag := ""
 	if len(markers) > 0 {
 		tag = "\x01" + files.ID(8)
 	}
-	reply := layout.renderMarked(markedSource(source, markers, tag), markers, tag)
-	reply.source, reply.anchored, reply.gutter = source, anchored, gutter
+	reply := m.renderMarked(markedSource(source, markers, tag), markers, tag)
+	reply.source, reply.anchored = source, anchored
 	m.replies[pos] = reply
 	return reply
 }
@@ -172,7 +163,7 @@ func (m *markdownCache) appendMarkedRows(reply renderedReply, out string, grids 
 		var ref string
 		if len(markers) > 0 {
 			if body, ok := strings.CutPrefix(line, tag+markers[0].Ref+" "); ok {
-				ref, line, markers = markers[0].Ref, body, markers[1:]
+				ref, line, markers = anchors.Display(markers[0].Ref), body, markers[1:]
 			}
 		}
 		tableRow := strings.Contains(line, "\x00")

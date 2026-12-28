@@ -165,19 +165,17 @@ func (t *timeline) reply(reply renderedReply) {
 		prefix = rest
 	}
 	t.gap("reply")
-	gutter := max(4, reply.gutter)
-	padding := strings.Repeat(" ", gutter-4)
-	t.runs.appendAt(reply.runs, len(t.rows), gutter)
+	t.runs.appendAt(reply.runs, len(t.rows), 4)
 	t.inTurn = true
 	for row, line := range lines {
 		if line == "" {
 			t.rows = append(t.rows, rule+pipe)
 			continue
 		}
-		lead := rule + prefix + padding
+		lead := rule + prefix
 		if ref := reply.refs[row]; ref != "" {
 			label, _, _ := strings.Cut(ref, "v")
-			lead = dim + fmt.Sprintf("%*s ", gutter-1, label)
+			lead = dim + label + " "
 		}
 		t.rows = append(t.rows, lead+reset+line)
 		prefix = rest

@@ -338,6 +338,11 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 					event = Item{"text": text, "anchored": true, "anchor_ids": ids}
 					// Preserve provider messages verbatim for prefix caching and
 					// signed reasoning. Send only the mapping alongside them.
+					for i, ref := range refs {
+						if alias := anchors.Display(ref); alias != "" {
+							refs[i] = ref + "=" + alias
+						}
+					}
 					a.notes = append(a.notes, "[harness] preceding reply anchors in order: "+strings.Join(refs, " "))
 				}
 			}

@@ -19,3 +19,27 @@ func TestParagraphProtocol(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDisplay(t *testing.T) {
+	for ref, want := range map[string]string{"#1v1": "A00v1", "#40v12": "A39v12", "#100": "A99", "#101": "B00", "#2600": "Z99", "#2601": "A0A", "#2860": "A9Z", "#2861": "AA0", "#3796": "AZZ", "#3797": "B0A", "#33696": "ZZZ", "#33697": ""} {
+		if got := Display(ref); got != want {
+			t.Errorf("%s: %s, want %s", ref, got, want)
+		}
+	}
+}
+
+func TestLabelSpace(t *testing.T) {
+	v := make(Versions, capacity)
+	for id := 1; id <= 33696; id++ {
+		s := label(id)
+		if len(s) != 3 || s[0] < 'A' || s[0] > 'Z' || strings.ToUpper(s) != s || markerID(strings.ToLower(s)) != id {
+			t.Fatalf("%d: %q", id, s)
+		}
+	}
+	for _, ref := range []string{"a00", "Z99", "a0a", "vVv", "ZZZ"} {
+		_, ids, _ := v.Assign("[#" + ref + "v2] Again")
+		if len(ids) != 1 || ids[0] != markerID(ref) {
+			t.Fatal(ref, ids)
+		}
+	}
+}
