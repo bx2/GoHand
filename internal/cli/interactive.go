@@ -472,6 +472,9 @@ func (u *app) startReminders() bool {
 }
 
 func (u *app) startTurn(m agent.Message) {
+	if len(m.Images) > 0 {
+		u.imagePrompt = len(u.log)
+	}
 	u.runTurn(cliTurn(u.c, m))
 }
 
@@ -674,6 +677,9 @@ func (u *app) observe(kind string, d Item) {
 				break
 			}
 		}
+	case "prompt_attachments":
+		u.savedImages(u.imagePrompt-1, d.Objects("attachments"))
+		u.imagePrompt = 0
 	case "delivered", "user":
 		u.checking = false
 		msg := d.Without("queue_id")
@@ -688,6 +694,7 @@ func (u *app) observe(kind string, d Item) {
 			}
 		}
 		u.addUser(msg)
+		u.savedImages(len(u.log)-1, d.Objects("attachments"))
 	case "compaction_start":
 		if d.String("method") == "trim" {
 			u.activity = "Trimming older tool results…"

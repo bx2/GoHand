@@ -529,6 +529,16 @@ func (u *app) submit(raw string) {
 		u.auth()
 		return
 	}
+	// A collapsed paste can also contain a recalled marker. Check the
+	// expanded input, but keep the original draft editable on failure.
+	if len(u.images) != 0 {
+		expanded := u.expandPastes(modelText)
+		if u.checkDraftImages(expanded, false) != expanded {
+			u.editor.Set(u.checkDraftImages(raw, false))
+			u.show("Image unavailable. Reattach it before sending.")
+			return
+		}
+	}
 	modelText = u.expandPastes(modelText)
 	if expanded := u.expandPastes(raw); expanded != raw {
 		if !strings.HasPrefix(raw, "/") {
@@ -829,8 +839,35 @@ func (u *app) recall(index int) {
 		// first recall, without modifying the visible conversation.
 		u.history[index] = u.restorePrompt(u.history[index], attachments)
 		delete(u.historyImages, index)
+	} else {
+		// Validate again without overwriting the retryable history.
+		u.editor.Set(u.checkDraftImages(u.history[index], true))
+		return
 	}
 	u.editor.Set(u.history[index])
+}
+
+func (u *app) checkDraftImages(draft string, verify bool) string {
+	if len(u.images) == 0 || !strings.Contains(draft, "[Image #") {
+		return draft
+	}
+	checked := map[string]string{}
+	return replaceUnquoted(draft, imageMarker, func(key string) string {
+		if result, ok := checked[key]; ok {
+			return result
+		}
+		checked[key] = key
+		if ref := u.images[key]; ref != "" && !strings.HasPrefix(ref, "data:image/") {
+			if verify {
+				if _, _, err := model.Attachment(u.s.Path, ref); err != nil {
+					checked[key] = "[reattach image]"
+				}
+			} else if model.SnapshotMissing(u.s.Path, ref) {
+				checked[key] = "[reattach image]"
+			}
+		}
+		return checked[key]
+	})
 }
 
 // Marker numbers belong to a draft, not to the session. compose saves
@@ -838,6 +875,7 @@ func (u *app) recall(index int) {
 func (u *app) restorePrompt(text string, attachments []Item) string {
 	bindings := map[string]string{}
 	var keys []string
+	var fresh []int
 	body := unquoted(text)
 	for _, key := range imageMarker.FindAllString(body, -1) {
 		if _, ok := bindings[key]; !ok {
@@ -857,11 +895,24 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 				continue
 			}
 			ref := attachments[i].String("image_url")
-			if ref != "" && u.images[key] == ref {
-				bindings[key] = key
-			} else if data, _, err := model.Attachment(u.s.Path, ref); err == nil {
-				bindings[key] = u.bindImage(model.DataURL(data))
+			// A live inline draft already owns the bytes. A snapshot can
+			// disappear, even when the marker is still bound to its URL.
+			bound := sameImageRef(u.images[key], ref)
+			if !bound || !strings.HasPrefix(ref, "data:image/") {
+				if _, _, err := model.Attachment(u.s.Path, ref); err != nil {
+					continue
+				}
 			}
+			if bound {
+				bindings[key] = key
+			} else {
+				fresh = append(fresh, i)
+			}
+		}
+		// Do not mistake a newly allocated marker for an existing one
+		// when two different slots point to the same snapshot.
+		for _, i := range fresh {
+			bindings[keys[i]] = u.bindImage(attachments[i].String("image_url"))
 		}
 	}
 	return replaceUnquoted(text, imageMarker, func(key string) string { return bindings[key] })

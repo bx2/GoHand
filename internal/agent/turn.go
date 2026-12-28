@@ -73,6 +73,9 @@ func (a *Agent) recordPrompt(p prompt, steered bool) {
 	a.record("user", d)
 	if p.queueID != 0 {
 		a.notify("delivered", d.With(Item{"queue_id": p.queueID}))
+	} else if a.Terminal && len(p.Images) > 0 {
+		// The terminal already displayed this prompt before the worker started.
+		a.notify("prompt_attachments", d.Pick("attachments"))
 	}
 	a.Session.Asked = time.Now()
 }

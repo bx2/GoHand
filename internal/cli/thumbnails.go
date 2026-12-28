@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"slices"
 	"strings"
+	"unsafe"
 
 	"gohand/internal/model"
 	"gohand/internal/termui"
@@ -66,13 +68,96 @@ func (u *app) addUser(e Item) {
 	// attachments from the caption, including after a session is reopened.
 	for _, key := range imageMarker.FindAllString(unquoted(e.String("text")), -1) {
 		draft := u.thumbnails[key]
-		if draft != nil && draft.url == images[0].url {
+		if draft != nil && sameImageRef(draft.url, images[0].url) {
 			images[0] = draft
 			delete(u.thumbnails, key)
 			images = images[1:]
 			if len(images) == 0 {
 				break
 			}
+		}
+	}
+}
+
+// Two pastes of identical pixels are independent drafts. Match inline URLs
+// only when they share the allocation we want to release. Compare addresses
+// directly without retaining or dereferencing them. Snapshots are named by hash.
+func sameImageRef(a, b string) bool {
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	if strings.HasPrefix(a, "data:image/") {
+		return unsafe.StringData(a) == unsafe.StringData(b)
+	}
+	return a == b
+}
+
+// A submission keeps its own slice through queueing and requeueing. Captions
+// and marker numbers alone do not identify a prompt.
+func sameImages(a, b []Item) bool {
+	return len(a) > 0 && len(b) > 0 && &a[0] == &b[0]
+}
+
+// SnapshotParts preserves slot order and leaves data URLs intact on failure.
+// Replace only UI references, never the parts still in use by the worker.
+func (u *app) savedImages(pos int, saved []Item) {
+	if len(saved) == 0 || pos < 0 || pos >= len(u.log) {
+		return
+	}
+	e := u.log[pos]
+	parts := e.Objects("attachments")
+	if len(parts) != len(saved) || sameImages(parts, saved) {
+		return
+	}
+	e["attachments"] = saved
+	for i, image := range u.sentImages[pos] {
+		image.url = saved[i].String("image_url")
+	}
+
+	// Recall, withdrawal and resubmission can all create aliases of the
+	// same paste with different captions, markers or attachment slices.
+	snapshot := func(url string) Item {
+		if strings.HasPrefix(url, "data:image/") {
+			for i, part := range parts {
+				if sameImageRef(url, part.String("image_url")) && saved[i].String("image_url") != url {
+					return saved[i]
+				}
+			}
+		}
+		return nil
+	}
+	for key, url := range u.images {
+		if part := snapshot(url); part != nil {
+			u.images[key] = part.String("image_url")
+			if preview := u.thumbnails[key]; preview != nil {
+				preview.url = u.images[key]
+			}
+		}
+	}
+	for i, old := range u.historyImages {
+		if sameImages(old, parts) {
+			u.historyImages[i] = saved
+			continue
+		}
+		var updated []Item
+		for j, part := range old {
+			replacement := snapshot(part.String("image_url"))
+			if replacement == nil {
+				continue
+			}
+			if updated == nil {
+				// Before inbox submission, the UI owns these slots and
+				// can still be preparing other images in the same slice.
+				if slices.ContainsFunc(u.queued, func(q queuedMessage) bool {
+					return q.ID == 0 && sameImages(old, q.Images)
+				}) {
+					updated = old
+				} else {
+					updated = slices.Clone(old)
+					u.historyImages[i] = updated
+				}
+			}
+			updated[j] = replacement
 		}
 	}
 }
