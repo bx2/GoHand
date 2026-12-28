@@ -102,3 +102,16 @@ func TestWorkerKeepsAgentTrace(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestStandbyWaitIsNotFailure(t *testing.T) {
+	const idle = `{"id":"a","status":"idle"}`
+	for reports, want := range map[string]agentOutcome{
+		`[` + idle + `]`:                                        showAgentResult,
+		`[{"id":"a","status":"unknown"}]`:                       showAgentResult,
+		`[` + idle + `,{"id":"b","status":"stopped_max_cost"}]`: failedWait,
+	} {
+		if got := classifyAgentResult("wait_agent", reports); got != want {
+			t.Errorf("%s: got %d, want %d", reports, got, want)
+		}
+	}
+}

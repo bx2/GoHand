@@ -537,10 +537,10 @@ func classifyAgentResult(name, result string) agentOutcome {
 		for _, w := range reports {
 			switch w.Status {
 			case "done", "running", "replied":
-			case "":
-				outcome = showAgentResult
-			default:
+			case "error", "interrupted", "context_full", "stopped", "stopped_max_cost", "stopped_max_turns", "stopped_usage_limit", "stopped_refusal":
 				return failedWait
+			default: // Standby workers are idle, not failed.
+				outcome = showAgentResult
 			}
 			if w.ID == "" {
 				outcome = showAgentResult
