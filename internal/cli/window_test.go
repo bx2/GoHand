@@ -55,6 +55,7 @@ func TestWindowControls(t *testing.T) {
 	u.key("\x1b-")
 	check(272000, "Already at smallest configured preset")
 	u.key("\x1b=")
+	check(500000, "Context window: 500K tokens")
 	check(500000, "27%/500k")
 	u.submit("/window")
 	if u.panel == nil || !u.panel.Window || u.panel.Index != 1 || len(u.panel.Choices) != 3 || !strings.Contains(u.panel.Choices[1].Hint, "500K tokens · current") {
@@ -74,6 +75,7 @@ func TestWindowControls(t *testing.T) {
 	u.submit("/window")
 	u.key(termui.Larger)
 	u.key(termui.Enter)
+	check(872000, "Context window: 872K tokens")
 	check(872000, "16%/872k")
 	u.key(termui.Larger)
 	check(872000, "Already at largest configured preset")
