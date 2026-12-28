@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gohand/internal/obj"
+	"gohand/internal/session"
 	"gohand/internal/termui"
 )
 
@@ -30,6 +31,66 @@ func TestSubagentActivity(t *testing.T) {
 	u.observe("agent_progress", Item{"id": "1", "status": "done"})
 	if got := view(); strings.Contains(got, "Agent 1") || !strings.Contains(got, "Agent 3") || strings.Contains(got, "more running") {
 		t.Fatal(got)
+	}
+}
+
+func TestWorkerViewCache(t *testing.T) {
+	u := screenApp(t)
+	s := session.Session{Path: t.TempDir()}
+	add := func(kind string, e Item) {
+		t.Helper()
+		if err := s.Append(kind, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frame := func() string {
+		rows, _, _ := u.frame()
+		return visibleLines(rows)
+	}
+	add("user", Item{"text": "shared", "context_only": true})
+	add("user", Item{"text": "first"})
+	add("assistant", Item{"text": "**original** reply"})
+	v := &workerView{id: "selected", path: s.Path, input: termui.Panel{Prompt: true, WrapInput: true}}
+	u.view = v
+	v.refresh("running")
+	if got := frame(); !strings.Contains(got, "shared") || !strings.Contains(got, "original reply") {
+		t.Fatal(got)
+	}
+	rows, reply := &v.rows[0], &v.markdown.replies[2].rows[0]
+	add("model_call", Item{"model": "worker"})
+	u.observe("agent_progress", Item{"id": v.id, "status": "done"})
+	u.workerKey(termui.Paste + "draft")
+	if got := frame(); !strings.Contains(got, "draft") || !strings.Contains(got, "done") || &v.rows[0] != rows {
+		t.Fatal("draft/status update rebuilt the worker history", got)
+	}
+	add("tool_call", Item{"name": "spawn_agent", "args": Item{"task": "nested"}})
+	u.observe("agent_progress", Item{"id": "other", "status": "running"})
+	if got := frame(); strings.Contains(got, "nested") || v.status != "done" {
+		t.Fatal("unrelated progress refreshed the open worker", got)
+	}
+	u.workerEvents = []event{{kind: "agent_progress", data: Item{"id": v.id, "status": "running"}}}
+	u.flushWorkers()
+	if got := frame(); !strings.Contains(got, "spawn_agent") || &v.markdown.replies[2].rows[0] != reply {
+		t.Fatal("late append lost the cached reply or folded an agent call", got)
+	}
+	add("rewind", Item{"users": 0})
+	add("user", Item{"text": "second"})
+	add("assistant", Item{"text": "replacement"})
+	add("finish", Item{"outcome": "replied"})
+	v.refresh("done")
+	if got := frame(); !strings.Contains(got, "replacement") || strings.Contains(got, "original") || !strings.Contains(got, "shared") {
+		t.Fatal("same-length rewind left stale rows", got)
+	}
+	defer palette(false)
+	for _, change := range []func(){
+		func() { u.screen.Width /= 2 }, func() { u.screen.Height-- },
+		func() { u.c.Dir = t.TempDir() }, func() { palette(true) },
+	} {
+		before := &v.rows[0]
+		change()
+		if got := frame(); !strings.Contains(got, "replacement") || &v.rows[0] == before {
+			t.Fatal("screen, directory or palette change reused stale layout", got)
+		}
 	}
 }
 

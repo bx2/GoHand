@@ -24,16 +24,20 @@ const indexVersion = 3 // Earlier indexes omit anchor versions.
 
 type span struct{ Start, End int64 }
 
-type historyIndex struct {
-	AnchorVersions   []int
-	Version          int
+type historyPrefix struct {
 	Device, Inode    uint64
 	Offset, Modified int64
 	Boundary         string
-	Session          Session
-	Calls, Traces    []span
-	CallTimes        []time.Time // parallel to Calls; preserves sub-second cutoffs
-	ToolStart        int64       // start of an uncheckpointed batch; zero between batches
+}
+
+type historyIndex struct {
+	AnchorVersions []int
+	Version        int
+	historyPrefix
+	Session       Session
+	Calls, Traces []span
+	CallTimes     []time.Time // parallel to Calls; preserves sub-second cutoffs
+	ToolStart     int64       // start of an uncheckpointed batch; zero between batches
 }
 
 // AnchorVersions includes rewound turns. The append-only assistant events,
@@ -114,9 +118,15 @@ func boundary(f *os.File, offset int64) string {
 	return fmt.Sprintf("%x", sha256.Sum256(buf[:first+last]))
 }
 
-func (x *historyIndex) matches(f *os.File, info os.FileInfo) bool {
+func prefixAt(f *os.File, info os.FileInfo) historyPrefix {
 	stat := info.Sys().(*syscall.Stat_t)
-	if x == nil || x.Boundary == "" || x.Offset <= 0 || x.Offset > info.Size() || x.Device != uint64(stat.Dev) || x.Inode != uint64(stat.Ino) {
+	return historyPrefix{Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Offset: info.Size(),
+		Modified: info.ModTime().UnixNano(), Boundary: boundary(f, info.Size())}
+}
+
+func (x historyPrefix) matches(f *os.File, info os.FileInfo) bool {
+	stat := info.Sys().(*syscall.Stat_t)
+	if x.Boundary == "" || x.Offset <= 0 || x.Offset > info.Size() || x.Device != uint64(stat.Dev) || x.Inode != uint64(stat.Ino) {
 		return false
 	}
 	if x.Offset == info.Size() && x.Modified != info.ModTime().UnixNano() {
@@ -127,22 +137,30 @@ func (x *historyIndex) matches(f *os.File, info os.FileInfo) bool {
 
 // Read one stable prefix. Appenders serialize a complete record (including
 // rollback of short writes) with flock. Don't block them while replaying it.
-func (s Session) indexFor(f *os.File) (*historyIndex, error) {
+func historyStat(f *os.File) (os.FileInfo, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH); err != nil {
 		return nil, err
 	}
 	info, err := f.Stat()
 	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return info, err
+}
+
+func (s Session) indexFor(f *os.File) (*historyIndex, error) {
+	info, err := historyStat(f)
 	if err != nil {
 		return nil, err
 	}
+	return s.indexAt(f, info)
+}
+
+func (s Session) indexAt(f *os.File, info os.FileInfo) (*historyIndex, error) {
 	old := s.index
 	if old == nil {
 		old = readIndex(s.File(indexFile))
 	}
-	stat := info.Sys().(*syscall.Stat_t)
-	next := historyIndex{Version: indexVersion, Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Session: Session{State: State{Known: true}}}
-	if old.matches(f, info) && old.Session.ID == filepath.Base(s.Path) {
+	next := historyIndex{Version: indexVersion, Session: Session{State: State{Known: true}}}
+	if old != nil && old.matches(f, info) && old.Session.ID == filepath.Base(s.Path) {
 		if old.Offset == info.Size() {
 			return old, nil
 		}
@@ -152,7 +170,7 @@ func (s Session) indexFor(f *os.File) (*historyIndex, error) {
 		next.CallTimes = slices.Clip(next.CallTimes)
 		next.Traces = slices.Clip(next.Traces)
 	}
-	err = readRange(bufio.NewReaderSize(nil, 64<<10), f, next.Offset, info.Size(), func(line []byte) {
+	err := readRange(bufio.NewReaderSize(nil, 64<<10), f, next.Offset, info.Size(), func(line []byte) {
 		pos := span{next.Offset, next.Offset + int64(len(line))}
 		next.Offset = pos.End
 		var e metadata
@@ -194,8 +212,7 @@ func (s Session) indexFor(f *os.File) (*historyIndex, error) {
 	if next.Offset != info.Size() {
 		return nil, io.ErrUnexpectedEOF
 	}
-	next.Modified = info.ModTime().UnixNano()
-	next.Boundary = boundary(f, next.Offset)
+	next.historyPrefix = prefixAt(f, info)
 	if next.Boundary != "" && next.Session.ID == filepath.Base(s.Path) {
 		next.store(s.File(indexFile))
 	}
@@ -261,6 +278,10 @@ func (s Session) conversation(fn func([]byte)) error {
 	if err != nil {
 		return err
 	}
+	return x.conversation(f, fn)
+}
+
+func (x *historyIndex) conversation(f *os.File, fn func([]byte)) error {
 	r := bufio.NewReaderSize(nil, 64<<10)
 	var start int64
 	for _, skip := range x.Traces {

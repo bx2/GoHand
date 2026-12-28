@@ -45,11 +45,16 @@ func (u *app) closeAgent() {
 	u.s.State.IncludeWorkers(u.a.WorkerUsage())
 }
 
-// A worker view owns only a snapshot and draft. Keep processing parent
-// stream events normally, without changing its writer, history or editor.
+// Keep the worker's snapshot, rendering caches and draft separate from the
+// parent, which continues processing stream events while this view is open.
 type workerView struct {
 	id, path, status string
+	history          session.LiveTimeline
 	log              []Item
+	key              layoutKey
+	rows             []string
+	markdown         markdownCache
+	commandKinds     map[string]int
 	input            termui.Panel
 	scroll           int
 }
@@ -78,9 +83,16 @@ func (u *app) pickWorker() {
 
 func (v *workerView) refresh(status string) {
 	v.status = status
-	s := session.Session{Path: v.path}
-	v.log = s.Visible()
-	for _, entry := range v.log {
+	log, kept, err := v.history.Refresh(session.Session{Path: v.path})
+	if err != nil {
+		v.history = session.LiveTimeline{}
+	}
+	if kept < len(v.log) {
+		// A rewind or replacement can reuse positions with different content.
+		v.key, v.markdown, v.commandKinds = layoutKey{}, markdownCache{}, nil
+	}
+	v.log = log
+	for _, entry := range log[kept:] {
 		if entry.Bool("context_only") {
 			entry["type"] = "notice"
 		}
@@ -120,11 +132,18 @@ func (u *app) workerFrame() ([]string, int, int) {
 	v := u.view
 	v.input.Title = "Agent " + v.id + " · " + v.status + " · Ctrl+C stop · Esc back"
 	bottom, x, y := v.input.Rows(w, max(1, h/2), accent, dim, band)
-	body := &app{c: u.c, log: v.log}
-	body.markdown.dir = u.c.Dir
-	body.screen.Width, body.screen.Height = w, h
-	// This view has no Ctrl+O, so keep individual agent calls visible.
-	lines := body.layoutHistory(false).rows
+	key := layoutKey{width: w, height: h, events: len(v.log), dir: u.c.Dir, styles: replyStyles}
+	if v.key != key {
+		if v.markdown.dir != key.dir {
+			v.markdown = markdownCache{dir: key.dir}
+		}
+		body := app{c: u.c, log: v.log, markdown: v.markdown, commandKinds: v.commandKinds}
+		body.screen.Width, body.screen.Height = w, h
+		// This view has no Ctrl+O, so keep individual agent calls visible.
+		v.rows = body.layoutHistory(false).rows
+		v.key, v.markdown, v.commandKinds = key, body.markdown, body.commandKinds
+	}
+	lines := v.rows
 	n := max(0, h-len(bottom))
 	v.scroll = min(v.scroll, max(0, len(lines)-n))
 	end := len(lines) - v.scroll
