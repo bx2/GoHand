@@ -185,6 +185,31 @@ func TestSearchToolResultDecoding(t *testing.T) {
 	}
 }
 
+func TestSearchUsesVisibleEventType(t *testing.T) {
+	s := newSession(t)
+	// The timeline header is case-insensitive, but the visible event and
+	// therefore the searched content use the exact lowercase key.
+	rows := []string{
+		`{"type":"tool_result","TYPE":"shell","result":"needle"}`,
+		`{"type":"user","TYPE":"reasoning","text":"needle"}`,
+		`{"type":"tool_result","TYPE":"finish","result":"needle hidden"}`,
+		`{"type":"tool_result","TYPE":"trace_request","result":"needle hidden"}`,
+		`{"type":"tool_call","TYPE":"finish","name":"bash","turn":7,"args":{"command":"needle hidden"}}`,
+		`{"type":"tool_call","TYPE":"finish","outcome":"interrupted"}`,
+	}
+	if err := os.WriteFile(s.File(HistoryFile), []byte(strings.Join(rows, "\n")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.Search("needle", 0)
+	if err != nil || len(page.Matches) != 2 || page.Matches[0].String("type") != "tool_result" || page.Matches[1].String("type") != "user" {
+		t.Fatal(page, err)
+	}
+	page, err = s.Search("map[]", 0)
+	if err != nil || obj.Compact(page) != `{"matches":[{"text":" map[]","type":"tool_call"}]}` {
+		t.Fatal(page, err)
+	}
+}
+
 func TestSearchPagesAfterChanges(t *testing.T) {
 	s := newSession(t)
 	add := func(kind string, fields Event) {

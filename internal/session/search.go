@@ -145,13 +145,20 @@ type searchEvent struct {
 	Result searchOutput `json:"result,case:strict"`
 }
 
-func (e *searchEvent) decode(line []byte) error {
+func (e *searchEvent) decode(line []byte, kind string) error {
 	clear(e.Fields)
 	e.Result = e.Result[:0]
-	if !mayContainJSON(line, `"result"`) {
-		return json.Unmarshal(line, &e.Fields) // direct map decode avoids per-field reflection
+	if kind != "finish" && mayContainJSON(line, `"result"`) {
+		return json.Unmarshal(line, e)
 	}
-	return json.Unmarshal(line, e)
+	// Direct map decoding avoids per-field reflection on ordinary messages.
+	if err := json.Unmarshal(line, &e.Fields); err != nil {
+		return err
+	}
+	if kind == "finish" {
+		e.Fields = e.Fields.Pick("type", "outcome", "timestamp", "summary")
+	}
+	return nil
 }
 
 type searchOutput []byte
@@ -185,12 +192,18 @@ func (q *searchScan) record(row span, line []byte) {
 		}
 		return
 	}
+	// Match readTimeline's visibility first. On older or hand-edited rows,
+	// the case-insensitive header and exact map key can disagree.
 	switch header.Type {
-	case "user", "assistant", "tool_call", "tool_result":
+	case "finish":
+		if header.Outcome == "interrupted" {
+			return
+		}
+	case "reminder_start", "user", "assistant", "reasoning", "tool_call", "tool_result", "context_edit", "interrupt", "compaction", "shell":
 	default:
 		return
 	}
-	if full || q.event.decode(line) != nil {
+	if full || q.event.decode(line, header.Type) != nil {
 		return
 	}
 	if header.Type == "user" && !header.Queued && !header.ContextOnly {
@@ -282,7 +295,11 @@ func searchPage(f *os.File, hits []searchHit, query string) (SearchPage, error) 
 			if _, err := f.ReadAt(buf, row.Start); err != nil {
 				return SearchPage{}, err
 			}
-			if err := e.decode(buf); err != nil {
+			var header struct{ Type string }
+			if err := json.Unmarshal(buf, &header); err != nil {
+				return SearchPage{}, err
+			}
+			if err := e.decode(buf, header.Type); err != nil {
 				return SearchPage{}, err
 			}
 			var body []byte
