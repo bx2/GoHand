@@ -83,7 +83,7 @@ type app struct {
 	s         session.Session
 	events    chan event
 	foreground
-	quitting                                bool
+	quitting, remindersPaused               bool
 	log                                     []Item
 	live, reasoning, activity, tail, output string
 	started, lastEsc, flashUntil            time.Time
@@ -203,6 +203,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
 	u.a, u.s = a, a.Session
+	u.remindersPaused = false
 	u.useModel(c)
 	u.estimate, u.bodyLines = a.Estimate, 0
 	u.signIn = signInLabel(c)
@@ -307,6 +308,9 @@ func (u *app) run() {
 		}
 		if !u.busy() && u.a != nil && u.a.ApplyCatalog(u.ctx, false) {
 			u.c = u.a.Config
+			dirty = true
+		}
+		if u.startReminders() {
 			dirty = true
 		}
 		if u.output != "" && time.Since(lastTail) > 200*time.Millisecond {
@@ -426,12 +430,38 @@ func (u *app) ask(title, sub, initial string, secret bool, done func(string)) {
 	u.panel.Input.Set(initial)
 }
 
+func (u *app) startReminders() bool {
+	// Only the idle UI owns the agent. RunTurn rechecks the deadline under
+	// the writer lock, in case another terminal already handled it.
+	if u.busy() || u.a == nil || u.quitting || u.ctx.Err() != nil || u.remindersPaused || u.levelSave != nil ||
+		u.panel != nil || u.view != nil || u.searching || u.editor.Text != "" || len(u.queued) != 0 {
+		return false
+	}
+	if !u.a.Session.State.Due(time.Now()) {
+		return false
+	}
+	turn := cliTurn(u.c, agent.Message{})
+	turn.Reminders = true
+	u.runTurn(turn)
+	return true
+}
+
 func (u *app) startTurn(m agent.Message) {
+	u.runTurn(cliTurn(u.c, m))
+}
+
+func (u *app) runTurn(turn agent.Turn) {
 	a, c := u.a, u.c
 	u.work("Thinking", func(ctx context.Context) completion {
-		result := a.RunTurn(ctx, cliTurn(c, m))
+		result := a.RunTurn(ctx, turn)
+		if result.Status == "silent" {
+			return func() queueAction { return sendQueued }
+		}
 		shell.Hook(ctx, "post_turn", c.Dir, a.Session.ID, Item{"status": result.Status, "summary": result.Summary})
 		return func() queueAction {
+			// A failed preflight can leave the same reminder due every frame.
+			// Wait for a user turn or a reopen before trying it again.
+			u.remindersPaused = turn.Reminders && !result.OK() && u.a.Session.State.Due(u.started)
 			took := time.Since(u.started)
 			switch {
 			case result.OK():

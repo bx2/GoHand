@@ -64,7 +64,18 @@ func (u State) UsageFields() obj.Object {
 	return fields
 }
 
+type Reminder struct {
+	Key     string    `json:"key"`
+	At      time.Time `json:"at"`
+	Message string    `json:"message"`
+}
+
+func (s State) Due(now time.Time) bool {
+	return slices.ContainsFunc(s.Reminders, func(r Reminder) bool { return !r.At.After(now) })
+}
+
 type State struct {
+	Reminders        []Reminder    `json:"reminders,omitempty"`
 	RewindID         string        `json:"rewind_id,omitempty"`
 	Workers          WorkerUsage   `json:"workers,omitzero"`
 	PersistentPrefix bool          `json:"persistent_prefix,omitempty"`
@@ -508,6 +519,7 @@ func (s Session) fork() (branch Session, err error) {
 		return branch, err
 	}
 	branch.State = s.State
+	branch.State.Reminders = nil
 	branch.State.Deadline = 0
 	if err = branch.Append("fork", Event{"parent": s.ID, "status": "idle", "state": branch.State}); err != nil {
 		return branch, err

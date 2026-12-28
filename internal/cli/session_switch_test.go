@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -53,7 +54,7 @@ func TestSessionSwitchAfterAnotherWriter(t *testing.T) {
 			if u.s.ID == parent.ID {
 				t.Fatal("did not switch sessions")
 			}
-			if cmd == "/fork" && (u.s.State != writer.Session.State || u.s.Title != "saved prompt (branch)" || !strings.Contains(u.s.Report(false), "saved reply")) {
+			if cmd == "/fork" && (!reflect.DeepEqual(u.s.State, writer.Session.State) || u.s.Title != "saved prompt (branch)" || !strings.Contains(u.s.Report(false), "saved reply")) {
 				t.Errorf("fork calls=%d, parent calls=%d, title=%q", u.s.State.Calls, writer.Session.State.Calls, u.s.Title)
 			}
 			saved, err := session.Open(parent.Path)

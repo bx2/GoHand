@@ -57,7 +57,8 @@ func chars(v any) int {
 
 func estimate(v any) int { return (chars(v) + 3) / 4 }
 func (a *Agent) signature() string {
-	return fingerprint([]any{a.Config.Model, a.Config.Provider, a.modelPrompt(), a.tools})
+	r := a.request()
+	return fingerprint([]any{a.Config.Model, a.Config.Provider, r.Prompt, r.Tools})
 }
 
 func (a *Agent) tokens() int {
@@ -75,7 +76,12 @@ func (a *Agent) contextTokens(items []Item) int {
 	if m.Context > 0 && m.Count >= 0 && m.Count <= len(items) && m.Prefix == fingerprint(items[:m.Count]) && m.Request == a.signature() {
 		return m.Context + estimate(items[m.Count:])
 	}
-	return estimate(a.modelPrompt()) + estimate(a.tools) + estimate(items)
+	// Initial load estimates the session before the CLI sets Terminal.
+	used := estimate(a.modelPrompt()) + estimate(a.tools) + estimate(items)
+	if a.self == nil && (a.Terminal || a.Session.Interactive) {
+		used += estimate(reminderTools)
+	}
+	return used
 }
 
 // Check the active transcript under the writer lock. Do not silently run a

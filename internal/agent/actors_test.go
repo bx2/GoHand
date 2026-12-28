@@ -303,7 +303,7 @@ func TestActorPreservesBatchDependencies(t *testing.T) {
 func TestActorToolInventory(t *testing.T) {
 	a, _ := conversation(t, nil)
 	defer a.Close()
-	original := a.request().Prompt
+	original := a.modelPrompt()
 	if !strings.Contains(original, builtInTools) {
 		t.Fatal("wrong default inventory")
 	}

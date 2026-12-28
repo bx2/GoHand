@@ -400,6 +400,8 @@ func (u *app) layoutHistory(foldAgents bool) timeline {
 				continue
 			}
 			switch e.String("outcome") {
+			case "silent":
+				t.inTurn = false
 			case "replied", "done":
 				took := "Done"
 				if end, err := time.Parse(time.RFC3339Nano, e.String("timestamp")); err == nil && !started.IsZero() && !end.Before(started) {
