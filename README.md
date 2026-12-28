@@ -4,6 +4,18 @@ GoHand is an independent Go project that originated as a port of Microsoft's Fre
 
 It is a standalone coding agent for the terminal. It connects to GPT with a ChatGPT subscription or OpenAI API key, or to OpenRouter.
 
+## Install and update
+
+On macOS or Linux (arm64 or amd64), install the latest release with `curl` and either `sha256sum` or `shasum`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/bx2/GoHand/main/install.sh | sh
+```
+
+The installer checks the download against the release's SHA-256 checksum and installs `~/.local/bin/gohand`. Add `~/.local/bin` to your `PATH` if needed. Run `gohand --version`, then continue with step 2 below, using `gohand` instead of `./gohand`.
+
+Interactive sessions check GitHub for newer releases in the background. Run `gohand update` to verify and replace the executable, then restart GoHand.
+
 ## Build and start
 
 Use Git, Go 1.27.5 or later, Bash or `sh`, and a Unix terminal.

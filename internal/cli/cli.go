@@ -63,7 +63,7 @@ Commands:
   stats                               show token usage
   doctor                              check local setup without contacting a model
   gc                                  reclaim disk space
-  update                              show how to update the source build
+  update                              install the latest stable release
   check                               test a provider with a small task
 
 For auth, SERVICE is chatgpt, openai or openrouter.
