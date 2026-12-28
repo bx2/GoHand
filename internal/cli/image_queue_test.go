@@ -204,6 +204,12 @@ func TestImageSteer(t *testing.T) {
 				}
 				return
 			}
+			for i, key := range []string{"[Image #1]", "[Image #2]"} {
+				ref := u.historyImages[1][i].String("image_url")
+				if !strings.HasPrefix(ref, "gohand-image:") || u.images[key] != ref {
+					t.Fatal("delivered attachment still held inline", key)
+				}
+			}
 			committed := outcome == "commit" || strings.HasSuffix(outcome, "after commit")
 			if u.placements[0].Y >= u.viewport || u.editor.Text != "" {
 				t.Fatal("already delivered image restored")
@@ -348,5 +354,58 @@ func TestImageQueueAfterFinalAnswer(t *testing.T) {
 	}
 	if !slices.Equal(u.s.Prompts(), []string{"question", caption, caption, "compare them"}) {
 		t.Fatal(u.s.Prompts())
+	}
+}
+
+func TestSavedPromptImages(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(Item{"status": "completed", "output": []Item{model.Assistant(config.Responses, "answer")}})
+	}))
+	defer srv.Close()
+	for _, how := range []string{"direct", "early recall", "storage failure"} {
+		t.Run(how, func(t *testing.T) {
+			u := sessionApp(t, srv.URL)
+			defer u.interrupt()
+			if how == "storage failure" {
+				if err := os.WriteFile(u.s.File("image-blobs"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			u.screen.Graphics = true
+			u.addImage(shotA)
+			const key = "[Image #1]"
+			preview := &previewImage{url: u.images[key]}
+			u.thumbnails[key] = preview
+			pos := len(u.log)
+			u.key(termui.Enter)
+			original := u.historyImages[0]
+			if how == "early recall" {
+				u.key(termui.Up) // before processing the save notification
+			}
+			u.addImage(shotA) // an independent paste, even with identical bytes
+			finishImageTurn(t, u)
+			ref := u.log[pos].Objects("attachments")[0].String("image_url")
+			if how == "storage failure" {
+				if ref != model.DataURL(shotA) {
+					t.Fatal("lost inline fallback")
+				}
+			} else if !strings.HasPrefix(ref, "gohand-image:") {
+				t.Fatal("displayed message retained inline bytes")
+			}
+			if how != "early recall" && u.historyImages[0][0].String("image_url") != ref {
+				t.Fatal("prompt history did not follow the saved attachment")
+			}
+			if u.sentImages[pos][0] != preview || preview.url != ref || u.images[key] != ref {
+				t.Fatal("lost preview or retained a stale binding")
+			}
+			if u.images["[Image #2]"] != model.DataURL(shotA) || original[0].String("image_url") != model.DataURL(shotA) {
+				t.Fatal("changed another draft or the worker's message")
+			}
+			u.recall(0)
+			if got := u.compose(u.editor.Text).Images; len(got) != 1 || got[0].String("image_url") != ref {
+				t.Fatal("lost image on recall")
+			}
+		})
 	}
 }

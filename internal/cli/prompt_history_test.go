@@ -125,7 +125,7 @@ func TestRecallImageAfterReopen(t *testing.T) {
 				if len(images) != 0 || !strings.Contains(u.editor.Text, "reattach") {
 					t.Fatalf("missing blob rebound to a draft: %v", images)
 				}
-			} else if len(images) != 1 || images[0].String("image_url") != model.DataURL(shotA) {
+			} else if len(images) != 1 || images[0].String("image_url") != saved[0].String("image_url") {
 				t.Fatalf("recalled wrong attachment: %v", images)
 			}
 			if how == "up" {
@@ -151,5 +151,17 @@ func TestRepeatedRecallDoesNotDuplicateImages(t *testing.T) {
 	}
 	if len(u.images) != 2 {
 		t.Fatalf("allocated %d image entries for two images", len(u.images))
+	}
+}
+
+func TestRecallMissingBoundSnapshot(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	parts := model.SnapshotParts(u.s.Path, []Item{{"type": "input_image", "image_url": model.DataURL(shotA)}})
+	key := u.bindImage(parts[0].String("image_url"))
+	if err := os.RemoveAll(u.s.File("image-blobs")); err != nil {
+		t.Fatal(err)
+	}
+	if got := u.restorePrompt(key, parts); got != "[reattach image]" {
+		t.Fatal(got)
 	}
 }

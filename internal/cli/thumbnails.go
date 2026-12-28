@@ -77,6 +77,48 @@ func (u *app) addUser(e Item) {
 	}
 }
 
+// Replace only UI references. The worker may still be using the original
+// message, and the same caption can describe different images. SnapshotParts
+// preserves slot order and leaves a data URL intact if the blob write fails.
+func (u *app) savedImages(pos int, saved []Item) {
+	if len(saved) == 0 || pos < 0 || pos >= len(u.log) {
+		return
+	}
+	e := u.log[pos]
+	parts := e.Objects("attachments")
+	if len(parts) != len(saved) || &parts[0] == &saved[0] {
+		return
+	}
+	e["attachments"] = saved
+	// The prompt picker and queued follow-ups share the submission's slice,
+	// even when a command has expanded the text or a steer has been retried.
+	for i, old := range u.historyImages {
+		if len(old) > 0 && &old[0] == &parts[0] {
+			u.historyImages[i] = saved
+		}
+	}
+	for i, image := range u.sentImages[pos] {
+		image.url = saved[i].String("image_url")
+	}
+	// A queued input or a prompt recalled before this notice may still
+	// have live editor bindings. Keep the pixels, not the encoded image.
+	for _, key := range imageMarker.FindAllString(unquoted(e.String("text")), -1) {
+		url := u.images[key]
+		if url == "" {
+			continue
+		}
+		for i, part := range parts {
+			if part.String("image_url") == url {
+				u.images[key] = saved[i].String("image_url")
+				if preview := u.thumbnails[key]; preview != nil {
+					preview.url = u.images[key]
+				}
+				break
+			}
+		}
+	}
+}
+
 // Positions are stable until reloadHistory. On resume the attachment itself
 // is authoritative: a marker can be reused or have no backing image at all.
 func (u *app) messageImages(pos int, e Item) []*previewImage {

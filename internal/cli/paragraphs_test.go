@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"gohand/internal/anchors"
+	"gohand/internal/model"
 )
 
 func TestDoubleClickQuotesParagraph(t *testing.T) {
@@ -120,14 +121,14 @@ func TestQuoteKeepsDraftBindingsLiteral(t *testing.T) {
 	}
 	const paste = "[Pasted text #1 +3 lines]"
 	u.pastes = map[string]string{paste: "expanded"}
-	u.images = map[string]string{"[Image #1]": "private", "[Image #2]": "attached"}
+	u.images = map[string]string{"[Image #1]": "private", "[Image #2]": model.DataURL(shotA)}
 	quote := "> " + paste + " [Image #1]\n> " + path + "\n\n"
 	if msg := u.compose(u.expandPastes(quote)); msg.Text != quote || len(msg.Images) != 0 {
 		t.Fatal(msg)
 	}
 	body := quote + "expanded [Image #2]"
 	msg := u.compose(u.expandPastes(quote + paste + " [Image #2]"))
-	if msg.Text != body || len(msg.Images) != 1 || msg.Images[0].String("image_url") != "attached" {
+	if msg.Text != body || len(msg.Images) != 1 || msg.Images[0].String("image_url") != model.DataURL(shotA) {
 		t.Fatal(msg)
 	}
 	if got := u.restorePrompt(body, msg.Images); got != body {

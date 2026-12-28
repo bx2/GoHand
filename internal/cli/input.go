@@ -644,6 +644,10 @@ func (u *app) pruneDrafts() {
 		return
 	}
 	mark(u.savedDraft)
+	// A recall before the worker saves the prompt must reuse its marker.
+	if u.imagePrompt > 0 {
+		mark(u.log[u.imagePrompt-1].String("text"))
+	}
 	for _, m := range u.queued {
 		mark(m.Draft)
 	}
@@ -747,10 +751,17 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 	if len(keys) == len(attachments) && len(keys) <= maxAttachments && !imageName.MatchString(body) {
 		for i, key := range keys {
 			ref := attachments[i].String("image_url")
-			if ref != "" && u.images[key] == ref {
+			// A live inline draft already owns the bytes. A snapshot can
+			// disappear, even when the marker is still bound to its URL.
+			if u.images[key] != ref || !strings.HasPrefix(ref, "data:image/") {
+				if _, _, err := model.Attachment(u.s.Path, ref); err != nil {
+					continue
+				}
+			}
+			if u.images[key] == ref {
 				bindings[key] = key
-			} else if data, _, err := model.Attachment(u.s.Path, ref); err == nil {
-				bindings[key] = u.bindImage(model.DataURL(data))
+			} else {
+				bindings[key] = u.bindImage(ref)
 			}
 		}
 	}
