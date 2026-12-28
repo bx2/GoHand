@@ -86,13 +86,9 @@ func (u *app) commandResult(err error) queueAction {
 	return sendQueued
 }
 
-func commandDraft(text string) bool {
-	return strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/")
-}
-
 // Expanded paste or prompt text must not become executable when restored.
 func literalDraft(text string) string {
-	if commandDraft(text) {
+	if strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/") {
 		return " " + text
 	}
 	return text

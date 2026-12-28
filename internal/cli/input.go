@@ -483,6 +483,20 @@ func indexFiles(dir string) []string {
 	return list
 }
 
+// A leading slash can name a file rather than a command. Use the same
+// lowercased token in submission and asynchronous draft cleanup.
+func slashPath(cmd string) bool {
+	return strings.Contains(cmd[1:], "/") || files.Exists(cmd)
+}
+
+func commandDraft(text string) bool {
+	if !strings.HasPrefix(text, "/") {
+		return strings.HasPrefix(text, "!")
+	}
+	cmd, _, _ := strings.Cut(strings.TrimSpace(text), " ")
+	return !slashPath(strings.ToLower(cmd))
+}
+
 func (u *app) submit(raw string) {
 	u.finishLevelSave()
 	v := strings.TrimSpace(raw)
@@ -504,7 +518,7 @@ func (u *app) submit(raw string) {
 		}
 		if expanded, ok := config.Expand(u.c, v); ok {
 			modelText = expanded
-		} else if !strings.Contains(cmd[1:], "/") && !files.Exists(cmd) {
+		} else if !slashPath(cmd) {
 			u.say("No command " + cmd + ". /help lists them; a space first sends it to the model.")
 			u.editor.Set(raw)
 			return

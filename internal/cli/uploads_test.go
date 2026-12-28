@@ -731,3 +731,21 @@ func TestInterruptedMixedPromptKeepsLiveBindingsAndCommand(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectedPasteInAbsolutePathPrompt(t *testing.T) {
+	u, _ := uploadSession(t)
+	u.editor.Set("/tmp/main.go compare ")
+	u.addImage(shotB)
+	u.addImage(previewPNG(t, 2304, 30)[:33])
+	nextUploadEvent(t, u).done()
+	if strings.Contains(u.editor.Text, "[Image #2]") {
+		t.Fatal("absolute path treated as a literal command", u.editor.Text)
+	}
+	u.key(termui.Enter)
+	finishImageTurn(t, u)
+	u.key(termui.Up)
+	images := u.compose(u.editor.Text).Images
+	if len(images) != 1 || strings.Contains(u.editor.Text, "[reattach") {
+		t.Fatal("lost the good paste after rejection", u.editor.Text)
+	}
+}
