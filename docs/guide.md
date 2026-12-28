@@ -146,6 +146,10 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 **Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model and access method. To set the window for just one session, use `gohand --model gpt-6.3-astra --window 500000` or `gohand --resume ID --window 872000`.
 
+## Inspect agent activity
+
+GoHand groups consecutive agent launches and repeated waits in the conversation. A wait for input can end when a message or background job arrives. Errors stay visible. Press **Ctrl+O** to see individual calls, arguments, and results in order. Press it again to return to the summaries.
+
 ## Refer to an idea or quote a paragraph
 
 A number in the margin, such as `#12`, identifies an idea in this conversation. Type `#12` to discuss the idea. If the model revises it, the number stays the same.

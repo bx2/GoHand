@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -265,6 +266,7 @@ type outputCache struct {
 	width  int
 	prefix string
 	blocks map[string]timeline
+	agents map[agentBlock]timeline
 }
 
 func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) {
@@ -292,23 +294,46 @@ func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) 
 // A slash command, notice or local shell result can arrive between a tool
 // call and its result. Match by ID within the turn, without moving those rows.
 type commandLinks struct {
-	results map[int]int // log index of a call -> its result, and vice versa
-	pending map[string]int
+	results    map[int]int // log index of a call -> its result, and vice versa
+	pending    map[string]int
+	failedWait map[int]bool
 }
 
-func linkCommands(events []Item) commandLinks {
+func linkCommands(events []Item, outcomes map[agentBlock]agentOutcome) commandLinks {
 	links := commandLinks{results: make(map[int]int), pending: make(map[string]int)}
 	for i, e := range events {
 		switch e.String("type") {
 		case "tool_call":
-			if e["name"] == "bash" || e["name"] == "parallel" {
+			if e["name"] == "bash" || e["name"] == "parallel" || (outcomes != nil && agentActivity(e.String("name")) && e.String("id") != "") {
 				links.pending[e.String("id")] = i
 			}
 		case "tool_result":
 			id := e.String("id")
 			if call, ok := links.pending[id]; ok {
-				links.results[call], links.results[i] = i, call
 				delete(links.pending, id)
+				name := events[call].String("name")
+				// Leave failures and unknown replies in the original trace.
+				if agentActivity(name) {
+					if e.String("name") != "" && e.String("name") != name {
+						continue
+					}
+					key := agentBlock{name, e.String("result")}
+					outcome, known := outcomes[key]
+					if !known {
+						outcome = classifyAgentResult(name, key.body)
+						outcomes[key] = outcome
+					}
+					if outcome == failedWait {
+						if links.failedWait == nil {
+							links.failedWait = make(map[int]bool)
+						}
+						links.failedWait[i] = true
+					}
+					if outcome != routineAgentResult {
+						continue
+					}
+				}
+				links.results[call], links.results[i] = i, call
 			}
 		case "user":
 			if !e.Bool("queued") && !e.Bool("context_only") {
@@ -456,4 +481,141 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 		t.gutter(rule+indent, rule+indent, dim+fmt.Sprintf("… and %d more failed (ctrl+o for every command)", failed-3))
 	}
 	return n
+}
+
+func agentActivity(name string) bool {
+	return name == "spawn_agent" || name == "wait_agent" || name == "wait_event"
+}
+
+type agentBlock struct{ name, body string }
+
+// Like expanded shell output, agent reports can be long. Cache relative
+// rows so a live shell tail doesn't rewrap all previous calls and results.
+func (c *outputCache) agentDetail(t *timeline, name, body string) {
+	if c.agents == nil {
+		c.agents = make(map[agentBlock]timeline)
+	}
+	key := agentBlock{name, body}
+	block, ok := c.agents[key]
+	if !ok {
+		block.width = t.width
+		if name == "" {
+			block.content(rule+indent+dim, rule+indent+dim, text(body))
+		} else {
+			block.content(rule+branch+reset, rule+rest+reset, name+"("+text(body)+")")
+		}
+		c.agents[key] = block
+	}
+	t.runs.appendAt(block.runs, len(t.rows), 0)
+	t.rows = append(t.rows, block.rows...)
+}
+
+type agentOutcome int
+
+const (
+	showAgentResult agentOutcome = iota
+	routineAgentResult
+	failedWait
+)
+
+// A successful wait can still carry a failed worker's report. Only fold
+// recognized, routine outcomes; older or unexpected results stay visible.
+func classifyAgentResult(name, result string) agentOutcome {
+	type report struct{ ID, Status string }
+	switch name {
+	case "spawn_agent":
+		var worker report
+		if json.Unmarshal([]byte(result), &worker) == nil && worker.ID != "" && worker.Status == "started" {
+			return routineAgentResult
+		}
+	case "wait_agent":
+		var reports []report
+		if json.Unmarshal([]byte(result), &reports) != nil || reports == nil {
+			return showAgentResult
+		}
+		outcome := routineAgentResult
+		for _, w := range reports {
+			switch w.Status {
+			case "done", "running", "replied":
+			case "error", "interrupted", "context_full", "stopped", "stopped_max_cost", "stopped_max_turns", "stopped_usage_limit", "stopped_refusal":
+				return failedWait
+			default: // Standby workers are idle, not failed.
+				outcome = showAgentResult
+			}
+			if w.ID == "" {
+				outcome = showAgentResult
+			}
+		}
+		return outcome
+	case "wait_event":
+		if result == "input available" || result == "timed out" {
+			return routineAgentResult
+		}
+	}
+	return showAgentResult
+}
+
+// Fold consecutive calls of one kind, including across hidden inbox messages
+// on resume. A visible notice still occupies its original place in the log.
+func (t *timeline) agentGroup(events []Item, start int, links commandLinks, busy, thinking bool) int {
+	name := events[start].String("name")
+	count := 0
+	active := false
+	pos := start
+	for ; pos < len(events); pos++ {
+		e := events[pos]
+		if e["type"] == "user" && e.Bool("context_only") || e["type"] == "reasoning" && (!thinking || e.String("text") == "") {
+			continue
+		}
+		if e["type"] == "tool_result" {
+			if _, ok := links.results[pos]; ok {
+				continue
+			}
+		}
+		if e["type"] != "tool_call" || e["name"] != name {
+			break
+		}
+		if _, done := links.results[pos]; !done {
+			pending, ok := links.pending[e.String("id")]
+			if !busy || !ok || pending != pos {
+				break
+			}
+			active = true
+		}
+		count++
+	}
+	if count == 0 {
+		return 0
+	}
+	var label string
+	if name == "spawn_agent" {
+		verb, noun := "Spawned", "agents"
+		if active {
+			verb = "Spawning"
+		}
+		if count == 1 {
+			noun = "agent"
+		}
+		label = fmt.Sprintf("%s %d %s", verb, count, noun)
+	} else {
+		label = "Waited for "
+		if active {
+			label = "Waiting for "
+		}
+		if name == "wait_agent" {
+			label += "agents"
+		} else {
+			label += "input"
+		}
+		if count > 1 {
+			label += fmt.Sprintf(" ×%d", count)
+		}
+	}
+	if active {
+		label += "…"
+	} else {
+		label = dim + label
+	}
+	t.gutter(rule+branch+reset, rule+rest+reset, label)
+	return pos - start
 }

@@ -247,7 +247,7 @@ func (u *app) conversation() []string { return u.layout().rows }
 // Keys exclude draft, selection and scroll state: none affect the transcript.
 type layoutKey struct {
 	width, height, events                               int
-	expanded, thinking, previews                        bool
+	expanded, thinking, previews, busy                  bool
 	session, model, effort, provider, dir, signIn, tail string
 	styles                                              *md.StyleConfig
 }
@@ -263,7 +263,7 @@ func (u *app) layout() timeline {
 		u.markdown = markdownCache{dir: u.c.Dir}
 	}
 	key := layoutKey{width: u.screen.Width, height: u.screen.Height, events: len(u.log),
-		expanded: u.expanded, thinking: u.opts.settings["thinking"] == "full", previews: u.previewsEnabled(),
+		busy: u.busy(), expanded: u.expanded, thinking: u.opts.settings["thinking"] == "full", previews: u.previewsEnabled(),
 		session: u.s.ID, model: u.c.Model, effort: u.c.Effort, provider: u.c.Provider, dir: u.c.Dir, signIn: u.signIn, styles: replyStyles}
 	if key.expanded {
 		key.tail = u.tail
@@ -274,7 +274,7 @@ func (u *app) layout() timeline {
 	}
 	c := &u.layoutCache
 	if c.key != key {
-		*c = layoutCache{key: key, base: u.layoutHistory()}
+		*c = layoutCache{key: key, base: u.layoutHistory(!u.expanded)}
 	} else if c.live == u.live && c.reasoning == reasoning {
 		return c.frame
 	}
@@ -305,7 +305,7 @@ func (t *timeline) showReasoning(body string) {
 	t.content(prefix+dim+italic, prefix+dim+italic, text(body))
 }
 
-func (u *app) layoutHistory() timeline {
+func (u *app) layoutHistory(foldAgents bool) timeline {
 	w := u.screen.Width
 	t := timeline{width: w}
 	if !u.expanded {
@@ -323,7 +323,14 @@ func (u *app) layoutHistory() timeline {
 		t.rows = u.welcome(w)
 	}
 	var started time.Time
-	links := linkCommands(u.log)
+	var outcomes map[agentBlock]agentOutcome
+	if foldAgents {
+		if u.agentOutcomes == nil {
+			u.agentOutcomes = make(map[agentBlock]agentOutcome)
+		}
+		outcomes = u.agentOutcomes
+	}
+	links := linkCommands(u.log, outcomes)
 	for pos := 0; pos < len(u.log); pos++ {
 		e := u.log[pos]
 		body := e.String("text")
@@ -349,11 +356,28 @@ func (u *app) layoutHistory() timeline {
 			case "bash", "parallel":
 				pos += t.commands(u.log, pos, links, u.expanded, u.tail, u.commandKinds) - 1
 			default:
+				if agentActivity(e.String("name")) {
+					if u.expanded {
+						u.outputs.agentDetail(&t, e.String("name"), obj.Spaced(e.Get("args")))
+						continue
+					}
+					if foldAgents {
+						if n := t.agentGroup(u.log, pos, links, u.busy(), u.opts.settings["thinking"] == "full"); n > 0 {
+							pos += n - 1
+							continue
+						}
+					}
+				}
 				label := bold + text(e.String("name")) + reset + "(" + text(obj.Spaced(e.Get("args"))) + ")"
 				t.outputLine(rule+branch+reset, label, min(w, 110)-5)
 			}
 		case "tool_result":
-			if _, rendered := links.results[pos]; !rendered {
+			if u.expanded && agentActivity(e.String("name")) {
+				u.outputs.agentDetail(&t, "", e.String("result"))
+			} else if _, rendered := links.results[pos]; !rendered {
+				if links.failedWait[pos] {
+					t.content(rule+indent+bad, rule+indent+bad, "Agent failed or stopped · Ctrl+O for details")
+				}
 				t.output(e.String("result"), indent, 6)
 			}
 		case "shell":

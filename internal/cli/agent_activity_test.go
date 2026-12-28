@@ -1,0 +1,117 @@
+package cli
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestGroupedAgentActivity(t *testing.T) {
+	u := screenApp(t)
+	u.cancel = func() {}
+	show := func() string { return visibleLines(u.conversation()) }
+	for _, id := range []string{"a", "b", "c", "d"} {
+		call := Item{"id": id, "name": "spawn_agent", "args": Item{"task": "review " + id}}
+		u.observe("tool_start", call)
+		u.observe("tool_end", call.With(Item{"result": `{"id":"` + id + `","status":"started"}`}))
+	}
+	const launches = " ├─ Spawned 4 agents"
+	if got := show(); got != launches {
+		t.Fatal(got)
+	}
+	wait := Item{"name": "wait_event", "id": "w", "args": Item{"timeout_s": 30}}
+	u.observe("tool_start", wait)
+	if got := show(); got != launches+"\n\n ├─ Waiting for input…" {
+		t.Fatal(got)
+	}
+	u.observe("tool_end", wait.With(Item{"result": "input available"}))
+	u.log = append(u.log, Item{"type": "user", "context_only": true}, Item{"type": "reasoning", "text": "internal"})
+	u.observe("tool_start", wait)
+	u.observe("tool_end", wait.With(Item{"result": "timed out"}))
+	const folded = launches + "\n\n ├─ Waited for input ×2"
+	if got := show(); got != folded {
+		t.Fatal(got)
+	}
+	u.expanded = true
+	full := show()
+	for _, want := range []string{"review a", "started", "review b", "review c", "review d", "wait_event(", "input available", "wait_event(", "timed out"} {
+		_, tail, ok := strings.Cut(full, want)
+		if !ok {
+			t.Fatalf("missing %q: %s", want, full)
+		}
+		full = tail
+	}
+	u.expanded = false
+	if got := show(); got != folded {
+		t.Fatal(got)
+	}
+}
+
+func TestAgentGroupBoundaries(t *testing.T) {
+	u := screenApp(t)
+	wait := Item{"name": "wait_agent", "id": "w"}
+	done := wait.With(Item{"result": `[{"id":"a","status":"done"}]`})
+	u.observe("tool_start", wait)
+	u.say("Agent a finished")
+	u.observe("tool_end", done)
+	u.observe("tool_start", wait)
+	u.observe("tool_end", done)
+	u.observe("tool_start", wait)
+	u.observe("tool_end", wait.With(Item{"result": `[{"status":"error","id":"b"}]`}))
+	u.observe("tool_start", Item{"name": "spawn_agent", "id": "f"})
+	u.observe("tool_end", Item{"id": "f", "result": "spawn_agent: invalid task"})
+	u.observe("tool_start", wait)
+	u.push("interrupt", "")
+	got := visibleLines(u.conversation())
+	for _, want := range []string{"Waited for agents", "Agent a finished", "Waited for agents", "wait_agent(", "error", "spawn_agent(", "invalid task", "wait_agent(", "Interrupted"} {
+		_, tail, ok := strings.Cut(got, want)
+		if !ok {
+			t.Fatalf("missing %s: %s", want, got)
+		}
+		got = tail
+	}
+}
+
+func TestLongAgentReports(t *testing.T) {
+	u := screenApp(t)
+	call := Item{"name": "wait_agent", "id": "w"}
+	u.observe("tool_start", call)
+	u.observe("tool_end", call.With(Item{"result": `[{"id":"a","result":"` + strings.Repeat("long report ", 40) + `failure reason","status":"error"}]`}))
+	if got := visibleLines(u.conversation()); !strings.Contains(got, "Agent failed or stopped") {
+		t.Fatal(got)
+	}
+	u.expanded = true
+	for _, tail := range []string{"first", "second"} {
+		u.tail = tail
+		if got := visibleLines(u.conversation()); !strings.Contains(got, "failure") || !strings.Contains(got, "reason") || len(u.outputs.agents) != 2 {
+			t.Fatal(got)
+		}
+	}
+	u.expanded = false
+	u.layout()
+	if len(u.outputs.agents) != 0 {
+		t.Fatal("kept expanded history")
+	}
+}
+
+func TestWorkerKeepsAgentTrace(t *testing.T) {
+	u := screenApp(t)
+	call := Item{"id": "w", "name": "wait_event"}
+	u.observe("tool_start", call)
+	u.observe("tool_end", call.With(Item{"result": "input available"}))
+	if got := visibleLines(u.layoutHistory(false).rows); !strings.Contains(got, "wait_event(") || !strings.Contains(got, "input available") {
+		t.Fatal(got)
+	}
+}
+
+func TestStandbyWaitIsNotFailure(t *testing.T) {
+	const idle = `{"id":"a","status":"idle"}`
+	for reports, want := range map[string]agentOutcome{
+		`[` + idle + `]`:                                        showAgentResult,
+		`[{"id":"a","status":"unknown"}]`:                       showAgentResult,
+		`[` + idle + `,{"id":"b","status":"stopped_max_cost"}]`: failedWait,
+	} {
+		if got := classifyAgentResult("wait_agent", reports); got != want {
+			t.Errorf("%s: got %d, want %d", reports, got, want)
+		}
+	}
+}
