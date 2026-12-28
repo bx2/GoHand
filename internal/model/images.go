@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"gohand/internal/config"
 	"gohand/internal/files"
@@ -269,12 +270,54 @@ func Outgoing(provider, home string, items []Item) []Item {
 	return outgoing(config.Config{Provider: provider}, home, items, nil)
 }
 
-func outgoing(c config.Config, home string, items []Item, refs map[string]files.Version) []Item {
-	type cacheKey struct {
-		hash     string
-		original bool
+type wireImageKey struct {
+	hash     string
+	limit    int
+	original bool
+}
+
+// Keep only resized data URLs across requests, not source images or transcripts.
+const (
+	maxWireImages = 64
+	maxWireBytes  = 16 << 20
+)
+
+type wireImageCache struct {
+	mu   sync.Mutex
+	urls map[wireImageKey]string
+	size int
+}
+
+var wireImages = wireImageCache{urls: make(map[wireImageKey]string)}
+
+func (c *wireImageCache) get(key wireImageKey) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.urls[key]
+}
+
+func (c *wireImageCache) put(key wireImageKey, url string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(url) > maxWireBytes || c.urls[key] != "" {
+		return
 	}
-	cache := map[cacheKey]string{}
+	// Evict in arbitrary order: dropping the oldest would miss every image
+	// on repeated sequential replays just over capacity.
+	for k, v := range c.urls {
+		if len(c.urls) < maxWireImages && c.size+len(url) <= maxWireBytes {
+			break
+		}
+		delete(c.urls, k)
+		c.size -= len(v)
+	}
+	key.hash = strings.Clone(key.hash)
+	c.urls[key] = url
+	c.size += len(url)
+}
+
+func outgoing(c config.Config, home string, items []Item, refs map[string]files.Version) []Item {
+	cache := map[wireImageKey]string{}
 	return replaceImages(c.Provider, items, true, func(part Item, raw string) (string, error) {
 		original := c.Provider == config.Responses && imageDetail(part) == "original"
 		hash, ok := snapshotHash(raw)
@@ -297,7 +340,7 @@ func outgoing(c config.Config, home string, items []Item, refs map[string]files.
 			}
 			return DataURL(prepared), nil
 		}
-		key := cacheKey{hash, original}
+		key := wireImageKey{hash, c.ImageLimit, original}
 		if link := cache[key]; link != "" {
 			return link, nil
 		}
@@ -314,12 +357,20 @@ func outgoing(c config.Config, home string, items []Item, refs map[string]files.
 			}
 			return "", err
 		}
-		b, err = prepareImage(b, c.ImageLimit, original)
-		if err != nil {
-			return "", err
+		// Only a freshly verified snapshot can authorize reuse of a derivative.
+		link := wireImages.get(key)
+		if link == "" {
+			prepared, err := prepareImage(b, c.ImageLimit, original)
+			if err != nil {
+				return "", err
+			}
+			link = DataURL(prepared)
+			if !bytes.Equal(b, prepared) {
+				wireImages.put(key, link)
+			}
 		}
-		cache[key] = DataURL(b)
-		return cache[key], nil
+		cache[key] = link
+		return link, nil
 	})
 }
 
