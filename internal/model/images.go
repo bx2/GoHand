@@ -227,6 +227,11 @@ func ViewImage(c config.Config, home, path, detail string) (Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The budget fast path checks dimensions, not pixel data. Reject
+	// truncated files here rather than invalidating other images on retry.
+	if _, _, err := image.Decode(bytes.NewReader(b)); err != nil {
+		return nil, err
+	}
 	link, err := storeSnapshot(home, b)
 	if err != nil {
 		return nil, err

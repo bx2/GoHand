@@ -27,6 +27,13 @@ func TestViewImageSnapshot(t *testing.T) {
 	if err := png.Encode(&src, image.NewGray(image.Rect(0, 0, 3200, 32))); err != nil {
 		t.Fatal(err)
 	}
+	// Keep the full IHDR but no pixels. Original detail fits without resizing.
+	if err := os.WriteFile(path, src.Bytes()[:33], 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ViewImage(c, home, path, "original"); err == nil {
+		t.Fatal("accepted truncated PNG with valid dimensions")
+	}
 	if err := os.WriteFile(path, src.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
