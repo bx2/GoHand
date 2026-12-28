@@ -119,8 +119,10 @@ func (u *app) workerFrame() ([]string, int, int) {
 	v.input.Title = "Agent " + v.id + " · " + v.status + " · Ctrl+C stop · Esc back"
 	bottom, x, y := v.input.Rows(w, max(1, h/2), accent, dim, band)
 	body := &app{c: u.c, log: v.log}
+	body.markdown.dir = u.c.Dir
 	body.screen.Width, body.screen.Height = w, h
-	lines := body.conversation()
+	// This view has no Ctrl+O, so keep individual agent calls visible.
+	lines := body.layoutHistory(false).rows
 	n := max(0, h-len(bottom))
 	v.scroll = min(v.scroll, max(0, len(lines)-n))
 	end := len(lines) - v.scroll
