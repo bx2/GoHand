@@ -86,7 +86,7 @@ func TestSubagentViewDuringIdleParent(t *testing.T) {
 		t.Fatal("no live worker")
 	}
 	rows, _, _ := u.frame()
-	if !strings.Contains(visibleLines(rows), "Background agents") || u.activityRow >= 0 {
+	if !strings.Contains(visibleLines(rows), "Background agents") || u.activityRow < 0 {
 		t.Fatal(visibleLines(rows))
 	}
 	u.editor.Set("saved parent draft")

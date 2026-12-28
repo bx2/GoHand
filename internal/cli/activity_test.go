@@ -8,6 +8,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
+func (u *app) progress(now time.Time) []string {
+	return u.appendProgress(u.activityLines(now), now)
+}
+
 func TestCommandDisplay(t *testing.T) {
 	for input, want := range map[string]int{
 		"rg -n foo src": searchCmd, "cat > file <<'EOF'": runCmd, "cat a >> b": runCmd, "echo x | tee file": runCmd, "sed -i '' 's/a/b/' f": runCmd, "find . -name '*.pyc' -delete": runCmd, "cat a 2>/dev/null": readCmd, "head -5 f > /dev/null": readCmd, "grep -n x f 2>&1": searchCmd, "cd /x && ls -la": listCmd,
@@ -163,5 +167,48 @@ func TestFoldedCommandHistory(t *testing.T) {
 	u.reloadHistory()
 	if len(u.commandKinds) != 0 {
 		t.Fatal("retained command text after history replacement")
+	}
+}
+
+func TestBackgroundAnimation(t *testing.T) {
+	u := screenApp(t)
+	u.started = time.Unix(0, 0)
+	u.jobs = []string{"abc"}
+	check := func(label, suffix string) {
+		t.Helper()
+		u.rows, _, _ = u.frame()
+		u.refreshActivity(u.started)
+		before := u.rows
+		if !u.refreshActivity(u.started.Add(750 * time.Millisecond)) {
+			t.Fatal("no animation")
+		}
+		for i, line := range u.rows {
+			if ansi.Strip(line) == "  "+label+suffix {
+				if line == before[i] || !strings.HasSuffix(line, dim+suffix) {
+					t.Fatalf("expected only label to animate: %q", line)
+				}
+				return
+			}
+		}
+		t.Fatal(visibleLines(u.rows))
+	}
+	jobs := " · 1 running · can edit files"
+	check("Background jobs", jobs)
+	u.observe("agent_progress", Item{"id": "1", "status": "running", "activity": "Thinking"})
+	check("Background agents", " · can edit files · /subagents")
+	check("Background jobs", jobs)
+	u.agents = nil
+	u.cancel = func() {}
+	u.screen.Height = 6
+	check("Background jobs", jobs)
+	if u.activityRow != -1 {
+		t.Fatal("expected clipped foreground")
+	}
+	t.Setenv("NO_COLOR", "1")
+	palette(false)
+	u.cancel = nil
+	u.rows, _, _ = u.frame()
+	if u.refreshActivity(u.started) {
+		t.Fatal("NO_COLOR should stay static")
 	}
 }

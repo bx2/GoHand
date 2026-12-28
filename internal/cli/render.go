@@ -384,7 +384,7 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 }
 
 func (u *app) bottom() (rows []string, x, y int) {
-	u.activityRow = -1
+	u.activityRow, u.activityEnd = -1, 0
 	u.placements = nil
 	w, h := u.screen.Width, u.screen.Height
 	if p := u.panel; p != nil {
@@ -397,9 +397,13 @@ func (u *app) bottom() (rows []string, x, y int) {
 		}
 		return
 	}
+	var statuses int
 	if u.busy() || len(u.agents) > 0 || len(u.jobs) > 0 {
 		rows = append(rows, rule+" ┆")
-		rows = append(rows, u.progress(time.Now())...)
+		now := time.Now()
+		lines := u.activityLines(now)
+		statuses = len(lines)
+		rows = append(rows, u.appendProgress(lines, now)...)
 	}
 	color := rule
 	if strings.HasPrefix(u.editor.Text, "!") {
@@ -428,9 +432,10 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = slices.Insert(rows, at, make([]string, height)...)
 		y += height
 	}
-	if u.busy() {
-		// The activity follows the connector. A negative row is clipped offscreen.
+	if statuses > 0 {
+		// The first status may be clipped while the jobs row is still visible.
 		u.activityRow = h - len(rows) + 1
+		u.activityEnd = u.activityRow + statuses
 	}
 	if len(rows) > h {
 		y -= len(rows) - h
