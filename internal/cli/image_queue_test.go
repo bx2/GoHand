@@ -373,17 +373,22 @@ func TestSavedPromptImages(t *testing.T) {
 				}
 			}
 			u.screen.Graphics = true
+			u.addImage(shotB)
+			u.editor.Set("> [Image #1]\n")
 			u.addImage(shotA)
-			const key = "[Image #1]"
+			const key = "[Image #2]"
 			preview := &previewImage{url: u.images[key]}
 			u.thumbnails[key] = preview
 			pos := len(u.log)
 			u.key(termui.Enter)
 			original := u.historyImages[0]
+			if len(u.images) != 0 {
+				t.Fatal("Enter retained a sent or quoted marker")
+			}
 			if how == "early recall" {
 				u.key(termui.Up) // before processing the save notification
 			}
-			u.addImage(shotA) // an independent paste, even with identical bytes
+			independent := u.bindImage(model.DataURL(shotA)) // identical bytes, separate draft
 			finishImageTurn(t, u)
 			ref := u.log[pos].Objects("attachments")[0].String("image_url")
 			if how == "storage failure" {
@@ -396,10 +401,13 @@ func TestSavedPromptImages(t *testing.T) {
 			if how != "early recall" && u.historyImages[0][0].String("image_url") != ref {
 				t.Fatal("prompt history did not follow the saved attachment")
 			}
-			if u.sentImages[pos][0] != preview || preview.url != ref || u.images[key] != ref {
+			if u.sentImages[pos][0] != preview || preview.url != ref {
 				t.Fatal("lost preview or retained a stale binding")
 			}
-			if u.images["[Image #2]"] != model.DataURL(shotA) || original[0].String("image_url") != model.DataURL(shotA) {
+			if len(u.compose("[Image #1] [Image #2]").Images) != 0 {
+				t.Fatal("a literal marker reattached a prior screenshot")
+			}
+			if u.images[independent] != model.DataURL(shotA) || original[0].String("image_url") != model.DataURL(shotA) {
 				t.Fatal("changed another draft or the worker's message")
 			}
 			u.recall(0)
@@ -407,5 +415,33 @@ func TestSavedPromptImages(t *testing.T) {
 				t.Fatal("lost image on recall")
 			}
 		})
+	}
+}
+
+func TestRequeuedImageHistory(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.work("Busy", func(ctx context.Context) completion { <-ctx.Done(); return nil })
+	defer u.interrupt()
+	u.addImage(shotA)
+	u.key(termui.Enter)
+	u.key(termui.Up)
+	u.editor.Insert("revised")
+	u.key(termui.Enter)
+	u.submit("[Image #1] also pending")
+	first, pending := u.queued[0], u.queued[1]
+	saved := model.SnapshotParts(u.s.Path, first.Images)
+	u.observe("delivered", Item{"queue_id": first.ID, "text": first.Text, "attachments": saved})
+	ref := saved[0].String("image_url")
+	for _, i := range []int{0, 1} {
+		if u.historyImages[i][0].String("image_url") != ref {
+			t.Fatal("withdrawn or revised history retained inline data", i)
+		}
+	}
+	if !sameImages(u.historyImages[2], pending.Images) || pending.Images[0].String("image_url") != model.DataURL(shotA) {
+		t.Fatal("modified a different pending submission")
+	}
+	u.observe("delivered", Item{"queue_id": pending.ID, "text": pending.Text, "attachments": saved})
+	if u.historyImages[2][0].String("image_url") != ref {
+		t.Fatal("lost the pending submission's identity")
 	}
 }

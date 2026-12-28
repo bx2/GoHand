@@ -644,10 +644,6 @@ func (u *app) pruneDrafts() {
 		return
 	}
 	mark(u.savedDraft)
-	// A recall before the worker saves the prompt must reuse its marker.
-	if u.imagePrompt > 0 {
-		mark(u.log[u.imagePrompt-1].String("text"))
-	}
 	for _, m := range u.queued {
 		mark(m.Draft)
 	}
@@ -726,22 +722,51 @@ func (u *app) recall(index int) {
 		// Draft bindings live until the session switches. Resolve only on
 		// first recall, without modifying the visible conversation.
 		u.history[index] = u.restorePrompt(u.history[index], attachments)
+		if u.imagePrompt != 0 && sameImages(attachments, u.log[u.imagePrompt-1].Objects("attachments")) {
+			u.recalledPrompt = u.history[index]
+		}
 		delete(u.historyImages, index)
+	} else if strings.Contains(u.history[index], "[Image #") {
+		// Check each bound snapshot again. A blob may have been removed
+		// since the first recall; do not overwrite the retryable history.
+		checked := map[string]string{}
+		u.editor.Set(replaceUnquoted(u.history[index], imageMarker, func(key string) string {
+			if result, ok := checked[key]; ok {
+				return result
+			}
+			checked[key] = key
+			if ref := u.images[key]; ref != "" && !strings.HasPrefix(ref, "data:image/") {
+				if _, _, err := model.Attachment(u.s.Path, ref); err != nil {
+					checked[key] = "[reattach image]"
+				}
+			}
+			return checked[key]
+		}))
+		return
 	}
 	u.editor.Set(u.history[index])
 }
 
 // Marker numbers belong to a draft, not to the session. compose saves
 // unique markers in first-use order, before any file path attachments.
-func (u *app) restorePrompt(text string, attachments []Item) string {
-	bindings := map[string]string{}
+func promptMarkers(body string) []string {
 	var keys []string
-	body := unquoted(text)
+	seen := map[string]bool{}
 	for _, key := range imageMarker.FindAllString(body, -1) {
-		if _, ok := bindings[key]; !ok {
+		if !seen[key] {
 			keys = append(keys, key)
-			bindings[key] = "[reattach image]"
+			seen[key] = true
 		}
+	}
+	return keys
+}
+
+func (u *app) restorePrompt(text string, attachments []Item) string {
+	body := unquoted(text)
+	keys := promptMarkers(body)
+	bindings := map[string]string{}
+	for _, key := range keys {
+		bindings[key] = "[reattach image]"
 	}
 	if len(keys) == 0 {
 		return text

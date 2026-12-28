@@ -158,10 +158,22 @@ func TestRecallMissingBoundSnapshot(t *testing.T) {
 	u := sessionApp(t, "http://127.0.0.1:1")
 	parts := model.SnapshotParts(u.s.Path, []Item{{"type": "input_image", "image_url": model.DataURL(shotA)}})
 	key := u.bindImage(parts[0].String("image_url"))
+	u.history = []string{key + " " + key}
+	u.historyImages[0] = parts
+	u.historyAt = 1
+	u.key(termui.Up)
+	if got := u.editor.Text; got != u.history[0] {
+		t.Fatal(got)
+	}
+	u.key(termui.Down)
 	if err := os.RemoveAll(u.s.File("image-blobs")); err != nil {
 		t.Fatal(err)
 	}
 	if got := u.restorePrompt(key, parts); got != "[reattach image]" {
 		t.Fatal(got)
+	}
+	u.key(termui.Up)
+	if u.editor.Text != "[reattach image] [reattach image]" || u.history[0] != key+" "+key {
+		t.Fatal("stale marker or lost retry", u.editor.Text)
 	}
 }

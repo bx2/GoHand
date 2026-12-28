@@ -670,8 +670,8 @@ func (u *app) observe(kind string, d Item) {
 			}
 		}
 	case "prompt_attachments":
-		u.savedImages(u.imagePrompt-1, d.Objects("attachments"))
-		u.imagePrompt = 0
+		u.savedImages(u.imagePrompt-1, d.Objects("attachments"), u.recalledPrompt)
+		u.imagePrompt, u.recalledPrompt = 0, ""
 	case "delivered", "user":
 		u.checking = false
 		msg := d.Without("queue_id")
@@ -686,7 +686,7 @@ func (u *app) observe(kind string, d Item) {
 			}
 		}
 		u.addUser(msg)
-		u.savedImages(len(u.log)-1, d.Objects("attachments"))
+		u.savedImages(len(u.log)-1, d.Objects("attachments"), "")
 	case "compaction_start":
 		if d.String("method") == "trim" {
 			u.activity = "Trimming older tool results…"
