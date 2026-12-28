@@ -46,3 +46,25 @@ func TestDraftRestoredAndThenDiscarded(t *testing.T) {
 		t.Fatal("draft copy retained")
 	}
 }
+
+func TestDraftBudgetPrunesBindings(t *testing.T) {
+	u := screenApp(t)
+	const image, paste = "[Image #1]", "[Pasted text #1 +8 lines]"
+	u.images = map[string]string{image: "image"}
+	u.thumbnails = map[string]*previewImage{image: {}}
+	u.pastes = map[string]string{paste: "paste"}
+	u.editor.Set(strings.Repeat("x", 1<<20) + image + paste)
+	u.pruneDrafts()
+	u.editor.Replace(len(image+paste), "")
+	u.pruneDrafts()
+	if len(u.images) != 1 || len(u.pastes) != 1 {
+		t.Fatal("lost bindings while undo was available")
+	}
+	for range 10 {
+		u.editor.Insert("x")
+	}
+	u.pruneDrafts()
+	if len(u.images)+len(u.pastes)+len(u.thumbnails) != 0 {
+		t.Fatal("retained bindings after byte-budget eviction")
+	}
+}

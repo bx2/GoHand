@@ -314,71 +314,120 @@ func (u *app) cursorStyle() termui.CursorStyle {
 	return termui.CursorBar
 }
 
+// Keep one unstyled wrap, not a slice entry for every newline in a large
+// recalled prompt. Only the visible rows need to be split and painted.
+type draftLayout struct {
+	raw, wrapped, marker string
+	width, at, cursor    int
+	sanitized            bool
+}
+
+func wrapDraft(raw string, w int) draftLayout {
+	s := text(raw)
+	d := draftLayout{raw: raw, width: w, at: -1, sanitized: s != raw}
+	switch {
+	case strings.HasPrefix(raw, "!!"):
+		d.marker = "!!"
+	case strings.HasPrefix(raw, "!"):
+		d.marker = "!"
+	default:
+		d.wrapped = ansi.Hardwrap(s, w-2, true)
+		return d
+	}
+	// The shell marker replaces the prompt, so the first row is wider.
+	first, more, ok := strings.Cut(s, "\n")
+	first = d.marker + " " + first[len(d.marker):]
+	head := ansi.Truncate(first, w, "")
+	d.wrapped = head
+	if len(head) < len(first) {
+		d.wrapped += "\n" + ansi.Hardwrap(first[len(head):], w-2, true)
+	}
+	if ok {
+		d.wrapped += "\n" + ansi.Hardwrap(more, w-2, true)
+	}
+	return d
+}
+
+// Map an editor byte offset into the wrap. Only explicit newlines consume
+// a byte of the prefix; a soft break immediately after the cursor doesn't.
+func (d *draftLayout) cursorOffset(at int) int {
+	if at == len(d.raw) {
+		return len(d.wrapped)
+	}
+	before := d.raw[:at]
+	if d.sanitized {
+		before = text(before)
+	}
+	if d.marker != "" && len(before) >= len(d.marker) {
+		before = d.marker + " " + before[len(d.marker):]
+	}
+	pos := 0
+	for line := range strings.SplitSeq(d.wrapped, "\n") {
+		if len(before) <= len(line) {
+			return pos + len(before)
+		}
+		before = strings.TrimPrefix(before[len(line):], "\n")
+		pos += len(line) + 1
+	}
+	return len(d.wrapped)
+}
+
 func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 	w := u.screen.Width
 	if u.searching {
 		line := accent + bold + "⌕ " + reset + dim + "search: " + reset
 		return []string{line + text(u.find.Text)}, ansi.StringWidth(line + text(u.find.Before())), 0
 	}
-	marker := ""
-	if strings.HasPrefix(u.editor.Text, "!!") {
-		marker = "!!"
-	} else if strings.HasPrefix(u.editor.Text, "!") {
-		marker = "!"
+	d := &u.draftLayout
+	if d.width != w || d.raw != u.editor.Text {
+		*d = wrapDraft(u.editor.Text, w)
 	}
-	wrap := func(s string) []string {
-		s = text(s)
-		if marker == "" {
-			return strings.Split(ansi.Hardwrap(s, w-2, true), "\n")
-		}
-		if len(s) >= len(marker) {
-			s = marker + " " + s[len(marker):]
-		}
-		first, more, ok := strings.Cut(s, "\n")
-		head := ansi.Truncate(first, w, "")
-		lines := []string{head}
-		if len(head) < len(first) {
-			lines = append(lines, strings.Split(ansi.Hardwrap(first[len(head):], w-2, true), "\n")...)
-		}
-		if ok {
-			lines = append(lines, strings.Split(ansi.Hardwrap(more, w-2, true), "\n")...)
-		}
-		return lines
+	if d.at != u.editor.At {
+		d.at = u.editor.At
+		d.cursor = d.cursorOffset(d.at)
 	}
-	draft, cursor := wrap(u.editor.Text), wrap(u.editor.Before())
-	if u.editor.Text == "" {
+	wrapped := d.wrapped
+	if d.raw == "" {
 		placeholder := "Ask anything · / commands · @ files"
 		if u.busy() {
 			placeholder = "Write to the model; it reads this before its next step"
 		}
-		draft = wrap(placeholder)
-		for i := range draft {
-			draft[i] = dim + draft[i]
-		}
+		wrapped = ansi.Hardwrap(placeholder, w-2, true)
 	}
-	x = 2 + ansi.StringWidth(cursor[len(cursor)-1])
-	if marker != "" && len(cursor) == 1 {
+	top := strings.LastIndexByte(wrapped[:d.cursor], '\n') + 1
+	x = 2 + ansi.StringWidth(wrapped[top:d.cursor])
+	if d.marker != "" && top == 0 {
 		x -= 2
 	}
 	if x >= w {
-		cursor = append(cursor, "")
-		if len(cursor) > len(draft) {
-			draft = append(draft, "")
-		}
+		// A full final row has an implicit empty row after it.
+		rest, _, _ := strings.Cut(wrapped[d.cursor:], "\n")
+		top = d.cursor + len(rest) + 1
 		x = 2
 	}
-	top := max(0, len(cursor)-maxLines)
-	y = len(cursor) - top - 1
-	for i, line := range draft[top:min(len(draft), top+maxLines)] {
+	for top > 0 && y+1 < maxLines {
+		top = strings.LastIndexByte(wrapped[:top-1], '\n') + 1
+		y++
+	}
+	for line := range strings.SplitSeq(wrapped[min(top, len(wrapped)):], "\n") {
 		prefix := "  "
-		if i == 0 && top == 0 {
+		if len(rows) == 0 && top == 0 {
 			prefix = accent + bold + "› " + reset
-			if marker != "" {
-				prefix = shellColor + bold + marker + " " + reset
-				line = strings.TrimPrefix(line, marker+" ")
+			if d.marker != "" {
+				prefix = shellColor + bold + d.marker + " " + reset
+				line = strings.TrimPrefix(line, d.marker+" ")
 			}
 		}
+		if d.raw == "" {
+			prefix += dim
+		}
 		rows = append(rows, prefix+line)
+		if len(rows) == maxLines {
+			break
+		}
+	}
+	if len(rows) == y {
+		rows = append(rows, "  ")
 	}
 	return
 }

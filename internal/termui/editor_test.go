@@ -77,3 +77,55 @@ func TestSecretEntry(t *testing.T) {
 		t.Fatal("secret rendered")
 	}
 }
+
+func TestDraftHistoryLimits(t *testing.T) {
+	var e Editor
+	for range 201 {
+		e.Insert("a")
+	}
+	for range 201 {
+		e.Key("\x1f")
+	}
+	if e.Text != "a" || e.At != 1 {
+		t.Fatal("expected 200 undo steps for a small draft")
+	}
+	for range 200 {
+		e.Key("\x1b_")
+	}
+	if e.Text != strings.Repeat("a", 201) || e.At != 201 {
+		t.Fatal("redo lost a small edit")
+	}
+
+	large := strings.Repeat("a", maxHistoryBytes/2)
+	e.Set(large)
+	e.Insert("b")
+	e.Insert("c") // Both snapshots together are one byte over budget.
+	e.Key("\x1f")
+	e.Key("\x1f")
+	if e.Text != large+"b" || e.At != len(large)+1 {
+		t.Fatal("expected only the newest snapshot")
+	}
+	e.Insert("d") // Abandon the large redo branch and reuse its budget.
+	e.Key("\x1f")
+	e.Key("\x1b_")
+	if e.Text != large+"bd" || e.historyBytes != len(large)+1 {
+		t.Fatal("redo did not follow the new branch")
+	}
+}
+
+func TestOversizedDraftHistory(t *testing.T) {
+	var e Editor
+	e.Set("before")
+	e.Insert(strings.Repeat("x", maxHistoryBytes))
+	e.Key("\x1f")
+	e.Key("\x1b_")
+	if e.Text != "before" || e.historyBytes != 0 {
+		t.Fatal("oversized draft retained by redo")
+	}
+	e.Insert(strings.Repeat("x", maxHistoryBytes))
+	e.Replace(len(e.Text), "after")
+	e.Key("\x1f")
+	if e.Text != "after" || e.historyBytes != 0 {
+		t.Fatal("undo skipped over an evicted draft")
+	}
+}

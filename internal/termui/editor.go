@@ -13,14 +13,15 @@ import (
 // Editor uses byte offsets at grapheme boundaries, not screen columns. Long
 // paste markers and attached images are edited as a single unit.
 type Editor struct {
-	Text        string
-	At          int
-	Vim, Normal bool
-	cut, last   string
-	count       int
-	undo        []draft
-	redo        []draft
-	dropped     bool
+	Text         string
+	At           int
+	Vim, Normal  bool
+	cut, last    string
+	count        int
+	undo         []draft
+	redo         []draft
+	historyBytes int
+	dropped      bool
 }
 type draft struct {
 	text string
@@ -35,19 +36,34 @@ func (e *Editor) Set(s string) {
 	e.At = len(s)
 	e.undo = nil
 	e.redo = nil
+	e.historyBytes = 0
 	e.last = ""
 	e.Normal = false
 }
 
-func (e *Editor) edit(start, end int, s string) {
-	e.undo = append(e.undo, draft{e.Text, e.At})
-	if len(e.undo) > 200 {
-		e.dropped = e.dropped || strings.Contains(e.undo[0].text, "[")
-		e.undo[0] = draft{}
-		e.undo = e.undo[1:]
+const maxHistoryBytes = 8 << 20
+
+// Undo and redo share a budget. A transfer can replace a small snapshot
+// with a large one, so trim the receiving stack on every push.
+func (e *Editor) remember(stack *[]draft) {
+	*stack = append(*stack, draft{e.Text, e.At})
+	e.historyBytes += len(e.Text)
+	for len(*stack) > 200 || e.historyBytes > maxHistoryBytes {
+		old := (*stack)[0]
+		e.historyBytes -= len(old.text)
+		e.dropped = e.dropped || strings.Contains(old.text, "[")
+		(*stack)[0] = draft{}
+		*stack = (*stack)[1:]
 	}
+}
+
+func (e *Editor) edit(start, end int, s string) {
 	e.dropped = e.dropped || len(e.redo) != 0
+	for _, d := range e.redo {
+		e.historyBytes -= len(d.text)
+	}
 	e.redo = nil
+	e.remember(&e.undo)
 	e.Text = e.Text[:start] + s + e.Text[end:]
 	e.At = start + len(s)
 }
@@ -168,9 +184,10 @@ func (e *Editor) history(from, to *[]draft) {
 	if len(*from) == 0 {
 		return
 	}
-	*to = append(*to, draft{e.Text, e.At})
 	d := (*from)[len(*from)-1]
 	*from = slices.Delete(*from, len(*from)-1, len(*from))
+	e.historyBytes -= len(d.text)
+	e.remember(to)
 	e.Text, e.At = d.text, d.at
 }
 
