@@ -83,6 +83,7 @@ type app struct {
 	s         session.Session
 	events    chan event
 	foreground
+	checking                                bool
 	quitting, remindersPaused               bool
 	reminderRetry                           time.Time
 	log                                     []Item
@@ -509,6 +510,17 @@ func (u *app) resetStreams() {
 func (u *app) observe(kind string, d Item) {
 	// Previews are transient. Never put a draft command in the timeline,
 	// including when a stream fails or a provider changes transports.
+	if u.checking {
+		switch kind {
+		case "retry", "transport_fallback", "compaction", "compaction_failed":
+			before := len(u.log)
+			defer func() {
+				for _, e := range u.log[before:] {
+					e["check_notice"] = true
+				}
+			}()
+		}
+	}
 	switch kind {
 	case "tool_preview":
 		u.preview = d
@@ -537,6 +549,7 @@ func (u *app) observe(kind string, d Item) {
 		u.s.State.Auth = d.String("auth")
 		u.estimate = d.Int("estimate")
 	case "reminder_start", "finish":
+		u.checking = kind == "reminder_start"
 		u.log = append(u.log, d.With(Item{"type": kind}))
 	case "model_call":
 		u.resetStreams()
@@ -570,6 +583,7 @@ func (u *app) observe(kind string, d Item) {
 			}
 		}
 	case "assistant":
+		u.checking = false
 		u.replyBuffer.Reset()
 		u.live = ""
 		u.log = append(u.log, d.With(Item{"type": "assistant"}))
@@ -641,6 +655,7 @@ func (u *app) observe(kind string, d Item) {
 			}
 		}
 	case "delivered", "user":
+		u.checking = false
 		msg := d.Without("queue_id")
 		if id := d.Int("queue_id"); id != 0 {
 			if i := slices.IndexFunc(u.queued, func(q queuedMessage) bool { return q.ID == id }); i >= 0 {

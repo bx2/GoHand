@@ -267,7 +267,7 @@ func (u *app) layout() timeline {
 		key.tail = u.tail
 	}
 	reasoning := ""
-	if key.thinking {
+	if key.thinking && !u.quietCheck() {
 		reasoning = u.reasoning
 	}
 	c := &u.layoutCache
@@ -358,7 +358,7 @@ func (u *app) layoutHistory(foldAgents bool) timeline {
 	for pos := 0; pos < len(u.log); pos++ {
 		e := u.log[pos]
 		body := e.String("text")
-		if pos < quietUntil && (e["type"] == "tool_call" || e["type"] == "tool_result" || e["type"] == "reasoning") {
+		if pos < quietUntil && (e["type"] == "tool_call" || e["type"] == "tool_result" || e["type"] == "reasoning" || e["type"] == "compaction" || e.Bool("check_notice")) {
 			continue
 		}
 		switch e.String("type") {
@@ -401,9 +401,12 @@ func (u *app) layoutHistory(foldAgents bool) timeline {
 				t.outputLine(rule+branch+reset, label, min(w, 110)-5)
 			}
 		case "tool_result":
-			if u.expanded && !shellTool(e.String("name")) {
+			if _, rendered := links.results[pos]; rendered {
+				continue
+			}
+			if u.expanded {
 				u.outputs.agentDetail(&t, "", e.String("result"))
-			} else if _, rendered := links.results[pos]; !rendered {
+			} else {
 				if links.failedWait[pos] {
 					t.content(rule+indent+bad, rule+indent+bad, "Agent failed or stopped · Ctrl+O for details")
 				}

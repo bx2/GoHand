@@ -25,12 +25,16 @@ func elapsed(d time.Duration) string {
 	}
 }
 
+func (u *app) quietCheck() bool { return u.checking && !u.expanded }
+
 func (u *app) activityLine(now time.Time) string {
 	w := u.screen.Width
 	label := strings.TrimSuffix(strings.ReplaceAll(text(u.activity), "\n", " "), "…")
 	switch {
 	case u.closing:
 		label = "Stopping"
+	case u.quietCheck():
+		label = "Checking"
 	case u.preview.String("name") == "parallel":
 		label = "Preparing parallel commands"
 	case u.preview != nil:
@@ -63,6 +67,9 @@ func (u *app) progress(now time.Time) []string {
 		} else {
 			rows[0] = notice
 		}
+	}
+	if u.quietCheck() {
+		return rows
 	}
 	if u.preview != nil && !u.closing {
 		// Show the latest descriptions, not the command text. Keep room

@@ -3,6 +3,7 @@ package cli
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGroupedAgentActivity(t *testing.T) {
@@ -153,6 +154,26 @@ func TestQuietCheckTrace(t *testing.T) {
 	}
 	u.expanded = true
 	if got := visibleLines(u.conversation()); !strings.Contains(got, "remind_self") || !strings.Contains(got, "end_turn") {
+		t.Fatal(got)
+	}
+}
+
+func TestLiveReminderTrace(t *testing.T) {
+	u := screenApp(t)
+	u.cancel = func() {}
+	u.opts.settings = Item{"thinking": "full"}
+	u.observe("reminder_start", nil)
+	u.observe("retry", Item{"reason": "private retry"})
+	u.observe("reasoning", Item{"delta": "**private reasoning**"})
+	u.running = "private command"
+	u.tail = "private output"
+	u.preview = Item{"descriptions": []string{"private preview"}}
+	show := func() string { return visibleLines(u.conversation()) + visibleLines(u.progress(time.Now())) }
+	if got := show(); strings.Contains(got, "private") {
+		t.Fatal(got)
+	}
+	u.expanded = true
+	if got := show(); !strings.Contains(got, "private reasoning") || !strings.Contains(got, "private retry") {
 		t.Fatal(got)
 	}
 }
