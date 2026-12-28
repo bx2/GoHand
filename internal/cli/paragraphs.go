@@ -9,7 +9,7 @@ import (
 
 type paragraph struct {
 	first, end int
-	text       string
+	text, ref  string
 }
 
 // Use the same rendered text as drag-copy, including spaces lost to soft
@@ -23,8 +23,13 @@ func (t *timeline) indexParagraphs(reply renderedReply) {
 			continue
 		}
 		first := row
-		for row < len(reply.rows) && reply.rows[row] != "" {
+		row++
+		for row < len(reply.rows) && reply.rows[row] != "" && reply.refs[row] == "" {
 			row++
+		}
+		if ref := reply.refs[first]; ref != "" {
+			t.paragraphs = append(t.paragraphs, paragraph{first: offset + first, end: offset + row, ref: ref})
+			continue
 		}
 		runs := reply.runs.between(first, row)
 		if len(runs) == 0 || runs[0].field != 0 {
@@ -42,7 +47,7 @@ func (t *timeline) indexParagraphs(reply renderedReply) {
 			continue
 		}
 
-		t.paragraphs = append(t.paragraphs, paragraph{offset + first, offset + row, text})
+		t.paragraphs = append(t.paragraphs, paragraph{first: offset + first, end: offset + row, text: text})
 	}
 }
 

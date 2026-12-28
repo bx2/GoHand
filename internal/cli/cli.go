@@ -348,6 +348,7 @@ func (o options) start(s session.Session, c config.Config) (*agent.Agent, error)
 		a.EnableTracing()
 	}
 	a.Terminal = !o.print
+	a.Anchors = !o.print
 	actors, private := o.subagentSettings()
 	err = a.EnableActors(actors)
 	if err == nil && private {

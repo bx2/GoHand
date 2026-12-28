@@ -20,10 +20,12 @@ import (
 // the append-only log. Keep the snapshot immutable: a Session is copied to the
 // UI while the worker advances a separate copy of the active conversation.
 const indexFile = "metadata.json"
+const indexVersion = 3 // Earlier indexes omit anchor versions.
 
 type span struct{ Start, End int64 }
 
 type historyIndex struct {
+	AnchorVersions   []int
 	Version          int
 	Device, Inode    uint64
 	Offset, Modified int64
@@ -32,6 +34,15 @@ type historyIndex struct {
 	Calls, Traces    []span
 	CallTimes        []time.Time // parallel to Calls; preserves sub-second cutoffs
 	ToolStart        int64       // start of an uncheckpointed batch; zero between batches
+}
+
+// AnchorVersions includes rewound turns. The append-only assistant events,
+// not the editable or compacted model transcript, own the numbering.
+func (s Session) AnchorVersions() []int {
+	if s.index == nil {
+		return nil
+	}
+	return slices.Clone(s.index.AnchorVersions)
 }
 
 type storedIndex struct {
@@ -49,7 +60,7 @@ func readIndex(path string) *historyIndex {
 		return nil
 	}
 	var index historyIndex
-	if json.Unmarshal(disk.Data, &index) != nil || index.Version != 2 || len(index.CallTimes) != len(index.Calls) || index.ToolStart < 0 || index.ToolStart > index.Offset {
+	if json.Unmarshal(disk.Data, &index) != nil || index.Version != indexVersion || len(index.CallTimes) != len(index.Calls) || index.ToolStart < 0 || index.ToolStart > index.Offset {
 		return nil
 	}
 	// Never use invalid file offsets for seeking or sizing a buffer.
@@ -130,12 +141,13 @@ func (s Session) indexFor(f *os.File) (*historyIndex, error) {
 		old = readIndex(s.File(indexFile))
 	}
 	stat := info.Sys().(*syscall.Stat_t)
-	next := historyIndex{Version: 2, Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Session: Session{State: State{Known: true}}}
+	next := historyIndex{Version: indexVersion, Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Session: Session{State: State{Known: true}}}
 	if old.matches(f, info) && old.Session.ID == filepath.Base(s.Path) {
 		if old.Offset == info.Size() {
 			return old, nil
 		}
 		next = *old
+		next.AnchorVersions = slices.Clone(old.AnchorVersions)
 		next.Calls = slices.Clip(next.Calls)
 		next.CallTimes = slices.Clip(next.CallTimes)
 		next.Traces = slices.Clip(next.Traces)
@@ -149,6 +161,15 @@ func (s Session) indexFor(f *os.File) (*historyIndex, error) {
 		}
 		next.Session.apply(e)
 		switch e.Type {
+		case "assistant":
+			for _, id := range e.AnchorIDs {
+				if id == len(next.AnchorVersions)+1 {
+					next.AnchorVersions = append(next.AnchorVersions, 0)
+				}
+				if id > 0 && id <= len(next.AnchorVersions) {
+					next.AnchorVersions[id-1]++
+				}
+			}
 		case "tool_batch":
 			next.ToolStart = pos.Start
 		case "checkpoint", "finish":

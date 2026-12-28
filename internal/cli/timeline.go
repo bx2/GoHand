@@ -165,14 +165,21 @@ func (t *timeline) reply(reply renderedReply) {
 		prefix = rest
 	}
 	t.gap("reply")
-	t.runs.appendAt(reply.runs, len(t.rows), 4)
+	gutter := max(4, reply.gutter)
+	padding := strings.Repeat(" ", gutter-4)
+	t.runs.appendAt(reply.runs, len(t.rows), gutter)
 	t.inTurn = true
-	for _, line := range lines {
+	for row, line := range lines {
 		if line == "" {
 			t.rows = append(t.rows, rule+pipe)
 			continue
 		}
-		t.rows = append(t.rows, rule+prefix+reset+line)
+		lead := rule + prefix + padding
+		if ref := reply.refs[row]; ref != "" {
+			label, _, _ := strings.Cut(ref, "v")
+			lead = dim + fmt.Sprintf("%*s ", gutter-1, label)
+		}
+		t.rows = append(t.rows, lead+reset+line)
 		prefix = rest
 	}
 }
@@ -333,7 +340,7 @@ func (u *app) layoutHistory() timeline {
 			t.message(body, true)
 			u.reserveImages(&t, pos, e)
 		case "assistant":
-			reply := u.markdown.lines(pos, body, w-4)
+			reply := u.markdown.completed(pos, body, w-4, e.Bool("anchored"))
 			t.reply(reply)
 			t.indexParagraphs(reply)
 		case "tool_call":

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"gohand/internal/anchors"
 )
 
 func TestDoubleClickQuotesParagraph(t *testing.T) {
@@ -149,5 +151,108 @@ func TestPasteInsideQuote(t *testing.T) {
 	u.paste(strings.Repeat("line\n", 20))
 	if len(u.pastes) != 1 {
 		t.Fatal("paste after quote was not collapsed")
+	}
+}
+
+func TestAnchoredParagraphClicks(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Width, u.screen.Height, u.screen.Mouse = 36, 35, true
+	u.observe("text", Item{"delta": "[#] First."})
+	u.frame()
+	u.observe("assistant", Item{"anchored": true, "text": "[#1v1] **First.**\n\n[#1v2] Second paragraph that wraps across multiple rows.\n\nUnmarked."})
+	u.editor.Set("draft")
+	u.editor.At = 2
+	u.frame()
+	layout := u.layoutCache.frame
+	ps := layout.paragraphs
+	if len(ps) != 3 || ps[1].end-ps[1].first < 2 {
+		t.Fatal(ps, visibleLines(layout.rows))
+	}
+	if got := ansi.Strip(layout.rows[ps[0].first]); got != " #1 First." {
+		t.Fatalf("gutter: %q", got)
+	}
+	for i, prefix := range []string{"#1v1 ", "#1v2 ", "> Unmarked.\n\n"} {
+		x, y := 1, ps[i].end-1-u.selection.top
+		if i == 1 {
+			x = 7 // continuation row
+		}
+		for range 2 {
+			mouseAt(u, "down", x, y)
+			mouseAt(u, "up", x, y)
+		}
+		if u.editor.Text != prefix+"draft" || u.editor.At != len(prefix)+2 {
+			t.Fatal(i, u.editor.Text, u.editor.At)
+		}
+		u.key("\x1f")
+		if u.editor.Text != "draft" || u.editor.At != 2 {
+			t.Fatal("undo lost draft or cursor")
+		}
+	}
+}
+
+func TestAnchoredParagraphSelection(t *testing.T) {
+	u, clipboard := mouseApp(t)
+	u.screen.Width = 32
+	const prose = "Café with enough words to wrap across multiple rows."
+	u.observe("assistant", Item{"anchored": true, "text": "[#1v1] " + prose + "\n\n```\n[#123v2] literal\n```\n\n[#123v2] Last."})
+	u.frame()
+	layout := u.layoutCache.frame
+	if len(layout.paragraphs) != 3 || !strings.HasPrefix(visibleLines(layout.rows), "  #1 Café") || !strings.HasSuffix(visibleLines(layout.rows), "#123 Last.") || !strings.Contains(visibleLines(layout.rows), "[#123v2] literal") {
+		t.Fatal(visibleLines(layout.rows))
+	}
+	p := layout.paragraphs[0]
+	mouseAt(u, "down", 0, p.first)
+	mouseAt(u, "up", u.screen.Width-1, p.end-1)
+	if got := clipboard(); got != prose {
+		t.Fatalf("copied %q", got)
+	}
+	if layout.runs[0].col != 5 {
+		t.Fatal(layout.runs[0])
+	}
+}
+
+func TestAnchorRequiresCanonicalEvent(t *testing.T) {
+	u := screenApp(t)
+	const body = "[#1v1] First.\n\n[#] Raw.\n\n[#2] Unversioned."
+	for _, enabled := range []bool{false, true, false} {
+		reply := u.markdown.completed(0, body, 50, enabled)
+		shown := visibleLines(reply.rows)
+		if strings.Contains(shown, "[#1v1]") == enabled || !strings.Contains(shown, "[#] Raw.") || !strings.Contains(shown, "[#2] Unversioned.") {
+			t.Fatal(enabled, shown)
+		}
+	}
+}
+
+func TestMixedAnchorAndQuoteClicks(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Width, u.screen.Height, u.screen.Mouse = 60, 35, true
+	u.observe("assistant", Item{"text": "[#1v1] Idea.\n\n[Image #1]", "anchored": true})
+	u.frame()
+	for _, first := range []int{0, 1} {
+		u.editor.Set("")
+		u.images = map[string]string{"[Image #1]": "private"}
+		for _, i := range []int{first, 1 - first} {
+			y := u.layoutCache.frame.paragraphs[i].first - u.selection.top
+			for range 2 {
+				mouseAt(u, "down", 5, y)
+				mouseAt(u, "up", 5, y)
+			}
+		}
+		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || !strings.Contains(msg.Text, "> [Image #1]") || !strings.Contains(msg.Text, "#1v1") {
+			t.Fatal(u.editor.Text, msg)
+		}
+	}
+}
+
+func TestAnchorMarkerIsolation(t *testing.T) {
+	u := screenApp(t)
+	reply := u.markdown.completed(0, "&#1;#1v1 Literal\n\n[#1v1] Actual", 50, true)
+	if len(reply.refs) != 1 || reply.refs[len(reply.rows)-1] != "#1v1" || reply.refs[0] != "" {
+		t.Fatal(reply.rows, reply.refs)
+	}
+	// An empty rendered first paragraph is trimmed. Never transfer its ID.
+	empty := u.markdown.appendMarkedRows(renderedReply{}, "tag#1v1 \n\nPlain", nil, anchors.Parse("[#1v1] x"), "tag")
+	if len(empty.refs) != 0 {
+		t.Fatal(empty)
 	}
 }

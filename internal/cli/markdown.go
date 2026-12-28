@@ -13,6 +13,9 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	gmtext "github.com/yuin/goldmark/text"
+
+	"gohand/internal/anchors"
+	"gohand/internal/files"
 )
 
 var replyStyles = &md.StyleConfig{}
@@ -60,9 +63,12 @@ func syntaxStyles(light bool) *md.Chroma {
 }
 
 type renderedReply struct {
-	source string
-	rows   []string
-	runs   textRuns
+	anchored bool
+	gutter   int
+	refs     map[int]string // first rendered row → canonical reference
+	source   string
+	rows     []string
+	runs     textRuns
 }
 
 type markdownCache struct {
@@ -86,17 +92,63 @@ func (m *markdownCache) prepare(width int) {
 }
 
 func (m *markdownCache) lines(pos int, source string, width int) renderedReply {
+	return m.completed(pos, source, width, false)
+}
+
+func (m *markdownCache) completed(pos int, source string, width int, anchored bool) renderedReply {
 	m.prepare(width)
-	if cached, ok := m.replies[pos]; ok && cached.source == source {
+	if cached, ok := m.replies[pos]; ok && cached.source == source && cached.anchored == anchored {
 		return cached
 	}
-	reply := m.render(text(source))
-	reply.source = source
+	var markers []anchors.Marker
+	gutter := 4
+	if anchored {
+		for _, marker := range anchors.Parse(source) {
+			if label, _, canonical := strings.Cut(marker.Ref, "v"); canonical {
+				markers = append(markers, marker)
+				gutter = max(gutter, len(label)+1)
+			}
+		}
+	}
+	// Don't invalidate the whole history cache for a wider label.
+	layout := m
+	if gutter > 4 {
+		layout = &markdownCache{dir: m.dir}
+		layout.prepare(width - (gutter - 4))
+	}
+	tag := ""
+	if len(markers) > 0 {
+		tag = "\x01" + files.ID(8)
+	}
+	reply := layout.renderMarked(markedSource(source, markers, tag), markers, tag)
+	reply.source, reply.anchored, reply.gutter = source, anchored, gutter
 	m.replies[pos] = reply
 	return reply
 }
 
+// Keep the paragraph in its Markdown document (including link definitions),
+// but distinguish its prefix from literal examples after rendering. Use a
+// per-render tag because Markdown entities can synthesize control bytes.
+func markedSource(source string, markers []anchors.Marker, tag string) string {
+	if len(markers) == 0 {
+		return text(source)
+	}
+	var b strings.Builder
+	start := 0
+	for _, marker := range markers {
+		b.WriteString(text(source[start:marker.Start]))
+		b.WriteString(tag + marker.Ref + " ")
+		start = marker.End
+	}
+	b.WriteString(text(source[start:]))
+	return b.String()
+}
+
 func (m *markdownCache) render(source string) renderedReply {
+	return m.renderMarked(source, nil, "")
+}
+
+func (m *markdownCache) renderMarked(source string, markers []anchors.Marker, tag string) renderedReply {
 	src := []byte(source)
 	doc := m.renderer.parser.Parse(gmtext.NewReader(src))
 	out, grids, err := m.renderer.render(src, doc)
@@ -104,20 +156,36 @@ func (m *markdownCache) render(source string) renderedReply {
 		m.renderer = nil
 		out = source
 	}
-	return m.appendRows(renderedReply{}, out, grids).trimmed()
+	return m.appendMarkedRows(renderedReply{}, out, grids, markers, tag).trimmed()
 }
 
 // Keep blank rows between blocks until the entire reply has been assembled.
 func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tableText) renderedReply {
+	return m.appendMarkedRows(reply, out, grids, nil, "")
+}
+
+func (m *markdownCache) appendMarkedRows(reply renderedReply, out string, grids []*tableText, markers []anchors.Marker, tag string) renderedReply {
 	if out == "" {
 		return reply
 	}
 	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
+		var ref string
+		if len(markers) > 0 {
+			if body, ok := strings.CutPrefix(line, tag+markers[0].Ref+" "); ok {
+				ref, line, markers = markers[0].Ref, body, markers[1:]
+			}
+		}
 		tableRow := strings.Contains(line, "\x00")
 		if tableRow {
 			line = strings.ReplaceAll(line, "\x00", "")
 		}
 		line = m.renderer.markdownLine(strings.TrimRight(line, " "))
+		if ref != "" && line != "" {
+			if reply.refs == nil {
+				reply.refs = make(map[int]string, len(markers)+1)
+			}
+			reply.refs[len(reply.rows)] = ref
+		}
 		if line == "" && len(reply.rows) == 0 {
 			continue
 		}

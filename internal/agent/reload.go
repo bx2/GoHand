@@ -33,7 +33,7 @@ func (a *Agent) Reload(settings Item, block string) error {
 		if err != nil {
 			return err
 		}
-		next := &Agent{Session: a.Session, Config: c, tools: a.tools, team: a.team}
+		next := &Agent{Anchors: a.Anchors, Session: a.Session, Config: c, tools: a.tools, team: a.team}
 		if err := next.load(a.Session); err != nil {
 			return err
 		}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"gohand/internal/anchors"
 	"gohand/internal/auth"
 	"gohand/internal/model"
 	"gohand/internal/obj"
@@ -329,7 +330,18 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			a.notify("reasoning_summary", Item{"text": a.reasoning.String()})
 		}
 		if r.Text != "" {
-			a.event("assistant", Item{"text": r.Text})
+			event := Item{"text": r.Text}
+			if a.Anchors && a.self == nil && len(r.Calls) == 0 && r.Status != "incomplete" {
+				versions := anchors.Versions(a.Session.AnchorVersions())
+				text, ids, refs := versions.Assign(r.Text)
+				if len(ids) > 0 {
+					event = Item{"text": text, "anchored": true, "anchor_ids": ids}
+					// Preserve provider messages verbatim for prefix caching and
+					// signed reasoning. Send only the mapping alongside them.
+					a.notes = append(a.notes, "[harness] preceding reply anchors in order: "+strings.Join(refs, " "))
+				}
+			}
+			a.event("assistant", event)
 		}
 		if len(r.Calls) != 0 {
 			if err := a.beginTools(acceptedEdit); err != nil {

@@ -57,7 +57,7 @@ func chars(v any) int {
 
 func estimate(v any) int { return (chars(v) + 3) / 4 }
 func (a *Agent) signature() string {
-	return fingerprint([]any{a.Config.Model, a.Config.Provider, a.prompt, a.tools})
+	return fingerprint([]any{a.Config.Model, a.Config.Provider, a.modelPrompt(), a.tools})
 }
 
 func (a *Agent) tokens() int {
@@ -75,7 +75,7 @@ func (a *Agent) contextTokens(items []Item) int {
 	if m.Context > 0 && m.Count >= 0 && m.Count <= len(items) && m.Prefix == fingerprint(items[:m.Count]) && m.Request == a.signature() {
 		return m.Context + estimate(items[m.Count:])
 	}
-	return estimate(a.prompt) + estimate(a.tools) + estimate(items)
+	return estimate(a.modelPrompt()) + estimate(a.tools) + estimate(items)
 }
 
 // Check the active transcript under the writer lock. Do not silently run a
@@ -225,6 +225,9 @@ func (a *Agent) summarize(ctx context.Context, items []Item, previous string, sp
 		text += prompts["split"]
 	} else {
 		text += prompts["format"]
+	}
+	if a.Anchors {
+		text += "\nKeep assigned anchor IDs and versions with the ideas you retain."
 	}
 	input := []Item{model.User(c.Provider, []Item{model.Input(text)})}
 	if c.MaxOutput <= 0 {

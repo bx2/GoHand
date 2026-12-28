@@ -269,6 +269,7 @@ func clipTitle(text string) string {
 }
 
 type metadata struct {
+	AnchorIDs                          []int        `json:"anchor_ids"`
 	WorkerDelta                        *WorkerUsage `json:"worker_delta"`
 	RequestHash                        string       `json:"sha256"`
 	Type, ID, CWD, Status, Title, Text string
