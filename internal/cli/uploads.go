@@ -174,9 +174,19 @@ func finalizeImages(m *agent.Message, draft *string) bool {
 	m.Images = images
 	if len(rejected) != 0 {
 		m.Text = stripRejected(m.Text, rejected...)
-		*draft = stripRejected(*draft, rejected...)
+		*draft = cleanRejectedDraft(*draft, rejected...)
 	}
 	return len(images) > 0 || strings.TrimSpace(m.Text) != ""
+}
+
+// Don't leave the paste's automatic space in an otherwise empty editor:
+// leading whitespace makes a subsequent shell command literal model input.
+func cleanRejectedDraft(text string, rejected ...string) string {
+	body := stripRejected(text, rejected...)
+	if body != text && strings.TrimSpace(body) == "" {
+		return ""
+	}
+	return body
 }
 
 func stripRejected(text string, rejected ...string) string {
@@ -219,12 +229,9 @@ func (u *app) rejectPaste(marker string) {
 			u.removeHistory(i)
 		}
 	}
-	u.savedDraft = stripRejected(u.savedDraft, marker)
+	u.savedDraft = cleanRejectedDraft(u.savedDraft, marker)
 	// Keep the cursor and undo stack intact if the user continued editing.
-	if text := stripRejected(u.editor.Text, marker); text != u.editor.Text {
-		if strings.TrimSpace(text) == "" {
-			text = ""
-		}
+	if text := cleanRejectedDraft(u.editor.Text, marker); text != u.editor.Text {
 		u.editor.At = min(len(stripRejected(u.editor.Before(), marker)), len(text))
 		u.editor.Text = text
 		u.menu = nil

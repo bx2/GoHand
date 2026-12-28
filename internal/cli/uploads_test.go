@@ -592,3 +592,24 @@ func TestRecallWhileAnotherPasteIsPending(t *testing.T) {
 	u.key(termui.Esc)
 	finishImageTurn(t, u)
 }
+
+func TestRejectedPasteClearsSavedDraftSpace(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.history, u.historyAt = []string{"older"}, 1
+	broken := previewPNG(t, 2304, 30)[:33]
+	u.addImage(broken)
+	u.key(termui.Up)
+	nextUploadEvent(t, u).done()
+	u.key(termui.Down)
+	u.editor.Insert("!!private")
+	if u.editor.Text != "!!private" {
+		t.Fatal("invisible whitespace turned private input into a prompt", u.editor.Text)
+	}
+	u.editor.Set("caption")
+	u.editor.At = 0
+	u.addImage(broken)
+	nextUploadEvent(t, u).done()
+	if u.editor.Before() != " " || u.editor.After() != "caption" {
+		t.Fatal("rejection moved cursor in nonempty draft", u.editor.At, u.editor.Text)
+	}
+}
