@@ -95,6 +95,12 @@ func (m *markdownCache) lines(pos int, source string, width int) renderedReply {
 	return m.completed(pos, source, width, false)
 }
 
+// Only the digits belong in the gutter. Keep the full reference for clicks.
+func anchorDigits(ref string) string {
+	digits, _, _ := strings.Cut(strings.TrimPrefix(ref, "#"), "v")
+	return digits
+}
+
 func (m *markdownCache) completed(pos int, source string, width int, anchored bool) renderedReply {
 	m.prepare(width)
 	if cached, ok := m.replies[pos]; ok && cached.source == source && cached.anchored == anchored {
@@ -104,9 +110,9 @@ func (m *markdownCache) completed(pos int, source string, width int, anchored bo
 	gutter := 4
 	if anchored {
 		for _, marker := range anchors.Parse(source) {
-			if label, _, canonical := strings.Cut(marker.Ref, "v"); canonical {
+			if strings.Contains(marker.Ref, "v") {
 				markers = append(markers, marker)
-				gutter = max(gutter, len(label)+1)
+				gutter = max(gutter, len(anchorDigits(marker.Ref))+1)
 			}
 		}
 	}
