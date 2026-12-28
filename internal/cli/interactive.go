@@ -84,7 +84,7 @@ type app struct {
 	s         session.Session
 	events    chan event
 	foreground
-	checking                                bool
+	checking, updated                       bool
 	quitting, remindersPaused               bool
 	reminderRetry                           time.Time
 	log                                     []Item
@@ -269,7 +269,11 @@ func (u *app) open(s session.Session, fork, initial bool) {
 			tag, err := update.Check(u.ctx, config.Version)
 			if err == nil && tag != "" {
 				select {
-				case u.events <- event{done: func() { u.say("New version " + tag + " available. Run gohand update.") }}:
+				case u.events <- event{done: func() {
+					if !u.updated {
+						u.say("New version " + tag + " available. Run /changelog for details or /update to install.")
+					}
+				}}:
 				case <-u.ctx.Done():
 				}
 			}

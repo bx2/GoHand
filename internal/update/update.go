@@ -52,32 +52,60 @@ func check(ctx context.Context, current, url string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("cannot update source build %s; install a release first", current)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	body, err := get(ctx, url)
+	r, err := latest(ctx, url)
 	if err != nil {
 		return "", err
 	}
-	defer body.Close()
-	var release struct {
-		Tag string `json:"tag_name"`
-	}
-	if err := json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&release); err != nil {
-		return "", err
-	}
-	next, ok := version(release.Tag)
-	if !ok {
-		return "", fmt.Errorf("invalid release tag %q", release.Tag)
-	}
+	next, _ := version(r.Tag)
 	for i, n := range next {
 		if n > old[i] {
-			return release.Tag, nil
+			return r.Tag, nil
 		}
 		if n < old[i] {
 			break
 		}
 	}
 	return "", nil
+}
+
+type release struct {
+	Tag  string `json:"tag_name"`
+	Body string `json:"body"`
+}
+
+func latest(ctx context.Context, url string) (release, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	body, err := get(ctx, url)
+	if err != nil {
+		return release{}, err
+	}
+	defer body.Close()
+	var r release
+	if err := json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&r); err != nil {
+		return release{}, err
+	}
+	if _, ok := version(r.Tag); !ok {
+		return release{}, fmt.Errorf("invalid release tag %q", r.Tag)
+	}
+	return r, nil
+}
+
+// Changelog returns the latest stable release notes, including on source builds.
+func Changelog(ctx context.Context) (string, error) {
+	return changelog(ctx, latestURL)
+}
+
+func changelog(ctx context.Context, url string) (string, error) {
+	r, err := latest(ctx, url)
+	if err != nil {
+		return "", err
+	}
+	notes := strings.TrimSpace(strings.ReplaceAll(r.Body, "\r\n", "\n"))
+	if notes == "" {
+		notes = "No release notes published."
+	}
+	return "GoHand " + r.Tag + "\n" + notes, nil
 }
 
 // Install replaces the executable, preserving any symlink used to run it.
