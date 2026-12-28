@@ -282,13 +282,17 @@ func (u *app) staged() bool {
 }
 
 func (u *app) initialReady() bool {
-	return len(u.queued) != 0 && u.queued[0].initial && u.queued[0].ID != 0
+	return u.starting && len(u.queued) != 0 && u.queued[0].ID != 0
 }
 
 func (u *app) queueShell(result agent.ShellOutput) {
 	if u.staged() {
 		last := &u.queued[len(u.queued)-1]
 		last.following = append(last.following, result)
+		return
+	}
+	if u.starting && len(u.queued) == 0 {
+		u.leadingShell = append(u.leadingShell, result)
 		return
 	}
 	u.a.QueueShell(result)
@@ -312,8 +316,14 @@ func (u *app) dispatchReady() {
 		if u.finalizeQueuedImages(q) {
 			q.QueuedInput = u.a.Queue(q.Message)
 		}
-		for _, result := range q.following {
-			u.a.QueueShell(result)
+		if u.starting && i == 0 && q.ID == 0 {
+			// A rejected paste is not a turn. These results belong before
+			// the first surviving prompt, not after it in the inbox.
+			u.leadingShell = append(u.leadingShell, q.following...)
+		} else {
+			for _, result := range q.following {
+				u.a.QueueShell(result)
+			}
 		}
 		q.following = nil
 		if q.ID == 0 {

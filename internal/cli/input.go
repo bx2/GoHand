@@ -528,7 +528,7 @@ func (u *app) submit(raw string) {
 	if u.busy() || preparingImages(msg.Images) {
 		u.queue(raw, msg)
 		if !u.busy() {
-			u.queued[0].initial = true
+			u.starting = true
 			u.waitForImages()
 		}
 		return

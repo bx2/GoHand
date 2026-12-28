@@ -613,3 +613,58 @@ func TestRejectedPasteClearsSavedDraftSpace(t *testing.T) {
 		t.Fatal("rejection moved cursor in nonempty draft", u.editor.At, u.editor.Text)
 	}
 }
+
+func TestRejectedInitialPasteKeepsShellInterleaving(t *testing.T) {
+	u, requests := uploadSession(t)
+	u.addImage(previewPNG(t, 2304, 30)[:33])
+	u.key(termui.Enter)
+	u.queueShell(agent.ShellOutput{Output: "before-A"})
+	u.submit("A")
+	u.queueShell(agent.ShellOutput{Output: "after-A"})
+	u.submit("B")
+	finishImageTurn(t, u)
+	if len(requests) != 1 || !slices.Equal(u.s.Prompts(), []string{"A", "B"}) {
+		t.Fatal("surviving prompts were merged or lost", u.s.Prompts())
+	}
+	items := (<-requests).Objects("input")
+	for i, want := range []string{"before-A", "A", "after-A", "B"} {
+		if got := model.Text(items[len(items)-4+i]["content"]); !strings.Contains(got, want) {
+			t.Fatalf("input %d: want %q, got %q", i, want, got)
+		}
+	}
+}
+
+func TestInterruptKeepsCommandSeparateFromPendingPaste(t *testing.T) {
+	wide := previewPNG(t, 2304, 30)
+	for _, outcome := range []string{"failed before restore", "failed after restore", "success"} {
+		t.Run(outcome, func(t *testing.T) {
+			u := sessionApp(t, "http://127.0.0.1:1")
+			data := wide[:33]
+			if outcome == "success" {
+				data = wide
+			}
+			u.addImage(data)
+			u.key(termui.Enter)
+			completion := nextUploadEvent(t, u)
+			u.editor.Set("!!private")
+			u.key(termui.Esc)
+			if outcome == "failed before restore" {
+				completion.done()
+			}
+			finishImageTurn(t, u)
+			if outcome != "failed before restore" {
+				completion.done()
+			}
+			if outcome == "success" {
+				u.key(termui.Up)
+				if len(u.compose(u.editor.Text).Images) != 1 {
+					t.Fatal("interrupted prompt not recoverable", u.editor.Text)
+				}
+				u.key(termui.Down)
+			}
+			if u.editor.Text != "!!private" {
+				t.Fatal("private command became part of the prompt", u.editor.Text)
+			}
+		})
+	}
+}

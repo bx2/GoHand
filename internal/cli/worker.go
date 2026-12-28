@@ -95,9 +95,28 @@ func literalDraft(text string) string {
 }
 
 func (u *app) settleQueue(action queueAction) {
+	if action == sendQueued && u.staged() && !u.initialReady() {
+		u.waitForImages()
+		return
+	}
+	firstReady := u.initialReady()
+	u.starting = false
+	share := func(result agent.ShellOutput) {
+		if err := u.a.ShareShell(result); err != nil {
+			u.error(err)
+			action = restoreDraft
+		}
+		u.s = u.a.Session
+	}
+	if !u.quitting {
+		for _, result := range u.leadingShell {
+			share(result)
+		}
+	}
+	u.leadingShell = nil
 	// An idle submission starts a turn of its own. Leave later prompts and
 	// shared shell output in the inbox in their original interleaving.
-	if action == sendQueued && u.initialReady() {
+	if action == sendQueued && firstReady {
 		first := u.queued[0]
 		if u.a.Unqueue(first.ID) {
 			u.queued = slices.Delete(u.queued, 0, 1)
@@ -105,10 +124,6 @@ func (u *app) settleQueue(action queueAction) {
 			u.startTurn(first.Message)
 			return
 		}
-	}
-	if action == sendQueued && u.staged() {
-		u.waitForImages()
-		return
 	}
 	pending := u.a.TakePending()
 	queued := u.queued
@@ -140,17 +155,18 @@ func (u *app) settleQueue(action queueAction) {
 		}
 		// If the previous turn ended before its next model step, keep the
 		// result for the next prompt. Never let a failed save send the prompt.
-		if err := u.a.ShareShell(*m.Shell); err != nil {
-			u.error(err)
-			action = restoreDraft
-		}
-		u.s = u.a.Session
+		share(*m.Shell)
 	}
 	if len(lines) == 0 {
 		return
 	}
 	text := strings.Join(lines, "\n\n")
 	if action != sendQueued {
+		// Never turn a private command into part of a recovered prompt.
+		if strings.HasPrefix(u.editor.Text, "!") || strings.HasPrefix(u.editor.Text, "/") {
+			u.show("Kept command in input · ↑ or ctrl+r recalls interrupted prompts")
+			return
+		}
 		if u.editor.Text != "" {
 			text += "\n\n" + u.editor.Text
 		}

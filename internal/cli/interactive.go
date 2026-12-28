@@ -35,7 +35,6 @@ type event struct {
 type queuedMessage struct {
 	Draft string
 	agent.QueuedInput
-	initial   bool                // submitted while idle, before image preparation
 	following []agent.ShellOutput // shared shell results waiting behind this draft
 }
 
@@ -110,6 +109,8 @@ type app struct {
 	queued                                  []queuedMessage
 	uploads                                 []*imageUpload
 	imagesReady                             chan struct{}
+	starting                                bool // preparing the first prompt of an idle turn
+	leadingShell                            []agent.ShellOutput
 	files                                   []string
 	rows                                    []string
 	selection                               selection
