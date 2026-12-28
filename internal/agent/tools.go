@@ -107,6 +107,14 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 	var image Item
 	if result == "" {
 		switch {
+		case name == "remind_self" && a.Terminal && a.self == nil:
+			result = a.schedule(args)
+		case name == "end_turn_silently" && a.Terminal && a.self == nil:
+			result = "end_turn_silently: only valid as the last call with no arguments during an automatic check without a new user prompt."
+			if a.checking && last && len(args) == 0 {
+				a.silentEnd = true
+				result = "Ended check."
+			}
 		case name == "view_image":
 			image, result = a.viewImage(args)
 			if image != nil {
@@ -127,7 +135,12 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 	}
 	a.items = append(a.items, model.ImageToolResult(a.Config.Provider, call.ID, result, image))
 	info["result"] = result
-	a.record("tool_result", info.With(Item{"bash_calls": m.Bash}))
+	journal := info.With(Item{"bash_calls": m.Bash})
+	// The result and the new schedule must survive a crash together.
+	if name == "remind_self" {
+		journal["state"] = session.State{Reminders: m.Reminders}
+	}
+	a.record("tool_result", journal)
 	a.notify("tool_end", data.With(info))
 	return a.issue
 }

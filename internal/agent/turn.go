@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
+	"gohand/internal/files"
 	"gohand/internal/model"
 )
 
@@ -15,6 +17,7 @@ type Turn struct {
 	InitialContext func() (string, error) // evaluated only for the first prompt, including after rewind
 	ResumeContext  string                 // optional, e.g. an editor's refreshed server list
 	incoming       *transfer
+	Reminders      bool // automatic terminal follow-up, not a person’s prompt
 	mailOnly       bool // a direct message reactivated a worker
 	HeadlessTask   bool // only a new -p task ends in "done" rather than "replied"
 }
@@ -31,6 +34,9 @@ func (a *Agent) RunTurn(ctx context.Context, turn Turn) Outcome {
 		result = a.submit(ctx, turn)
 		return nil
 	})
+	if turn.Reminders && errors.Is(err, files.ErrBusy) {
+		return Outcome{Status: "deferred"}
+	}
 	if err != nil {
 		return failed(err)
 	}
@@ -53,6 +59,7 @@ func (a *Agent) add(p prompt) {
 }
 
 func (a *Agent) recordPrompt(p prompt, steered bool) {
+	a.checking = false
 	d := Item{"text": p.Text, "images": len(p.Images), "queued": p.queueID != 0}
 	if steered {
 		d["steered"] = true
@@ -81,7 +88,7 @@ func (a *Agent) beginTurn(t Turn) error {
 			return err
 		}
 	}
-	if a.Terminal && !t.mailOnly {
+	if a.Terminal && !t.mailOnly && !t.Reminders {
 		p.checkpoint, err = a.checkpoint()
 		if err != nil {
 			return err
@@ -99,7 +106,9 @@ func (a *Agent) beginTurn(t Turn) error {
 	if a.self == nil {
 		a.deliverMail()
 	}
-	if !t.mailOnly {
+	if t.Reminders {
+		a.beginChecks(time.Now())
+	} else if !t.mailOnly {
 		a.add(p)
 		a.received(t.incoming, "first")
 	}
@@ -108,6 +117,13 @@ func (a *Agent) beginTurn(t Turn) error {
 }
 
 func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
+	if turn.Reminders {
+		if !a.Terminal || a.self != nil || !a.Session.State.Due(time.Now()) {
+			return Outcome{Status: "silent"}
+		}
+		a.checking = true
+		defer func() { a.checking = false; a.silentEnd = false }()
+	}
 	if err := a.Config.Check(); err != nil {
 		return failed(err)
 	}
@@ -171,6 +187,9 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	a.record("finish", Item{"status": status, "outcome": result.Status, "summary": result.Summary, "state": a.Session.State})
 	if a.issue != nil {
 		return failed(a.issue)
+	}
+	if result.Status == "silent" {
+		a.notify("finish", Item{"outcome": result.Status})
 	}
 	return result
 }

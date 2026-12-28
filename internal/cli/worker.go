@@ -61,6 +61,7 @@ func (u *app) work(label string, run func(context.Context) completion) {
 }
 
 func (u *app) finishWork(done completion, interrupted bool) {
+	u.checking = false
 	u.activity, u.running, u.output, u.tail = "", "", "", ""
 	u.preview = nil
 	u.s, u.c, u.estimate = u.a.Session, u.a.Config, u.a.Estimate

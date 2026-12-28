@@ -185,6 +185,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 	m := &a.Session.State
 	c := a.Config
 	first := m.Turn
+	var visibleReply string
 	empty, silent, sent := 0, 0, 0
 	since := time.Now()
 	compacted := false
@@ -222,7 +223,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		if stop := a.costStop(); stop != "" {
 			return Outcome{"stopped_max_cost", stop}
 		}
-		if c.Progress && sent < 3 && silent > 0 && (silent >= 5 || time.Since(since) >= time.Minute) {
+		if !a.checking && c.Progress && sent < 3 && silent > 0 && (silent >= 5 || time.Since(since) >= time.Minute) {
 			a.note(prompts["reminder"])
 			silent = 0
 			sent++
@@ -316,6 +317,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		empty = 0
 		if strings.TrimSpace(r.Text) != "" {
+			visibleReply = r.Text
 			silent, sent = 0, 0
 			since = time.Now()
 		} else {
@@ -364,6 +366,15 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		if err = a.save("running"); err != nil {
 			return failed(err)
+		}
+		if a.silentEnd {
+			a.silentEnd = false
+			if r.Status != "incomplete" && !a.hasPending() {
+				if visibleReply != "" {
+					return Outcome{"replied", visibleReply}
+				}
+				return Outcome{Status: "silent"}
+			}
 		}
 		if len(r.Calls) == 0 && r.Status != "incomplete" {
 			status := "replied"

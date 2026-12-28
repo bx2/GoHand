@@ -27,6 +27,12 @@ Other terminals, multiplexers such as tmux and screen, and small windows show th
 
 If the reply finishes first, GoHand sends the queued messages as a follow-up. If you interrupt instead, GoHand returns undelivered messages to the editor.
 
+## Follow up on a long-running task
+
+Ask GoHand to “Check the experiment in 30 minutes and tell me when it finishes or needs attention.” You can keep chatting. GoHand can schedule its own checks and check again without posting a reply when nothing changes. Ask it to stop monitoring to cancel a pending check.
+
+Checks use model calls and can run commands with your permissions. They start when this terminal session is idle. If you close it, overdue checks wait until you resume it interactively. Forks don't inherit checks, and rewinding clears pending checks.
+
 ## View a Mermaid diagram
 
 Ask GoHand to draw a flowchart, sequence diagram, entity-relationship diagram, class diagram, or state diagram in a `mermaid` code block. The interactive terminal shows the source as it arrives, then draws the diagram with text characters when the block closes. No browser or extra command is needed.
@@ -148,7 +154,7 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 ## Inspect agent activity
 
-GoHand groups consecutive agent launches and repeated waits in the conversation. A wait for input can end when a message or background job arrives. Errors stay visible. Press **Ctrl+O** to see individual calls, arguments, and results in order. Press it again to return to the summaries.
+GoHand groups consecutive calls to the same tool. Silent follow-up checks stay hidden until you expand the conversation. A wait for input can end when a message or background job arrives. Errors stay visible. Press **Ctrl+O** to see individual calls, arguments, and results in order. Press it again to return to the summaries.
 
 ## Refer to an idea or quote a paragraph
 

@@ -83,7 +83,9 @@ type app struct {
 	s         session.Session
 	events    chan event
 	foreground
-	quitting                                bool
+	checking                                bool
+	quitting, remindersPaused               bool
+	reminderRetry                           time.Time
 	log                                     []Item
 	live, reasoning, activity, tail, output string
 	started, lastEsc, flashUntil            time.Time
@@ -203,6 +205,8 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
 	u.a, u.s = a, a.Session
+	u.remindersPaused = false
+	u.reminderRetry = time.Time{}
 	u.useModel(c)
 	u.estimate, u.bodyLines = a.Estimate, 0
 	u.signIn = signInLabel(c)
@@ -307,6 +311,9 @@ func (u *app) run() {
 		}
 		if !u.busy() && u.a != nil && u.a.ApplyCatalog(u.ctx, false) {
 			u.c = u.a.Config
+			dirty = true
+		}
+		if u.startReminders() {
 			dirty = true
 		}
 		if u.output != "" && time.Since(lastTail) > 200*time.Millisecond {
@@ -426,12 +433,43 @@ func (u *app) ask(title, sub, initial string, secret bool, done func(string)) {
 	u.panel.Input.Set(initial)
 }
 
+func (u *app) startReminders() bool {
+	// Only the idle UI owns the agent. RunTurn rechecks the deadline under
+	// the writer lock, in case another terminal already handled it.
+	if u.busy() || u.a == nil || u.quitting || u.ctx.Err() != nil || u.remindersPaused || u.levelSave != nil ||
+		u.panel != nil || u.view != nil || u.searching || time.Now().Before(u.reminderRetry) || len(u.queued) != 0 {
+		return false
+	}
+	if !u.a.Session.State.Due(time.Now()) {
+		return false
+	}
+	turn := cliTurn(u.c, agent.Message{})
+	turn.Reminders = true
+	scroll := u.scroll
+	u.runTurn(turn)
+	u.scroll = scroll
+	return true
+}
+
 func (u *app) startTurn(m agent.Message) {
+	u.runTurn(cliTurn(u.c, m))
+}
+
+func (u *app) runTurn(turn agent.Turn) {
 	a, c := u.a, u.c
 	u.work("Thinking", func(ctx context.Context) completion {
-		result := a.RunTurn(ctx, cliTurn(c, m))
+		result := a.RunTurn(ctx, turn)
+		if result.Status == "deferred" {
+			return func() queueAction { u.reminderRetry = time.Now().Add(5 * time.Second); return sendQueued }
+		}
+		if result.Status == "silent" {
+			return func() queueAction { return sendQueued }
+		}
 		shell.Hook(ctx, "post_turn", c.Dir, a.Session.ID, Item{"status": result.Status, "summary": result.Summary})
 		return func() queueAction {
+			// A failed preflight can leave the same reminder due every frame.
+			// Wait for a user turn or a reopen before trying it again.
+			u.remindersPaused = turn.Reminders && !result.OK() && u.a.Session.State.Due(u.started)
 			took := time.Since(u.started)
 			switch {
 			case result.OK():
@@ -472,6 +510,17 @@ func (u *app) resetStreams() {
 func (u *app) observe(kind string, d Item) {
 	// Previews are transient. Never put a draft command in the timeline,
 	// including when a stream fails or a provider changes transports.
+	if u.checking {
+		switch kind {
+		case "retry", "transport_fallback", "compaction", "compaction_failed":
+			before := len(u.log)
+			defer func() {
+				for _, e := range u.log[before:] {
+					e["check_notice"] = true
+				}
+			}()
+		}
+	}
 	switch kind {
 	case "tool_preview":
 		u.preview = d
@@ -499,6 +548,9 @@ func (u *app) observe(kind string, d Item) {
 		u.s.State.Known = d.Bool("known")
 		u.s.State.Auth = d.String("auth")
 		u.estimate = d.Int("estimate")
+	case "reminder_start", "finish":
+		u.checking = kind == "reminder_start"
+		u.log = append(u.log, d.With(Item{"type": kind}))
 	case "model_call":
 		u.resetStreams()
 		u.activity = "Thinking"
@@ -531,6 +583,7 @@ func (u *app) observe(kind string, d Item) {
 			}
 		}
 	case "assistant":
+		u.checking = false
 		u.replyBuffer.Reset()
 		u.live = ""
 		u.log = append(u.log, d.With(Item{"type": "assistant"}))
@@ -602,6 +655,7 @@ func (u *app) observe(kind string, d Item) {
 			}
 		}
 	case "delivered", "user":
+		u.checking = false
 		msg := d.Without("queue_id")
 		if id := d.Int("queue_id"); id != 0 {
 			if i := slices.IndexFunc(u.queued, func(q queuedMessage) bool { return q.ID == id }); i >= 0 {

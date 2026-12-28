@@ -66,7 +66,9 @@ type Message struct {
 }
 type Outcome struct{ Status, Summary string }
 
-func (o Outcome) OK() bool     { return o.Status == "replied" || o.Status == "done" }
+func (o Outcome) OK() bool {
+	return o.Status == "replied" || o.Status == "done" || o.Status == "silent"
+}
 func failed(err error) Outcome { return Outcome{"error", err.Error()} }
 
 type Agent struct {
@@ -86,6 +88,8 @@ type Agent struct {
 	Client             *model.Client
 	Notify             model.Listener
 	Terminal           bool
+	checking           bool
+	silentEnd          bool
 	Anchors            bool
 	tools              []Item
 	prompt             string
@@ -371,9 +375,12 @@ func (a *Agent) request() model.Request {
 		Config: a.Config, ID: a.Session.CacheID, Prompt: a.modelPrompt(), Home: a.Session.Path,
 		Items: a.items, Tools: a.tools, Steerable: a.Terminal, PersistentPrefix: a.Session.State.PersistentPrefix,
 	}
-	if a.team != nil && a.team.jobs != nil && a.Config.SystemPromptPath == "" && strings.Contains(r.Prompt, builtInTools) {
-		names := make([]string, len(a.tools))
-		for i, tool := range a.tools {
+	if a.Terminal && a.self == nil {
+		r.Tools = append(slices.Clip(r.Tools), reminderTools...)
+	}
+	if (a.Terminal || a.team != nil && a.team.jobs != nil) && a.Config.SystemPromptPath == "" && strings.Contains(r.Prompt, builtInTools) {
+		names := make([]string, len(r.Tools))
+		for i, tool := range r.Tools {
 			names[i] = tool.String("name")
 		}
 		r.Prompt = strings.Replace(r.Prompt, builtInTools, "Tools: "+strings.Join(names, ", ")+".", 1)
