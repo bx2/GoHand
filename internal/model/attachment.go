@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"math"
 
+	"github.com/disintegration/imaging"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
@@ -49,8 +50,10 @@ func prepareImage(b []byte, limit int, originalDetail bool) ([]byte, error) {
 	}
 	size, kind, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil {
-		// Preserve the existing pass-through for small, unrecognized variants.
-		if len(b) <= limit {
+		// Keep the legacy pass-through for malformed PNG data, not
+		// unsupported variants whose dimensions we cannot budget.
+		var unsupported png.UnsupportedError
+		if len(b) <= limit && kind == "png" && !errors.As(err, &unsupported) {
 			return b, nil
 		}
 		return nil, err
@@ -65,7 +68,17 @@ func prepareImage(b []byte, limit int, originalDetail bool) ([]byte, error) {
 	if int64(size.Width)*int64(size.Height) > 40000000 {
 		return nil, errors.New("too many pixels · limit 40 MP")
 	}
-	original, _, err := image.Decode(bytes.NewReader(b))
+	var original image.Image
+	if kind == "jpeg" {
+		// Re-encoding strips EXIF. Apply its orientation before scaling.
+		original, err = imaging.Decode(bytes.NewReader(b), imaging.AutoOrientation(true))
+		if err == nil {
+			bounds := original.Bounds()
+			targetW, targetH = promptSize(bounds.Dx(), bounds.Dy(), originalDetail)
+		}
+	} else {
+		original, _, err = image.Decode(bytes.NewReader(b))
+	}
 	if err != nil {
 		return nil, err
 	}

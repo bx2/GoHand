@@ -2,10 +2,13 @@ package model
 
 import (
 	"bytes"
+	"encoding/base64"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gohand/internal/config"
@@ -85,5 +88,40 @@ func TestImageBudget(t *testing.T) {
 		if err != nil || len(data) > 1024 {
 			t.Fatalf("byte limit: %d %v", len(data), err)
 		}
+	}
+}
+
+func TestImageBudgetInline(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4096, 16))); err != nil {
+		t.Fatal(err)
+	}
+	part := Item{"type": "image_url", "image_url": Item{"url": DataURL(buf.Bytes()), "detail": "high", "option": true}, "extra": "keep"}
+	oversized := "data:image/png;base64," + strings.Repeat("A", base64.StdEncoding.EncodedLen(ImageMax)+4)
+	items := []Item{{"role": "user", "content": []Item{part, {"type": "image_url", "image_url": Item{"url": oversized}}}}}
+	out := Outgoing(config.Chat, "", items)[0].Objects("content")
+	if imageURL(out[0]) == imageURL(part) || out[0]["extra"] != "keep" || out[0].Get("image_url")["option"] != true {
+		t.Fatal("resized image lost provider options")
+	}
+	if out[1].String("type") != "text" || !strings.Contains(out[1].String("text"), "image not sent") {
+		t.Fatal("oversized inline payload was not omitted")
+	}
+}
+
+func TestImageBudgetJPEGOrientation(t *testing.T) {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 4096, 256)), nil); err != nil {
+		t.Fatal(err)
+	}
+	// EXIF IFD0 Orientation = 6 (rotate 90 degrees clockwise).
+	exif := []byte("\xff\xe1\x00\x22Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00")
+	src := append([]byte{0xff, 0xd8}, exif...)
+	data, err := Prepare(append(src, buf.Bytes()[2:]...), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width != 128 || cfg.Height != 2048 {
+		t.Fatalf("rotated dimensions: %+v %v", cfg, err)
 	}
 }

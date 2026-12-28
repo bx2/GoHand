@@ -139,7 +139,14 @@ func replaceImages(provider string, items []Item, convert func(Item, string) (st
 			if err != nil {
 				parts[j] = imageText(provider, p, "[harness] image not sent: "+err.Error())
 			} else if link != "" {
-				parts[j] = imagePart(provider, p, link)
+				// Native inline parts may carry provider options outside our schema.
+				if strings.HasPrefix(u, "data:image/") && p.String("image_url") == u {
+					parts[j] = p.With(Item{"image_url": link})
+				} else if nested := p.Get("image_url"); strings.HasPrefix(u, "data:image/") && nested.String("url") == u {
+					parts[j] = p.With(Item{"image_url": nested.With(Item{"url": link})})
+				} else {
+					parts[j] = imagePart(provider, p, link)
+				}
 			} else {
 				continue
 			}
@@ -240,6 +247,11 @@ func outgoing(c config.Config, home string, items []Item, refs map[string]files.
 			}
 			data, err := inlineImage(raw)
 			if err != nil {
+				// Keep legacy malformed parts untouched, but never forward
+				// a payload that could exceed the input byte cap.
+				if len(raw) >= base64.StdEncoding.EncodedLen(ImageMax) {
+					return "", err
+				}
 				return "", nil
 			}
 			prepared, err := prepareImage(data, c.ImageLimit, original)
