@@ -114,7 +114,7 @@ func (u *app) workerKey(k string) {
 }
 
 func (u *app) workerFrame() ([]string, int, int) {
-	u.activityRow, u.activityEnd = -1, 0
+	u.activityRow, u.jobsRow = -1, -1
 	u.placements = nil
 	w, h := u.screen.Width, u.screen.Height
 	v := u.view

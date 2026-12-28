@@ -54,20 +54,35 @@ func (u *app) activityLine(now time.Time) string {
 	return ansi.Truncate(animatedActivity(label+"…", now.Sub(u.started))+dim+suffix, w, "…")
 }
 
-func (u *app) activityLines(now time.Time) []string {
+func (u *app) activityLines(now time.Time) (primary, jobs string) {
 	background := func(label, suffix string) string {
 		age := time.Duration(now.UnixNano())
-		return ansi.Truncate("  "+activitySweep(label, age)+dim+suffix, u.screen.Width, "…")
+		return ansi.Truncate(accent+" ● "+activitySweep(label, age)+dim+suffix, u.screen.Width, "…")
 	}
-	var rows []string
 	switch {
 	case !u.busy() && len(u.agents) > 0:
-		rows = append(rows, background("Background agents", " · can edit files · /subagents"))
+		primary = background("Background agents", "  can edit files · /subagents")
 	case u.busy() || len(u.jobs) == 0 || u.closing:
-		rows = append(rows, u.activityLine(now))
+		primary = u.activityLine(now)
 	}
 	if len(u.jobs) > 0 && !u.closing {
-		rows = append(rows, background("Background jobs", fmt.Sprintf(" · %d running · can edit files", len(u.jobs))))
+		jobs = background("Background jobs", fmt.Sprintf("  %d running · can edit files", len(u.jobs)))
+	}
+	return primary, jobs
+}
+
+func (u *app) progress(now time.Time) []string {
+	primary, jobs := u.activityLines(now)
+	u.activityRow, u.jobsRow = -1, -1
+	var rows []string
+	if primary != "" {
+		u.activityRow = 0
+		rows = append(rows, primary)
+	}
+	rows = u.appendProgress(rows, now)
+	if jobs != "" {
+		u.jobsRow = len(rows)
+		rows = append(rows, jobs)
 	}
 	return rows
 }
