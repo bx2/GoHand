@@ -266,6 +266,7 @@ type outputCache struct {
 	width  int
 	prefix string
 	blocks map[string]timeline
+	agents map[agentBlock]timeline
 }
 
 func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) {
@@ -293,16 +294,17 @@ func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) 
 // A slash command, notice or local shell result can arrive between a tool
 // call and its result. Match by ID within the turn, without moving those rows.
 type commandLinks struct {
-	results map[int]int // log index of a call -> its result, and vice versa
-	pending map[string]int
+	results    map[int]int // log index of a call -> its result, and vice versa
+	pending    map[string]int
+	failedWait map[int]bool
 }
 
-func linkCommands(events []Item, foldAgents bool) commandLinks {
+func linkCommands(events []Item, outcomes map[agentBlock]agentOutcome) commandLinks {
 	links := commandLinks{results: make(map[int]int), pending: make(map[string]int)}
 	for i, e := range events {
 		switch e.String("type") {
 		case "tool_call":
-			if e["name"] == "bash" || e["name"] == "parallel" || (foldAgents && agentActivity(e.String("name")) && e.String("id") != "") {
+			if e["name"] == "bash" || e["name"] == "parallel" || (outcomes != nil && agentActivity(e.String("name")) && e.String("id") != "") {
 				links.pending[e.String("id")] = i
 			}
 		case "tool_result":
@@ -311,8 +313,25 @@ func linkCommands(events []Item, foldAgents bool) commandLinks {
 				delete(links.pending, id)
 				name := events[call].String("name")
 				// Leave failures and unknown replies in the original trace.
-				if agentActivity(name) && ((e.String("name") != "" && e.String("name") != name) || !agentSuccess(name, e.String("result"))) {
-					continue
+				if agentActivity(name) {
+					if e.String("name") != "" && e.String("name") != name {
+						continue
+					}
+					key := agentBlock{name, e.String("result")}
+					outcome, known := outcomes[key]
+					if !known {
+						outcome = classifyAgentResult(name, key.body)
+						outcomes[key] = outcome
+					}
+					if outcome == failedWait {
+						if links.failedWait == nil {
+							links.failedWait = make(map[int]bool)
+						}
+						links.failedWait[i] = true
+					}
+					if outcome != routineAgentResult {
+						continue
+					}
 				}
 				links.results[call], links.results[i] = i, call
 			}
@@ -468,29 +487,72 @@ func agentActivity(name string) bool {
 	return name == "spawn_agent" || name == "wait_agent" || name == "wait_event"
 }
 
+type agentBlock struct{ name, body string }
+
+// Like expanded shell output, agent reports can be long. Cache relative
+// rows so a live shell tail doesn't rewrap all previous calls and results.
+func (c *outputCache) agentDetail(t *timeline, name, body string) {
+	if c.agents == nil {
+		c.agents = make(map[agentBlock]timeline)
+	}
+	key := agentBlock{name, body}
+	block, ok := c.agents[key]
+	if !ok {
+		block.width = t.width
+		if name == "" {
+			block.content(rule+indent+dim, rule+indent+dim, text(body))
+		} else {
+			block.content(rule+branch+reset, rule+rest+reset, name+"("+text(body)+")")
+		}
+		c.agents[key] = block
+	}
+	t.runs.appendAt(block.runs, len(t.rows), 0)
+	t.rows = append(t.rows, block.rows...)
+}
+
+type agentOutcome int
+
+const (
+	showAgentResult agentOutcome = iota
+	routineAgentResult
+	failedWait
+)
+
 // A successful wait can still carry a failed worker's report. Only fold
 // recognized, routine outcomes; older or unexpected results stay visible.
-func agentSuccess(name, result string) bool {
+func classifyAgentResult(name, result string) agentOutcome {
 	type report struct{ ID, Status string }
 	switch name {
 	case "spawn_agent":
 		var worker report
-		return json.Unmarshal([]byte(result), &worker) == nil && worker.ID != "" && worker.Status == "started"
+		if json.Unmarshal([]byte(result), &worker) == nil && worker.ID != "" && worker.Status == "started" {
+			return routineAgentResult
+		}
 	case "wait_agent":
 		var reports []report
 		if json.Unmarshal([]byte(result), &reports) != nil || reports == nil {
-			return false
+			return showAgentResult
 		}
+		outcome := routineAgentResult
 		for _, w := range reports {
-			if w.ID == "" || (w.Status != "done" && w.Status != "running" && w.Status != "replied") {
-				return false
+			switch w.Status {
+			case "done", "running", "replied":
+			case "":
+				outcome = showAgentResult
+			default:
+				return failedWait
+			}
+			if w.ID == "" {
+				outcome = showAgentResult
 			}
 		}
-		return true
+		return outcome
 	case "wait_event":
-		return result == "input available" || result == "timed out"
+		if result == "input available" || result == "timed out" {
+			return routineAgentResult
+		}
 	}
-	return false
+	return showAgentResult
 }
 
 // Fold consecutive calls of one kind, including across hidden inbox messages

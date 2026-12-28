@@ -70,3 +70,35 @@ func TestAgentGroupBoundaries(t *testing.T) {
 		got = tail
 	}
 }
+
+func TestLongAgentReports(t *testing.T) {
+	u := screenApp(t)
+	call := Item{"name": "wait_agent", "id": "w"}
+	u.observe("tool_start", call)
+	u.observe("tool_end", call.With(Item{"result": `[{"id":"a","result":"` + strings.Repeat("long report ", 40) + `failure reason","status":"error"}]`}))
+	if got := visibleLines(u.conversation()); !strings.Contains(got, "Agent failed or stopped") {
+		t.Fatal(got)
+	}
+	u.expanded = true
+	for _, tail := range []string{"first", "second"} {
+		u.tail = tail
+		if got := visibleLines(u.conversation()); !strings.Contains(got, "failure") || !strings.Contains(got, "reason") || len(u.outputs.agents) != 2 {
+			t.Fatal(got)
+		}
+	}
+	u.expanded = false
+	u.layout()
+	if len(u.outputs.agents) != 0 {
+		t.Fatal("kept expanded history")
+	}
+}
+
+func TestWorkerKeepsAgentTrace(t *testing.T) {
+	u := screenApp(t)
+	call := Item{"id": "w", "name": "wait_event"}
+	u.observe("tool_start", call)
+	u.observe("tool_end", call.With(Item{"result": "input available"}))
+	if got := visibleLines(u.layoutHistory(false).rows); !strings.Contains(got, "wait_event(") || !strings.Contains(got, "input available") {
+		t.Fatal(got)
+	}
+}
