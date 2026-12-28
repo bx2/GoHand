@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"math"
 	"os"
 	"slices"
@@ -29,7 +30,7 @@ type transcript struct {
 	hash                  string
 	previousPoint         rewindBase
 	version               files.Version
-	encoded               inputDigests
+	encoded               transcriptEncoding
 }
 
 var errBadTranscript = errors.New(`expected {"items": [ {...}, ... ]}`)
@@ -115,46 +116,118 @@ func recoveryContext(s session.Session) ([]Item, error) {
 	return good.items, err
 }
 
-// Hash the measured prefix and the entire input during the same encoding
-// pass used for persistence. The hashes remain compatible with older sessions.
-type inputDigests struct {
+// Keep at most one formatted transcript per agent, including spare capacity.
+// A staged provider switch can share it, so never append into the cached bytes.
+const (
+	transcriptCacheLimit = 4 << 20
+	transcriptArrayEnd   = "\n ]"
+)
+
+type transcriptEncoding struct {
 	count        int
-	prefix, full string
+	prefix, full string // compact JSON hashes used for token accounting
+	formatted    []byte // through the last item, without the closing array/object
+	split        int    // end of the measured prefix in formatted
 }
 
-func encodeTranscript(items []Item, count int) ([]byte, inputDigests, error) {
-	d := inputDigests{count: count}
-	split := count > 0 && count < len(items)
+func (d *transcriptEncoding) dropFormatting() {
+	d.formatted, d.split = nil, 0
+}
+
+// A new tool batch normally extends the previous full input. Additional inputs
+// before the next request can instead share just the measured prefix.
+func (prev transcriptEncoding) matchingPrefix(hash string) []byte {
+	switch hash {
+	case prev.full:
+		return prev.formatted
+	case prev.prefix:
+		return prev.formatted[:prev.split]
+	}
+	return nil
+}
+
+// The compact arrays share everything before the first closing bracket.
+// Fork there to hash both the measured input and its extension in one pass.
+func transcriptHashes(first, tail []byte) (prefix, full string) {
+	if tail == nil {
+		full = sum(first)
+		return full, full
+	}
+	h := sha256.New()
+	h.Write(first[:len(first)-1])
+	if c, ok := h.(hash.Cloner); ok {
+		if p, err := c.Clone(); err == nil {
+			p.Write([]byte("]"))
+			prefix = fmt.Sprintf("%x", p.Sum(nil))
+		}
+	}
+	if prefix == "" { // Older FIPS implementations may not support Clone.
+		prefix = sum(first)
+	}
+	h.Write([]byte(","))
+	h.Write(tail[1:])
+	return prefix, fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func (prev transcriptEncoding) encode(items []Item, count int) ([]byte, transcriptEncoding, error) {
+	d := transcriptEncoding{count: count}
 	first := items
-	if split {
+	var tail []byte
+	if count > 0 && count < len(items) {
 		first = items[:count]
-	}
-	data, err := obj.JSON(first, "")
-	if err != nil {
-		return nil, d, err
-	}
-	data = bytes.TrimSuffix(data, []byte("\n"))
-	if split {
-		d.prefix = sum(data)
-		tail, err := obj.JSON(items[count:], "")
+		data, err := obj.JSON(items[count:], "")
 		if err != nil {
 			return nil, d, err
 		}
-		// Join the two nonempty compact arrays at their matching brackets.
-		data[len(data)-1] = ','
-		data = append(data, tail[1:len(tail)-1]...)
+		tail = bytes.TrimSuffix(data, []byte("\n"))
 	}
-	d.full = sum(data)
-	if count == len(items) {
-		d.prefix = d.full
-	}
+
+	// Re-encode even on a hit: an item or any nested value may have changed.
+	// Size the validation buffer to double as the output on ordinary appends.
 	var out bytes.Buffer
-	out.Grow(len(data) + 128*len(items) + 32)
-	out.WriteString("{\n \"items\": ")
-	if err = json.Indent(&out, data, " ", " "); err != nil {
+	if prev.formatted != nil {
+		out.Grow(min(transcriptCacheLimit, len(prev.formatted)+2*len(tail)+len(transcriptArrayEnd+"\n}\n")))
+	}
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(first); err != nil {
 		return nil, d, err
 	}
+	data := bytes.TrimSuffix(out.Bytes(), []byte("\n"))
+	firstHash, full := transcriptHashes(data, tail)
+	d.full = full
+	if count == len(first) {
+		d.prefix = firstHash
+	}
+
+	if cached := prev.matchingPrefix(firstHash); cached != nil {
+		out.Reset()
+		out.Write(cached)
+	} else {
+		out = bytes.Buffer{}
+		out.WriteString("{\n \"items\": ")
+		if err := json.Indent(&out, data, " ", " "); err != nil {
+			return nil, d, err
+		}
+		if len(first) > 0 {
+			out.Truncate(out.Len() - len(transcriptArrayEnd))
+		}
+	}
+	if tail != nil {
+		d.split = out.Len()
+		if err := json.Indent(&out, tail, " ", " "); err != nil {
+			return nil, d, err
+		}
+		out.Bytes()[d.split] = ',' // replace the tail's opening bracket
+	} else if len(first) > 0 {
+		out.WriteString(transcriptArrayEnd)
+	}
 	out.WriteString("\n}\n")
+	if len(items) > 0 && out.Cap() <= transcriptCacheLimit {
+		d.formatted = out.Bytes()[:out.Len()-len(transcriptArrayEnd+"\n}\n")]
+	} else {
+		d.dropFormatting()
+	}
 	return out.Bytes(), d, nil
 }
 
@@ -169,7 +242,7 @@ func (t *transcript) inputFingerprint() string {
 // Otherwise retain newly accepted work and any subsequent user inputs.
 func (t *transcript) persist(s session.Session, c config.Config, fallback []Item) error {
 	items := model.Capture(c, s.Path, t.items)
-	raw, encoded, err := encodeTranscript(items, s.State.Count)
+	raw, encoded, err := t.encoded.encode(items, s.State.Count)
 	if err != nil {
 		return err
 	}
@@ -264,7 +337,7 @@ func (a *Agent) reloadEdit(when string) Item {
 		return nil
 	}
 	a.hash = hash
-	a.encoded = inputDigests{}
+	a.encoded = transcriptEncoding{}
 	next, err := parse(raw)
 	if err != nil {
 		a.notes = append(a.notes, fmt.Sprintf("[harness] transcript.json was edited but could not be loaded (%s); the previous transcript is used.", err))
@@ -309,7 +382,7 @@ func (a *Agent) revert(e *model.Failure) bool {
 	if err != nil {
 		return false
 	}
-	a.encoded = inputDigests{}
+	a.encoded = transcriptEncoding{}
 	a.items = good.items
 	reason := "stream validation"
 	if e.Status != 200 {

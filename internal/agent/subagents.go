@@ -281,6 +281,8 @@ func (j *subagent) execute(r *agentRun, turn Turn) {
 			out = Outcome{"stopped", "Agent stopped"}
 		}
 		r.cancel()
+		// The team keeps every finished worker available for follow-ups.
+		a.encoded.dropFormatting()
 		result := obj.Truncate(out.Summary, a.Config.OutputLimit, "\n…[full result in "+j.path+"/session.jsonl]…\n")
 		r.report = j.info(out.Status).With(Item{"result": result, "usage": a.Session.State.UsageFields()})
 		g.activity("worker_finished", run.With(Item{"status": out.Status, "duration_us": time.Since(start).Microseconds()}))

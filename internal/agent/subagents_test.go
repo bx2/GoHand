@@ -327,6 +327,9 @@ func TestSubagentOutlivesParentTurn(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("worker stalled")
 	}
+	if d := a.team.children[0].worker.encoded; d.formatted != nil || d.split != 0 || d.full == "" || d.prefix == "" {
+		t.Fatal("idle worker should retain only transcript digests")
+	}
 	if len(a.TakePending()) != 0 {
 		t.Fatal("agent report became a user prompt")
 	}
