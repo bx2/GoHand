@@ -171,7 +171,7 @@ func TestAnchoredParagraphClicks(t *testing.T) {
 	if got := ansi.Strip(layout.rows[ps[0].first]); got != "A00 First." {
 		t.Fatalf("gutter: %q", got)
 	}
-	for i, prefix := range []string{"A00v1 ", "A00v2 ", "> Unmarked.\n\n"} {
+	for i, want := range []string{"dr[A00v1]aft", "dr[A00v2]aft", "> Unmarked.\n\ndraft"} {
 		x, y := 1, ps[i].end-1-u.selection.top
 		if i == 1 {
 			x = 7 // continuation row
@@ -180,7 +180,7 @@ func TestAnchoredParagraphClicks(t *testing.T) {
 			mouseAt(u, "down", x, y)
 			mouseAt(u, "up", x, y)
 		}
-		if u.editor.Text != prefix+"draft" || u.editor.At != len(prefix)+2 {
+		if u.editor.Text != want || u.editor.At != len(want)-len("aft") {
 			t.Fatal(i, u.editor.Text, u.editor.At)
 		}
 		u.key("\x1f")
@@ -238,7 +238,7 @@ func TestMixedAnchorAndQuoteClicks(t *testing.T) {
 				mouseAt(u, "up", 5, y)
 			}
 		}
-		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || !strings.Contains(msg.Text, "> [Image #1]") || !strings.Contains(msg.Text, "A00v1") {
+		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || !strings.Contains(msg.Text, "> [Image #1]") || !strings.Contains(msg.Text, "[A00v1]") {
 			t.Fatal(u.editor.Text, msg)
 		}
 	}
@@ -282,5 +282,27 @@ func TestAnchorExhaustion(t *testing.T) {
 	frame.reply(reply)
 	if got := visibleLines(frame.rows); got != "A31 First.\n │\n │  Next." {
 		t.Fatal(got)
+	}
+}
+
+func TestAnchorAtQuoteBoundary(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Width, u.screen.Height, u.screen.Mouse = 60, 35, true
+	u.observe("assistant", Item{"text": "[#45v1] Idea.", "anchored": true})
+	const before = "Café\n"
+	const quoted = "> [Image #1]"
+	for offset, want := range []string{"[A44v1]\n> [Image #1]", "> [A44v1] [Image #1]", "> [A44v1][Image #1]"} {
+		u.editor.Set(before + quoted)
+		u.editor.At = len(before) + offset
+		u.images = map[string]string{"[Image #1]": "private"}
+		u.frame()
+		y := u.layoutCache.frame.paragraphs[0].first - u.selection.top
+		for range 2 {
+			mouseAt(u, "down", 5, y)
+			mouseAt(u, "up", 5, y)
+		}
+		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || msg.Text != before+want {
+			t.Fatal(offset, msg)
+		}
 	}
 }

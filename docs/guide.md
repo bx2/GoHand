@@ -154,7 +154,7 @@ GoHand groups consecutive agent launches and repeated waits in the conversation.
 
 An ID in the margin identifies an idea in this conversation. Type `A00` to discuss the first idea. The ID stays the same across revisions. IDs are case-insensitive. They run from `A00` through `Z99`, then continue at `A0A`, skipping used IDs. After 33,696 ideas, new paragraphs use ordinary quoting instead. Earlier numeric references still work: `#1` refers to `A00`.
 
-To refer to the exact wording, wait for the reply to finish and double-click the highlighted paragraph. GoHand inserts a reference such as `A00v2` for the second occurrence. If the paragraph has no ID, GoHand quotes its text above your draft instead. Drag to copy text as usual.
+To refer to the exact wording, wait for the reply to finish and double-click the highlighted paragraph. GoHand inserts the reference at your cursor, for example `[A00v2]` for the second occurrence. If the paragraph has no ID, GoHand quotes its text above your draft instead. Drag to copy text as usual.
 
 Clear any shell or slash command before quoting. Lines beginning with `> ` are literal: GoHand won’t expand paste markers or attach images from them.
 

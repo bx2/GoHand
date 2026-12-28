@@ -335,12 +335,20 @@ func (u *app) mouse(k string) {
 					return
 				}
 				if p.ref != "" {
-					separator := " "
-					// Keep quoted paths and paste markers literal at the start of their line.
-					if strings.HasPrefix(u.editor.Text, "> ") {
-						separator = "\n"
+					ref := "[" + p.ref + "]"
+					// Never break the literal quote prefix: doing so could activate
+					// a quoted image path or paste marker on submission.
+					before := u.editor.Before()
+					line := strings.LastIndexByte(before, '\n') + 1
+					if strings.HasPrefix(u.editor.Text[line:], "> ") {
+						switch u.editor.At - line {
+						case 0:
+							ref += "\n"
+						case 1:
+							ref = " " + ref
+						}
 					}
-					u.editor.Prepend(p.ref + separator)
+					u.editor.Insert(ref)
 				} else {
 					u.editor.Prepend("> " + strings.ReplaceAll(p.text, "\n", "\n> ") + "\n\n")
 				}
