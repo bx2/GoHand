@@ -130,6 +130,10 @@ type transcriptEncoding struct {
 	split        int    // end of the measured prefix in formatted
 }
 
+func (d *transcriptEncoding) dropFormatting() {
+	d.formatted, d.split = nil, 0
+}
+
 // A new tool batch normally extends the previous full input. Additional inputs
 // before the next request can instead share just the measured prefix.
 func (prev transcriptEncoding) matchingPrefix(hash string) []byte {
@@ -222,7 +226,7 @@ func (prev transcriptEncoding) encode(items []Item, count int) ([]byte, transcri
 	if len(items) > 0 && out.Cap() <= transcriptCacheLimit {
 		d.formatted = out.Bytes()[:out.Len()-len(transcriptArrayEnd+"\n}\n")]
 	} else {
-		d.split = 0
+		d.dropFormatting()
 	}
 	return out.Bytes(), d, nil
 }
