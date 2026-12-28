@@ -139,26 +139,27 @@ func (u *app) savedImages(pos int, saved []Item) {
 			u.historyImages[i] = saved
 			continue
 		}
+		var updated []Item
 		for j, part := range old {
-			if replacement := snapshot(part.String("image_url")); replacement != nil {
-				if sameImages(old, u.historyImages[i]) {
-					// Pending rows must keep their identity until delivery.
-					if u.pendingImages(old) {
-						break
-					}
-					u.historyImages[i] = slices.Clone(old)
-				}
-				u.historyImages[i][j] = replacement
+			replacement := snapshot(part.String("image_url"))
+			if replacement == nil {
+				continue
 			}
+			if updated == nil {
+				// Before inbox submission, the UI owns these slots and
+				// can still be preparing other images in the same slice.
+				if slices.ContainsFunc(u.queued, func(q queuedMessage) bool {
+					return q.ID == 0 && sameImages(old, q.Images)
+				}) {
+					updated = old
+				} else {
+					updated = slices.Clone(old)
+					u.historyImages[i] = updated
+				}
+			}
+			updated[j] = replacement
 		}
 	}
-}
-
-func (u *app) pendingImages(parts []Item) bool {
-	if u.imagePrompt != 0 && sameImages(parts, u.log[u.imagePrompt-1].Objects("attachments")) {
-		return true
-	}
-	return slices.ContainsFunc(u.queued, func(q queuedMessage) bool { return sameImages(parts, q.Images) })
 }
 
 // Positions are stable until reloadHistory. On resume the attachment itself

@@ -419,30 +419,51 @@ func TestSavedPromptImages(t *testing.T) {
 }
 
 func TestRequeuedImageHistory(t *testing.T) {
-	u := sessionApp(t, "http://127.0.0.1:1")
-	u.work("Busy", func(ctx context.Context) completion { <-ctx.Done(); return nil })
-	defer u.interrupt()
-	u.addImage(shotA)
-	u.key(termui.Enter)
-	u.key(termui.Up)
-	u.editor.Insert("revised")
-	u.key(termui.Enter)
-	u.submit("[Image #1] also pending")
-	first, pending := u.queued[0], u.queued[1]
-	saved := model.SnapshotParts(u.s.Path, first.Images)
-	u.observe("delivered", Item{"queue_id": first.ID, "text": first.Text, "attachments": saved})
-	ref := saved[0].String("image_url")
-	for _, i := range []int{0, 1} {
-		if u.historyImages[i][0].String("image_url") != ref {
-			t.Fatal("withdrawn or revised history retained inline data", i)
-		}
-	}
-	if !sameImages(u.historyImages[2], pending.Images) || pending.Images[0].String("image_url") != model.DataURL(shotA) {
-		t.Fatal("modified a different pending submission")
-	}
-	u.observe("delivered", Item{"queue_id": pending.ID, "text": pending.Text, "attachments": saved})
-	if u.historyImages[2][0].String("image_url") != ref {
-		t.Fatal("lost the pending submission's identity")
+	for _, how := range []string{"deliver", "withdraw", "interrupt"} {
+		t.Run(how, func(t *testing.T) {
+			u := sessionApp(t, "http://127.0.0.1:1")
+			u.work("Busy", func(ctx context.Context) completion { <-ctx.Done(); return nil })
+			defer u.interrupt()
+			u.addImage(shotA)
+			u.key(termui.Enter)
+			u.key(termui.Up)
+			u.editor.Insert("revised")
+			u.key(termui.Enter)
+			u.editor.Set("[Image #1] also pending ")
+			u.addImage(shotB)
+			u.key(termui.Enter)
+			first, pending := u.queued[0], u.queued[1]
+			deliver := func(q queuedMessage) []Item {
+				if !u.a.Unqueue(q.ID) {
+					t.Fatal("missing message")
+				}
+				saved := model.SnapshotParts(u.s.Path, q.Images)
+				u.observe("delivered", Item{"queue_id": q.ID, "text": q.Text, "attachments": saved})
+				return saved
+			}
+			ref := deliver(first)[0].String("image_url")
+			if pending.Images[0].String("image_url") != model.DataURL(shotA) || pending.Images[1].String("image_url") != model.DataURL(shotB) {
+				t.Fatal("modified a different pending submission")
+			}
+			second := model.DataURL(shotB)
+			switch how {
+			case "deliver":
+				second = deliver(pending)[1].String("image_url")
+			case "withdraw":
+				u.key(termui.Up)
+			case "interrupt":
+				u.interrupt()
+				finishImageTurn(t, u)
+			}
+			for i := range 3 {
+				if u.historyImages[i][0].String("image_url") != ref {
+					t.Fatal("history retained a saved paste", i)
+				}
+			}
+			if u.historyImages[2][1].String("image_url") != second {
+				t.Fatal("lost the other attachment")
+			}
+		})
 	}
 }
 
@@ -546,5 +567,23 @@ func TestIdenticalPasteIsIndependent(t *testing.T) {
 	u.savedImages(len(u.log)-1, model.SnapshotParts(u.s.Path, prior))
 	if u.thumbnails[key] != preview || preview.url != inline || u.images[key] != inline || !strings.HasPrefix(u.images[old], "gohand-image:") {
 		t.Fatal("delivery changed an unrelated draft or missed a recalled paste")
+	}
+}
+
+func TestUnsubmittedImageSlots(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.addImage(shotA)
+	first := u.compose(u.editor.Text).Images
+	u.addImage(shotB)
+	var waiting queuedMessage // no inbox ID: the editor still owns its slots
+	waiting.Message = u.compose(u.editor.Text)
+	u.queued = append(u.queued, waiting)
+	u.historyImages[0] = waiting.Images
+	pos := len(u.log)
+	u.addUser(Item{"attachments": first})
+	saved := model.SnapshotParts(u.s.Path, first)
+	u.savedImages(pos, saved)
+	if !sameImages(u.historyImages[0], waiting.Images) || waiting.Images[0]["image_url"] != saved[0]["image_url"] || waiting.Images[1]["image_url"] != model.DataURL(shotB) {
+		t.Fatal("detached the unpublished slots or lost an attachment")
 	}
 }

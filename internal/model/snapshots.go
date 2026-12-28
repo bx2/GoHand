@@ -63,6 +63,17 @@ func snapshotPath(home, hash string) (string, error) {
 	return "", os.ErrNotExist
 }
 
+// SnapshotMissing checks availability without reading image data on Enter.
+// This does not replace content verification when a snapshot is opened.
+func SnapshotMissing(home, ref string) bool {
+	hash, ok := snapshotHash(ref)
+	if !ok {
+		return false
+	}
+	_, err := snapshotPath(home, hash)
+	return err != nil
+}
+
 func snapshot(home, hash string) ([]byte, string, error) {
 	path, err := snapshotPath(home, hash)
 	if err != nil {
