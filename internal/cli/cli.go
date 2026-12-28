@@ -129,6 +129,9 @@ scan:
 		}
 		top = append(top, v)
 	}
+	if o.command == "update" && len(args) != 1 {
+		return o, errors.New("usage: gohand update")
+	}
 	f := flags("gohand")
 	f.StringVarP(&o.task, "print", "p", "", "")
 	f.BoolVar(&o.json, "json", false, "")

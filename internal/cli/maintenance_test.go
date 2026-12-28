@@ -86,3 +86,14 @@ func TestDoctorWallets(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestUpdateRequiresExplicitCommand(t *testing.T) {
+	for _, args := range [][]string{{"-p", "task", "update"}, {"update", "extra"}, {"--resume", "abc", "update"}} {
+		if _, err := parse(args); err == nil {
+			t.Fatalf("accepted %q", args)
+		}
+	}
+	if o, err := parse([]string{"update"}); err != nil || o.command != "update" {
+		t.Fatalf("update: %q, %v", o.command, err)
+	}
+}

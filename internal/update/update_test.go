@@ -40,8 +40,14 @@ func TestInstall(t *testing.T) {
 		{"wrong platform", "other", "new", "old"},
 		{"corrupt", "binary", "broken", "old"},
 		{"missing", "binary", "", "old"},
+		{"concurrent", "binary", "new", "newer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "gohand")
+			if err := os.WriteFile(path, []byte("old"), 0755); err != nil {
+				t.Fatal(err)
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/checksums.txt":
@@ -51,17 +57,21 @@ func TestInstall(t *testing.T) {
 						http.NotFound(w, r)
 						return
 					}
+					if tc.name == "concurrent" {
+						other := path + ".other"
+						if err := os.WriteFile(other, []byte("newer"), 0755); err != nil {
+							t.Error(err)
+						}
+						if err := os.Rename(other, path); err != nil {
+							t.Error(err)
+						}
+					}
 					fmt.Fprint(w, tc.body)
 				default:
 					http.NotFound(w, r)
 				}
 			}))
 			defer server.Close()
-			dir := t.TempDir()
-			path := filepath.Join(dir, "gohand")
-			if err := os.WriteFile(path, []byte("old"), 0755); err != nil {
-				t.Fatal(err)
-			}
 			err := install(t.Context(), server.URL+"/", "binary", path)
 			if (err == nil) != (tc.want == "new") {
 				t.Fatalf("install: %v", err)

@@ -24,9 +24,6 @@ func command(ctx context.Context, o options) int {
 	case "gc":
 		return cleanup(o)
 	case "update":
-		if len(o.args) != 0 {
-			return problem(fmt.Errorf("usage: gohand update"))
-		}
 		tag, err := update.Check(ctx, config.Version)
 		if err != nil {
 			return failure(err)

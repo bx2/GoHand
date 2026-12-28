@@ -96,6 +96,10 @@ func Install(ctx context.Context, tag string) error {
 }
 
 func install(ctx context.Context, base, asset, path string) error {
+	original, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
 	sums, err := get(ctx, base+"checksums.txt")
 	if err != nil {
 		return err
@@ -141,6 +145,9 @@ func install(ctx context.Context, base, asset, path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
+	}
+	if !os.SameFile(original, info) {
+		return fmt.Errorf("%s changed during update; retry", path)
 	}
 	if err := os.Chmod(tmp.Name(), info.Mode().Perm()); err != nil {
 		return err
