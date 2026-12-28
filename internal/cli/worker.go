@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,6 +91,17 @@ func (u *app) settleQueue(action queueAction) {
 		u.waitForImages()
 		return
 	}
+	// An idle submission starts a turn of its own. Leave later prompts and
+	// shared shell output in the inbox in their original interleaving.
+	if action == sendQueued && len(u.queued) != 0 && u.queued[0].initial {
+		first := u.queued[0]
+		if u.a.Unqueue(first.ID) {
+			u.queued = slices.Delete(u.queued, 0, 1)
+			u.addUser(Item{"text": strings.TrimSpace(first.Draft), "attachments": first.Images})
+			u.startTurn(first.Message)
+			return
+		}
+	}
 	pending := u.a.TakePending()
 	queued := u.queued
 	u.queued = nil
@@ -140,11 +152,7 @@ func (u *app) settleQueue(action queueAction) {
 		for _, m := range messages[1:] {
 			u.queue(m.Text, m)
 		}
-		caption := messages[0].Text
-		if len(queued) != 0 && queued[0].initial {
-			caption = strings.TrimSpace(queued[0].Draft)
-		}
-		u.addUser(Item{"text": caption, "attachments": messages[0].Images})
+		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
 		u.startTurn(messages[0])
 		return
 	}

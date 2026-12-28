@@ -500,7 +500,7 @@ func (u *app) submit(raw string) {
 	modelText = u.expandPastes(modelText)
 	raw = u.expandPastes(raw)
 	msg := u.compose(modelText)
-	if u.failedPasteOnly(msg) {
+	if !preparingImages(msg.Images) && !finalizeImages(&msg, &raw) {
 		return
 	}
 	if imageMarker.MatchString(raw) {
@@ -723,7 +723,7 @@ func (u *app) addImage(data []byte) {
 	}
 	key := u.bindImage("")
 	u.editor.Insert(key + " ")
-	u.scheduleImage(resize, key, "")
+	u.scheduleImage(resize, key, "", nil)
 }
 
 func (u *app) bindImage(url string) string {
@@ -811,44 +811,46 @@ func (u *app) compose(v string) agent.Message {
 	m := agent.Message{Text: v}
 	v = unquoted(v)
 	seen := map[string]bool{}
+	// A pending candidate might still fail. Capture at most one spare set
+	// now, rather than reopening changed files after a resize fails.
+	full := func() bool {
+		if len(m.Images) == 2*maxAttachments {
+			u.show(fmt.Sprintf("Only the first %d image candidates were considered.", len(m.Images)))
+			return true
+		}
+		if readyCount(m.Images) == maxAttachments {
+			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
+			return true
+		}
+		return false
+	}
 	for _, marker := range imageMarker.FindAllString(v, -1) {
 		url, bound := u.images[marker]
 		if !bound || seen[marker] {
 			continue
 		}
-		if len(m.Images) == maxAttachments {
-			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
+		if full() {
 			break
 		}
 		seen[marker] = true
-		if url != "" {
-			m.Images = append(m.Images, imagePart(url))
-		} else {
-			for _, job := range u.uploads {
-				if job.marker == marker {
-					m.Images = append(m.Images, job.part)
-					break
-				}
-			}
-		}
+		m.Images = append(m.Images, u.pastePart(marker, url))
 	}
 	for _, raw := range imageName.FindAllString(v, -1) {
 		path := u.imagePath(raw)
 		if path == "" || seen[path] {
 			continue
 		}
-		if len(m.Images) == maxAttachments {
-			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
+		if full() {
 			break
 		}
 		seen[path] = true
-		part, err := u.pathImage(path, raw)
+		part, err := u.pathImage(path, raw, m.Images)
 		if err != nil {
 			u.say(raw + " was not attached (" + err.Error() + ")")
 			continue
 		}
 		m.Images = append(m.Images, part)
-		if len(m.Images) == maxAttachments {
+		if readyCount(m.Images) == maxAttachments {
 			break
 		}
 	}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -15,9 +16,12 @@ type imageUpload struct {
 	resize       func() ([]byte, error)
 	marker, path string
 	part         Item
+	before       []Item // earlier candidates for a spare path
 }
 
-type pendingImage string // paste marker, or empty for a file path
+// Retain the submitted marker (empty for paths), not a later draft's bindings.
+type pendingImage string
+type failedImage string
 
 func imagePart(url any) Item {
 	return Item{"type": "input_image", "detail": "auto", "image_url": url}
@@ -30,7 +34,29 @@ func preparingImages(parts []Item) bool {
 	})
 }
 
-func (u *app) pathImage(path, raw string) (Item, error) {
+func readyCount(parts []Item) int {
+	var n int
+	for _, part := range parts {
+		if part.String("image_url") != "" {
+			n++
+		}
+	}
+	return n
+}
+
+func (u *app) pastePart(marker, url string) Item {
+	if url != "" {
+		return imagePart(url)
+	}
+	for _, job := range u.uploads {
+		if job.marker == marker {
+			return job.part
+		}
+	}
+	return imagePart(failedImage(marker))
+}
+
+func (u *app) pathImage(path, raw string, before []Item) (Item, error) {
 	// Freeze the file at Enter, not when this job reaches the front.
 	b, err := model.ReadImage(path, model.ImageMax)
 	if err != nil {
@@ -43,11 +69,14 @@ func (u *app) pathImage(path, raw string) (Item, error) {
 	if resize == nil {
 		return imagePart(model.DataURL(b)), nil
 	}
-	return u.scheduleImage(resize, "", raw), nil
+	return u.scheduleImage(resize, "", raw, before), nil
 }
 
-func (u *app) scheduleImage(resize func() ([]byte, error), marker, path string) Item {
+func (u *app) scheduleImage(resize func() ([]byte, error), marker, path string, before []Item) Item {
 	job := &imageUpload{resize: resize, marker: marker, path: path, part: imagePart(pendingImage(marker))}
+	if len(before) >= maxAttachments {
+		job.before = before
+	}
 	u.uploads = append(u.uploads, job)
 	if len(u.uploads) == 1 {
 		u.resizeNext()
@@ -57,6 +86,13 @@ func (u *app) scheduleImage(resize func() ([]byte, error), marker, path string) 
 
 // Keep at most one decoded original and its resize buffers in memory.
 func (u *app) resizeNext() {
+	for len(u.uploads) != 0 && readyCount(u.uploads[0].before) >= maxAttachments {
+		u.uploads[0].part["image_url"] = failedImage("") // no spare needed
+		u.uploads = slices.Delete(u.uploads, 0, 1)
+	}
+	if len(u.uploads) == 0 {
+		return
+	}
 	job, origin, ctx, events := u.uploads[0], u.a, u.ctx, u.events
 	go func() {
 		data, err := job.resize()
@@ -74,6 +110,9 @@ func (u *app) resizeNext() {
 func (u *app) finishImage(job *imageUpload, url string, err error) {
 	u.uploads = slices.Delete(u.uploads, 0, 1)
 	job.part["image_url"] = url
+	if err != nil {
+		job.part["image_url"] = failedImage(job.marker)
+	}
 	if job.path != "" && err != nil {
 		u.say(job.path + " was not attached (" + err.Error() + ")")
 	} else if _, live := u.images[job.marker]; live {
@@ -82,25 +121,41 @@ func (u *app) finishImage(job *imageUpload, url string, err error) {
 			u.show(err.Error())
 		}
 	}
+	u.resizeNext()
 	u.dispatchReady()
-	if len(u.uploads) > 0 {
-		u.resizeNext()
-	}
 }
 
-// A rejected paste used to insert nothing. Don't start a turn just for
-// its marker, whether Enter arrived before or after decoding failed.
-func (u *app) failedPasteOnly(m agent.Message) bool {
-	if len(m.Images) > 0 || !strings.Contains(m.Text, "[Image #") {
-		return false
+// A rejected paste used to insert nothing. Remove its marker along with
+// the slot, so a good paste beside it can still be recalled after resume.
+// Never compact the slice shared with history or earlier candidate checks.
+func finalizeImages(m *agent.Message, draft *string) bool {
+	failed := func(part Item) bool { _, bad := part["image_url"].(failedImage); return bad }
+	if len(m.Images) <= maxAttachments && !slices.ContainsFunc(m.Images, failed) {
+		return true
 	}
-	body := replaceUnquoted(m.Text, imageMarker, func(key string) string {
-		if url, known := u.images[key]; known && url == "" {
-			return ""
+	var images []Item
+	var rejected []string
+	for _, part := range m.Images {
+		if marker, bad := part["image_url"].(failedImage); bad {
+			if marker != "" {
+				rejected = append(rejected, string(marker))
+			}
+		} else if len(images) < maxAttachments {
+			images = append(images, part)
 		}
-		return key
-	})
-	return strings.TrimSpace(body) == ""
+	}
+	m.Images = images
+	if len(rejected) != 0 {
+		strip := func(marker string) string {
+			if slices.Contains(rejected, marker) {
+				return ""
+			}
+			return marker
+		}
+		m.Text = replaceUnquoted(m.Text, imageMarker, strip)
+		*draft = replaceUnquoted(*draft, imageMarker, strip)
+	}
+	return len(images) > 0 || strings.TrimSpace(m.Text) != ""
 }
 
 // Entries without an inbox ID form a suffix: no later prompt or shared
@@ -130,13 +185,20 @@ func (u *app) dispatchReady() {
 		if preparingImages(q.Images) {
 			return
 		}
-		// A decoder can still reject pixels after reading a valid header.
-		// Don't reorder the original slots shared with prompt history.
-		failed := func(part Item) bool { return part.String("image_url") == "" }
-		if slices.ContainsFunc(q.Images, failed) {
-			q.Images = slices.DeleteFunc(slices.Clone(q.Images), failed)
+		before := q.Images
+		if readyCount(before) > maxAttachments {
+			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
 		}
-		if !u.failedPasteOnly(q.Message) {
+		if finalizeImages(&q.Message, &q.Draft) {
+			if len(before) > len(q.Images) {
+				// Update only the unresolved history entry sharing these slots.
+				for index, parts := range u.historyImages {
+					if len(parts) == len(before) && &parts[0] == &before[0] {
+						u.history[index], u.historyImages[index] = q.Draft, q.Images
+						break
+					}
+				}
+			}
 			q.QueuedInput = u.a.Queue(q.Message)
 		}
 		for _, result := range q.following {
