@@ -91,3 +91,22 @@ func TestDraftBudgetKeepsImmediateRedo(t *testing.T) {
 		t.Fatal("lost immediate redo")
 	}
 }
+
+func TestPruneReplacedCut(t *testing.T) {
+	u := screenApp(t)
+	const image = "[Image #1]"
+	u.images = map[string]string{image: "image"}
+	u.editor.Set(strings.Repeat("x", 4<<20) + "\n" + image)
+	u.editor.Key("\x17")
+	u.pruneDrafts()
+	u.editor.Insert("y") // Evict the image snapshot; the cut can still be yanked.
+	u.pruneDrafts()
+	if len(u.images) != 1 {
+		t.Fatal("lost the cut binding")
+	}
+	u.editor.Key("\x17")
+	u.pruneDrafts()
+	if len(u.images) != 0 {
+		t.Fatal("retained the replaced cut binding")
+	}
+}

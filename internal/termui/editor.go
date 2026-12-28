@@ -71,13 +71,26 @@ func (e *Editor) edit(start, end int, s string) {
 	e.redo = nil
 	e.remember(&e.undo, &e.redo)
 	text := e.Text[:start] + s + e.Text[end:]
-	// An edge deletion can leave a tiny substring pinning the whole draft.
-	// Detach at powers of two rather than copying on every backspace.
-	if s == "" && (start == 0 || end == len(e.Text)) && bits.Len(uint(len(text))) < bits.Len(uint(len(e.Text))) {
-		text = strings.Clone(text)
+	if s == "" && (start == 0 || end == len(e.Text)) {
+		text = e.detach(text)
 	}
 	e.Text = text
 	e.At = start + len(s)
+}
+
+// An edge deletion or cut can leave a tiny substring pinning the whole
+// draft. Detach at powers of two rather than copying on every backspace.
+func (e *Editor) detach(part string) string {
+	if bits.Len(uint(len(part))) < bits.Len(uint(len(e.Text))) {
+		return strings.Clone(part)
+	}
+	return part
+}
+
+func (e *Editor) cutRange(start, end int) {
+	e.dropped = e.dropped || strings.Contains(e.cut, "[")
+	e.cut = e.detach(e.Text[start:end])
+	e.edit(start, end, "")
 }
 
 // Prepend keeps the cursor in place relative to the original draft.
@@ -216,8 +229,7 @@ func (e *Editor) Key(k string) bool {
 			k = map[string]string{"a": Right, "A": "\x05", "I": "\x01"}[k]
 		case "d", "c":
 			if prev == k {
-				e.cut = e.Text
-				e.edit(0, len(e.Text), "")
+				e.cutRange(0, len(e.Text))
 				if k == "c" {
 					e.Normal = false
 				}
@@ -278,15 +290,11 @@ func (e *Editor) Key(k string) bool {
 			e.edit(e.At, e.At+next(e.After()), "")
 		}
 	case "\x0b":
-		e.cut = e.After()
-		e.edit(e.At, len(e.Text), "")
+		e.cutRange(e.At, len(e.Text))
 	case "\x15":
-		e.cut = e.Before()
-		e.edit(0, e.At, "")
+		e.cutRange(0, e.At)
 	case "\x17", "\x1b\x7f":
-		start := e.word(-1)
-		e.cut = e.Text[start:e.At]
-		e.edit(start, e.At, "")
+		e.cutRange(e.word(-1), e.At)
 	case "\x19":
 		e.Insert(e.cut)
 	case "\x1f":
