@@ -138,3 +138,30 @@ func TestTranscriptFileVersionInvalidatesDigests(t *testing.T) {
 		t.Fatal("ignored edit")
 	}
 }
+
+func TestTranscriptMirrorOnlyOnAcceptance(t *testing.T) {
+	s := session.Session{Path: t.TempDir()}
+	c := config.Config{Provider: config.Responses}
+	tr := transcript{items: []Item{say("original")}}
+	if err := tr.persist(s, c, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.State.Hash, s.State.Pending = tr.hash, true
+	tr.items = []Item{say("pending")}
+	if err := tr.persist(s, c, nil); err != nil {
+		t.Fatal(err)
+	}
+	if good, err := readRecovery(s); err != nil || good.hash != s.State.Hash {
+		t.Fatal("pending edit replaced recovery", err)
+	}
+	// The editable file already contains the accepted input. Only recovery
+	// needs publishing while the checkpoint still names the previous hash.
+	version := tr.version
+	s.State.Pending = false
+	if err := tr.persist(s, c, nil); err != nil {
+		t.Fatal(err)
+	}
+	if good, err := readRecovery(s); err != nil || good.hash != tr.hash || !version.Matches(s.File(session.TranscriptFile)) {
+		t.Fatal("failed recovery-only publication", err)
+	}
+}

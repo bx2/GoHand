@@ -31,13 +31,15 @@ func UUIDHex() string {
 	return hex.EncodeToString(b[:])
 }
 
-func Write(path string, b []byte) error { return write(path, b, os.Rename) }
+func Write(path string, b []byte) error { return write(path, "", b, os.Rename) }
 
 // WriteVersion associates the just-written bytes with the published file.
 // A concurrent replacement or modification invalidates the cache key.
-func WriteVersion(path string, b []byte) (Version, error) {
+// If mirror is nonempty, publish an independent copy there second. A mirror
+// failure still returns the published primary's version.
+func WriteVersion(path, mirror string, b []byte) (Version, error) {
 	var v Version
-	err := write(path, b, func(tmp, dst string) error {
+	err := write(path, mirror, b, func(tmp, dst string) error {
 		before := FileVersion(tmp)
 		if err := os.Rename(tmp, dst); err != nil {
 			return err
@@ -54,9 +56,9 @@ func WriteVersion(path string, b []byte) (Version, error) {
 }
 
 // WriteNew publishes a complete file only if no entry already has that name.
-func WriteNew(path string, b []byte) error { return write(path, b, os.Link) }
+func WriteNew(path string, b []byte) error { return write(path, "", b, os.Link) }
 
-func write(path string, b []byte, publish func(string, string) error) error {
+func write(path, mirror string, b []byte, publish func(string, string) error) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err
@@ -66,14 +68,41 @@ func write(path string, b []byte, publish func(string, string) error) error {
 	if err == nil {
 		err = f.Sync()
 	}
-	closeErr := f.Close()
+	if err != nil {
+		f.Close()
+		return err
+	}
+
+	// Snapshot the private file, never the editable path after publication.
+	var dst *os.File
+	var cloned bool
+	if mirror != "" {
+		dst, cloned = prepareMirror(f, mirror)
+	}
+	if err = f.Close(); err == nil {
+		err = publish(f.Name(), path)
+	}
+	if dst == nil {
+		if err == nil && mirror != "" {
+			return Write(mirror, b)
+		}
+		return err
+	}
+	defer os.Remove(dst.Name())
+	if err == nil && !cloned {
+		_, err = dst.WriteAt(b, 0)
+	}
+	if err == nil {
+		err = dst.Sync()
+	}
+	closeErr := dst.Close()
 	if err != nil {
 		return err
 	}
 	if closeErr != nil {
 		return closeErr
 	}
-	return publish(f.Name(), path)
+	return os.Rename(dst.Name(), mirror)
 }
 
 func WriteJSON(path string, v any) error {

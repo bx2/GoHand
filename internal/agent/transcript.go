@@ -257,17 +257,17 @@ func (t *transcript) persist(s session.Session, c config.Config, fallback []Item
 		}
 		fallback = append(previous, t.recoveryInputs...)
 	}
-	if hash != t.hash {
-		t.version, err = files.WriteVersion(s.File(session.TranscriptFile), raw)
-		if err != nil {
-			return err
-		}
+	var mirror string
+	if fallback == nil && !s.State.Pending && hash != s.State.Hash {
+		mirror = s.File(session.RecoveryFile)
 	}
-	switch {
-	case fallback != nil:
+	if hash != t.hash {
+		t.version, err = files.WriteVersion(s.File(session.TranscriptFile), mirror, raw)
+	} else if mirror != "" {
+		err = files.Write(mirror, raw)
+	}
+	if err == nil && fallback != nil {
 		err = files.WriteJSON(s.File(session.RecoveryFile), Item{"items": fallback})
-	case !s.State.Pending && hash != s.State.Hash:
-		err = files.Write(s.File(session.RecoveryFile), raw)
 	}
 	if err != nil {
 		return err
