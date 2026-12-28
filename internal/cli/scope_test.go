@@ -105,6 +105,7 @@ func TestTemporarySpeedDoesNotSurviveProviderRoundTrip(t *testing.T) {
 
 func TestStartupSpeedOutlivesModelSwitches(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "personal")
+	t.Setenv("OPENROUTER_API_KEY", "router")
 	u := sessionApp(t, config.OpenAI)
 	u.opts.settings["service_tier"] = "fast"
 	u.open(session.Session{}, false, true)
