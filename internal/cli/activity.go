@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -296,19 +297,24 @@ type commandLinks struct {
 	pending map[string]int
 }
 
-func linkCommands(events []Item) commandLinks {
+func linkCommands(events []Item, foldAgents bool) commandLinks {
 	links := commandLinks{results: make(map[int]int), pending: make(map[string]int)}
 	for i, e := range events {
 		switch e.String("type") {
 		case "tool_call":
-			if e["name"] == "bash" || e["name"] == "parallel" {
+			if e["name"] == "bash" || e["name"] == "parallel" || (foldAgents && agentActivity(e.String("name")) && e.String("id") != "") {
 				links.pending[e.String("id")] = i
 			}
 		case "tool_result":
 			id := e.String("id")
 			if call, ok := links.pending[id]; ok {
-				links.results[call], links.results[i] = i, call
 				delete(links.pending, id)
+				name := events[call].String("name")
+				// Leave failures and unknown replies in the original trace.
+				if agentActivity(name) && ((e.String("name") != "" && e.String("name") != name) || !agentSuccess(name, e.String("result"))) {
+					continue
+				}
+				links.results[call], links.results[i] = i, call
 			}
 		case "user":
 			if !e.Bool("queued") && !e.Bool("context_only") {
@@ -456,4 +462,98 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 		t.gutter(rule+indent, rule+indent, dim+fmt.Sprintf("… and %d more failed (ctrl+o for every command)", failed-3))
 	}
 	return n
+}
+
+func agentActivity(name string) bool {
+	return name == "spawn_agent" || name == "wait_agent" || name == "wait_event"
+}
+
+// A successful wait can still carry a failed worker's report. Only fold
+// recognized, routine outcomes; older or unexpected results stay visible.
+func agentSuccess(name, result string) bool {
+	type report struct{ ID, Status string }
+	switch name {
+	case "spawn_agent":
+		var worker report
+		return json.Unmarshal([]byte(result), &worker) == nil && worker.ID != "" && worker.Status == "started"
+	case "wait_agent":
+		var reports []report
+		if json.Unmarshal([]byte(result), &reports) != nil || reports == nil {
+			return false
+		}
+		for _, w := range reports {
+			if w.ID == "" || (w.Status != "done" && w.Status != "running" && w.Status != "replied") {
+				return false
+			}
+		}
+		return true
+	case "wait_event":
+		return result == "input available" || result == "timed out"
+	}
+	return false
+}
+
+// Fold consecutive calls of one kind, including across hidden inbox messages
+// on resume. A visible notice still occupies its original place in the log.
+func (t *timeline) agentGroup(events []Item, start int, links commandLinks, busy, thinking bool) int {
+	name := events[start].String("name")
+	count := 0
+	active := false
+	pos := start
+	for ; pos < len(events); pos++ {
+		e := events[pos]
+		if e["type"] == "user" && e.Bool("context_only") || e["type"] == "reasoning" && (!thinking || e.String("text") == "") {
+			continue
+		}
+		if e["type"] == "tool_result" {
+			if _, ok := links.results[pos]; ok {
+				continue
+			}
+		}
+		if e["type"] != "tool_call" || e["name"] != name {
+			break
+		}
+		if _, done := links.results[pos]; !done {
+			pending, ok := links.pending[e.String("id")]
+			if !busy || !ok || pending != pos {
+				break
+			}
+			active = true
+		}
+		count++
+	}
+	if count == 0 {
+		return 0
+	}
+	var label string
+	if name == "spawn_agent" {
+		verb, noun := "Spawned", "agents"
+		if active {
+			verb = "Spawning"
+		}
+		if count == 1 {
+			noun = "agent"
+		}
+		label = fmt.Sprintf("%s %d %s", verb, count, noun)
+	} else {
+		label = "Waited for "
+		if active {
+			label = "Waiting for "
+		}
+		if name == "wait_agent" {
+			label += "agents"
+		} else {
+			label += "input"
+		}
+		if count > 1 {
+			label += fmt.Sprintf(" ×%d", count)
+		}
+	}
+	if active {
+		label += "…"
+	} else {
+		label = dim + label
+	}
+	t.gutter(rule+branch+reset, rule+rest+reset, label)
+	return pos - start
 }

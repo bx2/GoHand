@@ -571,7 +571,7 @@ func (u *app) observe(kind string, d Item) {
 			u.activity = "Waiting for input"
 		}
 	case "parallel_progress":
-		if i, ok := linkCommands(u.log).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {
+		if i, ok := linkCommands(u.log, false).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {
 			u.log[i]["progress"] = d["results"]
 			u.layoutCache = layoutCache{}
 			u.activity = fmt.Sprintf("Running in parallel · %d/%d done", d.Int("done"), len(d.Objects("results")))
