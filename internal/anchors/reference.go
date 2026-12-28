@@ -14,40 +14,33 @@ type Reference struct {
 }
 
 const topicPrefix = "gohand://topic/"
-const aliasPattern = `[A-Za-z][A-Za-z0-9]{2}`
-const positive = `[1-9][0-9]*`
 
-var shorthand = regexp.MustCompile(`^(#?` + aliasPattern + `|#` + positive + `)(?:/?v(` + positive + `))?$`)
-var topicPath = regexp.MustCompile(`^(` + aliasPattern + `)(?:/v(` + positive + `))?$`)
+var topicPath = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9]{2})(?:/v([1-9][0-9]*))?$`)
 
-// ParseReference accepts a single address, not arbitrary Markdown. The
-// unseparated v suffix and numeric forms remain valid in old conversations.
+// ParseReference accepts a topic path, bracketed shorthand or a GoHand URI.
 func ParseReference(s string) (Reference, bool) {
-	var match []string
-	if path, ok := strings.CutPrefix(s, topicPrefix); ok {
-		match = topicPath.FindStringSubmatch(path)
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		s = s[1 : len(s)-1]
 	} else {
-		if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
-			s = s[1 : len(s)-1]
-		}
-		match = shorthand.FindStringSubmatch(s)
+		s = strings.TrimPrefix(s, topicPrefix)
 	}
+	return parsePath(s)
+}
+
+func parsePath(s string) (Reference, bool) {
+	match := topicPath.FindStringSubmatch(s)
 	if match == nil {
 		return Reference{}, false
 	}
-	id := markerID(strings.TrimPrefix(match[1], "#"))
-	if id < 1 || id > capacity {
-		return Reference{}, false
-	}
-	ref := Reference{ID: id}
+	r := Reference{ID: markerID(match[1])}
 	if match[2] != "" {
 		n, err := strconv.Atoi(match[2])
 		if err != nil {
 			return Reference{}, false
 		}
-		ref.Revision = n
+		r.Revision = n
 	}
-	return ref, true
+	return r, true
 }
 
 func (r Reference) String() string {
@@ -66,9 +59,4 @@ func (r Reference) URI() string {
 		return topicPrefix + s
 	}
 	return ""
-}
-
-func Display(ref string) string {
-	r, _ := ParseReference(ref)
-	return r.String()
 }

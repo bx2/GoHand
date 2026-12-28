@@ -102,7 +102,7 @@ func (m *markdownCache) completed(pos int, source string, width int, anchored bo
 	var markers []anchors.Marker
 	if anchored {
 		for _, marker := range anchors.Parse(source) {
-			if strings.Contains(marker.Ref, "v") && marker.Ref[1] >= '1' && marker.Ref[1] <= '9' {
+			if marker.Ref.Revision != 0 {
 				markers = append(markers, marker)
 			}
 		}
@@ -128,7 +128,7 @@ func markedSource(source string, markers []anchors.Marker, tag string) string {
 	start := 0
 	for _, marker := range markers {
 		b.WriteString(text(source[start:marker.Start]))
-		b.WriteString(tag + marker.Ref + " ")
+		b.WriteString(tag + marker.Ref.String() + " ")
 		start = marker.End
 	}
 	b.WriteString(text(source[start:]))
@@ -162,8 +162,8 @@ func (m *markdownCache) appendMarkedRows(reply renderedReply, out string, grids 
 	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
 		var ref string
 		if len(markers) > 0 {
-			if body, ok := strings.CutPrefix(line, tag+markers[0].Ref+" "); ok {
-				ref, line, markers = anchors.Display(markers[0].Ref), body, markers[1:]
+			if body, ok := strings.CutPrefix(line, tag+markers[0].Ref.String()+" "); ok {
+				ref, line, markers = markers[0].Ref.String(), body, markers[1:]
 			}
 		}
 		tableRow := strings.Contains(line, "\x00")
