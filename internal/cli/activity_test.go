@@ -8,10 +8,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func (u *app) progress(now time.Time) []string {
-	return u.appendProgress(u.activityLines(now), now)
-}
-
 func TestCommandDisplay(t *testing.T) {
 	for input, want := range map[string]int{
 		"rg -n foo src": searchCmd, "cat > file <<'EOF'": runCmd, "cat a >> b": runCmd, "echo x | tee file": runCmd, "sed -i '' 's/a/b/' f": runCmd, "find . -name '*.pyc' -delete": runCmd, "cat a 2>/dev/null": readCmd, "head -5 f > /dev/null": readCmd, "grep -n x f 2>&1": searchCmd, "cd /x && ls -la": listCmd,
@@ -183,8 +179,8 @@ func TestBackgroundAnimation(t *testing.T) {
 			t.Fatal("no animation")
 		}
 		for i, line := range u.rows {
-			if ansi.Strip(line) == "  "+label+suffix {
-				if line == before[i] || !strings.HasSuffix(line, dim+suffix) {
+			if ansi.Strip(line) == " ● "+label+suffix {
+				if !strings.HasPrefix(line, warn+" ● ") || !strings.HasPrefix(before[i], warn+" ● ") || line == before[i] || !strings.HasSuffix(line, dim+suffix) {
 					t.Fatalf("expected only label to animate: %q", line)
 				}
 				return
@@ -192,10 +188,10 @@ func TestBackgroundAnimation(t *testing.T) {
 		}
 		t.Fatal(visibleLines(u.rows))
 	}
-	jobs := " · 1 running · can edit files"
+	jobs := "  1 running · can edit files"
 	check("Background jobs", jobs)
 	u.observe("agent_progress", Item{"id": "1", "status": "running", "activity": "Thinking"})
-	check("Background agents", " · can edit files · /subagents")
+	check("Background agents", "  can edit files · /subagents")
 	check("Background jobs", jobs)
 	u.agents = nil
 	u.cancel = func() {}
@@ -210,5 +206,37 @@ func TestBackgroundAnimation(t *testing.T) {
 	u.rows, _, _ = u.frame()
 	if u.refreshActivity(u.started) {
 		t.Fatal("NO_COLOR should stay static")
+	}
+}
+
+func TestPinnedBackgroundJobs(t *testing.T) {
+	u := screenApp(t)
+	u.cancel = func() {}
+	u.started = time.Unix(0, 0)
+	u.activity, u.running, u.tail = "Running", "make", "first\nlast"
+	u.observe("job_start", Item{"job_id": "abc"})
+	check := func() {
+		t.Helper()
+		u.rows, _, _ = u.frame()
+		if u.jobsRow != u.screen.Height-6 || !strings.Contains(ansi.Strip(u.rows[u.jobsRow]), " ● Background jobs  1 running") {
+			t.Fatal(visibleLines(u.rows))
+		}
+	}
+	check()
+	u.refreshActivity(u.started)
+	if !strings.Contains(ansi.Strip(u.rows[u.jobsRow-1]), "last") || !strings.Contains(ansi.Strip(u.rows[u.activityRow]), " ● Running…") {
+		t.Fatal(visibleLines(u.rows))
+	}
+	u.screen.Height = 7
+	check()
+	if u.activityRow != 0 {
+		t.Fatal(visibleLines(u.rows))
+	}
+	u.cancel, u.running, u.tail = nil, "", ""
+	check()
+	u.observe("job_end", Item{"job_id": "abc"})
+	rows, _, _ := u.frame()
+	if u.jobsRow >= 0 || u.activityRow >= 0 || strings.Contains(visibleLines(rows), "Background jobs") {
+		t.Fatal(visibleLines(rows))
 	}
 }

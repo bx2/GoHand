@@ -384,7 +384,7 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 }
 
 func (u *app) bottom() (rows []string, x, y int) {
-	u.activityRow, u.activityEnd = -1, 0
+	u.activityRow, u.jobsRow = -1, -1
 	u.placements = nil
 	w, h := u.screen.Width, u.screen.Height
 	if p := u.panel; p != nil {
@@ -397,13 +397,9 @@ func (u *app) bottom() (rows []string, x, y int) {
 		}
 		return
 	}
-	var statuses int
 	if u.busy() || len(u.agents) > 0 || len(u.jobs) > 0 {
 		rows = append(rows, rule+" ┆")
-		now := time.Now()
-		lines := u.activityLines(now)
-		statuses = len(lines)
-		rows = append(rows, u.appendProgress(lines, now)...)
+		rows = append(rows, u.progress(time.Now())...)
 	}
 	color := rule
 	if strings.HasPrefix(u.editor.Text, "!") {
@@ -432,10 +428,25 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = slices.Insert(rows, at, make([]string, height)...)
 		y += height
 	}
-	if statuses > 0 {
-		// The first status may be clipped while the jobs row is still visible.
-		u.activityRow = h - len(rows) + 1
-		u.activityEnd = u.activityRow + statuses
+	// Drop older detail rows before clipping either status on short screens.
+	if u.activityRow >= 0 && len(rows) > h+1 {
+		first := 2 // connector and primary status
+		end := at - 2
+		if u.jobsRow >= 0 {
+			end = 1 + u.jobsRow
+		}
+		n := min(end-first, len(rows)-h-1)
+		rows = slices.Delete(rows, first, first+n)
+		y -= n
+		if u.jobsRow >= 0 {
+			u.jobsRow -= n
+		}
+	}
+	if u.activityRow >= 0 {
+		u.activityRow += h - len(rows) + 1
+	}
+	if u.jobsRow >= 0 {
+		u.jobsRow += h - len(rows) + 1
 	}
 	if len(rows) > h {
 		y -= len(rows) - h

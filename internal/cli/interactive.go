@@ -56,7 +56,7 @@ type app struct {
 	signIn                    string
 	estimate                  int
 	viewport, bodyLines       int
-	activityRow, activityEnd  int
+	activityRow, jobsRow      int
 	match, matches            int
 	moving                    bool
 	hit                       searchHit
@@ -356,7 +356,7 @@ func (u *app) run() {
 		}
 		if dirty {
 			u.rows, x, y = u.frame()
-		} else if u.activityEnd > 0 && accent != "" {
+		} else if (u.activityRow >= 0 || u.jobsRow >= 0) && accent != "" {
 			dirty = u.refreshActivity(time.Now())
 		}
 		if dirty {
@@ -364,7 +364,7 @@ func (u *app) run() {
 			dirty = u.finishLevelSave()
 		}
 		timeout := 25
-		if u.activityEnd > 0 && accent != "" {
+		if (u.activityRow >= 0 || u.jobsRow >= 0) && accent != "" {
 			timeout = 1000 / 30
 		}
 		keys, err := u.screen.Read(timeout)
@@ -797,13 +797,19 @@ func (u *app) autoTitle() {
 
 // Paint retains the last frame. Only replace visible status rows between events.
 func (u *app) refreshActivity(now time.Time) bool {
-	lines := u.activityLines(now)
-	start := max(0, u.activityRow)
-	visible := lines[start-u.activityRow:]
-	if slices.Equal(u.rows[start:u.activityEnd], visible) {
-		return false
+	primary, jobs := u.activityLines(now)
+	changed := false
+	update := func(row int, line string) {
+		if row < 0 || u.rows[row] == line {
+			return
+		}
+		if !changed {
+			u.rows = slices.Clone(u.rows)
+			changed = true
+		}
+		u.rows[row] = line
 	}
-	u.rows = slices.Clone(u.rows)
-	copy(u.rows[start:u.activityEnd], visible)
-	return true
+	update(u.activityRow, primary)
+	update(u.jobsRow, jobs)
+	return changed
 }
