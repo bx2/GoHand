@@ -81,5 +81,5 @@ func (u *app) setWindow(name string) {
 		u.error(err)
 		return
 	}
-	u.flash = "" // The footer shows the new size immediately.
+	u.show("Context window: " + strings.ToUpper(windowLabel(c.Window)) + " tokens")
 }
