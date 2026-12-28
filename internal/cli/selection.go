@@ -334,8 +334,11 @@ func (u *app) mouse(k string) {
 					u.show("Clear the command before quoting a paragraph")
 					return
 				}
-				quote := "> " + strings.ReplaceAll(p.text, "\n", "\n> ") + "\n\n"
-				u.editor.Prepend(quote)
+				if p.ref != "" {
+					u.editor.Prepend(p.ref + " ")
+				} else {
+					u.editor.Prepend("> " + strings.ReplaceAll(p.text, "\n", "\n> ") + "\n\n")
+				}
 				u.refreshMenu()
 				return
 			}

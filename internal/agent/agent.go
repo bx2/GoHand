@@ -86,6 +86,7 @@ type Agent struct {
 	Client             *model.Client
 	Notify             model.Listener
 	Terminal           bool
+	Anchors            bool
 	tools              []Item
 	prompt             string
 	notes              []string
@@ -358,9 +359,16 @@ func (a *Agent) Preconnect(ctx context.Context) {
 	}
 }
 
+func (a *Agent) modelPrompt() string {
+	if a.Anchors && a.self == nil {
+		return a.prompt + prompts["anchors"]
+	}
+	return a.prompt
+}
+
 func (a *Agent) request() model.Request {
 	r := model.Request{
-		Config: a.Config, ID: a.Session.CacheID, Prompt: a.prompt, Home: a.Session.Path,
+		Config: a.Config, ID: a.Session.CacheID, Prompt: a.modelPrompt(), Home: a.Session.Path,
 		Items: a.items, Tools: a.tools, Steerable: a.Terminal, PersistentPrefix: a.Session.State.PersistentPrefix,
 	}
 	if a.team != nil && a.team.jobs != nil && a.Config.SystemPromptPath == "" && strings.Contains(r.Prompt, builtInTools) {

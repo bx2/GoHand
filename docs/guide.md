@@ -146,9 +146,13 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 **Resume a session.** `gohand --resume ID` restores the session's saved window, even if your preference for new sessions has changed. `/window` and the shortcuts also save your choice for new sessions with that model and access method. To set the window for just one session, use `gohand --model gpt-6.3-astra --window 500000` or `gohand --resume ID --window 872000`.
 
-## Quote a paragraph
+## Refer to an idea or quote a paragraph
 
-When the model finishes, hover over a paragraph in its reply. Double-click the highlighted paragraph to quote it above your draft in the same conversation. Add your question and press Enter to send it. Clear any shell or slash command before quoting. Lines beginning with `> ` are literal: GoHand won’t expand paste markers or attach images from them.
+A number in the margin, such as `#12`, identifies an idea in this conversation. Type `#12` to discuss the idea. If the model revises it, the number stays the same.
+
+To refer to the exact wording, wait for the reply to finish and double-click the highlighted paragraph. GoHand inserts a reference such as `#12v2` for the second occurrence. If the paragraph has no number, GoHand quotes its text above your draft instead. Drag to copy text as usual.
+
+Clear any shell or slash command before quoting. Lines beginning with `> ` are literal: GoHand won’t expand paste markers or attach images from them.
 
 ## Recover an earlier detail
 

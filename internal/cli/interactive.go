@@ -531,7 +531,7 @@ func (u *app) observe(kind string, d Item) {
 	case "assistant":
 		u.replyBuffer.Reset()
 		u.live = ""
-		u.push("assistant", d.String("text"))
+		u.log = append(u.log, d.With(Item{"type": "assistant"}))
 	case "job_start":
 		u.jobs = append(u.jobs, d.String("job_id"))
 	case "job_end":

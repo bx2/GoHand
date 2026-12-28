@@ -24,6 +24,7 @@ const indexFile = "metadata.json"
 type span struct{ Start, End int64 }
 
 type historyIndex struct {
+	AnchorVersions   []int
 	Version          int
 	Device, Inode    uint64
 	Offset, Modified int64
@@ -32,6 +33,15 @@ type historyIndex struct {
 	Calls, Traces    []span
 	CallTimes        []time.Time // parallel to Calls; preserves sub-second cutoffs
 	ToolStart        int64       // start of an uncheckpointed batch; zero between batches
+}
+
+// AnchorVersions includes rewound turns. The append-only assistant events,
+// not the editable or compacted model transcript, own the numbering.
+func (s Session) AnchorVersions() []int {
+	if s.index == nil {
+		return nil
+	}
+	return slices.Clone(s.index.AnchorVersions)
 }
 
 type storedIndex struct {
@@ -136,6 +146,7 @@ func (s Session) indexFor(f *os.File) (*historyIndex, error) {
 			return old, nil
 		}
 		next = *old
+		next.AnchorVersions = slices.Clone(old.AnchorVersions)
 		next.Calls = slices.Clip(next.Calls)
 		next.CallTimes = slices.Clip(next.CallTimes)
 		next.Traces = slices.Clip(next.Traces)
@@ -149,6 +160,15 @@ func (s Session) indexFor(f *os.File) (*historyIndex, error) {
 		}
 		next.Session.apply(e)
 		switch e.Type {
+		case "assistant":
+			for _, id := range e.AnchorIDs {
+				if id == len(next.AnchorVersions)+1 {
+					next.AnchorVersions = append(next.AnchorVersions, 0)
+				}
+				if id > 0 && id <= len(next.AnchorVersions) {
+					next.AnchorVersions[id-1]++
+				}
+			}
 		case "tool_batch":
 			next.ToolStart = pos.Start
 		case "checkpoint", "finish":
