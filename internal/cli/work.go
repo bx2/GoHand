@@ -9,6 +9,7 @@ import (
 	"gohand/internal/acp"
 	"gohand/internal/config"
 	"gohand/internal/session"
+	"gohand/internal/update"
 )
 
 func command(ctx context.Context, o options) int {
@@ -23,7 +24,19 @@ func command(ctx context.Context, o options) int {
 	case "gc":
 		return cleanup(o)
 	case "update":
-		fmt.Printf("GoHand %s runs from source. Update the source checkout and run `./build.sh install` from its root.\n", config.Version)
+		tag, err := update.Check(ctx, config.Version)
+		if err != nil {
+			return failure(err)
+		}
+		if tag == "" {
+			fmt.Printf("GoHand %s is up to date.\n", config.Version)
+			return 0
+		}
+		fmt.Printf("Updating GoHand %s → %s…\n", config.Version, tag)
+		if err := update.Install(ctx, tag); err != nil {
+			return failure(err)
+		}
+		fmt.Println("Updated. Restart GoHand to use the new version.")
 		return 0
 	case "models", "check":
 		return modelCommand(ctx, o)

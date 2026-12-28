@@ -22,6 +22,7 @@ import (
 	"gohand/internal/session"
 	"gohand/internal/shell"
 	"gohand/internal/termui"
+	"gohand/internal/update"
 )
 
 type choice = termui.Choice
@@ -262,6 +263,17 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	}
 	if fork {
 		u.say("Forked into " + u.s.ID + " · the original is untouched.")
+	}
+	if initial {
+		go func() {
+			tag, err := update.Check(u.ctx, config.Version)
+			if err == nil && tag != "" {
+				select {
+				case u.events <- event{done: func() { u.say("New version " + tag + " available. Run gohand update.") }}:
+				case <-u.ctx.Done():
+				}
+			}
+		}()
 	}
 	if initial && u.opts.first != "" {
 		u.submit(u.opts.first)
