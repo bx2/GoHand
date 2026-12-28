@@ -668,3 +668,66 @@ func TestInterruptKeepsCommandSeparateFromPendingPaste(t *testing.T) {
 		})
 	}
 }
+
+func TestWithdrawReadyInitialPreservesShellBeforeReplacement(t *testing.T) {
+	u, requests := uploadSession(t)
+	u.addImage(previewPNG(t, 2304, 30))
+	u.key(termui.Enter)
+	u.queueShell(agent.ShellOutput{Output: "before-replacement"})
+	nextUploadEvent(t, u).done() // ready, but preparation has not settled
+	finish := nextUploadEvent(t, u)
+	u.key(termui.Up)
+	u.editor.Insert("replacement")
+	u.key(termui.Enter)
+	finish.done()
+	finishImageTurn(t, u)
+	if len(requests) != 1 {
+		t.Fatal("unexpected requests", len(requests))
+	}
+	items := (<-requests).Objects("input")
+	if !strings.Contains(model.Text(items[len(items)-2]["content"]), "before-replacement") ||
+		!strings.HasSuffix(model.Text(items[len(items)-1]["content"]), "replacement") {
+		t.Fatal("withdrawal reordered the shell result")
+	}
+}
+
+func TestInterruptedMixedPromptKeepsLiveBindingsAndCommand(t *testing.T) {
+	wide := previewPNG(t, 2304, 30)
+	for _, when := range []string{"before recall", "after recall", "failed after recall", "failed before recall"} {
+		t.Run(when, func(t *testing.T) {
+			u := sessionApp(t, "http://127.0.0.1:1")
+			if err := os.WriteFile(filepath.Join(u.c.Dir, "shot.png"), shotA, 0600); err != nil {
+				t.Fatal(err)
+			}
+			want := 3
+			data := wide
+			if strings.HasPrefix(when, "failed") {
+				data, want = wide[:33], 2
+			}
+			u.addImage(shotB)
+			u.editor.Insert("compare shot.png with ")
+			u.addImage(data)
+			u.key(termui.Enter)
+			completion := nextUploadEvent(t, u)
+			const command = "!!printf '%s' '[Image #2]'"
+			u.editor.Set(command)
+			u.key(termui.Esc)
+			finishImageTurn(t, u)
+			if strings.HasSuffix(when, "before recall") {
+				completion.done()
+			}
+			u.key(termui.Up)
+			if strings.HasSuffix(when, "after recall") {
+				completion.done()
+			}
+			u.pruneDrafts()
+			if len(u.compose(u.editor.Text).Images) != want || strings.Contains(u.editor.Text, "[reattach") {
+				t.Fatal("lost an interrupted paste alongside a path", u.editor.Text)
+			}
+			u.key(termui.Down)
+			if u.editor.Text != command {
+				t.Fatal("late rejection edited literal command text", u.editor.Text)
+			}
+		})
+	}
+}

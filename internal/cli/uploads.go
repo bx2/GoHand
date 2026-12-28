@@ -213,11 +213,49 @@ func (u *app) stagedSlots(parts []Item) bool {
 	})
 }
 
+// An interrupted prompt can share the draft's live paste bindings even
+// when its caption also names files. Never infer them from saved history.
+func (u *app) keepLiveDraft(images []Item) {
+	if len(images) == 0 {
+		return
+	}
+	for i, parts := range u.historyImages {
+		if !sameImageSlots(parts, images) {
+			continue
+		}
+		// compose captures unique paste markers first, then file paths.
+		seen := map[string]bool{}
+		for _, key := range imageMarker.FindAllString(unquoted(u.history[i]), -1) {
+			if seen[key] {
+				continue
+			}
+			url, live := u.images[key]
+			if !live || len(seen) == len(parts) {
+				return
+			}
+			part := parts[len(seen)]
+			if part["image_url"] != pendingImage(key) && (url == "" || url != part.String("image_url")) {
+				return
+			}
+			seen[key] = true
+		}
+		delete(u.historyImages, i) // resolved; pruneDrafts keeps these bindings
+		return
+	}
+}
+
 // A paste may fail after Up or Escape has returned it to the editor. Only
 // clean up history that captured that exact attachment, not literal markers.
 func (u *app) rejectPaste(marker string) {
 	for i := len(u.history) - 1; i >= 0; i-- {
-		parts := u.historyImages[i]
+		parts, unresolved := u.historyImages[i]
+		if !unresolved && strings.Contains(u.history[i], marker) {
+			u.history[i] = cleanRejectedDraft(u.history[i], marker)
+			if u.history[i] == "" {
+				u.removeHistory(i)
+			}
+			continue
+		}
 		if !slices.ContainsFunc(parts, func(p Item) bool { return p["image_url"] == failedImage(marker) }) || u.stagedSlots(parts) {
 			continue
 		}
@@ -229,7 +267,13 @@ func (u *app) rejectPaste(marker string) {
 			u.removeHistory(i)
 		}
 	}
-	u.savedDraft = cleanRejectedDraft(u.savedDraft, marker)
+	// Marker text in commands is literal, never an attachment reference.
+	if !commandDraft(u.savedDraft) {
+		u.savedDraft = cleanRejectedDraft(u.savedDraft, marker)
+	}
+	if commandDraft(u.editor.Text) {
+		return
+	}
 	// Keep the cursor and undo stack intact if the user continued editing.
 	if text := cleanRejectedDraft(u.editor.Text, marker); text != u.editor.Text {
 		u.editor.At = min(len(stripRejected(u.editor.Before(), marker)), len(text))

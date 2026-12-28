@@ -86,9 +86,13 @@ func (u *app) commandResult(err error) queueAction {
 	return sendQueued
 }
 
+func commandDraft(text string) bool {
+	return strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/")
+}
+
 // Expanded paste or prompt text must not become executable when restored.
 func literalDraft(text string) string {
-	if strings.HasPrefix(text, "!") || strings.HasPrefix(text, "/") {
+	if commandDraft(text) {
 		return " " + text
 	}
 	return text
@@ -163,7 +167,10 @@ func (u *app) settleQueue(action queueAction) {
 	text := strings.Join(lines, "\n\n")
 	if action != sendQueued {
 		// Never turn a private command into part of a recovered prompt.
-		if strings.HasPrefix(u.editor.Text, "!") || strings.HasPrefix(u.editor.Text, "/") {
+		if commandDraft(u.editor.Text) {
+			for _, m := range messages {
+				u.keepLiveDraft(m.Images)
+			}
 			u.show("Kept command in input · ↑ or ctrl+r recalls interrupted prompts")
 			return
 		}

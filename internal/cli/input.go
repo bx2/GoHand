@@ -308,6 +308,15 @@ func (u *app) key(k string) {
 				u.finalizeQueuedImages(&last)
 				ed.Set(last.Draft)
 				u.queued = slices.Delete(u.queued, n, n+1)
+				if u.starting && n == 0 && last.ID != 0 {
+					// No turn has started and the only prompt was withdrawn.
+					// Its remaining shell results precede any resubmission.
+					for _, pending := range u.a.TakePending() {
+						if pending.Shell != nil {
+							u.leadingShell = append(u.leadingShell, *pending.Shell)
+						}
+					}
+				}
 				for _, result := range last.following {
 					u.queueShell(result)
 				}
