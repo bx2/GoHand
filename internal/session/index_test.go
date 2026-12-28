@@ -259,3 +259,21 @@ func TestModelCallIndexCutoff(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyIndexRebuildsAnchorVersions(t *testing.T) {
+	s := newSession(t)
+	if err := s.Append("assistant", Event{"anchor_ids": []int{1, 2, 1}}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := Open(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := *fresh.index
+	old.Version, old.AnchorVersions = 2, nil
+	old.store(s.File(indexFile))
+	restored, err := Open(s.Path)
+	if err != nil || !slices.Equal(restored.AnchorVersions(), []int{2, 1}) {
+		t.Fatal(restored.AnchorVersions(), err)
+	}
+}

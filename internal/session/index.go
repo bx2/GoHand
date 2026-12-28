@@ -20,6 +20,7 @@ import (
 // the append-only log. Keep the snapshot immutable: a Session is copied to the
 // UI while the worker advances a separate copy of the active conversation.
 const indexFile = "metadata.json"
+const indexVersion = 3 // Earlier indexes omit anchor versions.
 
 type span struct{ Start, End int64 }
 
@@ -59,7 +60,7 @@ func readIndex(path string) *historyIndex {
 		return nil
 	}
 	var index historyIndex
-	if json.Unmarshal(disk.Data, &index) != nil || index.Version != 2 || len(index.CallTimes) != len(index.Calls) || index.ToolStart < 0 || index.ToolStart > index.Offset {
+	if json.Unmarshal(disk.Data, &index) != nil || index.Version != indexVersion || len(index.CallTimes) != len(index.Calls) || index.ToolStart < 0 || index.ToolStart > index.Offset {
 		return nil
 	}
 	// Never use invalid file offsets for seeking or sizing a buffer.
@@ -140,7 +141,7 @@ func (s Session) indexFor(f *os.File) (*historyIndex, error) {
 		old = readIndex(s.File(indexFile))
 	}
 	stat := info.Sys().(*syscall.Stat_t)
-	next := historyIndex{Version: 2, Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Session: Session{State: State{Known: true}}}
+	next := historyIndex{Version: indexVersion, Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Session: Session{State: State{Known: true}}}
 	if old.matches(f, info) && old.Session.ID == filepath.Base(s.Path) {
 		if old.Offset == info.Size() {
 			return old, nil

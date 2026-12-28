@@ -55,3 +55,13 @@ func TestAnchorsDisabled(t *testing.T) {
 		}
 	}
 }
+
+func TestToolProgressDoesNotAllocateAnchors(t *testing.T) {
+	a, _ := conversation(t, nil, []Item{say("[#] checking"), agentCall("session_search", "find", Item{"query": "words"})}, []Item{say("[#] final")})
+	a.Anchors = true
+	submit(t, a, "check")
+	page, err := a.Session.Search("[#1v1] final", 0)
+	if err != nil || len(page.Matches) != 1 {
+		t.Fatal(page, err)
+	}
+}

@@ -185,10 +185,6 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 	m := &a.Session.State
 	c := a.Config
 	first := m.Turn
-	var versions anchors.Versions
-	if a.Anchors && a.self == nil {
-		versions = a.Session.AnchorVersions()
-	}
 	empty, silent, sent := 0, 0, 0
 	since := time.Now()
 	compacted := false
@@ -335,12 +331,13 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		}
 		if r.Text != "" {
 			event := Item{"text": r.Text}
-			if a.Anchors && a.self == nil && r.Status != "incomplete" {
+			if a.Anchors && a.self == nil && len(r.Calls) == 0 && r.Status != "incomplete" {
+				versions := anchors.Versions(a.Session.AnchorVersions())
 				text, ids, refs := versions.Assign(r.Text)
 				if len(ids) > 0 {
 					event = Item{"text": text, "anchored": true, "anchor_ids": ids}
 					// Preserve provider messages verbatim for prefix caching and
-					// signed reasoning. Flush the mapping after any tool results.
+					// signed reasoning. Send only the mapping alongside them.
 					a.notes = append(a.notes, "[harness] preceding reply anchors in order: "+strings.Join(refs, " "))
 				}
 			}

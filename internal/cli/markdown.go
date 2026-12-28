@@ -15,6 +15,7 @@ import (
 	gmtext "github.com/yuin/goldmark/text"
 
 	"gohand/internal/anchors"
+	"gohand/internal/files"
 )
 
 var replyStyles = &md.StyleConfig{}
@@ -115,16 +116,20 @@ func (m *markdownCache) completed(pos int, source string, width int, anchored bo
 		layout = &markdownCache{dir: m.dir}
 		layout.prepare(width - (gutter - 4))
 	}
-	reply := layout.renderMarked(markedSource(source, markers), markers)
+	tag := ""
+	if len(markers) > 0 {
+		tag = "\x01" + files.ID(8)
+	}
+	reply := layout.renderMarked(markedSource(source, markers, tag), markers, tag)
 	reply.source, reply.anchored, reply.gutter = source, anchored, gutter
 	m.replies[pos] = reply
 	return reply
 }
 
 // Keep the paragraph in its Markdown document (including link definitions),
-// but distinguish its prefix from literal examples after rendering. text()
-// removes control bytes from the original input before we add our tag.
-func markedSource(source string, markers []anchors.Marker) string {
+// but distinguish its prefix from literal examples after rendering. Use a
+// per-render tag because Markdown entities can synthesize control bytes.
+func markedSource(source string, markers []anchors.Marker, tag string) string {
 	if len(markers) == 0 {
 		return text(source)
 	}
@@ -132,7 +137,7 @@ func markedSource(source string, markers []anchors.Marker) string {
 	start := 0
 	for _, marker := range markers {
 		b.WriteString(text(source[start:marker.Start]))
-		b.WriteString("\x01" + marker.Ref + " ")
+		b.WriteString(tag + marker.Ref + " ")
 		start = marker.End
 	}
 	b.WriteString(text(source[start:]))
@@ -140,10 +145,10 @@ func markedSource(source string, markers []anchors.Marker) string {
 }
 
 func (m *markdownCache) render(source string) renderedReply {
-	return m.renderMarked(source, nil)
+	return m.renderMarked(source, nil, "")
 }
 
-func (m *markdownCache) renderMarked(source string, markers []anchors.Marker) renderedReply {
+func (m *markdownCache) renderMarked(source string, markers []anchors.Marker, tag string) renderedReply {
 	src := []byte(source)
 	doc := m.renderer.parser.Parse(gmtext.NewReader(src))
 	out, grids, err := m.renderer.render(src, doc)
@@ -151,27 +156,23 @@ func (m *markdownCache) renderMarked(source string, markers []anchors.Marker) re
 		m.renderer = nil
 		out = source
 	}
-	return m.appendMarkedRows(renderedReply{}, out, grids, markers).trimmed()
+	return m.appendMarkedRows(renderedReply{}, out, grids, markers, tag).trimmed()
 }
 
 // Keep blank rows between blocks until the entire reply has been assembled.
 func (m *markdownCache) appendRows(reply renderedReply, out string, grids []*tableText) renderedReply {
-	return m.appendMarkedRows(reply, out, grids, nil)
+	return m.appendMarkedRows(reply, out, grids, nil, "")
 }
 
-func (m *markdownCache) appendMarkedRows(reply renderedReply, out string, grids []*tableText, markers []anchors.Marker) renderedReply {
+func (m *markdownCache) appendMarkedRows(reply renderedReply, out string, grids []*tableText, markers []anchors.Marker, tag string) renderedReply {
 	if out == "" {
 		return reply
 	}
 	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
+		var ref string
 		if len(markers) > 0 {
-			ref := markers[0].Ref
-			if body, ok := strings.CutPrefix(line, "\x01"+ref+" "); ok {
-				if reply.refs == nil {
-					reply.refs = make(map[int]string, len(markers))
-				}
-				reply.refs[len(reply.rows)] = ref
-				line, markers = body, markers[1:]
+			if body, ok := strings.CutPrefix(line, tag+markers[0].Ref+" "); ok {
+				ref, line, markers = markers[0].Ref, body, markers[1:]
 			}
 		}
 		tableRow := strings.Contains(line, "\x00")
@@ -179,6 +180,12 @@ func (m *markdownCache) appendMarkedRows(reply renderedReply, out string, grids 
 			line = strings.ReplaceAll(line, "\x00", "")
 		}
 		line = m.renderer.markdownLine(strings.TrimRight(line, " "))
+		if ref != "" && line != "" {
+			if reply.refs == nil {
+				reply.refs = make(map[int]string, len(markers)+1)
+			}
+			reply.refs[len(reply.rows)] = ref
+		}
 		if line == "" && len(reply.rows) == 0 {
 			continue
 		}
