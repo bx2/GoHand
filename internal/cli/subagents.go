@@ -9,10 +9,12 @@ import (
 	"gohand/internal/termui"
 )
 
-func (u *app) flushWorkers() {
-	for _, v := range u.takeWorkerEvents() {
+func (u *app) flushWorkers() bool {
+	events := u.takeWorkerEvents()
+	for _, v := range events {
 		u.observe(v.kind, v.data)
 	}
+	return len(events) > 0
 }
 
 func (u *app) takeWorkerEvents() []event {
@@ -112,7 +114,7 @@ func (u *app) workerKey(k string) {
 }
 
 func (u *app) workerFrame() ([]string, int, int) {
-	u.activityRow = -1
+	u.activityRow, u.activityEnd = -1, 0
 	u.placements = nil
 	w, h := u.screen.Width, u.screen.Height
 	v := u.view

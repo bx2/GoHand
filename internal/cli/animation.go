@@ -46,6 +46,16 @@ func animatedActivity(label string, age time.Duration) string {
 	var line strings.Builder
 	line.WriteString(activityDot[int(math.Round(100*pulse))])
 	line.WriteString(" ● ")
+	line.WriteString(activitySweep(label, age))
+	return line.String()
+}
+
+func activitySweep(label string, age time.Duration) string {
+	if accent == "" {
+		return label
+	}
+	var line strings.Builder
+	seconds := age.Seconds()
 
 	// Sweep about nine letters a second, taking at least three seconds per pass.
 	span := float64(uniseg.GraphemeClusterCount(label) + 8)

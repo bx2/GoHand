@@ -56,7 +56,7 @@ type app struct {
 	signIn                    string
 	estimate                  int
 	viewport, bodyLines       int
-	activityRow               int
+	activityRow, activityEnd  int
 	match, matches            int
 	moving                    bool
 	hit                       searchHit
@@ -241,7 +241,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 			u.workerEvents = append(u.workerEvents, event{kind: k, data: d})
 			if len(u.workerEvents) == 1 {
 				select {
-				case u.events <- event{origin: a, done: u.flushWorkers}:
+				case u.events <- event{origin: a, done: func() { u.flushWorkers() }}:
 				default: // A full queue is already waking the event loop.
 				}
 			}
@@ -320,8 +320,10 @@ func (u *app) run() {
 			}
 			dirty = true
 		}
-		// Also drain worker notifications that arrived with a full UI queue.
-		u.flushWorkers()
+		// Late worker notifications can change the number of status rows.
+		if u.flushWorkers() {
+			dirty = true
+		}
 		if u.quitting && !u.busy() {
 			break
 		}
@@ -354,21 +356,15 @@ func (u *app) run() {
 		}
 		if dirty {
 			u.rows, x, y = u.frame()
-		} else if i := u.activityRow; i >= 0 && accent != "" {
-			// Paint retains the last frame for comparison. Only replace the
-			// status row between events, without laying out the transcript.
-			if line := u.activityLine(time.Now()); line != u.rows[i] {
-				u.rows = slices.Clone(u.rows)
-				u.rows[i] = line
-				dirty = true
-			}
+		} else if u.activityEnd > 0 && accent != "" {
+			dirty = u.refreshActivity(time.Now())
 		}
 		if dirty {
 			u.screen.Paint(u.rows, x, y, u.cursorStyle(), u.placements)
 			dirty = u.finishLevelSave()
 		}
 		timeout := 25
-		if u.activityRow >= 0 && accent != "" {
+		if u.activityEnd > 0 && accent != "" {
 			timeout = 1000 / 30
 		}
 		keys, err := u.screen.Read(timeout)
@@ -797,4 +793,17 @@ func (u *app) autoTitle() {
 			s.Append("auto_title", Item{"title": title})
 		}
 	}()
+}
+
+// Paint retains the last frame. Only replace visible status rows between events.
+func (u *app) refreshActivity(now time.Time) bool {
+	lines := u.activityLines(now)
+	start := max(0, u.activityRow)
+	visible := lines[start-u.activityRow:]
+	if slices.Equal(u.rows[start:u.activityEnd], visible) {
+		return false
+	}
+	u.rows = slices.Clone(u.rows)
+	copy(u.rows[start:u.activityEnd], visible)
+	return true
 }

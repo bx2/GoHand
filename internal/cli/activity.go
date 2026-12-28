@@ -54,20 +54,26 @@ func (u *app) activityLine(now time.Time) string {
 	return ansi.Truncate(animatedActivity(label+"…", now.Sub(u.started))+dim+suffix, w, "…")
 }
 
-func (u *app) progress(now time.Time) []string {
-	w := u.screen.Width
-	rows := []string{u.activityLine(now)}
-	if !u.busy() && len(u.agents) > 0 {
-		rows[0] = dim + "  Background agents · can edit files · /subagents"
+func (u *app) activityLines(now time.Time) []string {
+	background := func(label, suffix string) string {
+		age := time.Duration(now.UnixNano())
+		return ansi.Truncate("  "+activitySweep(label, age)+dim+suffix, u.screen.Width, "…")
+	}
+	var rows []string
+	switch {
+	case !u.busy() && len(u.agents) > 0:
+		rows = append(rows, background("Background agents", " · can edit files · /subagents"))
+	case u.busy() || len(u.jobs) == 0 || u.closing:
+		rows = append(rows, u.activityLine(now))
 	}
 	if len(u.jobs) > 0 && !u.closing {
-		notice := ansi.Truncate(dim+fmt.Sprintf("  Background jobs · %d running · can edit files", len(u.jobs)), w, "…")
-		if u.busy() || len(u.agents) > 0 {
-			rows = append(rows, notice)
-		} else {
-			rows[0] = notice
-		}
+		rows = append(rows, background("Background jobs", fmt.Sprintf(" · %d running · can edit files", len(u.jobs))))
 	}
+	return rows
+}
+
+func (u *app) appendProgress(rows []string, now time.Time) []string {
+	w := u.screen.Width
 	if u.quietCheck() {
 		return rows
 	}
