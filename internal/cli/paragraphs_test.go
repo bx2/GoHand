@@ -168,7 +168,7 @@ func TestAnchoredParagraphClicks(t *testing.T) {
 	if len(ps) != 3 || ps[1].end-ps[1].first < 2 {
 		t.Fatal(ps, visibleLines(layout.rows))
 	}
-	if got := ansi.Strip(layout.rows[ps[0].first]); got != "  1 First." {
+	if got := ansi.Strip(layout.rows[ps[0].first]); got != "001 First." {
 		t.Fatalf("gutter: %q", got)
 	}
 	for i, prefix := range []string{"#1v1 ", "#1v2 ", "> Unmarked.\n\n"} {
@@ -197,7 +197,7 @@ func TestAnchoredParagraphSelection(t *testing.T) {
 	u.observe("assistant", Item{"anchored": true, "text": "[#1v1] " + prose + "\n\n```\n[#123v2] literal\n```\n\n[#123v2] Last."})
 	u.frame()
 	layout := u.layoutCache.frame
-	if len(layout.paragraphs) != 3 || !strings.HasPrefix(visibleLines(layout.rows), "  1 Café") || !strings.HasSuffix(visibleLines(layout.rows), "123 Last.") || !strings.Contains(visibleLines(layout.rows), "[#123v2] literal") {
+	if len(layout.paragraphs) != 3 || !strings.HasPrefix(visibleLines(layout.rows), "001 Café") || !strings.HasSuffix(visibleLines(layout.rows), "123 Last.") || !strings.Contains(visibleLines(layout.rows), "[#123v2] literal") {
 		t.Fatal(visibleLines(layout.rows))
 	}
 	p := layout.paragraphs[0]
@@ -261,7 +261,7 @@ func TestAnchorGutterWidth(t *testing.T) {
 	u := screenApp(t)
 	const body = "Words long enough to wrap across several lines.\n\n```\nexample\n```"
 	plain := u.markdown.lines(0, body, 16)
-	for _, id := range []string{"1", "99", "100", "999", "1000"} {
+	for id, label := range map[string]string{"1": "001", "32": "032", "99": "099", "100": "100", "999": "999", "1000": "1000"} {
 		reply := u.markdown.completed(1, "[#"+id+"v2] "+body, 16, true)
 		var frame timeline
 		frame.reply(reply)
@@ -271,8 +271,18 @@ func TestAnchorGutterWidth(t *testing.T) {
 		} else if visibleLines(reply.rows) != visibleLines(plain.rows) {
 			t.Fatalf("%s changed wrapping: %q", id, reply.rows)
 		}
-		if frame.runs[0].col != width || !strings.HasPrefix(ansi.Strip(frame.rows[0]), strings.Repeat(" ", width-1-len(id))+id+" Words") {
+		if frame.runs[0].col != width || !strings.HasPrefix(ansi.Strip(frame.rows[0]), label+" Words") {
 			t.Fatal(id, visibleLines(frame.rows))
 		}
+	}
+}
+
+func TestAnchorCenterBesideWideID(t *testing.T) {
+	u := screenApp(t)
+	reply := u.markdown.completed(0, "[#32v2] First.\n\n[#1000v1] Next.", 40, true)
+	var frame timeline
+	frame.reply(reply)
+	if got := visibleLines(frame.rows); got != "032  First.\n │\n1000 Next." {
+		t.Fatal(got)
 	}
 }

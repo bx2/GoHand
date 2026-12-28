@@ -176,7 +176,9 @@ func (t *timeline) reply(reply renderedReply) {
 		}
 		lead := rule + prefix + padding
 		if ref := reply.refs[row]; ref != "" {
-			lead = dim + fmt.Sprintf("%*s ", gutter-1, anchorDigits(ref))
+			// Center three digits on the tree even beside a wider ID.
+			label := fmt.Sprintf("%03s", anchorDigits(ref))
+			lead = dim + label + strings.Repeat(" ", gutter-len(label))
 		}
 		t.rows = append(t.rows, lead+reset+line)
 		prefix = rest
