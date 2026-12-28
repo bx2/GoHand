@@ -101,6 +101,62 @@ func TestMarkdownStreamTable(t *testing.T) {
 	checkPreview(t, &m, literal, literal, 24)
 }
 
+func TestMarkdownStreamTableRows(t *testing.T) {
+	screenApp(t)
+	const start = "## List\n\n| Fruit | Count | Notes |\n|:---|---:|:---:|\n| apple | 1 | some value |\n"
+	for _, width := range []int{78, 30, 14} {
+		var m markdownCache
+		body := start
+		checkPreview(t, &m, body, body, width)
+		if width == 78 && m.stream.table.header == "" {
+			t.Fatal("did not cache a natural-width grid")
+		}
+		for _, delta := range []string{
+			"| 月 | **2** | a\\|b |", "\n", "| pear | 3 | `code` |\n| kiwi | 4 | |\n",
+			"| pineapple | 123456 | longer than before |\n", "| plum | 5 | 🌐 |\n",
+		} {
+			body += delta
+			checkPreview(t, &m, body, body, width)
+		}
+		checkPreview(t, &m, body+"| fig | 6 | ok |\n| next", body+"| fig | 6 | ok |\n", width)
+		body += "| fig | 6 | ok |\n| next | 7 | text |\n"
+		checkPreview(t, &m, body, body, width)
+		checkPreview(t, &m, body+"\n", body+"\n", width)
+		checkPreview(t, &m, body+"\n| not a row |", body+"\n| not a row |", width)
+	}
+}
+
+func TestMarkdownStreamTableSelectionFallback(t *testing.T) {
+	screenApp(t)
+	// The terminal filter can drop a zero-width character from a grid
+	// line. Selection then falls back to ordinary text for the remaining rows.
+	const head = "| Key | Value |\n|---|---|\n"
+	const row = "| a | 1 |\n"
+	const hidden = "| \u200b | 2 |\n"
+	for _, first := range []string{row, hidden} {
+		var m markdownCache
+		body := head + first
+		checkPreview(t, &m, body, body, 50)
+		body += hidden
+		checkPreview(t, &m, body, body, 50)
+		checkPreview(t, &m, body+row, body+row, 50)
+	}
+}
+
+func TestMarkdownStreamTableLinks(t *testing.T) {
+	screenApp(t)
+	const head = "| Link | Index |\n|---|---|\n| [one](https://one.test) | 1 |\n"
+	for _, suffix := range []string{
+		"| [two](https://two.test) | 2 |\n",
+		"| &#27;[2Jsafe | 3 |\n",
+		"| [three][id] | 3 |\n\n[id]: https://three.test\n",
+	} {
+		var m markdownCache
+		checkPreview(t, &m, head, head, 78)
+		checkPreview(t, &m, head+suffix, head+suffix, 78)
+	}
+}
+
 func TestMarkdownStreamFence(t *testing.T) {
 	for _, mode := range []string{"", "1"} {
 		t.Setenv("NO_COLOR", mode)
@@ -143,5 +199,19 @@ func BenchmarkMarkdownStream(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func BenchmarkMarkdownStreamTableRows(b *testing.B) {
+	palette(false)
+	const head = "| A | B | C |\n|---|---|---|\n"
+	const row = "| apple | 1 | some value |\n"
+	source := head + strings.Repeat(row, 100)
+	b.ReportAllocs()
+	for b.Loop() {
+		var m markdownCache
+		for end := len(head) + len(row); end <= len(source); end += len(row) {
+			m.streaming(0, source[:end], 78)
+		}
 	}
 }

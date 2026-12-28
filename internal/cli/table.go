@@ -240,6 +240,36 @@ type tableText struct {
 	first   bool
 }
 
+// Use placeholder cells at the natural column widths and the original GFM
+// alignment line. Squeezed columns depend on the distribution of all rows.
+// Build this before consume advances through the lines and cells.
+func (g *tableText) previewHeader(t *gfm.Table, src []byte) string {
+	first := t.FirstChild().NextSibling()
+	if first == nil || first.Pos() <= 0 || src[first.Pos()-1] != '\n' || bytes.Contains(src, []byte("&#")) {
+		return ""
+	}
+	// A blank line after the last row has already ended the table.
+	if bytes.ContainsRune(bytes.TrimSuffix(src[t.LastChild().Pos():], []byte("\n")), '\n') {
+		return ""
+	}
+	var b strings.Builder
+	for col, end := range g.columns[1:] {
+		width := end - g.columns[col] - 3 // one border and two spaces
+		for _, row := range g.cells {
+			if lipgloss.Width(row[col]) > width {
+				return ""
+			}
+		}
+		b.WriteByte('|')
+		b.WriteString(strings.Repeat("x", width))
+	}
+	b.WriteString("|\n")
+	delimiter := src[:first.Pos()-1]
+	b.Write(delimiter[bytes.LastIndexByte(delimiter, '\n')+1:])
+	b.WriteByte('\n')
+	return b.String()
+}
+
 func (g *tableText) consume(runs *textRuns, row, col int, line string) bool {
 	plain := ansi.Strip(line)
 	if strings.TrimLeft(plain, " ") != g.lines[0] {
