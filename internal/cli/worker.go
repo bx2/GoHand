@@ -11,10 +11,9 @@ import (
 // Only the foreground worker owns the agent. Its lifecycle ends on the UI
 // goroutine, after every earlier stream event, not when run returns.
 type foreground struct {
-	cancel         context.CancelFunc
-	closing        bool
-	imagePrompt    int    // one-based log position awaiting snapshot references
-	recalledPrompt string // a recall before the save may allocate fresh markers
+	cancel      context.CancelFunc
+	closing     bool
+	imagePrompt int // one-based log position awaiting snapshot references
 }
 
 func (f *foreground) busy() bool { return f.cancel != nil }

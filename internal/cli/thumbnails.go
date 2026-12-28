@@ -3,6 +3,7 @@ package cli
 import (
 	"slices"
 	"strings"
+	"unsafe"
 
 	"gohand/internal/model"
 	"gohand/internal/termui"
@@ -67,7 +68,7 @@ func (u *app) addUser(e Item) {
 	// attachments from the caption, including after a session is reopened.
 	for _, key := range imageMarker.FindAllString(unquoted(e.String("text")), -1) {
 		draft := u.thumbnails[key]
-		if draft != nil && draft.url == images[0].url {
+		if draft != nil && sameImageRef(draft.url, images[0].url) {
 			images[0] = draft
 			delete(u.thumbnails, key)
 			images = images[1:]
@@ -78,6 +79,19 @@ func (u *app) addUser(e Item) {
 	}
 }
 
+// Two pastes of identical pixels are independent drafts. Match inline URLs
+// only when they share the allocation we want to release. Compare addresses
+// directly without retaining or dereferencing them. Snapshots are named by hash.
+func sameImageRef(a, b string) bool {
+	if len(a) == 0 || len(a) != len(b) {
+		return false
+	}
+	if strings.HasPrefix(a, "data:image/") {
+		return unsafe.StringData(a) == unsafe.StringData(b)
+	}
+	return a == b
+}
+
 // A submission keeps its own slice through queueing and requeueing. Captions
 // and marker numbers alone do not identify a prompt.
 func sameImages(a, b []Item) bool {
@@ -86,7 +100,7 @@ func sameImages(a, b []Item) bool {
 
 // SnapshotParts preserves slot order and leaves data URLs intact on failure.
 // Replace only UI references, never the parts still in use by the worker.
-func (u *app) savedImages(pos int, saved []Item, recalled string) {
+func (u *app) savedImages(pos int, saved []Item) {
 	if len(saved) == 0 || pos < 0 || pos >= len(u.log) {
 		return
 	}
@@ -99,62 +113,52 @@ func (u *app) savedImages(pos int, saved []Item, recalled string) {
 	for i, image := range u.sentImages[pos] {
 		image.url = saved[i].String("image_url")
 	}
-	keys := promptMarkers(unquoted(e.String("text")))
+
+	// Recall, withdrawal and resubmission can all create aliases of the
+	// same paste with different captions, markers or attachment slices.
+	snapshot := func(url string) Item {
+		if strings.HasPrefix(url, "data:image/") {
+			for i, part := range parts {
+				if sameImageRef(url, part.String("image_url")) && saved[i].String("image_url") != url {
+					return saved[i]
+				}
+			}
+		}
+		return nil
+	}
+	for key, url := range u.images {
+		if part := snapshot(url); part != nil {
+			u.images[key] = part.String("image_url")
+			if preview := u.thumbnails[key]; preview != nil {
+				preview.url = u.images[key]
+			}
+		}
+	}
 	for i, old := range u.historyImages {
 		if sameImages(old, parts) {
 			u.historyImages[i] = saved
-		} else if len(keys) != 0 && len(old) != 0 {
-			u.updateWithdrawn(i, old, keys, parts, saved)
+			continue
 		}
-	}
-	// Early recall can create a fresh binding after Enter pruned the draft.
-	for _, key := range append(keys, promptMarkers(unquoted(recalled))...) {
-		if url := u.images[key]; url != "" {
-			for i, part := range parts {
-				if part.String("image_url") == url {
-					u.images[key] = saved[i].String("image_url")
-					if preview := u.thumbnails[key]; preview != nil {
-						preview.url = u.images[key]
+		for j, part := range old {
+			if replacement := snapshot(part.String("image_url")); replacement != nil {
+				if sameImages(old, u.historyImages[i]) {
+					// Pending rows must keep their identity until delivery.
+					if u.pendingImages(old) {
+						break
 					}
-					break
+					u.historyImages[i] = slices.Clone(old)
 				}
+				u.historyImages[i][j] = replacement
 			}
 		}
 	}
 }
 
-// Up (or an interruption) can leave a picker entry for the same paste under
-// an earlier caption. A still-queued submission must keep its own identity.
-func (u *app) updateWithdrawn(index int, old []Item, keys []string, parts, saved []Item) {
-	if u.imagePrompt != 0 && sameImages(old, u.log[u.imagePrompt-1].Objects("attachments")) {
-		return
+func (u *app) pendingImages(parts []Item) bool {
+	if u.imagePrompt != 0 && sameImages(parts, u.log[u.imagePrompt-1].Objects("attachments")) {
+		return true
 	}
-	for _, q := range u.queued {
-		if sameImages(old, q.Images) {
-			return
-		}
-	}
-	var markers []string
-	for i, part := range old {
-		url := part.String("image_url")
-		if !strings.HasPrefix(url, "data:image/") {
-			continue
-		}
-		if markers == nil {
-			body := unquoted(u.history[index])
-			markers = promptMarkers(body)
-			if len(markers) != len(old) || imageName.MatchString(body) {
-				return
-			}
-		}
-		j := slices.Index(keys, markers[i])
-		if j >= 0 && j < len(parts) && parts[j].String("image_url") == url {
-			if sameImages(old, u.historyImages[index]) {
-				u.historyImages[index] = slices.Clone(old)
-			}
-			u.historyImages[index][i] = saved[j]
-		}
-	}
+	return slices.ContainsFunc(u.queued, func(q queuedMessage) bool { return sameImages(parts, q.Images) })
 }
 
 // Positions are stable until reloadHistory. On resume the attachment itself

@@ -445,3 +445,106 @@ func TestRequeuedImageHistory(t *testing.T) {
 		t.Fatal("lost the pending submission's identity")
 	}
 }
+
+func TestWithdrawnImageWithFilename(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.work("Busy", func(ctx context.Context) completion { <-ctx.Done(); return nil })
+	defer u.interrupt()
+	u.addImage(shotA)
+	u.editor.Insert("save as example.png")
+	u.key(termui.Enter)
+	u.key(termui.Up)
+	u.editor.Set("[Image #1] revised")
+	u.key(termui.Enter)
+	q := u.queued[0]
+	saved := model.SnapshotParts(u.s.Path, q.Images)
+	u.observe("delivered", Item{"queue_id": q.ID, "text": q.Text, "attachments": saved})
+	if parts := u.historyImages[0]; len(parts) != 1 || parts[0].String("image_url") != saved[0].String("image_url") {
+		t.Fatal("ambiguous old prompt retained bytes or can reuse live markers")
+	}
+	u.recall(0)
+	if u.editor.Text != "[reattach image] save as example.png" {
+		t.Fatal(u.editor.Text)
+	}
+}
+
+func TestRecalledPasteAliases(t *testing.T) {
+	for _, how := range []string{"withdrawn", "queued"} {
+		t.Run(how, func(t *testing.T) {
+			u := sessionApp(t, "http://127.0.0.1:1")
+			u.work("Busy", func(ctx context.Context) completion { <-ctx.Done(); return nil })
+			defer u.interrupt()
+			u.addImage(shotA)
+			u.key(termui.Enter)
+			saved := model.SnapshotParts(u.s.Path, u.queued[0].Images)
+			deliver := func() {
+				q := u.queued[0]
+				u.observe("delivered", Item{"queue_id": q.ID, "text": q.Text, "attachments": saved})
+			}
+			if how == "withdrawn" {
+				u.key(termui.Up)
+				u.interrupt()
+				finishImageTurn(t, u)
+				u.editor.Insert("revised")
+				u.key(termui.Enter)
+				u.key(termui.Up)
+				u.key(termui.Up)
+				u.observe("prompt_attachments", Item{"attachments": saved})
+			} else {
+				u.submit("[Image #1] again")
+				deliver()
+				u.key("\x12") // recall the second input before its own delivery
+				u.key(termui.Enter)
+				deliver()
+			}
+			for i := range u.history {
+				u.recall(i)
+				if got := u.compose(u.editor.Text).Images; len(got) != 1 || got[0].String("image_url") != saved[0].String("image_url") {
+					t.Fatalf("recall %d did not use the saved image", i)
+				}
+			}
+		})
+	}
+}
+
+func TestSavedPasteDoesNotReplaceReopenedFallback(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	inline := model.DataURL(shotA)
+	prior := []Item{{"type": "input_image", "image_url": inline}}
+	if err := u.s.Append("user", Item{"text": "old [Image #1]", "attachments": prior}); err != nil {
+		t.Fatal(err)
+	}
+	u.open(u.s, false, false)
+	u.work("Busy", func(ctx context.Context) completion { <-ctx.Done(); return nil })
+	defer u.interrupt()
+	u.addImage(shotA)
+	u.key(termui.Enter)
+	q := u.queued[0]
+	u.observe("delivered", Item{"queue_id": q.ID, "text": q.Text, "attachments": model.SnapshotParts(u.s.Path, q.Images)})
+	if err := os.RemoveAll(u.s.File("image-blobs")); err != nil {
+		t.Fatal(err)
+	}
+	u.recall(0)
+	if got := u.compose(u.editor.Text).Images; len(got) != 1 || got[0].String("image_url") != inline {
+		t.Fatal("an unrelated snapshot replaced the older inline fallback")
+	}
+}
+
+func TestIdenticalPasteIsIndependent(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Graphics = true
+	inline := model.DataURL(shotA)
+	prior := []Item{{"type": "input_image", "image_url": inline}}
+	key := u.bindImage(strings.Clone(inline))
+	preview := &previewImage{url: u.images[key]}
+	u.thumbnails[key] = preview
+	old := u.restorePrompt(key, prior)
+	if old == key || u.images[old] != inline {
+		t.Fatal("an unrelated draft took ownership of a recalled paste")
+	}
+	u.addUser(Item{"text": key, "attachments": prior})
+	u.savedImages(len(u.log)-1, model.SnapshotParts(u.s.Path, prior))
+	if u.thumbnails[key] != preview || preview.url != inline || u.images[key] != inline || !strings.HasPrefix(u.images[old], "gohand-image:") {
+		t.Fatal("delivery changed an unrelated draft or missed a recalled paste")
+	}
+}

@@ -722,9 +722,6 @@ func (u *app) recall(index int) {
 		// Draft bindings live until the session switches. Resolve only on
 		// first recall, without modifying the visible conversation.
 		u.history[index] = u.restorePrompt(u.history[index], attachments)
-		if u.imagePrompt != 0 && sameImages(attachments, u.log[u.imagePrompt-1].Objects("attachments")) {
-			u.recalledPrompt = u.history[index]
-		}
 		delete(u.historyImages, index)
 	} else if strings.Contains(u.history[index], "[Image #") {
 		// Check each bound snapshot again. A blob may have been removed
@@ -749,24 +746,15 @@ func (u *app) recall(index int) {
 
 // Marker numbers belong to a draft, not to the session. compose saves
 // unique markers in first-use order, before any file path attachments.
-func promptMarkers(body string) []string {
-	var keys []string
-	seen := map[string]bool{}
-	for _, key := range imageMarker.FindAllString(body, -1) {
-		if !seen[key] {
-			keys = append(keys, key)
-			seen[key] = true
-		}
-	}
-	return keys
-}
-
 func (u *app) restorePrompt(text string, attachments []Item) string {
-	body := unquoted(text)
-	keys := promptMarkers(body)
 	bindings := map[string]string{}
-	for _, key := range keys {
-		bindings[key] = "[reattach image]"
+	var keys []string
+	body := unquoted(text)
+	for _, key := range imageMarker.FindAllString(body, -1) {
+		if _, ok := bindings[key]; !ok {
+			keys = append(keys, key)
+			bindings[key] = "[reattach image]"
+		}
 	}
 	if len(keys) == 0 {
 		return text
@@ -778,12 +766,13 @@ func (u *app) restorePrompt(text string, attachments []Item) string {
 			ref := attachments[i].String("image_url")
 			// A live inline draft already owns the bytes. A snapshot can
 			// disappear, even when the marker is still bound to its URL.
-			if u.images[key] != ref || !strings.HasPrefix(ref, "data:image/") {
+			bound := sameImageRef(u.images[key], ref)
+			if !bound || !strings.HasPrefix(ref, "data:image/") {
 				if _, _, err := model.Attachment(u.s.Path, ref); err != nil {
 					continue
 				}
 			}
-			if u.images[key] == ref {
+			if bound {
 				bindings[key] = key
 			} else {
 				bindings[key] = u.bindImage(ref)
