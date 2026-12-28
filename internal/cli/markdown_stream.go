@@ -18,7 +18,7 @@ type markdownStream struct {
 	source  string
 	head    renderedReply
 	pending string
-	table   renderedReply
+	table   tablePreview
 	code    codePreview
 }
 
@@ -42,11 +42,15 @@ func (m *markdownCache) streaming(pos int, source string, width int) renderedRep
 			*s = markdownStream{pos: pos, source: source}
 		}
 	}
+	if s.table.header != "" && m.extendTable(body) {
+		return s.table.renderedReply
+	}
 	tail := body[len(s.head.source):]
 	src := []byte(tail)
 	ctx := parser.NewContext()
 	doc := m.renderer.parser.Parse(gmtext.NewReader(src), parser.WithContext(ctx))
-	if len(ctx.References()) != 0 {
+	hasRefs := len(ctx.References()) != 0
+	if hasRefs {
 		// A later definition can resolve links anywhere, including in the head.
 		if s.head.source != "" {
 			*s = markdownStream{pos: pos}
@@ -64,7 +68,7 @@ func (m *markdownCache) streaming(pos int, source string, width int) renderedRep
 		head.source = body[:len(s.head.source)+start]
 		s.head = head
 		s.code = codePreview{}
-		s.table = renderedReply{}
+		s.table = tablePreview{}
 	}
 	// Row widths are computed over the whole table. Don't resize it for every
 	// character in the unfinished row, or rebuild the same grid each frame.
@@ -72,14 +76,16 @@ func (m *markdownCache) streaming(pos int, source string, width int) renderedRep
 	if held != nil {
 		body = body[:len(body)-len(tail)+held.Pos()]
 		if s.table.source == body {
-			return s.table
+			return s.table.renderedReply
 		}
+		src = src[:held.Pos()]
 		held.Parent().RemoveChild(held.Parent(), held)
 	} else if closer := previewCloser(doc, tail); closer != "" {
 		// Synthetic closers are display-only: never cache or commit them.
 		src = []byte(body[len(s.head.source):] + closer)
 		doc = m.renderer.parser.Parse(gmtext.NewReader(src))
 	}
+	s.table = tablePreview{}
 	reply, err := m.liveBlocks(src, doc)
 	if err != nil {
 		return m.streamFallback(body)
@@ -89,10 +95,12 @@ func (m *markdownCache) streaming(pos int, source string, width int) renderedRep
 	s.head.rows = reply.rows[:len(s.head.rows)]
 	s.head.runs = reply.runs[:len(s.head.runs)]
 	reply = reply.trimmed()
-	s.table = renderedReply{}
-	if held != nil {
+	if hasRefs {
+		s.table.header = ""
+	}
+	if held != nil || s.table.header != "" {
 		reply.source = body
-		s.table = reply
+		s.table.renderedReply = reply
 	}
 	return reply
 }
@@ -160,6 +168,76 @@ func incompleteRow(doc ast.Node, source string) ast.Node {
 	return row
 }
 
+type tablePreview struct {
+	renderedReply
+	header string
+}
+
+// With a pipe-led header, more pipe-led rows can't interrupt the table.
+// Let Goldmark parse just those lines with the previous column widths.
+func (m *markdownCache) extendTable(body string) bool {
+	p := &m.stream.table
+	delta, ok := strings.CutPrefix(body, p.source)
+	if !ok {
+		return false
+	}
+	if !strings.HasSuffix(p.source, "\n") {
+		// A closing pipe can still be followed by more cells on this line.
+		if delta, ok = strings.CutPrefix(delta, "\n"); !ok {
+			return false
+		}
+	}
+	for line := range strings.Lines(delta) {
+		if !strings.HasPrefix(line, "|") {
+			return false
+		}
+	}
+	part := p.header + delta
+	src := []byte(part)
+	doc := m.renderer.parser.Parse(gmtext.NewReader(src))
+	t, ok := doc.FirstChild().(*gfm.Table)
+	if !ok || t.NextSibling() != nil {
+		return false
+	}
+	if held := incompleteRow(doc, part); held != nil {
+		body = body[:len(body)-len(part)+held.Pos()]
+		src = src[:held.Pos()]
+		t.RemoveChild(t, held)
+	}
+	if t.FirstChild() != t.LastChild() {
+		out, grids, err := m.renderer.render(src, doc)
+		if err != nil {
+			return false
+		}
+		extra, header := m.tableRows(renderedReply{}, t, src, out, grids)
+		if header != p.header {
+			return false
+		}
+		// Replace the bottom border with the separator and new rows. Omit
+		// the temporary top border and header from both display and selection.
+		extra = extra.trimmed()
+		bottom := len(p.rows) - 1
+		p.rows = append(p.rows[:bottom], extra.rows[2:]...)
+		p.runs.appendAt(extra.runs[extra.runs.from(2):], bottom-2, 0)
+	}
+	p.source = body
+	return true
+}
+
+// Links are resolved across the document. Only reuse a standalone grid
+// whose selection metadata matched every line, including the bottom border.
+func (m *markdownCache) tableRows(head renderedReply, t *gfm.Table, src []byte, out string, grids []*tableText) (renderedReply, string) {
+	var header string
+	if len(grids) == 1 && len(m.renderer.links) == 0 {
+		header = grids[0].previewHeader(t, src)
+	}
+	reply := m.appendRows(head, out, grids)
+	if len(grids) == 1 && len(grids[0].lines) != 0 {
+		header = ""
+	}
+	return reply, header
+}
+
 // Use Goldmark's block positions, not blank lines inside lists or fences. The
 // last line can still turn into a list continuation ("2" → "2.") or stop
 // interrupting a paragraph ("#" → "#tag"). Wait for a definite separation.
@@ -192,6 +270,10 @@ func streamBoundary(doc ast.Node, source string) (ast.Node, int) {
 
 func (m *markdownCache) appendBlocks(src []byte, doc ast.Node, settle bool) (renderedReply, error) {
 	s := &m.stream
+	var table *gfm.Table
+	if !settle && doc.FirstChild() == doc.LastChild() {
+		table, _ = doc.FirstChild().(*gfm.Table)
+	}
 	if s.head.source != "" && doc.FirstChild() != nil {
 		// Glamour omits the leading separator on a document's first paragraph
 		// or heading. Keep the sibling relationship without drawing the head.
@@ -207,6 +289,10 @@ func (m *markdownCache) appendBlocks(src []byte, doc ast.Node, settle bool) (ren
 	if settle {
 		end := strings.LastIndexByte(out, '\n') + 1
 		s.pending, out = out[end:], out[:end]
+	} else if table != nil {
+		var reply renderedReply
+		reply, s.table.header = m.tableRows(s.head, table, src, out, grids)
+		return reply, nil
 	}
 	return m.appendRows(s.head, out, grids), nil
 }
