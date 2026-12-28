@@ -165,20 +165,17 @@ func (t *timeline) reply(reply renderedReply) {
 		prefix = rest
 	}
 	t.gap("reply")
-	gutter := max(4, reply.gutter)
-	padding := strings.Repeat(" ", gutter-4)
-	t.runs.appendAt(reply.runs, len(t.rows), gutter)
+	t.runs.appendAt(reply.runs, len(t.rows), 4)
 	t.inTurn = true
 	for row, line := range lines {
 		if line == "" {
 			t.rows = append(t.rows, rule+pipe)
 			continue
 		}
-		lead := rule + prefix + padding
+		lead := rule + prefix
 		if ref := reply.refs[row]; ref != "" {
-			// Center three digits on the tree even beside a wider ID.
-			label := fmt.Sprintf("%03s", anchorDigits(ref))
-			lead = dim + label + strings.Repeat(" ", gutter-len(label))
+			label, _, _ := strings.Cut(ref, "v")
+			lead = dim + label + " "
 		}
 		t.rows = append(t.rows, lead+reset+line)
 		prefix = rest

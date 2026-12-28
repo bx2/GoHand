@@ -5,7 +5,7 @@ package anchors
 import (
 	"fmt"
 	"regexp"
-	"strconv"
+
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -19,7 +19,7 @@ type Marker struct {
 	Ref        string
 }
 
-var prefix = regexp.MustCompile(`^\[(#(?:[1-9][0-9]*(?:v[1-9][0-9]*)?)?)\] `)
+var prefix = regexp.MustCompile(`^\[(#(?:(?:[1-9][0-9]*|[A-Za-z][A-Za-z0-9]{2})(?:v[1-9][0-9]*)?)?)\] `)
 
 // Parse only top-level paragraph starts, never examples in code, quotes,
 // lists or tables, nor inline references in the middle of prose.
@@ -62,9 +62,14 @@ func (v *Versions) Assign(body string) (string, []int, []string) {
 	var refs []string
 	start := 0
 	for _, m := range markers {
-		base, _, _ := strings.Cut(m.Ref[1:], "v")
-		id, err := strconv.Atoi(base)
-		if err != nil || id > len(*v) {
+		base := m.Ref[1:]
+		if len(base) >= 3 && base[0] >= 'A' {
+			base = base[:3]
+		} else {
+			base, _, _ = strings.Cut(base, "v")
+		}
+		id := markerID(base)
+		if id <= 0 || id > len(*v) {
 			*v = append(*v, 0)
 			id = len(*v)
 		}

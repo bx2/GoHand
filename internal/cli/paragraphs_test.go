@@ -168,10 +168,10 @@ func TestAnchoredParagraphClicks(t *testing.T) {
 	if len(ps) != 3 || ps[1].end-ps[1].first < 2 {
 		t.Fatal(ps, visibleLines(layout.rows))
 	}
-	if got := ansi.Strip(layout.rows[ps[0].first]); got != "001 First." {
+	if got := ansi.Strip(layout.rows[ps[0].first]); got != "A00 First." {
 		t.Fatalf("gutter: %q", got)
 	}
-	for i, prefix := range []string{"#1v1 ", "#1v2 ", "> Unmarked.\n\n"} {
+	for i, prefix := range []string{"A00v1 ", "A00v2 ", "> Unmarked.\n\n"} {
 		x, y := 1, ps[i].end-1-u.selection.top
 		if i == 1 {
 			x = 7 // continuation row
@@ -197,7 +197,7 @@ func TestAnchoredParagraphSelection(t *testing.T) {
 	u.observe("assistant", Item{"anchored": true, "text": "[#1v1] " + prose + "\n\n```\n[#123v2] literal\n```\n\n[#123v2] Last."})
 	u.frame()
 	layout := u.layoutCache.frame
-	if len(layout.paragraphs) != 3 || !strings.HasPrefix(visibleLines(layout.rows), "001 Café") || !strings.HasSuffix(visibleLines(layout.rows), "123 Last.") || !strings.Contains(visibleLines(layout.rows), "[#123v2] literal") {
+	if len(layout.paragraphs) != 3 || !strings.HasPrefix(visibleLines(layout.rows), "A00 Café") || !strings.HasSuffix(visibleLines(layout.rows), "B22 Last.") || !strings.Contains(visibleLines(layout.rows), "[#123v2] literal") {
 		t.Fatal(visibleLines(layout.rows))
 	}
 	p := layout.paragraphs[0]
@@ -238,7 +238,7 @@ func TestMixedAnchorAndQuoteClicks(t *testing.T) {
 				mouseAt(u, "up", 5, y)
 			}
 		}
-		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || !strings.Contains(msg.Text, "> [Image #1]") || !strings.Contains(msg.Text, "#1v1") {
+		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || !strings.Contains(msg.Text, "> [Image #1]") || !strings.Contains(msg.Text, "A00v1") {
 			t.Fatal(u.editor.Text, msg)
 		}
 	}
@@ -247,7 +247,7 @@ func TestMixedAnchorAndQuoteClicks(t *testing.T) {
 func TestAnchorMarkerIsolation(t *testing.T) {
 	u := screenApp(t)
 	reply := u.markdown.completed(0, "&#1;#1v1 Literal\n\n[#1v1] Actual", 50, true)
-	if len(reply.refs) != 1 || reply.refs[len(reply.rows)-1] != "#1v1" || reply.refs[0] != "" {
+	if len(reply.refs) != 1 || reply.refs[len(reply.rows)-1] != "A00v1" || reply.refs[0] != "" {
 		t.Fatal(reply.rows, reply.refs)
 	}
 	// An empty rendered first paragraph is trimmed. Never transfer its ID.
@@ -261,14 +261,12 @@ func TestAnchorGutterWidth(t *testing.T) {
 	u := screenApp(t)
 	const body = "Words long enough to wrap across several lines.\n\n```\nexample\n```"
 	plain := u.markdown.lines(0, body, 16)
-	for id, label := range map[string]string{"1": "001", "32": "032", "99": "099", "100": "100", "999": "999", "1000": "1000"} {
+	for id, label := range map[string]string{"1": "A00", "100": "A99", "101": "B00", "1000": "J99", "2600": "Z99", "2601": "A0A", "33696": "ZZZ"} {
 		reply := u.markdown.completed(1, "[#"+id+"v2] "+body, 16, true)
 		var frame timeline
 		frame.reply(reply)
 		width := 4
-		if id == "1000" {
-			width = 5
-		} else if visibleLines(reply.rows) != visibleLines(plain.rows) {
+		if visibleLines(reply.rows) != visibleLines(plain.rows) {
 			t.Fatalf("%s changed wrapping: %q", id, reply.rows)
 		}
 		if frame.runs[0].col != width || !strings.HasPrefix(ansi.Strip(frame.rows[0]), label+" Words") {
@@ -277,12 +275,12 @@ func TestAnchorGutterWidth(t *testing.T) {
 	}
 }
 
-func TestAnchorCenterBesideWideID(t *testing.T) {
+func TestAnchorExhaustion(t *testing.T) {
 	u := screenApp(t)
-	reply := u.markdown.completed(0, "[#32v2] First.\n\n[#1000v1] Next.", 40, true)
+	reply := u.markdown.completed(0, "[#32v2] First.\n\n[#33697v1] Next.", 40, true)
 	var frame timeline
 	frame.reply(reply)
-	if got := visibleLines(frame.rows); got != "032  First.\n │\n1000 Next." {
+	if got := visibleLines(frame.rows); got != "A31 First.\n │\n │  Next." {
 		t.Fatal(got)
 	}
 }
