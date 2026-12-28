@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -186,6 +187,7 @@ func TestFailedImagePaste(t *testing.T) {
 	for _, when := range []string{"before Enter", "after Enter"} {
 		t.Run(when, func(t *testing.T) {
 			u := sessionApp(t, "http://127.0.0.1:1")
+			u.history, u.historyAt = []string{"previous"}, 1
 			u.addImage(broken)
 			ready := nextUploadEvent(t, u)
 			if when == "before Enter" {
@@ -198,6 +200,10 @@ func TestFailedImagePaste(t *testing.T) {
 			finishImageTurn(t, u)
 			if u.flash == "" || len(u.s.Prompts()) != 0 {
 				t.Fatal("failed paste sent a marker-only prompt or lost its error")
+			}
+			u.key(termui.Up)
+			if u.editor.Text != "previous" {
+				t.Fatal("failed paste entered history", u.history)
 			}
 		})
 	}
@@ -222,8 +228,12 @@ func TestFailedPastePreservesOtherImages(t *testing.T) {
 			u.open(u.s, false, false)
 			u.key(termui.Up)
 			images := u.compose(u.editor.Text).Images
-			if len(images) != 1 || images[0].String("image_url") != model.DataURL(shotB) {
+			if len(images) != 1 {
 				t.Fatal("lost the good image on reopen", u.editor.Text)
+			}
+			data, _, err := model.Attachment(u.s.Path, images[0].String("image_url"))
+			if err != nil || !bytes.Equal(data, shotB) {
+				t.Fatal("recalled the wrong image", err)
 			}
 		})
 	}
@@ -278,5 +288,76 @@ func TestUploadSparePath(t *testing.T) {
 			u.key(termui.Esc)
 			finishImageTurn(t, u)
 		})
+	}
+}
+
+func TestRetractPathUploads(t *testing.T) {
+	wide := previewPNG(t, 2304, 30)
+	for _, key := range []string{termui.Up, termui.Esc} {
+		t.Run(key, func(t *testing.T) {
+			u := sessionApp(t, "http://127.0.0.1:1")
+			for _, name := range []string{"broken.png", "unused.png"} {
+				if err := os.WriteFile(filepath.Join(u.c.Dir, name), wide[:33], 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const draft = "broken.png unused.png"
+			u.submit(draft)
+			stale := nextUploadEvent(t, u)
+			u.key(key)
+			finishImageTurn(t, u)
+			if len(u.uploads) != 1 || u.editor.Text != draft {
+				t.Fatal("didn't discard waiting file captures on withdrawal")
+			}
+			before := len(u.log)
+			u.addImage(wide)
+			stale.done()
+			nextUploadEvent(t, u).done()
+			if len(u.log) != before || len(u.uploads) != 0 || u.images["[Image #1]"] == "" {
+				t.Fatal("withdrawn files produced an error or delayed the next paste")
+			}
+		})
+	}
+}
+
+func TestFailedUploadShiftsLaterHistory(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.addImage(previewPNG(t, 2304, 30)[:33])
+	u.key(termui.Enter)
+	u.recall(0)
+	u.editor.Set("")
+	u.addImage(shotB)
+	u.key(termui.Enter)
+	u.key("\x12") // history picker is open when the first row disappears
+	nextUploadEvent(t, u).done()
+	u.key(termui.Enter)
+	if u.editor.Text != "" || len(u.history) != 1 || u.historyAt != 1 || len(u.historyImages[0]) != 1 {
+		t.Fatal("failed upload shifted the active selection or lost history", u.history, u.editor.Text)
+	}
+	u.key(termui.Esc)
+	finishImageTurn(t, u)
+	u.recall(0)
+	images := u.compose(u.editor.Text).Images
+	if len(images) != 1 || images[0].String("image_url") != model.DataURL(shotB) {
+		t.Fatal("lost the later attachment on recall")
+	}
+}
+
+func TestRejectedPathsCountTowardCaptureLimit(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	var paths []string
+	for i := 0; i <= 2*maxAttachments; i++ {
+		name := string(rune('a'+i)) + ".png"
+		data := []byte("not an image")
+		if i == 2*maxAttachments {
+			data = shotA
+		}
+		if err := os.WriteFile(filepath.Join(u.c.Dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, name)
+	}
+	if m := u.compose(strings.Join(paths, " ")); len(m.Images) != 0 || !strings.Contains(u.flash, "16") {
+		t.Fatal("unbounded file capture after rejected images", u.flash)
 	}
 }

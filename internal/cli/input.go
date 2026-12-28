@@ -224,7 +224,9 @@ func (u *app) key(k string) {
 			values = append(values, choice{Label: strings.ReplaceAll(u.history[i], "\n", " ")})
 		}
 		u.choose("Message history", "", values, 0, func(i int, _ string) {
-			if i >= 0 {
+			if i >= 0 && len(values) != len(u.history) {
+				u.show("History changed. Open it again to select a message.")
+			} else if i >= 0 {
 				u.recall(len(u.history) - 1 - i)
 				u.refreshMenu()
 			}
@@ -246,6 +248,7 @@ func (u *app) key(k string) {
 				u.quit()
 				return
 			}
+			u.discardPaths(u.queued)
 			u.interrupt()
 			return
 		}
@@ -302,6 +305,7 @@ func (u *app) key(k string) {
 			last := u.queued[n]
 			if last.ID == 0 || u.a.Unqueue(last.ID) {
 				ed.Set(last.Draft)
+				u.discardPaths(u.queued[n:])
 				u.queued = slices.Delete(u.queued, n, n+1)
 				for _, result := range last.following {
 					u.queueShell(result)
@@ -737,6 +741,14 @@ func (u *app) bindImage(url string) string {
 }
 
 func (u *app) recall(index int) {
+	// The submitted slots can still change if decoding fails. Keep their
+	// association with history until dispatch finalizes the message.
+	if parts := u.historyImages[index]; len(parts) != 0 && slices.ContainsFunc(u.queued, func(q queuedMessage) bool {
+		return q.ID == 0 && sameImageSlots(q.Images, parts)
+	}) {
+		u.editor.Set(u.restorePrompt(u.history[index], parts))
+		return
+	}
 	if attachments, ok := u.historyImages[index]; ok {
 		// Draft bindings live until the session switches. Resolve only on
 		// first recall, without modifying the visible conversation.
@@ -814,8 +826,8 @@ func (u *app) compose(v string) agent.Message {
 	// A pending candidate might still fail. Capture at most one spare set
 	// now, rather than reopening changed files after a resize fails.
 	full := func() bool {
-		if len(m.Images) == 2*maxAttachments {
-			u.show(fmt.Sprintf("Only the first %d image candidates were considered.", len(m.Images)))
+		if len(seen) == 2*maxAttachments {
+			u.show(fmt.Sprintf("Only the first %d image candidates were considered.", len(seen)))
 			return true
 		}
 		if readyCount(m.Images) == maxAttachments {

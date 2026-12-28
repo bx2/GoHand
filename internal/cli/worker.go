@@ -104,6 +104,7 @@ func (u *app) settleQueue(action queueAction) {
 	}
 	pending := u.a.TakePending()
 	queued := u.queued
+	u.discardPaths(queued)
 	u.queued = nil
 	// Interrupted before preparation: these never reached the inbox.
 	for _, q := range queued {

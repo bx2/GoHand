@@ -107,18 +107,41 @@ func (u *app) resizeNext() {
 	}()
 }
 
+// Paths will be captured again if resubmitted. Keep paste jobs, which can
+// still supply the restored draft, but release unstarted file captures.
+func (u *app) discardPaths(messages []queuedMessage) {
+	if len(u.uploads) == 0 {
+		return
+	}
+	for _, q := range messages {
+		if q.ID == 0 {
+			for _, part := range q.Images {
+				if part["image_url"] == pendingImage("") {
+					part["image_url"] = failedImage("")
+				}
+			}
+		}
+	}
+	running := u.uploads[0]
+	u.uploads = slices.DeleteFunc(u.uploads, func(job *imageUpload) bool {
+		return job != running && job.part["image_url"] == failedImage("")
+	})
+}
+
 func (u *app) finishImage(job *imageUpload, url string, err error) {
 	u.uploads = slices.Delete(u.uploads, 0, 1)
-	job.part["image_url"] = url
-	if err != nil {
-		job.part["image_url"] = failedImage(job.marker)
-	}
-	if job.path != "" && err != nil {
-		u.say(job.path + " was not attached (" + err.Error() + ")")
-	} else if _, live := u.images[job.marker]; live {
-		u.images[job.marker] = url
+	if job.part["image_url"] != failedImage("") { // not retracted mid-resize
+		job.part["image_url"] = url
 		if err != nil {
-			u.show(err.Error())
+			job.part["image_url"] = failedImage(job.marker)
+		}
+		if job.path != "" && err != nil {
+			u.say(job.path + " was not attached (" + err.Error() + ")")
+		} else if _, live := u.images[job.marker]; live {
+			u.images[job.marker] = url
+			if err != nil {
+				u.show(err.Error())
+			}
 		}
 	}
 	u.resizeNext()
@@ -158,6 +181,39 @@ func finalizeImages(m *agent.Message, draft *string) bool {
 	return len(images) > 0 || strings.TrimSpace(m.Text) != ""
 }
 
+func sameImageSlots(a, b []Item) bool {
+	return len(a) != 0 && len(a) == len(b) && &a[0] == &b[0]
+}
+
+// Captions and marker text can repeat, so match the exact submitted slots.
+func (u *app) updateUploadHistory(before []Item, q queuedMessage, send bool) {
+	if len(before) == len(q.Images) {
+		return
+	}
+	for i, parts := range u.historyImages {
+		if !sameImageSlots(parts, before) {
+			continue
+		}
+		if send {
+			u.history[i], u.historyImages[i] = q.Draft, q.Images
+			return
+		}
+		// A failed paste alone shouldn't add an empty entry to Up / Ctrl+R.
+		u.history = slices.Delete(u.history, i, i+1)
+		if u.historyAt > i {
+			u.historyAt--
+		}
+		delete(u.historyImages, i)
+		for j := i + 1; j <= len(u.history); j++ {
+			if images, ok := u.historyImages[j]; ok {
+				u.historyImages[j-1] = images
+				delete(u.historyImages, j)
+			}
+		}
+		return
+	}
+}
+
 // Entries without an inbox ID form a suffix: no later prompt or shared
 // shell result may steer ahead of an image that's still being resized.
 func (u *app) staged() bool {
@@ -189,16 +245,9 @@ func (u *app) dispatchReady() {
 		if readyCount(before) > maxAttachments {
 			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
 		}
-		if finalizeImages(&q.Message, &q.Draft) {
-			if len(before) > len(q.Images) {
-				// Update only the unresolved history entry sharing these slots.
-				for index, parts := range u.historyImages {
-					if len(parts) == len(before) && &parts[0] == &before[0] {
-						u.history[index], u.historyImages[index] = q.Draft, q.Images
-						break
-					}
-				}
-			}
+		send := finalizeImages(&q.Message, &q.Draft)
+		u.updateUploadHistory(before, *q, send)
+		if send {
 			q.QueuedInput = u.a.Queue(q.Message)
 		}
 		for _, result := range q.following {
