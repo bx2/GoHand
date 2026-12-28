@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -91,6 +92,41 @@ func TestWorkerViewCache(t *testing.T) {
 		if got := frame(); !strings.Contains(got, "replacement") || &v.rows[0] == before {
 			t.Fatal("screen, directory or palette change reused stale layout", got)
 		}
+	}
+}
+
+func TestWorkerLayoutPrefix(t *testing.T) {
+	u := screenApp(t)
+	v := &workerView{input: termui.Panel{Prompt: true}}
+	u.view = v
+	call := func(id string) Item {
+		return Item{"type": "tool_call", "id": id, "name": "bash", "args": Item{"command": "cat " + id}}
+	}
+	result := func(id string) Item {
+		return Item{"type": "tool_result", "id": id, "name": "bash", "result": "missing " + id + "\n[exit 1, 0.1s]"}
+	}
+	for i, e := range []Item{
+		{"type": "user", "text": "first"},
+		{"type": "assistant", "text": "one"}, {"type": "assistant", "text": "two"},
+		call("a"), result("a"), call("b"), call("c"),
+		{"type": "notice", "text": "interleaved"}, result("c"), result("b"),
+		{"type": "tool_call", "name": "session_search", "id": "search"},
+		{"type": "tool_result", "id": "search", "result": "found"},
+		call("pending"), {"type": "interrupt"}, result("pending"),
+		{"type": "user", "text": "next", "timestamp": "2026-01-01T10:00:00Z"},
+		{"type": "assistant", "text": "**new** reply"}, {"type": "notice", "text": "done"},
+		{"type": "finish", "outcome": "replied", "timestamp": "2026-01-01T10:00:13Z"},
+	} {
+		v.log = append(v.log, e)
+		u.frame()
+		fresh := &app{log: v.log}
+		fresh.screen.Width, fresh.screen.Height = u.screen.Width, u.screen.Height
+		if want := fresh.layoutHistory(false).rows; !slices.Equal(v.rows, want) {
+			t.Fatalf("after event %d: got %q, want %q", i, v.rows, want)
+		}
+	}
+	if v.prefix.events != len(v.log)-1 {
+		t.Fatal("finished commands kept invalidating earlier rows", v.prefix.events)
 	}
 }
 

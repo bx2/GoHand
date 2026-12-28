@@ -51,12 +51,18 @@ type workerView struct {
 	id, path, status string
 	history          session.LiveTimeline
 	log              []Item
-	key              layoutKey
-	rows             []string
-	markdown         markdownCache
-	commandKinds     map[string]int
 	input            termui.Panel
 	scroll           int
+	workerLayout
+}
+
+type workerLayout struct {
+	key          layoutKey
+	events       int
+	prefix       workerPrefix
+	rows         []string
+	markdown     markdownCache
+	commandKinds map[string]int
 }
 
 func (u *app) pickWorker() {
@@ -89,7 +95,7 @@ func (v *workerView) refresh(status string) {
 	}
 	if kept < len(v.log) {
 		// A rewind or replacement can reuse positions with different content.
-		v.key, v.markdown, v.commandKinds = layoutKey{}, markdownCache{}, nil
+		v.workerLayout = workerLayout{}
 	}
 	v.log = log
 	for _, entry := range log[kept:] {
@@ -132,16 +138,16 @@ func (u *app) workerFrame() ([]string, int, int) {
 	v := u.view
 	v.input.Title = "Agent " + v.id + " · " + v.status + " · Ctrl+C stop · Esc back"
 	bottom, x, y := v.input.Rows(w, max(1, h/2), accent, dim, band)
-	key := layoutKey{width: w, height: h, events: len(v.log), dir: u.c.Dir, styles: replyStyles}
+	key := layoutKey{width: w, height: h, dir: u.c.Dir, styles: replyStyles}
 	if v.key != key {
-		if v.markdown.dir != key.dir {
-			v.markdown = markdownCache{dir: key.dir}
-		}
+		v.workerLayout = workerLayout{key: key, markdown: markdownCache{dir: key.dir}}
+	}
+	if v.events != len(v.log) {
 		body := app{c: u.c, log: v.log, markdown: v.markdown, commandKinds: v.commandKinds}
 		body.screen.Width, body.screen.Height = w, h
 		// This view has no Ctrl+O, so keep individual agent calls visible.
-		v.rows = body.layoutHistory(false).rows
-		v.key, v.markdown, v.commandKinds = key, body.markdown, body.commandKinds
+		v.rows = body.layoutFrom(false, &v.prefix).rows
+		v.events, v.markdown, v.commandKinds = len(v.log), body.markdown, body.commandKinds
 	}
 	lines := v.rows
 	n := max(0, h-len(bottom))
