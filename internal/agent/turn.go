@@ -188,5 +188,8 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	if a.issue != nil {
 		return failed(a.issue)
 	}
+	if result.Status == "silent" {
+		a.notify("finish", Item{"outcome": result.Status})
+	}
 	return result
 }

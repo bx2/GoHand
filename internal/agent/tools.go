@@ -110,7 +110,7 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 		case name == "remind_self" && a.Terminal && a.self == nil:
 			result = a.schedule(args)
 		case name == "end_turn_silently" && a.Terminal && a.self == nil:
-			result = "Only valid as the last call with no arguments during an automatic check without a new user prompt."
+			result = "end_turn_silently: only valid as the last call with no arguments during an automatic check without a new user prompt."
 			if a.checking && last && len(args) == 0 {
 				a.silentEnd = true
 				result = "Ended check."

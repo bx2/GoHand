@@ -40,7 +40,7 @@ func (a *Agent) schedule(args Item) string {
 // reminder text out of developer instructions and the person's prompt history.
 func (a *Agent) beginChecks(now time.Time) {
 	m := &a.Session.State
-	a.record("reminder_start", nil)
+	a.event("reminder_start", nil)
 	var pending []session.Reminder
 	for _, r := range m.Reminders {
 		if r.At.After(now) {

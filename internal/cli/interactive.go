@@ -536,6 +536,8 @@ func (u *app) observe(kind string, d Item) {
 		u.s.State.Known = d.Bool("known")
 		u.s.State.Auth = d.String("auth")
 		u.estimate = d.Int("estimate")
+	case "reminder_start", "finish":
+		u.log = append(u.log, d.With(Item{"type": kind}))
 	case "model_call":
 		u.resetStreams()
 		u.activity = "Thinking"

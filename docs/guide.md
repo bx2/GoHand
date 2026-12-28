@@ -154,7 +154,7 @@ A larger window doesn't raise your account's input limit or restore messages alr
 
 ## Inspect agent activity
 
-GoHand groups consecutive agent launches and repeated waits in the conversation. A wait for input can end when a message or background job arrives. Errors stay visible. Press **Ctrl+O** to see individual calls, arguments, and results in order. Press it again to return to the summaries.
+GoHand groups consecutive calls to the same tool. Silent follow-up checks stay hidden until you expand the conversation. A wait for input can end when a message or background job arrives. Errors stay visible. Press **Ctrl+O** to see individual calls, arguments, and results in order. Press it again to return to the summaries.
 
 ## Refer to an idea or quote a paragraph
 

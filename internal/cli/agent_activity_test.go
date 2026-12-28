@@ -115,3 +115,44 @@ func TestStandbyWaitIsNotFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestNewToolsGroupByDefault(t *testing.T) {
+	u := screenApp(t)
+	for _, name := range []string{"future_tool", "remind_self"} {
+		for _, id := range []string{"one", "two"} {
+			call := Item{"name": name, "id": id, "args": Item{"key": "experiment"}}
+			u.observe("tool_start", call)
+			u.observe("tool_end", call.With(Item{"result": "completed"}))
+		}
+	}
+	bad := Item{"name": "future_tool", "id": "bad"}
+	u.observe("tool_start", bad)
+	u.observe("tool_end", bad.With(Item{"result": "future_tool: invalid argument"}))
+	got := visibleLines(u.conversation())
+	if !strings.Contains(got, "future_tool ×2") || !strings.Contains(got, "remind_self ×2") || !strings.Contains(got, "invalid argument") || strings.Contains(got, "completed") {
+		t.Fatal(got)
+	}
+	u.expanded = true
+	if got := visibleLines(u.conversation()); strings.Count(got, "completed") != 4 || strings.Count(got, "experiment") != 4 {
+		t.Fatal(got)
+	}
+}
+
+func TestQuietCheckTrace(t *testing.T) {
+	u := screenApp(t)
+	u.observe("reminder_start", nil)
+	for _, name := range []string{"remind_self", "end_turn_silently"} {
+		call := Item{"name": name, "id": name}
+		u.observe("tool_start", call)
+		u.observe("tool_end", call.With(Item{"result": "completed"}))
+	}
+	u.observe("finish", Item{"outcome": "silent"})
+	u.push("assistant", "later reply")
+	if got := visibleLines(u.conversation()); strings.Contains(got, "remind_self") || strings.Contains(got, "end_turn") || !strings.Contains(got, "later reply") {
+		t.Fatal(got)
+	}
+	u.expanded = true
+	if got := visibleLines(u.conversation()); !strings.Contains(got, "remind_self") || !strings.Contains(got, "end_turn") {
+		t.Fatal(got)
+	}
+}

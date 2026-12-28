@@ -304,7 +304,7 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentOutcome) commandLi
 	for i, e := range events {
 		switch e.String("type") {
 		case "tool_call":
-			if e["name"] == "bash" || e["name"] == "parallel" || (outcomes != nil && agentActivity(e.String("name")) && e.String("id") != "") {
+			if shellTool(e.String("name")) || (outcomes != nil && e.String("id") != "") {
 				links.pending[e.String("id")] = i
 			}
 		case "tool_result":
@@ -313,7 +313,7 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentOutcome) commandLi
 				delete(links.pending, id)
 				name := events[call].String("name")
 				// Leave failures and unknown replies in the original trace.
-				if agentActivity(name) {
+				if !shellTool(name) {
 					if e.String("name") != "" && e.String("name") != name {
 						continue
 					}
@@ -355,7 +355,7 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 	for start+n < len(events) {
 		pos := start + n
 		call := events[pos]
-		if call["type"] != "tool_call" || (call["name"] != "bash" && call["name"] != "parallel") {
+		if call["type"] != "tool_call" || !shellTool(call.String("name")) {
 			break
 		}
 		var result Item
@@ -483,8 +483,9 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 	return n
 }
 
-func agentActivity(name string) bool {
-	return name == "spawn_agent" || name == "wait_agent" || name == "wait_event"
+func shellTool(name string) bool {
+	// Shell batches have their own grouping and failure summaries.
+	return name == "bash" || name == "parallel"
 }
 
 type agentBlock struct{ name, body string }
@@ -502,7 +503,7 @@ func (c *outputCache) agentDetail(t *timeline, name, body string) {
 		if name == "" {
 			block.content(rule+indent+dim, rule+indent+dim, text(body))
 		} else {
-			block.content(rule+branch+reset, rule+rest+reset, name+"("+text(body)+")")
+			block.content(rule+branch+reset, rule+rest+reset, text(name)+"("+text(body)+")")
 		}
 		c.agents[key] = block
 	}
@@ -551,6 +552,14 @@ func classifyAgentResult(name, result string) agentOutcome {
 		if result == "input available" || result == "timed out" {
 			return routineAgentResult
 		}
+	default:
+		// Tool validation and execution errors conventionally start with the tool name.
+		body := strings.TrimSpace(result)
+		if body == "" || strings.HasPrefix(body, name+":") || strings.HasPrefix(body, name+" requires ") ||
+			strings.HasPrefix(body, "unknown tool ") || strings.EqualFold(body[:min(len(body), 5)], "error") {
+			return showAgentResult
+		}
+		return routineAgentResult
 	}
 	return showAgentResult
 }
@@ -597,7 +606,7 @@ func (t *timeline) agentGroup(events []Item, start int, links commandLinks, busy
 			noun = "agent"
 		}
 		label = fmt.Sprintf("%s %d %s", verb, count, noun)
-	} else {
+	} else if name == "wait_agent" || name == "wait_event" {
 		label = "Waited for "
 		if active {
 			label = "Waiting for "
@@ -607,9 +616,11 @@ func (t *timeline) agentGroup(events []Item, start int, links commandLinks, busy
 		} else {
 			label += "input"
 		}
-		if count > 1 {
-			label += fmt.Sprintf(" ×%d", count)
-		}
+	} else {
+		label = text(name)
+	}
+	if name != "spawn_agent" && count > 1 {
+		label += fmt.Sprintf(" ×%d", count)
 	}
 	if active {
 		label += "…"

@@ -303,6 +303,31 @@ func (t *timeline) showReasoning(body string) {
 	t.content(prefix+dim+italic, prefix+dim+italic, text(body))
 }
 
+// Keep log positions stable for selection, attachments, and cached replies.
+// A pending check stays quiet until it reports, fails, or receives user input.
+func quietCheckEnd(events []Item, start int, busy bool) int {
+	for i := start + 1; i < len(events); i++ {
+		e := events[i]
+		switch e.String("type") {
+		case "finish":
+			if e["outcome"] == "silent" {
+				return i
+			}
+			return start
+		case "user":
+			if !e.Bool("context_only") {
+				return start
+			}
+		case "assistant", "interrupt", "error", "receipt", "reminder_start":
+			return start
+		}
+	}
+	if busy {
+		return len(events)
+	}
+	return start
+}
+
 func (u *app) layoutHistory(foldAgents bool) timeline {
 	w := u.screen.Width
 	t := timeline{width: w}
@@ -328,14 +353,21 @@ func (u *app) layoutHistory(foldAgents bool) timeline {
 		}
 		outcomes = u.agentOutcomes
 	}
+	quietUntil := 0
 	links := linkCommands(u.log, outcomes)
 	for pos := 0; pos < len(u.log); pos++ {
 		e := u.log[pos]
 		body := e.String("text")
+		if pos < quietUntil && (e["type"] == "tool_call" || e["type"] == "tool_result" || e["type"] == "reasoning") {
+			continue
+		}
 		switch e.String("type") {
 		case "command":
 			t.message(body, false)
 		case "reminder_start":
+			if foldAgents {
+				quietUntil = quietCheckEnd(u.log, pos, u.busy())
+			}
 			started, _ = time.Parse(time.RFC3339Nano, e.String("timestamp"))
 		case "user":
 			if e.Bool("context_only") {
@@ -352,27 +384,24 @@ func (u *app) layoutHistory(foldAgents bool) timeline {
 			t.indexParagraphs(reply)
 		case "tool_call":
 			t.gap("tool")
-			switch e.String("name") {
-			case "bash", "parallel":
+			if shellTool(e.String("name")) {
 				pos += t.commands(u.log, pos, links, u.expanded, u.tail, u.commandKinds) - 1
-			default:
-				if agentActivity(e.String("name")) {
-					if u.expanded {
-						u.outputs.agentDetail(&t, e.String("name"), obj.Spaced(e.Get("args")))
+			} else {
+				if u.expanded {
+					u.outputs.agentDetail(&t, e.String("name"), obj.Spaced(e.Get("args")))
+					continue
+				}
+				if foldAgents {
+					if n := t.agentGroup(u.log, pos, links, u.busy(), u.opts.settings["thinking"] == "full"); n > 0 {
+						pos += n - 1
 						continue
-					}
-					if foldAgents {
-						if n := t.agentGroup(u.log, pos, links, u.busy(), u.opts.settings["thinking"] == "full"); n > 0 {
-							pos += n - 1
-							continue
-						}
 					}
 				}
 				label := bold + text(e.String("name")) + reset + "(" + text(obj.Spaced(e.Get("args"))) + ")"
 				t.outputLine(rule+branch+reset, label, min(w, 110)-5)
 			}
 		case "tool_result":
-			if u.expanded && agentActivity(e.String("name")) {
+			if u.expanded && !shellTool(e.String("name")) {
 				u.outputs.agentDetail(&t, "", e.String("result"))
 			} else if _, rendered := links.results[pos]; !rendered {
 				if links.failedWait[pos] {
