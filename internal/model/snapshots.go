@@ -174,14 +174,15 @@ func SnapshotParts(home string, parts []Item) []Item {
 func mapImageItems(items []Item, convert func(string) string) []Item {
 	var out []Item
 	for i, m := range items {
-		if m["role"] != "user" {
+		if m["role"] != "user" && !isToolResult(m) {
 			continue
 		}
-		if parts, changed := mapImageParts(m.Objects("content"), convert); changed {
+		key := ImagePartsKey(m)
+		if parts, changed := mapImageParts(m.Objects(key), convert); changed {
 			if out == nil {
 				out = slices.Clone(items)
 			}
-			out[i] = m.With(Item{"content": parts})
+			out[i] = m.With(Item{key: parts})
 		}
 	}
 	if out == nil {

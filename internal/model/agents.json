@@ -69,5 +69,20 @@
       "required": ["query"],
       "additionalProperties": false
     }
+  },
+  {
+    "type": "function",
+    "name": "view_image",
+    "strict": false,
+    "description": "Visually inspect a local PNG, JPEG, GIF or WebP image from the working directory, attachments or temporary directory. Returns the image, not its encoded text.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "description": "Absolute or working-directory-relative image path."},
+        "detail": {"type": "string", "enum": ["high", "original"], "description": "Defaults to high. Use original for finer detail within the image limits."}
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    }
   }
 ]
