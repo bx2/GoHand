@@ -85,6 +85,26 @@ func ToolResult(provider, id, text string) Item {
 	return Item{"type": "function_call_output", "call_id": id, "output": text}
 }
 
+// ImagePartsKey locates the part array in messages and tool results.
+func ImagePartsKey(it Item) string {
+	if it.String("type") == "function_call_output" {
+		return "output"
+	}
+	return "content"
+}
+
+func isToolResult(it Item) bool {
+	return it.String("type") == "function_call_output" || it.String("role") == "tool"
+}
+
+func ImageToolResult(provider, id, text string, image Item) Item {
+	it := ToolResult(provider, id, text)
+	if image != nil {
+		it[ImagePartsKey(it)] = []Item{Input(text), image}
+	}
+	return it
+}
+
 func Calls(i Item) []Call {
 	var calls []Call
 	add := func(id string, fn Item) {
@@ -128,7 +148,7 @@ func missingCalls(items []Item) []unanswered {
 	answers := make(map[string]int)
 	var missing []unanswered
 	for index, item := range slices.Backward(items) {
-		if item.String("role") == "tool" || item.String("type") == "function_call_output" {
+		if isToolResult(item) {
 			answers[AnswerID(item)]++
 		}
 		for _, call := range slices.Backward(Calls(item)) {
@@ -196,6 +216,31 @@ func StripReasoning(items []Item) ([]Item, int) {
 	return out, n
 }
 
+// Both transcripts store tool images as Responses input parts. Chat moves
+// them to a user message only when building the request.
+func convertToolResult(item Item, dst string) Item {
+	key := ImagePartsKey(item)
+	result := ToolResult(dst, AnswerID(item), Text(item[key]))
+	var parts []Item
+	hasImage := false
+	for _, p := range item.Objects(key) {
+		if link := imageURL(p); link != "" {
+			hasImage = true
+			part := imagePart(config.Responses, p, link)
+			if dst == config.Chat && part.String("detail") == "original" {
+				part["detail"] = "high"
+			}
+			parts = append(parts, part)
+		} else if t, ok := p["text"].(string); ok {
+			parts = append(parts, Input(t))
+		}
+	}
+	if hasImage {
+		result[ImagePartsKey(result)] = parts
+	}
+	return result
+}
+
 func Convert(items []Item, dst string) []Item {
 	out := make([]Item, 0, len(items))
 	for _, item := range items {
@@ -207,10 +252,8 @@ func Convert(items []Item, dst string) []Item {
 		switch {
 		case item.String("type") == "reasoning":
 			continue
-		case item.String("type") == "function_call_output":
-			out = append(out, ToolResult(dst, AnswerID(item), Text(item["output"])))
-		case item.String("role") == "tool":
-			out = append(out, ToolResult(dst, AnswerID(item), text))
+		case isToolResult(item):
+			out = append(out, convertToolResult(item, dst))
 		case item.String("role") == "developer" || item.String("role") == "system":
 			out = append(out, Note(dst, text))
 		case item.String("role") == "user":

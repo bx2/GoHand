@@ -104,8 +104,14 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 	}
 	a.notify("tool_start", data)
 	info := Item{"name": name, "id": call.ID}
+	var image Item
 	if result == "" {
 		switch {
+		case name == "view_image":
+			image, result = a.viewImage(args)
+			if image != nil {
+				info["image"] = image
+			}
 		case len(jobs) > 0:
 			result = a.commands(ctx, jobs, info, background, last)
 		case a.Config.Persistent() && m.Auth == "chatgpt" && name == "clock.curr_time":
@@ -119,11 +125,27 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	a.items = append(a.items, model.ToolResult(a.Config.Provider, call.ID, result))
+	a.items = append(a.items, model.ImageToolResult(a.Config.Provider, call.ID, result, image))
 	info["result"] = result
 	a.record("tool_result", info.With(Item{"bash_calls": m.Bash}))
 	a.notify("tool_end", data.With(info))
 	return a.issue
+}
+
+func (a *Agent) viewImage(args Item) (Item, string) {
+	path := args.String("path")
+	if strings.TrimSpace(path) == "" || len(args.Without("path", "detail")) != 0 {
+		return nil, "view_image: expected a local image path and optional detail"
+	}
+	detail := args.String("detail")
+	if _, ok := args["detail"]; ok && detail != "high" && detail != "original" {
+		return nil, "view_image: detail must be high or original"
+	}
+	image, err := model.ViewImage(a.Config, a.Session.Path, path, detail)
+	if err != nil {
+		return nil, "view_image: " + err.Error()
+	}
+	return image, "Viewed image: " + path
 }
 
 type bashJob struct {

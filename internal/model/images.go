@@ -122,13 +122,14 @@ func imageText(provider string, p Item, text string) Item {
 	return p.Pick("cache_control").With(Item{"type": "text", "text": text})
 }
 
-func replaceImages(provider string, items []Item, convert func(Item, string) (string, error)) []Item {
+func replaceImages(provider string, items []Item, includeTools bool, convert func(Item, string) (string, error)) []Item {
 	out := slices.Clone(items)
 	for i, it := range items {
-		if it.String("role") != "user" {
+		if it.String("role") != "user" && !(includeTools && isToolResult(it)) {
 			continue
 		}
-		parts := slices.Clone(it.Objects("content"))
+		key := ImagePartsKey(it)
+		parts := slices.Clone(it.Objects(key))
 		changed := false
 		for j, p := range parts {
 			u := imageURL(p)
@@ -153,7 +154,7 @@ func replaceImages(provider string, items []Item, convert func(Item, string) (st
 			changed = true
 		}
 		if changed {
-			out[i] = it.With(Item{"content": parts})
+			out[i] = it.With(Item{key: parts})
 		}
 	}
 	return out
@@ -202,8 +203,39 @@ func local(c config.Config, home, raw string) ([]byte, error) {
 	return nil, errors.New("image is outside the working, attachment and temporary directories.")
 }
 
+// ViewImage freezes the prepared local image, not its path or original bytes.
+func ViewImage(c config.Config, home, path, detail string) (Item, error) {
+	switch detail {
+	case "", "high":
+		detail = "high"
+	case "original":
+		if c.Provider != config.Responses {
+			return nil, errors.New("original detail requires Responses")
+		}
+	default:
+		return nil, errors.New("invalid image detail")
+	}
+	b, err := local(c, home, path)
+	if err != nil {
+		return nil, err
+	}
+	// prepareImage tolerates malformed PNG headers for legacy transcripts.
+	if _, _, err := image.DecodeConfig(bytes.NewReader(b)); err != nil {
+		return nil, err
+	}
+	b, err = prepareImage(b, c.ImageLimit, detail == "original")
+	if err != nil {
+		return nil, err
+	}
+	link, err := storeSnapshot(home, b)
+	if err != nil {
+		return nil, err
+	}
+	return Item{"type": "input_image", "image_url": link, "detail": detail}, nil
+}
+
 func Capture(c config.Config, home string, items []Item) []Item {
-	return replaceImages(c.Provider, items, func(part Item, raw string) (string, error) {
+	return replaceImages(c.Provider, items, false, func(part Item, raw string) (string, error) {
 		if strings.HasPrefix(raw, "data:image/") {
 			// Outgoing rebuilds the native part. Only freeze a transcript edit if
 			// the whole part (including detail and provider options) round-trips.
@@ -238,7 +270,7 @@ func outgoing(c config.Config, home string, items []Item, refs map[string]files.
 		original bool
 	}
 	cache := map[cacheKey]string{}
-	return replaceImages(c.Provider, items, func(part Item, raw string) (string, error) {
+	return replaceImages(c.Provider, items, true, func(part Item, raw string) (string, error) {
 		original := c.Provider == config.Responses && imageDetail(part) == "original"
 		hash, ok := snapshotHash(raw)
 		if !ok {
@@ -289,7 +321,8 @@ func outgoing(c config.Config, home string, items []Item, refs map[string]files.
 func StripImages(provider string, items []Item) ([]Item, int) {
 	n := 0
 	for i, it := range items {
-		parts := slices.Clone(it.Objects("content"))
+		key := ImagePartsKey(it)
+		parts := slices.Clone(it.Objects(key))
 		changed := false
 		for j, p := range parts {
 			if slices.Contains([]string{"image_url", "input_image", "image"}, p.String("type")) {
@@ -299,7 +332,7 @@ func StripImages(provider string, items []Item) ([]Item, int) {
 			}
 		}
 		if changed {
-			items[i] = it.With(Item{"content": parts})
+			items[i] = it.With(Item{key: parts})
 		}
 	}
 	return items, n

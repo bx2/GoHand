@@ -220,7 +220,7 @@ func (s Session) ToolProgress(provider string) ([]Event, error) {
 		case "tool_batch":
 			tail = e.Objects("items")
 		case "tool_result":
-			tail = append(tail, model.ToolResult(provider, e.String("id"), e.String("result")))
+			tail = append(tail, model.ImageToolResult(provider, e.String("id"), e.String("result"), e.Get("image")))
 		}
 	})
 	if err == nil && len(tail) == 0 {

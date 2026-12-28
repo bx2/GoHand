@@ -215,7 +215,10 @@ func (r Request) chat(skipOptions bool) Item {
 	caps := c.ChatCapabilities()
 	send := sendsReasoning(c, caps, r.Items)
 	messages := []Item{{"role": "system", "content": r.Prompt}}
-	for _, it := range outgoing(c, r.Home, r.Items, nil) {
+	// Chat requires text tool replies with no intervening user messages.
+	var images []Item
+	items := outgoing(c, r.Home, r.Items, nil)
+	for i, it := range items {
 		m := maps.Clone(it)
 		if blocks := m.Objects("content"); blocks != nil {
 			parts := make([]Item, len(blocks))
@@ -240,12 +243,28 @@ func (r Request) chat(skipOptions bool) Item {
 				m["reasoning_content"] = m.String("reasoning")
 			}
 		case "tool":
-			m["content"] = Text(m["content"])
+			text := Text(m["content"])
+			for _, p := range m.Objects("content") {
+				if p.String("type") == "image_url" {
+					label := "Image from tool call " + AnswerID(m) + ": " + text
+					images = append(images, Item{"type": "text", "text": label}, p)
+				}
+			}
+			m["content"] = text
 		}
 		messages = append(messages, m)
+		if len(images) > 0 && (i+1 == len(items) || items[i+1].String("role") != "tool") {
+			messages = append(messages, Item{"role": "user", "content": images})
+			images = nil
+		}
 	}
 	tools := make([]Item, 0, len(r.Tools))
 	for _, tool := range r.Tools {
+		if tool.String("name") == "view_image" {
+			params := tool.Get("parameters")
+			props := params.Get("properties").Without("detail")
+			tool = tool.With(Item{"parameters": params.With(Item{"properties": props})})
+		}
 		tools = append(tools, Item{"type": "function", "function": tool.Pick("name", "description", "parameters")})
 	}
 	body := Item{"model": c.Model, "messages": messages, "tools": tools, "stream": c.Stream}

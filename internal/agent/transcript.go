@@ -226,7 +226,8 @@ func textSize(items []Item) (int, int) {
 	stripped := slices.Clone(items)
 	images := 0
 	for i, it := range items {
-		parts := slices.Clone(it.Objects("content"))
+		key := model.ImagePartsKey(it)
+		parts := slices.Clone(it.Objects(key))
 		for j, p := range parts {
 			switch p.String("type") {
 			case "image", "image_url", "input_image":
@@ -235,7 +236,7 @@ func textSize(items []Item) (int, int) {
 			}
 		}
 		if parts != nil {
-			stripped[i] = it.With(Item{"content": parts})
+			stripped[i] = it.With(Item{key: parts})
 		}
 	}
 	return utf8.RuneCountInString(obj.Spaced(stripped)), images
