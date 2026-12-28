@@ -241,7 +241,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 			u.workerEvents = append(u.workerEvents, event{kind: k, data: d})
 			if len(u.workerEvents) == 1 {
 				select {
-				case u.events <- event{origin: a, done: u.flushWorkers}:
+				case u.events <- event{origin: a, done: func() { u.flushWorkers() }}:
 				default: // A full queue is already waking the event loop.
 				}
 			}
@@ -320,8 +320,10 @@ func (u *app) run() {
 			}
 			dirty = true
 		}
-		// Also drain worker notifications that arrived with a full UI queue.
-		u.flushWorkers()
+		// Late worker notifications can change the number of status rows.
+		if u.flushWorkers() {
+			dirty = true
+		}
 		if u.quitting && !u.busy() {
 			break
 		}

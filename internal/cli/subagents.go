@@ -9,10 +9,12 @@ import (
 	"gohand/internal/termui"
 )
 
-func (u *app) flushWorkers() {
-	for _, v := range u.takeWorkerEvents() {
+func (u *app) flushWorkers() bool {
+	events := u.takeWorkerEvents()
+	for _, v := range events {
 		u.observe(v.kind, v.data)
 	}
+	return len(events) > 0
 }
 
 func (u *app) takeWorkerEvents() []event {
