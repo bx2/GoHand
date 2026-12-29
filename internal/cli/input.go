@@ -64,7 +64,7 @@ func (u *app) key(k string) {
 		return
 	}
 	if !strings.HasPrefix(k, "\x1b[<") {
-		u.clearStatusOutcome()
+		u.outcome = ""
 	}
 	if k == "\x0c" {
 		u.screen.Reset()

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
@@ -70,15 +71,17 @@ const (
 )
 
 type Terminal struct {
-	old           *term.State
-	buf           []byte
-	Mouse         bool
-	Graphics      bool
-	cellAspect    float64
-	shown         []Placement
-	Width, Height int
-	prev          []string
-	cursor        CursorStyle
+	old                *term.State
+	buf                []byte
+	Mouse              bool
+	Graphics           bool
+	cellAspect         float64
+	shown              []Placement
+	Width, Height      int
+	prev               []string
+	cursor             CursorStyle
+	tty                bool
+	title, state, kind string
 }
 
 func (t *Terminal) Size() {
@@ -103,7 +106,8 @@ func (t *Terminal) Start() error {
 		return err
 	}
 	t.old = old
-	t.Graphics = term.IsTerminal(1) && supportsGraphics()
+	t.tty = term.IsTerminal(1)
+	t.Graphics = t.tty && supportsGraphics()
 	t.Size()
 	t.Reset()
 	fmt.Print("\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?1004h\x1b[?25l\x1b[2J")
@@ -128,9 +132,56 @@ func (t *Terminal) Close() {
 	var out strings.Builder
 	t.paintImages(&out, nil)
 	t.Graphics = false
+	out.WriteString(t.clearStatus())
+	t.tty = false
 	fmt.Print(out.String(), t.setCursorStyle(CursorDefault), "\x1b[0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l")
 	term.Restore(0, t.old)
 	t.old = nil
+}
+
+func (t *Terminal) Status(title, state, kind string) {
+	if seq := t.setStatus(title, state, kind); seq != "" {
+		fmt.Print(seq)
+	}
+}
+
+// Keep OSC 7501 independent of the title so animation never repeats a report.
+func (t *Terminal) setStatus(title, state, kind string) string {
+	if !t.tty {
+		return ""
+	}
+	var out strings.Builder
+	if t.state == "" {
+		out.WriteString("\x1b[22;0t") // Save the shell's icon and window titles.
+	}
+	if title != t.title {
+		t.title = title
+		// Neither a session name nor a directory may terminate OSC 0.
+		title = strings.Map(func(r rune) rune {
+			if !unicode.IsPrint(r) {
+				return ' '
+			}
+			return r
+		}, title)
+		out.WriteString(ansi.SetIconNameWindowTitle(strings.Join(strings.Fields(title), " ")))
+	}
+	if state != t.state || kind != t.kind {
+		t.state, t.kind = state, kind
+		out.WriteString("\x1b]7501;state=" + state + ":app=gohand")
+		if kind != "" {
+			out.WriteString(":kind=" + kind)
+		}
+		out.WriteByte('\a')
+	}
+	return out.String()
+}
+
+func (t *Terminal) clearStatus() string {
+	if t.state == "" {
+		return ""
+	}
+	t.title, t.state, t.kind = "", "", ""
+	return "\x1b]7501;state=clear\a\x1b[23;0t"
 }
 
 func (t *Terminal) read(timeout int) (bool, error) {

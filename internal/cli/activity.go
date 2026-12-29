@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"gohand/internal/obj"
 	"gohand/internal/shell"
 )
 
@@ -23,6 +25,34 @@ func elapsed(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%ds", s)
 	}
+}
+
+// The title works even in terminals that ignore program status reports.
+func (u *app) terminalStatus(now time.Time) (title, state, kind string) {
+	label := u.s.Title
+	if !u.s.Named && u.s.ID == u.titling && u.generatedTitle != "" {
+		label = u.generatedTitle
+	}
+	if strings.TrimSpace(label) == "" {
+		label = filepath.Base(u.opts.dir)
+	}
+	mark := ">"
+	switch {
+	case u.panel != nil:
+		mark, state, kind = "!", "blocked", "question"
+	case u.busy() && u.activity == "Waiting for ChatGPT":
+		mark, state, kind = "!", "blocked", "auth"
+	case u.busy() || len(u.agents)+len(u.jobs) > 0:
+		mark, state = "●", "working"
+		if now.UnixMilli()%2600 >= 1300 {
+			mark = "○"
+		}
+	case u.outcome != "":
+		state = u.outcome
+	default:
+		state = "idle"
+	}
+	return "G " + mark + " " + obj.Clip(label, 80), state, kind
 }
 
 func (u *app) quietCheck() bool { return u.checking && !u.expanded }

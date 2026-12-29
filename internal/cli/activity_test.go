@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"gohand/internal/termui"
 )
 
 func TestCommandDisplay(t *testing.T) {
@@ -239,4 +241,42 @@ func TestPinnedBackgroundJobs(t *testing.T) {
 	if u.jobsRow >= 0 || u.activityRow >= 0 || strings.Contains(visibleLines(rows), "Background jobs") {
 		t.Fatal(visibleLines(rows))
 	}
+}
+
+func TestTerminalStatus(t *testing.T) {
+	u := app{opts: options{dir: "/work/project"}}
+	now := time.Unix(0, 0)
+	check := func(title, state, kind string) {
+		t.Helper()
+		if a, b, c := u.terminalStatus(now); a != title || b != state || c != kind {
+			t.Fatalf("got %q %q %q, want %q %q %q", a, b, c, title, state, kind)
+		}
+	}
+	check("G > project", "idle", "")
+	u.s.ID, u.s.Title = "current", "Review"
+	u.cancel = func() {}
+	check("G ● Review", "working", "")
+	now = now.Add(1300 * time.Millisecond)
+	check("G ○ Review", "working", "")
+	u.activity = "Waiting for ChatGPT"
+	check("G ! Review", "blocked", "auth")
+	u.panel = &termui.Panel{}
+	check("G ! Review", "blocked", "question")
+	u.cancel, u.panel = nil, nil
+	u.jobs = []string{"job"}
+	u.outcome = "done"
+	check("G ○ Review", "working", "")
+	u.jobs = nil
+	check("G > Review", "done", "")
+	u.titling, u.generatedTitle = "old", "Generated"
+	check("G > Review", "done", "")
+	u.titling = u.s.ID
+	check("G > Generated", "done", "")
+	u.s.Title, u.s.Named = "Renamed", true
+	u.outcome = "error"
+	u.screen.Mouse = true
+	u.handleKeys([]string{termui.FocusOut, "\x1b[<35;1;1M", termui.FocusIn})
+	check("G > Renamed", "error", "")
+	u.key("x")
+	check("G > Renamed", "idle", "")
 }

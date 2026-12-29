@@ -307,7 +307,7 @@ func (u *app) mouse(k string) {
 		return
 	}
 	if code&32 == 0 { // Pointer motion is not an acknowledgement.
-		u.clearStatusOutcome()
+		u.outcome = ""
 	}
 	x--
 	y--

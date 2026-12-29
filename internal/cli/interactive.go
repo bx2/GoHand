@@ -53,7 +53,8 @@ type app struct {
 	streamed                  int
 	replyBuffer, reasonBuffer strings.Builder
 	headingDone               bool
-	titling                   string
+	titling, generatedTitle   string
+	outcome                   string
 	signIn                    string
 	estimate                  int
 	viewport, bodyLines       int
@@ -115,7 +116,6 @@ type app struct {
 	files                                   []string
 	rows                                    []string
 	selection                               selection
-	status                                  statusReport
 }
 
 func terminal(ctx context.Context, o options) int {
@@ -134,10 +134,7 @@ func terminal(ctx context.Context, o options) int {
 	defer u.screen.Close()
 	u.appearance()
 	u.open(s, o.fork, true)
-	u.startStatus()
-	defer u.stopStatus()
 	u.run()
-	u.stopStatus()
 	u.screen.Close()
 	if u.a != nil {
 		u.closeAgent()
@@ -217,6 +214,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
 	u.a, u.s = a, a.Session
+	u.outcome = ""
 	u.remindersPaused = false
 	u.reminderRetry = time.Time{}
 	u.useModel(c)
@@ -366,7 +364,9 @@ func (u *app) run() {
 		if u.scrollSelection(time.Now()) {
 			dirty = true
 		}
-		u.syncStatus(time.Now())
+		if dirty || u.busy() || len(u.agents)+len(u.jobs) > 0 {
+			u.screen.Status(u.terminalStatus(time.Now()))
+		}
 		if dirty {
 			u.rows, x, y = u.frame()
 		} else if (u.activityRow >= 0 || u.jobsRow >= 0) && accent != "" {
@@ -503,7 +503,7 @@ func (u *app) runTurn(turn agent.Turn) {
 			case result.OK():
 				u.autoTitle()
 				u.push("receipt", "Worked for "+elapsed(took))
-				u.noteStatusOutcome("done", result.Summary)
+				u.outcome = "done"
 			case result.Status == "interrupted":
 				if u.live != "" {
 					u.push("assistant", u.live)
@@ -511,10 +511,10 @@ func (u *app) runTurn(turn agent.Turn) {
 					u.live = ""
 				}
 				u.push("interrupt", "Interrupted · tell the model what to do instead")
-				u.clearStatusOutcome()
+				u.outcome = ""
 			default:
 				u.push("error", result.Summary)
-				u.noteStatusOutcome("error", result.Summary)
+				u.outcome = "error"
 			}
 			if took >= 30*time.Second && u.opts.settings["notify"] != "off" {
 				if runtime.GOOS == "darwin" && u.opts.settings["notify"] == "system" {
@@ -807,19 +807,19 @@ func (u *app) autoTitle() {
 	if u.c.MaxCost != nil || u.s.Named || u.titling == u.s.ID || u.opts.settings["session_titles"] == "off" {
 		return
 	}
-	s, generate, enabled := u.s, u.a.TitleRequest(), u.status.enabled
-	u.titling = s.ID
+	s, generate := u.s, u.a.TitleRequest()
+	u.titling, u.generatedTitle = s.ID, ""
 	go func() {
 		ctx, cancel := context.WithTimeout(u.ctx, 60*time.Second)
 		defer cancel()
 		if title := generate(ctx); title != "" {
-			if err := s.Append("auto_title", Item{"title": title}); err != nil || !enabled {
+			if err := s.Append("auto_title", Item{"title": title}); err != nil {
 				return
 			}
 			select {
 			case u.events <- event{done: func() {
-				if u.s.ID == s.ID && !u.s.Named {
-					u.status.generatedID, u.status.generatedTitle = s.ID, title
+				if u.titling == s.ID {
+					u.generatedTitle = title
 				}
 			}}:
 			case <-u.ctx.Done():
