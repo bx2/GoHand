@@ -450,6 +450,13 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = append(rows, rule+" ┆")
 		rows = append(rows, u.progress(time.Now())...)
 	}
+	detailEnd := len(rows)
+	if line := u.reminderLine(); line != "" {
+		if len(rows) == 0 {
+			rows = append(rows, rule+" ┆")
+		}
+		rows = append(rows, line)
+	}
 	color := rule
 	if strings.HasPrefix(u.editor.Text, "!") {
 		color = shellColor
@@ -480,7 +487,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 	// Drop older detail rows before clipping either status on short screens.
 	if u.activityRow >= 0 && len(rows) > h+1 {
 		first := 2 // connector and primary status
-		end := at - 2
+		end := detailEnd
 		if u.jobsRow >= 0 {
 			end = 1 + u.jobsRow
 		}

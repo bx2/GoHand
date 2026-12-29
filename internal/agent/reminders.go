@@ -50,5 +50,6 @@ func (a *Agent) beginChecks(now time.Time) {
 		a.appendUser([]Item{model.Input(fmt.Sprintf("[self-reminder %q] %s", r.Key, r.Message))})
 	}
 	m.Reminders = pending
+	a.notify("reminders", Item{"pending": pending})
 	a.note("[harness] Automatic follow-up. Unless a person sends a new message, skip progress updates, including before tools. Check current status and respect later instructions. Report only meaningful developments. If unchanged, reschedule unfinished work with remind_self at an appropriate interval, then call end_turn_silently without text.")
 }
