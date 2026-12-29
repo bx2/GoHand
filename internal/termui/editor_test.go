@@ -170,3 +170,15 @@ func TestStatusReply(t *testing.T) {
 		}
 	}
 }
+
+func TestPartialStatusReply(t *testing.T) {
+	for i := 2; i < len(statusQuery); i++ {
+		prefix := []byte(statusQuery[:i])
+		if _, n := decode(prefix); n != 0 || !keepPartialInput(prefix) {
+			t.Fatalf("lost partial reply %q", prefix)
+		}
+	}
+	if keepPartialInput([]byte(Esc)) || keepPartialInput([]byte("\x1b]x")) {
+		t.Fatal("held unrelated input")
+	}
+}

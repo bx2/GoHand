@@ -221,7 +221,7 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 			if ok {
 				continue
 			}
-			if bytes.HasPrefix(t.buf, []byte(Paste)) {
+			if keepPartialInput(t.buf) {
 				break
 			}
 			key, n = string(t.buf[:1]), 1
@@ -237,6 +237,12 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 		keys = append(keys, key)
 	}
 	return keys, nil
+}
+
+// Keep fragmented replies across read timeouts once we can distinguish
+// the OSC introducer from a standalone Escape key.
+func keepPartialInput(b []byte) bool {
+	return bytes.HasPrefix(b, []byte(Paste)) || len(b) >= 2 && bytes.HasPrefix([]byte(statusQuery), b)
 }
 
 func decode(b []byte) (string, int) {
