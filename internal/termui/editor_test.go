@@ -138,7 +138,7 @@ func TestTerminalStatus(t *testing.T) {
 	}
 	screen.tty = true
 	first := working()
-	if first != "\x1b[22;0t\x1b]0;𝓖 ● Review notes\a\x1b]7501;state=working:app=gohand\a" || working() != "" {
+	if first != "\x1b[22;0t\x1b]7501;?\x1b\\\x1b]0;𝓖 ● Review notes\a\x1b]7501;state=working:app=gohand\a" || working() != "" {
 		t.Fatalf("initial: %q", first)
 	}
 	if got := screen.setStatus("𝓖 ○ Review notes", "working", ""); got != "\x1b]0;𝓖 ○ Review notes\a" {
@@ -153,5 +153,32 @@ func TestTerminalStatus(t *testing.T) {
 	}
 	if got := working(); got != first {
 		t.Fatalf("after editor: %q", got)
+	}
+}
+
+func TestStatusReply(t *testing.T) {
+	for _, reply := range []string{statusQuery, "\x1b]7501;?\a"} {
+		screen := Terminal{tty: true, buf: []byte("a" + reply + "b")}
+		screen.setStatus("Review", "idle", "")
+		keys, err := screen.Read(0)
+		if err != nil || !screen.NativeStatus || strings.Join(keys, "") != "ab" {
+			t.Fatalf("reply %q: native=%v keys=%q err=%v", reply, screen.NativeStatus, keys, err)
+		}
+		screen.clearStatus()
+		if screen.NativeStatus {
+			t.Fatal("retained support after close")
+		}
+	}
+}
+
+func TestPartialStatusReply(t *testing.T) {
+	for i := 2; i < len(statusQuery); i++ {
+		prefix := []byte(statusQuery[:i])
+		if _, n := decode(prefix); n != 0 || !keepPartialInput(prefix) {
+			t.Fatalf("lost partial reply %q", prefix)
+		}
+	}
+	if keepPartialInput([]byte(Esc)) || keepPartialInput([]byte("\x1b]x")) {
+		t.Fatal("held unrelated input")
 	}
 }

@@ -380,7 +380,11 @@ func (u *app) run() {
 		if (u.activityRow >= 0 || u.jobsRow >= 0) && accent != "" {
 			timeout = 1000 / 30
 		}
+		nativeStatus := u.screen.NativeStatus
 		keys, err := u.screen.Read(timeout)
+		if nativeStatus != u.screen.NativeStatus {
+			dirty = true
+		}
 		if err != nil {
 			u.quit()
 			continue

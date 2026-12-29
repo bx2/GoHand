@@ -251,6 +251,12 @@ func TestTerminalStatus(t *testing.T) {
 		if a, b, c := u.terminalStatus(now); a != title || b != state || c != kind {
 			t.Fatalf("got %q %q %q, want %q %q %q", a, b, c, title, state, kind)
 		}
+		u.screen.NativeStatus = true
+		clean := "𝓖 " + strings.SplitN(title, " ", 3)[2]
+		if a, b, c := u.terminalStatus(now); a != clean || b != state || c != kind {
+			t.Fatalf("native: got %q %q %q, want %q %q %q", a, b, c, clean, state, kind)
+		}
+		u.screen.NativeStatus = false
 	}
 	check("𝓖 > project", "idle", "")
 	u.s.ID, u.s.Title = "current", "Review"
