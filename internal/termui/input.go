@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -36,7 +37,9 @@ const (
 	Paste    = "\x1b[200~"
 	endPaste = "\x1b[201~"
 
-	statusQuery = "\x1b]7501;?\x1b\\"
+	statusPrefix       = "\x1b]7501;?"
+	statusQuery        = statusPrefix + "\x1b\\"
+	statusCapabilities = statusPrefix + ":"
 )
 
 var mappings = map[string]string{"\x1bOA": Up, "\x1bOB": Down, "\x1bOC": Right, "\x1bOD": Left, "\x1bOH": "\x01", "\x1bOF": End, "\x1b[H": "\x01", "\x1b[1;5F": End, "\x1b[1~": "\x01", "\x1b[4~": End, "\x1b\r": "\n", "\x1b[1;5D": "\x1bb", "\x1b[1;5C": "\x1bf", "\x1b[1;3D": "\x1bb", "\x1b[1;3C": "\x1bf"}
@@ -156,7 +159,7 @@ func (t *Terminal) setStatus(title, state, kind string) string {
 	var out strings.Builder
 	if t.state == "" {
 		out.WriteString("\x1b[22;0t") // Save the shell's icon and window titles.
-		out.WriteString(statusQuery)  // Supporting terminals echo this query.
+		out.WriteString(statusQuery)  // Ask whether the terminal displays status.
 	}
 	if title != t.title {
 		t.title = title
@@ -214,6 +217,12 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 	for len(t.buf) > 0 {
 		key, n := decode(t.buf)
 		if n == 0 {
+			if partialStatusReply(t.buf) {
+				if err := t.finishStatusReply(t.read); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			ok, err := t.read(42)
 			if err != nil {
 				return nil, err
@@ -221,13 +230,14 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 			if ok {
 				continue
 			}
-			if keepPartialInput(t.buf) {
+			if bytes.HasPrefix(t.buf, []byte(Paste)) {
 				break
 			}
 			key, n = string(t.buf[:1]), 1
 		}
 		t.buf = t.buf[n:]
-		if key == statusQuery || key == "\x1b]7501;?\a" {
+		// Terminals can echo the query or append a capability list.
+		if key == statusQuery || key == statusPrefix+"\a" || strings.HasPrefix(key, statusCapabilities) {
 			t.NativeStatus = true
 			continue
 		}
@@ -241,8 +251,44 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 
 // Keep fragmented replies across read timeouts once we can distinguish
 // the OSC introducer from a standalone Escape key.
-func keepPartialInput(b []byte) bool {
-	return bytes.HasPrefix(b, []byte(Paste)) || len(b) >= 2 && bytes.HasPrefix([]byte(statusQuery), b)
+func partialStatusReply(b []byte) bool {
+	return len(b) >= 2 && bytes.HasPrefix([]byte(statusQuery), b) ||
+		len(b) < 4096 && bytes.HasPrefix(b, []byte(statusCapabilities))
+}
+
+// Bound the whole wait, not each read. On timeout, keep input received
+// after the original fragment and any keyboard controls already present.
+func (t *Terminal) finishStatusReply(read func(int) (bool, error)) error {
+	fragment := len(t.buf)
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for partialStatusReply(t.buf) {
+		remaining := time.Until(deadline).Milliseconds()
+		if remaining <= 0 {
+			break
+		}
+		ok, err := read(int(remaining))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+		if _, n := decode(t.buf); n != 0 {
+			return nil
+		}
+	}
+	for i := 2; i < fragment; i++ {
+		c := t.buf[i]
+		if c == 27 && i == fragment-1 {
+			break
+		} // Possible split ST.
+		if c < 32 || c == 127 {
+			fragment = i
+			break
+		}
+	}
+	t.buf = t.buf[fragment:]
+	return nil
 }
 
 func decode(b []byte) (string, int) {
