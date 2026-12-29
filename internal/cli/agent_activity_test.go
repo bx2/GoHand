@@ -271,10 +271,16 @@ func TestStandaloneAgentCompletion(t *testing.T) {
 		t.Fatal(got)
 	}
 	u.key("\x0f")
+	frame()
+	mouseAt(u, "down", 3, 0)
+	mouseAt(u, "up", 3, 0)
+	if got := frame(); got != opened || u.outputs.blocks != nil {
+		t.Fatal("standalone notice should not retain tool output", got)
+	}
 	call := Item{"name": "wait_agent", "id": "w"}
 	u.observe("tool_start", call)
 	u.observe("tool_end", call.With(Item{"result": `[{"id":"a","status":"done","task":"Check files\nReport results","usage":{"input_tokens":6200},"result":"ok"}]`}))
-	if got := frame(); got != " ├─● Waited for agents" {
+	if got := frame(); got != " ├─● Waited for agents" || u.outputs.blocks != nil {
 		t.Fatal(got)
 	}
 }
