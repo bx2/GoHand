@@ -84,10 +84,33 @@ func (u *app) activityLine(now time.Time) string {
 	return ansi.Truncate(animatedActivity(label+"…", now.Sub(u.started))+dim+suffix, w, "…")
 }
 
+func (u *app) backgroundLine(label, suffix string) string {
+	return ansi.Truncate(warn+" ● "+label+dim+suffix, u.screen.Width, "…")
+}
+
+// Scheduled work stays visible without animating an idle terminal.
+func (u *app) reminderLine() string {
+	pending := u.s.State.Reminders
+	if len(pending) == 0 || u.closing {
+		return ""
+	}
+	next := pending[0].At
+	for _, r := range pending[1:] {
+		if r.At.Before(next) {
+			next = r.At
+		}
+	}
+	suffix := fmt.Sprintf("  %d pending · next %s local", len(pending), next.Local().Format("Jan 2 15:04:05"))
+	if u.remindersPaused {
+		suffix = fmt.Sprintf("  %d pending · paused", len(pending))
+	}
+	return u.backgroundLine(accent+"Scheduled reminders", suffix)
+}
+
 func (u *app) activityLines(now time.Time) (primary, jobs string) {
 	background := func(label, suffix string) string {
 		age := time.Duration(now.UnixNano())
-		return ansi.Truncate(warn+" ● "+activitySweep(label, age)+dim+suffix, u.screen.Width, "…")
+		return u.backgroundLine(activitySweep(label, age), suffix)
 	}
 	switch {
 	case !u.busy() && len(u.agents) > 0:

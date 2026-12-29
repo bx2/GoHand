@@ -120,3 +120,43 @@ func TestRestoredSilentFinishHasNoReceipt(t *testing.T) {
 		t.Fatal("silent finish should end the turn without adding rows")
 	}
 }
+
+func TestScheduledReminderIndicator(t *testing.T) {
+	u := screenApp(t)
+	next := time.Date(2027, 1, 2, 14, 17, 53, 0, time.Local)
+	u.s.State.Reminders = []session.Reminder{{At: next.Add(time.Hour)}, {At: next.UTC(), Message: "private"}}
+	view := func() string {
+		u.rows, _, _ = u.frame()
+		u.refreshActivity(time.Now())
+		return visibleLines(u.rows)
+	}
+	if got := view(); !strings.Contains(got, " ● Scheduled reminders  2 pending · next Jan 2 14:17:53 local") || strings.Contains(got, "private") || u.activityRow >= 0 {
+		t.Fatal(got)
+	}
+	u.remindersPaused = true
+	if got := view(); !strings.Contains(got, "2 pending · paused") {
+		t.Fatal(got)
+	}
+	u.remindersPaused = false
+	u.cancel = func() {}
+	u.activity, u.tail = "Running", "first\nlast"
+	u.screen.Height = 8
+	u.observe("job_start", Item{"job_id": "abc"})
+	u.observe("reminders", Item{"pending": []session.Reminder{{At: next}}})
+	if got := view(); !strings.Contains(got, "Running…") || !strings.Contains(got, "Background jobs") || !strings.Contains(got, "Scheduled reminders  1 pending") {
+		t.Fatal(got)
+	}
+	u.screen.Height = 7
+	if got := view(); !strings.Contains(got, "Running…") || !strings.Contains(got, "Background jobs") || strings.Contains(got, "Scheduled reminders") {
+		t.Fatal(got)
+	}
+	u.screen.Height = 6
+	if got := view(); !strings.Contains(got, "Background jobs") || strings.Contains(got, "Scheduled reminders") {
+		t.Fatal(got)
+	}
+	u.screen.Height = 8
+	u.observe("reminders", Item{"pending": []session.Reminder(nil)})
+	if got := view(); strings.Contains(got, "Scheduled reminders") || !strings.Contains(got, "Background jobs") {
+		t.Fatal(got)
+	}
+}

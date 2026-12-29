@@ -579,6 +579,8 @@ func (u *app) observe(kind string, d Item) {
 		u.s.State.Known = d.Bool("known")
 		u.s.State.Auth = d.String("auth")
 		u.estimate = d.Int("estimate")
+	case "reminders":
+		u.s.State.Reminders, _ = d["pending"].([]session.Reminder)
 	case "reminder_start", "finish":
 		u.checking = kind == "reminder_start"
 		u.log = append(u.log, d.With(Item{"type": kind}))

@@ -450,6 +450,14 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = append(rows, rule+" ┆")
 		rows = append(rows, u.progress(time.Now())...)
 	}
+	progressEnd := len(rows)
+	reminder := u.reminderLine()
+	if reminder != "" {
+		if len(rows) == 0 {
+			rows = append(rows, rule+" ┆")
+		}
+		rows = append(rows, reminder)
+	}
 	color := rule
 	if strings.HasPrefix(u.editor.Text, "!") {
 		color = shellColor
@@ -480,16 +488,22 @@ func (u *app) bottom() (rows []string, x, y int) {
 	// Drop older detail rows before clipping either status on short screens.
 	if u.activityRow >= 0 && len(rows) > h+1 {
 		first := 2 // connector and primary status
-		end := at - 2
+		end := progressEnd
 		if u.jobsRow >= 0 {
 			end = 1 + u.jobsRow
 		}
 		n := min(end-first, len(rows)-h-1)
 		rows = slices.Delete(rows, first, first+n)
 		y -= n
+		progressEnd -= n
 		if u.jobsRow >= 0 {
 			u.jobsRow -= n
 		}
+	}
+	// Keep active work visible before scheduled work.
+	if reminder != "" && progressEnd > 0 && len(rows) > h+1 {
+		rows = slices.Delete(rows, progressEnd, progressEnd+1)
+		y--
 	}
 	if u.activityRow >= 0 {
 		u.activityRow += h - len(rows) + 1

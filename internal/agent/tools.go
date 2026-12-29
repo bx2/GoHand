@@ -141,6 +141,9 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 		journal["state"] = session.State{Reminders: m.Reminders}
 	}
 	a.record("tool_result", journal)
+	if name == "remind_self" && a.issue == nil {
+		a.notify("reminders", Item{"pending": m.Reminders})
+	}
 	a.notify("tool_end", data.With(info))
 	return a.issue
 }
