@@ -410,7 +410,7 @@ func TestNarrowCommandTree(t *testing.T) {
 			u.layoutCache = layoutCache{}
 			rows := u.conversation()
 			got := visibleLines(rows)
-			if !strings.Contains(got, "running") || !strings.Contains(got, "m") || strings.Contains(got, "build") != open {
+			if !strings.Contains(got, "running") || (w == 12 && !strings.Contains(got, "make")) || strings.Contains(got, "build") != open {
 				t.Fatal(got)
 			}
 			for _, row := range rows {

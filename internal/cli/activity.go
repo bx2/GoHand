@@ -591,7 +591,7 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 		}
 		// A later wait can hide the notice that previously separated two groups.
 		// Keep an explicitly toggled group independently clickable.
-		if n > 0 && toggles[commandNode{call: pos + 1}] {
+		if _, boundary := toggles[commandNode{call: pos + 1}]; n > 0 && boundary {
 			break
 		}
 		if call["type"] != "tool_call" || !shellTool(call.String("name")) {
@@ -888,7 +888,8 @@ func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 				continue
 			}
 		}
-		if e["type"] != "tool_call" || e["name"] != name || (pos != start && u.commandToggles[commandNode{call: pos + 1}]) {
+		_, boundary := u.commandToggles[commandNode{call: pos + 1}]
+		if e["type"] != "tool_call" || e["name"] != name || (pos != start && boundary) {
 			break
 		}
 		if _, done := links.results[pos]; !done {

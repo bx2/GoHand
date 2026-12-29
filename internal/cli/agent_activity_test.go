@@ -350,7 +350,7 @@ func TestCompletionAcrossTurns(t *testing.T) {
 
 func TestGroupingAcrossMatchedCompletion(t *testing.T) {
 	for _, name := range []string{"bash", "send_message"} {
-		u := screenApp(t)
+		u, _ := mouseApp(t)
 		for _, id := range []string{"one", "two"} {
 			call := Item{"name": name, "id": id, "args": Item{"command": "echo " + id}}
 			u.observe("tool_start", call)
@@ -369,6 +369,20 @@ func TestGroupingAcrossMatchedCompletion(t *testing.T) {
 		u.commandToggles = map[commandNode]bool{{call: 4}: true}
 		u.layoutCache = layoutCache{}
 		if got := visibleLines(u.conversation()); !strings.Contains(got, "├─○") || !strings.Contains(got, "echo two") || strings.Contains(got, "echo one") {
+			t.Fatal(name, got)
+		}
+
+		u.commandToggles[commandNode{call: 1}] = true
+		u.layoutCache = layoutCache{}
+		u.frame()
+		for row, node := range u.layoutCache.frame.commandRows {
+			if node == (commandNode{call: 4}) {
+				mouseAt(u, "down", 3, row)
+				mouseAt(u, "up", 3, row)
+				break
+			}
+		}
+		if got := visibleLines(u.conversation()); !strings.Contains(got, "echo one") || strings.Contains(got, "echo two") || strings.Count(got, "├─●") != 2 {
 			t.Fatal(name, got)
 		}
 	}
