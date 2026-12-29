@@ -485,6 +485,8 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 func (u *app) bottom() (rows []string, x, y int) {
 	u.activityRow, u.jobsRow = -1, -1
 	u.placements = nil
+	v := &u.reminderView
+	v.width, v.height, v.overflow = 0, 0, 0
 	w, h := u.screen.Width, u.screen.Height
 	if p := u.panel; p != nil {
 		rows, x, y = p.Rows(w, h, accent, dim, band)
@@ -501,12 +503,12 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = append(rows, u.progress(time.Now())...)
 	}
 	progressEnd := len(rows)
-	reminder := u.reminderLine()
-	if reminder != "" {
+	hasReminder := len(u.s.State.Reminders) > 0 && !u.closing
+	if hasReminder {
 		if len(rows) == 0 {
 			rows = append(rows, rule+" ┆")
 		}
-		rows = append(rows, reminder)
+		rows = append(rows, "") // filled after budgeting space for details
 	}
 	color := rule
 	if strings.HasPrefix(u.editor.Text, "!") {
@@ -551,9 +553,19 @@ func (u *app) bottom() (rows []string, x, y int) {
 		}
 	}
 	// Keep active work visible before scheduled work.
-	if reminder != "" && progressEnd > 0 && len(rows) > h+1 {
-		rows = slices.Delete(rows, progressEnd, progressEnd+1)
-		y--
+	if hasReminder {
+		at := max(1, progressEnd)
+		if progressEnd > 0 && len(rows) > h+1 {
+			rows = slices.Delete(rows, at, at+1)
+			y--
+		} else {
+			details := u.reminderDetails(min(h/3, h-len(rows)-1))
+			rows = slices.Insert(rows, at+1, details...)
+			y += len(details)
+			v.height = len(details)
+			rows[at] = u.reminderLine()
+			v.row, v.width = h-len(rows)+at, ansi.StringWidth(rows[at])
+		}
 	}
 	if u.activityRow >= 0 {
 		u.activityRow += h - len(rows) + 1
