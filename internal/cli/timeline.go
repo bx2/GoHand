@@ -387,7 +387,19 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		outcomes = u.agentOutcomes
 	}
 	quietUntil := 0
-	links := linkCommands(u.log, outcomes)
+	// A hidden wait must not suppress a visible completion notice.
+	var quietEnds map[int]int
+	if foldAgents {
+		for i, e := range u.log {
+			if e["type"] == "reminder_start" {
+				if quietEnds == nil {
+					quietEnds = make(map[int]int)
+				}
+				quietEnds[i] = quietCheckEnd(u.log, i, u.busy())
+			}
+		}
+	}
+	links := linkCommands(u.log, outcomes, quietEnds)
 	first, pending := 0, len(u.log)
 	if prefix != nil {
 		first, started = prefix.events, prefix.started
@@ -411,9 +423,7 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		case "command":
 			t.message(body, false)
 		case "reminder_start":
-			if foldAgents {
-				quietUntil = quietCheckEnd(u.log, pos, u.busy())
-			}
+			quietUntil = quietEnds[pos]
 			started, _ = time.Parse(time.RFC3339Nano, e.String("timestamp"))
 		case "user":
 			if e.Bool("context_only") {

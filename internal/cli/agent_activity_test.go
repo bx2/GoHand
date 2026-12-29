@@ -241,7 +241,7 @@ func TestWaitMatchesOneExactCompletion(t *testing.T) {
 		u.observe("agent_progress", Item{"id": "a", "status": "done", "task": "same task", "usage": Item{"input_tokens": tokens}})
 	}
 	u.observe("tool_end", call.With(Item{"result": `[{"id":"a","status":"done","task":"same task","usage":{"input_tokens":99901}}]`}))
-	links := linkCommands(u.log, make(map[agentBlock]agentResult))
+	links := linkCommands(u.log, make(map[agentBlock]agentResult), nil)
 	if len(links.hidden) != 1 || links.hidden[3] {
 		t.Fatalf("wrong completions hidden: %v", links.hidden)
 	}
@@ -318,5 +318,32 @@ func TestToolGroupLabels(t *testing.T) {
 				t.Fatal(got)
 			}
 		})
+	}
+}
+
+func TestCompletionAcrossTurns(t *testing.T) {
+	for _, silent := range []bool{false, true} {
+		u := screenApp(t)
+		u.push("receipt", "Done")
+		u.observe("agent_progress", Item{"id": "a", "status": "done", "task": "review"})
+		if silent {
+			u.observe("reminder_start", nil)
+		} else {
+			u.push("user", "Wait for the agent")
+		}
+		call := Item{"name": "wait_agent", "id": "w"}
+		u.observe("tool_start", call)
+		u.observe("tool_end", call.With(Item{"result": `[{"id":"a","status":"done","task":"review","result":"approved"}]`}))
+		if silent {
+			u.observe("finish", Item{"outcome": "silent"})
+		}
+		got := visibleLines(u.conversation())
+		if strings.Contains(got, "Agent a · done") != silent || strings.Contains(got, "Waited for agents") == silent {
+			t.Errorf("silent=%v: %s", silent, got)
+		}
+		u.key("\x0f")
+		if got := visibleLines(u.conversation()); strings.Count(got, "Agent a · done") != 1 || !strings.Contains(got, "approved") {
+			t.Errorf("expanded, silent=%v: %s", silent, got)
+		}
 	}
 }

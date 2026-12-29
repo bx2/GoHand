@@ -421,3 +421,16 @@ func TestNarrowCommandTree(t *testing.T) {
 		}
 	}
 }
+
+func TestNarrowCommandAnnotations(t *testing.T) {
+	for _, cmd := range []string{"pwd", "pwd\ndate"} {
+		u := screenApp(t)
+		u.screen.Width = 32
+		u.observe("tool_start", Item{"name": "bash", "id": "cmd", "args": Item{"command": cmd, "timeout_s": 10}})
+		u.observe("tool_end", Item{"id": "cmd", "result": "ok\n[exit 0, 0.1s]"})
+		u.commandToggles = map[commandNode]bool{{call: 1}: true}
+		if got := visibleLines(u.conversation()); !strings.Contains(got, "$ pwd") || !strings.Contains(got, "0.1s") {
+			t.Error(got)
+		}
+	}
+}

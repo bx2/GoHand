@@ -261,8 +261,7 @@ func header(w int, label, meta string) string {
 	return label + strings.Repeat(" ", max(2, edge-ansi.StringWidth(label+meta))) + meta
 }
 
-func (t *timeline) bashLine(lead string, args Item, meta string) {
-	w := t.width
+func bashLabel(args Item) (string, string) {
 	lines := strings.Split(strings.TrimSpace(text(args.String("command"))), "\n")
 	note := ""
 	if n := len(lines) - 1; n > 0 {
@@ -274,9 +273,24 @@ func (t *timeline) bashLine(lead string, args Item, meta string) {
 	if n := args.Number("timeout_s"); n > 0 {
 		note += " · timeout " + elapsed(time.Duration(n*float64(time.Second)))
 	}
-	room := min(w, 110) - 1 - ansi.StringWidth(lead+"$ "+note+meta) - 2
+	return lines[0], note
+}
+
+func (t *timeline) bashLine(lead string, args Item, meta string) {
+	line, note := bashLabel(args)
+	t.bashHeader(lead, line, note, meta)
+}
+
+func (t *timeline) bashHeader(lead, line, note, meta string) {
+	w := t.width
+	room := min(w, 110) - 1 - ansi.StringWidth(lead+"$ ")
+	if meta != "" {
+		room -= 2 + ansi.StringWidth(meta)
+	}
+	// Keep the start of the command visible even if annotations need clipping.
+	room = max(min(room, 12), room-ansi.StringWidth(note))
 	prefix := rule + lead + shellColor + "$ " + reset
-	label := prefix + t.clippedText(prefix, lines[0], room)
+	label := prefix + t.clippedText(prefix, line, room)
 	if note != "" {
 		label += dim + note + reset
 	}
@@ -422,15 +436,16 @@ func (t *timeline) groupBranch(node commandNode, open bool, title string) {
 
 func (t *timeline) commandChild(c commandDetail, open, last bool) {
 	lead, stem := t.childBranch(c.node, open, last)
-	// Reserve space for the command itself before placing status inline.
-	if !open && t.width >= ansi.StringWidth(lead+"$ "+c.meta)+4 {
-		t.bashLine(lead, c.args, c.meta)
+	line, note := bashLabel(c.args)
+	// Move status below the header if it would crowd out a short command.
+	if !open && min(t.width, 110) >= ansi.StringWidth(lead+"$ "+note+c.meta)+3+min(12, ansi.StringWidth(line)) {
+		t.bashHeader(lead, line, note, c.meta)
 		return
 	}
 	if t.width < 12 {
-		t.outputLine(rule+lead+reset, strings.SplitN(strings.TrimSpace(text(c.args.String("command"))), "\n", 2)[0], t.width-ansi.StringWidth(lead))
+		t.outputLine(rule+lead+reset, line, t.width-ansi.StringWidth(lead))
 	} else {
-		t.bashLine(lead, c.args, "")
+		t.bashHeader(lead, line, note, "")
 	}
 	output, status, next := stem+"│  ", stem+"╰─ ", stem+"   "
 	if t.width < 18 {
@@ -458,25 +473,26 @@ type commandLinks struct {
 	hidden     map[int]bool // completion notices already covered by a wait report
 }
 
-func linkCommands(events []Item, outcomes map[agentBlock]agentResult) commandLinks {
+func linkCommands(events []Item, outcomes map[agentBlock]agentResult, quietEnds map[int]int) commandLinks {
 	links := commandLinks{results: make(map[int]int), pending: make(map[string]int)}
 	// Progress notifications can arrive on either side of the wait result.
 	// A resumed agent can have the same task and rounded token label.
 	// Consume at most one notification per report using the exact counters.
 	type completion struct {
-		turn                 int
 		id, status, task     string
 		calls, input, output int
 	}
-	turn := 0
+	quietUntil := 0
 	completionOf := func(d Item) completion {
 		usage := d.Get("usage")
-		return completion{turn, d.String("id"), d.String("status"), d.String("task"), usage.Int("model_calls"), usage.Int("input_tokens"), usage.Int("output_tokens")}
+		return completion{d.String("id"), d.String("status"), d.String("task"), usage.Int("model_calls"), usage.Int("input_tokens"), usage.Int("output_tokens")}
 	}
 	notices := make(map[completion][]int)
 	reported := make(map[completion]int)
 	for i, e := range events {
 		switch e.String("type") {
+		case "reminder_start":
+			quietUntil = quietEnds[i]
 		case "notice":
 			if d := e.Get("agent_completion"); d != nil {
 				key := completionOf(d)
@@ -511,7 +527,7 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentResult) commandLin
 					if result.outcome != routineAgentResult {
 						continue
 					}
-					if len(result.reports) > 0 {
+					if len(result.reports) > 0 && call >= quietUntil {
 						if links.reports == nil {
 							links.reports = make(map[int][]Item)
 						}
@@ -525,11 +541,9 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentResult) commandLin
 			}
 		case "user":
 			if !e.Bool("queued") && !e.Bool("context_only") {
-				turn++
 				clear(links.pending)
 			}
 		case "interrupt", "finish", "receipt", "error":
-			turn++
 			clear(links.pending)
 		}
 	}
