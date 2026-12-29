@@ -173,12 +173,10 @@ func (u *app) settleQueue(action queueAction) {
 	}
 	var lines []string
 	var messages []agent.Message
-	images := false
 	for _, m := range pending {
 		if m.Shell == nil {
 			lines = append(lines, m.Text)
 			messages = append(messages, m.Message)
-			images = images || len(m.Images) > 0
 			continue
 		}
 		// If the previous turn ended before its next model step, keep the
@@ -188,8 +186,8 @@ func (u *app) settleQueue(action queueAction) {
 	if len(lines) == 0 {
 		return
 	}
-	text := strings.Join(lines, "\n\n")
 	if action != sendQueued {
+		text := strings.Join(lines, "\n\n")
 		// Never turn a private command into part of a recovered prompt.
 		if commandDraft(u.editor.Text) {
 			for _, m := range messages {
@@ -204,16 +202,10 @@ func (u *app) settleQueue(action queueAction) {
 		u.editor.Set(literalDraft(text))
 		return
 	}
-	if images {
-		// Keep each caption and its captured bytes together. Queue the rest
-		// before starting the worker so the first call includes every message.
-		for _, m := range messages[1:] {
-			u.queue(literalDraft(m.Text), m)
-		}
-		u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
-		u.startTurn(messages[0])
-		return
+	// Keep each submission and its timestamp together in the next request.
+	for _, m := range messages[1:] {
+		u.queue(literalDraft(m.Text), m)
 	}
-	u.push("user", text)
-	u.startTurn(agent.Message{Text: text})
+	u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
+	u.startTurn(messages[0])
 }
