@@ -394,6 +394,10 @@ func (u *app) mouse(k string) {
 				}
 				u.commandToggles[command] = true
 			}
+			if u.expanded == u.commandToggles[command] {
+				// Rebuild only the outputs still visible after folding.
+				u.outputs = outputCache{}
+			}
 			u.commandAnchor = s.top + y + 1
 			u.layoutCache = layoutCache{}
 			return

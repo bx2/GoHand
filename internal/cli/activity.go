@@ -453,7 +453,7 @@ func (t *timeline) commandChild(c commandDetail, open, last bool) {
 		t.bashHeader(lead, line, note, c.meta)
 		return
 	}
-	if t.width < 12 {
+	if t.width <= 12 {
 		t.outputLine(rule+lead+reset, line, t.width-ansi.StringWidth(lead))
 	} else {
 		t.bashHeader(lead, line, note, "")
@@ -581,6 +581,19 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 	for start+n < len(events) {
 		pos := start + n
 		call := events[pos]
+		if links.hidden[pos] {
+			n++
+			continue
+		}
+		if _, linked := links.results[pos]; linked && call["type"] == "tool_result" {
+			n++
+			continue
+		}
+		// A later wait can hide the notice that previously separated two groups.
+		// Keep an explicitly toggled group independently clickable.
+		if n > 0 && toggles[commandNode{call: pos + 1}] {
+			break
+		}
 		if call["type"] != "tool_call" || !shellTool(call.String("name")) {
 			break
 		}
@@ -875,7 +888,7 @@ func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 				continue
 			}
 		}
-		if e["type"] != "tool_call" || e["name"] != name {
+		if e["type"] != "tool_call" || e["name"] != name || (pos != start && u.commandToggles[commandNode{call: pos + 1}]) {
 			break
 		}
 		if _, done := links.results[pos]; !done {
