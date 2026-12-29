@@ -184,6 +184,7 @@ func (u *app) key(k string) {
 	case "\x0f":
 		u.expanded = !u.expanded
 		u.commandToggles = nil
+		u.reminderView = reminderView{}
 		u.layoutCache = layoutCache{}
 		u.commandAnchor = 0
 		u.scroll = 0

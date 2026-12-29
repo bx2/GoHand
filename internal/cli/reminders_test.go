@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -157,6 +158,62 @@ func TestScheduledReminderIndicator(t *testing.T) {
 	u.screen.Height = 8
 	u.observe("reminders", Item{"pending": []session.Reminder(nil)})
 	if got := view(); strings.Contains(got, "Scheduled reminders") || !strings.Contains(got, "Background jobs") {
+		t.Fatal(got)
+	}
+}
+
+func TestUnfoldScheduledReminders(t *testing.T) {
+	u, _ := mouseApp(t)
+	next := time.Date(2027, 1, 2, 14, 17, 53, 0, time.Local)
+	u.s.State.Reminders = []session.Reminder{{At: next.Add(time.Hour), Message: "later"}, {At: next.UTC(), Message: "first"}}
+	view := func() string { rows, _, _ := u.frame(); return visibleLines(rows) }
+	click := func() { row := u.reminderView.row; mouseAt(u, "down", 4, row); mouseAt(u, "up", 4, row) }
+	view()
+	mouseAt(u, "down", 4, u.reminderView.row)
+	mouseAt(u, "move", 6, u.reminderView.row)
+	mouseAt(u, "up", 4, u.reminderView.row)
+	if got := view(); strings.Contains(got, "later") {
+		t.Fatal(got)
+	}
+	click()
+	if got := view(); !strings.Contains(got, "○ Scheduled reminders  2 pending · local\n   ├─ Jan 2 14:17:53  first\n   └─ Jan 2 15:17:53  later") || u.s.State.Reminders[0].Message != "later" {
+		t.Fatal(got)
+	}
+	click()
+	if got := view(); strings.Contains(got, "later") {
+		t.Fatal(got)
+	}
+	u.key("\x0f")
+	if got := view(); !strings.Contains(got, "later") {
+		t.Fatal(got)
+	}
+	click()
+	if got := view(); strings.Contains(got, "later") {
+		t.Fatal(got)
+	}
+	u.key("\x0f")
+	if got := view(); strings.Contains(got, "later") {
+		t.Fatal(got)
+	}
+}
+
+func TestScrollScheduledReminders(t *testing.T) {
+	u, _ := mouseApp(t)
+	u.screen.Height = 12
+	u.s.State.Reminders = []session.Reminder{{Message: "first\na\nb\nc\nd\nlast"}}
+	u.key("\x0f")
+	rows, _, _ := u.frame()
+	if got := visibleLines(rows); !strings.Contains(got, "first") || strings.Contains(got, "last") {
+		t.Fatal(got)
+	}
+	u.mouse(fmt.Sprintf("\x1b[<65;4;%dM", u.reminderView.row+2))
+	rows, _, _ = u.frame()
+	if got := visibleLines(rows); !strings.Contains(got, "last") || strings.Contains(got, "first") || u.scroll != 0 {
+		t.Fatal(got)
+	}
+	mouseAt(u, "wheel", 4, u.reminderView.row)
+	rows, _, _ = u.frame()
+	if got := visibleLines(rows); !strings.Contains(got, "first") {
 		t.Fatal(got)
 	}
 }

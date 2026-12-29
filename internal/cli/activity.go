@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"gohand/internal/obj"
+	"gohand/internal/session"
 	"gohand/internal/shell"
 )
 
@@ -93,21 +95,60 @@ func (u *app) backgroundLine(label, suffix string) string {
 	return ansi.Truncate(warn+" ● "+label+dim+suffix, u.screen.Width, "…")
 }
 
+type reminderView struct {
+	toggled                      bool // exception to the Ctrl+O default
+	offset                       int
+	row, width, height, overflow int
+	pressed                      cell // one-based mouse position
+}
+
+func (u *app) reminderDetails(limit int) []string {
+	if limit <= 0 || u.expanded == u.reminderView.toggled {
+		return nil
+	}
+	pending := slices.Clone(u.s.State.Reminders)
+	slices.SortStableFunc(pending, func(a, b session.Reminder) int { return a.At.Compare(b.At) })
+	var rows []string
+	w := u.screen.Width
+	for i, r := range pending {
+		line := r.At.Local().Format("Jan 2 15:04:05") + "  " + text(r.Message)
+		prefix := "   ├─ "
+		if i == len(pending)-1 {
+			prefix = "   └─ "
+		}
+		for _, part := range wrapStyled(line, w-6) {
+			rows = append(rows, ansi.Truncate(dim+prefix+part, w, "…"))
+			prefix = "      "
+		}
+	}
+	v := &u.reminderView
+	v.overflow = max(0, len(rows)-limit)
+	v.offset = min(v.offset, v.overflow)
+	return rows[v.offset:min(len(rows), v.offset+limit)]
+}
+
 // Scheduled work stays visible without animating an idle terminal.
 func (u *app) reminderLine() string {
 	pending := u.s.State.Reminders
-	if len(pending) == 0 || u.closing {
-		return ""
-	}
-	next := pending[0].At
-	for _, r := range pending[1:] {
-		if r.At.Before(next) {
-			next = r.At
-		}
-	}
-	suffix := fmt.Sprintf("  %d pending · next %s local", len(pending), next.Local().Format("Jan 2 15:04:05"))
+	suffix := fmt.Sprintf("  %d pending", len(pending))
 	if u.remindersPaused {
-		suffix = fmt.Sprintf("  %d pending · paused", len(pending))
+		suffix += " · paused"
+	}
+	if u.expanded != u.reminderView.toggled && u.reminderView.height > 0 {
+		suffix += " · local"
+		if u.reminderView.overflow > 0 {
+			suffix += " · scroll"
+		}
+		return ansi.Truncate(warn+" ○ "+accent+"Scheduled reminders"+dim+suffix, u.screen.Width, "…")
+	}
+	if !u.remindersPaused {
+		next := pending[0].At
+		for _, r := range pending[1:] {
+			if r.At.Before(next) {
+				next = r.At
+			}
+		}
+		suffix += " · next " + next.Local().Format("Jan 2 15:04:05") + " local"
 	}
 	return u.backgroundLine(accent+"Scheduled reminders", suffix)
 }

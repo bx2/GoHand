@@ -339,6 +339,30 @@ func (u *app) mouse(k string) {
 	s.command = commandNode{}
 	pressed := s.image
 	s.image = nil
+	v := &u.reminderView
+	down := v.pressed
+	v.pressed = cell{}
+	if (code == 64 || code == 65) && v.overflow > 0 && y >= v.row && y <= v.row+v.height {
+		step := min(3, v.height)
+		if code == 64 {
+			step = -step
+		}
+		v.offset = max(0, min(v.overflow, v.offset+step))
+		return
+	}
+	if code == 0 && y == v.row && x >= 1 && x < v.width {
+		at := cell{y + 1, x + 1}
+		if strings.HasSuffix(k, "M") {
+			s.clear()
+			v.pressed = at
+			return
+		}
+		if down == at && strings.HasSuffix(k, "m") {
+			v.toggled = !v.toggled
+			v.offset = 0
+			return
+		}
+	}
 	now := time.Now()
 	switch code {
 	case 64:

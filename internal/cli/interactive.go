@@ -59,6 +59,7 @@ type app struct {
 	estimate                  int
 	viewport, bodyLines       int
 	activityRow, jobsRow      int
+	reminderView              reminderView
 	match, matches            int
 	moving                    bool
 	hit                       searchHit
@@ -440,6 +441,7 @@ func (u *app) reloadHistory() {
 	u.outputs = outputCache{}
 	u.commandKinds = nil
 	u.commandToggles = nil
+	u.reminderView = reminderView{}
 	u.commandAnchor = 0
 	u.agentOutcomes = nil
 }
@@ -591,6 +593,10 @@ func (u *app) observe(kind string, d Item) {
 		u.estimate = d.Int("estimate")
 	case "reminders":
 		u.s.State.Reminders, _ = d["pending"].([]session.Reminder)
+		u.reminderView.offset = 0
+		if len(u.s.State.Reminders) == 0 {
+			u.reminderView = reminderView{}
+		}
 	case "reminder_start", "finish":
 		u.checking = kind == "reminder_start"
 		u.log = append(u.log, d.With(Item{"type": kind}))
