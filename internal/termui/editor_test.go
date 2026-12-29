@@ -156,8 +156,11 @@ func TestTerminalStatus(t *testing.T) {
 	}
 }
 
+// Captured from Rex 1.0.1 in response to statusQuery.
+const rexStatusReply = "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"
+
 func TestStatusReply(t *testing.T) {
-	for _, reply := range []string{statusQuery, "\x1b]7501;?\a"} {
+	for _, reply := range []string{statusQuery, "\x1b]7501;?\a", rexStatusReply, "\x1b]7501;?:states=working,idle\a"} {
 		screen := Terminal{tty: true, buf: []byte("a" + reply + "b")}
 		screen.setStatus("Review", "idle", "")
 		keys, err := screen.Read(0)
@@ -171,12 +174,25 @@ func TestStatusReply(t *testing.T) {
 	}
 }
 
+func TestStatusReportIsNotReply(t *testing.T) {
+	screen := Terminal{tty: true, buf: []byte("\x1b]7501;state=working:app=gohand\a")}
+	screen.setStatus("Review", "idle", "")
+	if _, err := screen.Read(0); err != nil || screen.NativeStatus {
+		t.Fatalf("report enabled native status: native=%v err=%v", screen.NativeStatus, err)
+	}
+}
+
 func TestPartialStatusReply(t *testing.T) {
-	for i := 2; i < len(statusQuery); i++ {
-		prefix := []byte(statusQuery[:i])
-		if _, n := decode(prefix); n != 0 || !keepPartialInput(prefix) {
-			t.Fatalf("lost partial reply %q", prefix)
+	for _, reply := range []string{statusQuery, rexStatusReply} {
+		for i := 2; i < len(reply); i++ {
+			prefix := []byte(reply[:i])
+			if _, n := decode(prefix); n != 0 || !keepPartialInput(prefix) {
+				t.Fatalf("lost partial reply %q", prefix)
+			}
 		}
+	}
+	if keepPartialInput([]byte("\x1b]7501;?:" + strings.Repeat("x", 4096))) {
+		t.Fatal("held oversized reply")
 	}
 	if keepPartialInput([]byte(Esc)) || keepPartialInput([]byte("\x1b]x")) {
 		t.Fatal("held unrelated input")

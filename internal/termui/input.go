@@ -36,7 +36,9 @@ const (
 	Paste    = "\x1b[200~"
 	endPaste = "\x1b[201~"
 
-	statusQuery = "\x1b]7501;?\x1b\\"
+	statusPrefix       = "\x1b]7501;?"
+	statusQuery        = statusPrefix + "\x1b\\"
+	statusCapabilities = statusPrefix + ":"
 )
 
 var mappings = map[string]string{"\x1bOA": Up, "\x1bOB": Down, "\x1bOC": Right, "\x1bOD": Left, "\x1bOH": "\x01", "\x1bOF": End, "\x1b[H": "\x01", "\x1b[1;5F": End, "\x1b[1~": "\x01", "\x1b[4~": End, "\x1b\r": "\n", "\x1b[1;5D": "\x1bb", "\x1b[1;5C": "\x1bf", "\x1b[1;3D": "\x1bb", "\x1b[1;3C": "\x1bf"}
@@ -156,7 +158,7 @@ func (t *Terminal) setStatus(title, state, kind string) string {
 	var out strings.Builder
 	if t.state == "" {
 		out.WriteString("\x1b[22;0t") // Save the shell's icon and window titles.
-		out.WriteString(statusQuery)  // Supporting terminals echo this query.
+		out.WriteString(statusQuery)  // Ask whether the terminal displays status.
 	}
 	if title != t.title {
 		t.title = title
@@ -227,7 +229,8 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 			key, n = string(t.buf[:1]), 1
 		}
 		t.buf = t.buf[n:]
-		if key == statusQuery || key == "\x1b]7501;?\a" {
+		// Terminals can echo the query or append a capability list.
+		if key == statusQuery || key == statusPrefix+"\a" || strings.HasPrefix(key, statusCapabilities) {
 			t.NativeStatus = true
 			continue
 		}
@@ -242,7 +245,9 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 // Keep fragmented replies across read timeouts once we can distinguish
 // the OSC introducer from a standalone Escape key.
 func keepPartialInput(b []byte) bool {
-	return bytes.HasPrefix(b, []byte(Paste)) || len(b) >= 2 && bytes.HasPrefix([]byte(statusQuery), b)
+	return bytes.HasPrefix(b, []byte(Paste)) ||
+		len(b) >= 2 && bytes.HasPrefix([]byte(statusQuery), b) ||
+		len(b) < 4096 && bytes.HasPrefix(b, []byte(statusCapabilities))
 }
 
 func decode(b []byte) (string, int) {
