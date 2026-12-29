@@ -96,6 +96,17 @@ func exchange(ctx context.Context, data url.Values) (tokenResponse, error) {
 	return t, err
 }
 
+// OpenAI can finish the browser sign-in and still reject the code exchange with
+// a bare invalid_grant. That commonly means the selected account cannot use
+// ChatGPT plan usage. The same code also covers a used or expired sign-in code.
+func exchangeError(err error) error {
+	var oauth *oauthError
+	if errors.As(err, &oauth) && oauth.Code == "invalid_grant" {
+		return fmt.Errorf("Browser sign-in completed, but OpenAI rejected the token exchange (%w). ChatGPT plan usage needs a Go, Plus, Pro, or Business plan, and a Business workspace must allow plan usage for the app. Retry with an eligible account, or use `gohand auth openai`. If the plan is eligible, run `gohand auth chatgpt` again in case the sign-in code was used or expired", err)
+	}
+	return fmt.Errorf("code exchange failed (%w); run `gohand auth chatgpt` again", err)
+}
+
 func randomString() string {
 	var b [32]byte
 	rand.Read(b[:])
@@ -221,7 +232,7 @@ func Login(ctx context.Context, port int, newAccount bool, open func(string)) (*
 	}
 	token, err := exchange(ctx, url.Values{"grant_type": {"authorization_code"}, "client_id": {issued}, "code": {q.Get("code")}, "code_verifier": {verifier}, "redirect_uri": {redirect}, "resource": {config.OpenAI}})
 	if err != nil {
-		return nil, fmt.Errorf("code exchange failed (%w); run `gohand auth chatgpt` again", err)
+		return nil, exchangeError(err)
 	}
 	c, err := claims(token.IDToken, issued, nonce)
 	if err != nil {
