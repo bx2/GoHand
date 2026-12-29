@@ -130,7 +130,7 @@ func TestNewToolsGroupByDefault(t *testing.T) {
 	u.observe("tool_start", bad)
 	u.observe("tool_end", bad.With(Item{"result": "future_tool: invalid argument"}))
 	got := visibleLines(u.conversation())
-	if !strings.Contains(got, "future_tool ×2") || !strings.Contains(got, "remind_self ×2") || !strings.Contains(got, "invalid argument") || strings.Contains(got, "completed") {
+	if !strings.Contains(got, "future_tool ×2") || !strings.Contains(got, "Cancelled 2 reminders") || !strings.Contains(got, "invalid argument") || strings.Contains(got, "completed") {
 		t.Fatal(got)
 	}
 	u.expanded = true
@@ -228,7 +228,7 @@ func TestMessageToolTree(t *testing.T) {
 		u.frame()
 	}
 	got := visibleLines(u.conversation())
-	if !strings.Contains(got, "├─○ send_message ×2") || !strings.Contains(got, "├─○ send_message(") || !strings.Contains(got, "╰─● send_message(") || !strings.Contains(got, "Resumed a") || strings.Contains(got, "Resumed b") {
+	if !strings.Contains(got, "├─○ Sent 2 messages") || !strings.Contains(got, "├─○ send_message(") || !strings.Contains(got, "╰─● send_message(") || !strings.Contains(got, "Resumed a") || strings.Contains(got, "Resumed b") {
 		t.Fatal(got)
 	}
 }
@@ -282,5 +282,41 @@ func TestStandaloneAgentCompletion(t *testing.T) {
 	u.observe("tool_end", call.With(Item{"result": `[{"id":"a","status":"done","task":"Check files\nReport results","usage":{"input_tokens":6200},"result":"ok"}]`}))
 	if got := frame(); got != " ├─● Waited for agents" || u.outputs.blocks != nil {
 		t.Fatal(got)
+	}
+}
+
+func TestToolGroupLabels(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		args         Item
+		active, done string
+	}{
+		{"list_agents", Item{}, "Listing agents", "Listed agents"},
+		{"send_message", Item{}, "Sending a message", "Sent a message"},
+		{"stop_agent", Item{}, "Stopping an agent", "Stopped an agent"},
+		{"ask_agent", Item{}, "Asking a question", "Asked a question"},
+		{"session_search", Item{}, "Searching session history", "Searched session history"},
+		{"cancel_job", Item{}, "Requesting cancellation of a background job", "Requested cancellation of a background job"},
+		{"remind_self", Item{"key": "test", "after_s": 10, "message": "check"}, "Scheduling a reminder", "Scheduled a reminder"},
+		{"remind_self", Item{"key": "test"}, "Cancelling a reminder", "Cancelled a reminder"},
+		{"end_turn_silently", Item{}, "Ending turn silently", "Ended turn silently"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := screenApp(t)
+			u.cancel = func() {}
+			call := Item{"name": tc.name, "id": "a", "args": tc.args}
+			u.observe("tool_start", call)
+			if got := visibleLines(u.conversation()); got != " ├─● "+tc.active+"…" {
+				t.Fatal(got)
+			}
+			u.observe("tool_end", call.With(Item{"result": "ok"}))
+			if got := visibleLines(u.conversation()); got != " ├─● "+tc.done {
+				t.Fatal(got)
+			}
+			u.key("\x0f")
+			if got := visibleLines(u.conversation()); !strings.Contains(got, tc.name+"(") {
+				t.Fatal(got)
+			}
+		})
 	}
 }

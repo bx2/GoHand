@@ -774,6 +774,59 @@ func classifyAgentResult(name, result string) agentResult {
 	return agentResult{}
 }
 
+// Keep the raw tool name and arguments on the child rows.
+func toolGroupLabel(name string, count, cancellations int, active bool) string {
+	tense := func(done, running string) string {
+		if active {
+			return running
+		}
+		return done
+	}
+	counted := func(verb, single, plural string) string {
+		if count == 1 {
+			return verb + " " + single
+		}
+		return fmt.Sprintf("%s %d %s", verb, count, plural)
+	}
+	var label string
+	switch name {
+	case "spawn_agent":
+		return counted(tense("Spawned", "Spawning"), "1 agent", "agents")
+	case "send_message":
+		return counted(tense("Sent", "Sending"), "a message", "messages")
+	case "stop_agent":
+		return counted(tense("Stopped", "Stopping"), "an agent", "agents")
+	case "ask_agent":
+		return counted(tense("Asked", "Asking"), "a question", "questions")
+	case "list_agents":
+		label = tense("Listed agents", "Listing agents")
+	case "wait_agent":
+		label = tense("Waited for agents", "Waiting for agents")
+	case "wait_event":
+		label = tense("Waited for input", "Waiting for input")
+	case "session_search":
+		label = tense("Searched session history", "Searching session history")
+	case "cancel_job":
+		return counted(tense("Requested cancellation of", "Requesting cancellation of"), "a background job", "background jobs")
+	case "remind_self":
+		verb := tense("Scheduled", "Scheduling")
+		if cancellations == count {
+			verb = tense("Cancelled", "Cancelling")
+		} else if cancellations > 0 {
+			verb = tense("Updated", "Updating")
+		}
+		return counted(verb, "a reminder", "reminders")
+	case "end_turn_silently":
+		label = tense("Ended turn silently", "Ending turn silently")
+	default:
+		label = text(name)
+	}
+	if count > 1 {
+		label += fmt.Sprintf(" ×%d", count)
+	}
+	return label
+}
+
 // Fold consecutive calls of one kind, including across hidden inbox messages
 // on resume. A visible notice still occupies its original place in the log.
 func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
@@ -783,7 +836,7 @@ func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 	open := u.expanded != u.commandToggles[group]
 	var children []commandNode
 	name := events[start].String("name")
-	count := 0
+	count, cancellations := 0, 0
 	active := false
 	pos := start
 	for ; pos < len(events); pos++ {
@@ -811,37 +864,15 @@ func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 				children = append(children, commandNode{pos + 1, i + 1})
 			}
 		}
+		if name == "remind_self" && len(e.Get("args")) == 1 && e.Get("args").String("key") != "" {
+			cancellations++
+		}
 		count++
 	}
 	if count == 0 {
 		return 0
 	}
-	var label string
-	if name == "spawn_agent" {
-		verb, noun := "Spawned", "agents"
-		if active {
-			verb = "Spawning"
-		}
-		if count == 1 {
-			noun = "agent"
-		}
-		label = fmt.Sprintf("%s %d %s", verb, count, noun)
-	} else if name == "wait_agent" || name == "wait_event" {
-		label = "Waited for "
-		if active {
-			label = "Waiting for "
-		}
-		if name == "wait_agent" {
-			label += "agents"
-		} else {
-			label += "input"
-		}
-	} else {
-		label = text(name)
-	}
-	if name != "spawn_agent" && count > 1 {
-		label += fmt.Sprintf(" ×%d", count)
-	}
+	label := toolGroupLabel(name, count, cancellations, active)
 	if active {
 		label += "…"
 	} else {
