@@ -193,11 +193,11 @@ func TestAgentReportTree(t *testing.T) {
 		t.Fatal(folded)
 	}
 	if got := click(3, 0); !strings.HasPrefix(got, ` ├─○ Waited for agents
- │  ├─● Agent a · done · 23 tokens
- │  ╰─● Agent b · done`) || strings.Contains(got, "approved") {
+ │ ├─● Agent a · done · 23 tokens
+ │ ╰─● Agent b · done`) || strings.Contains(got, "approved") {
 		t.Fatal(got)
 	}
-	opened := click(6, 2)
+	opened := click(5, 2)
 	if !strings.Contains(opened, "Task: review B") || !strings.Contains(opened, "Result: approved B") || strings.Contains(opened, "review A") || strings.Count(opened, "review B") != 1 {
 		t.Fatal(opened)
 	}
@@ -222,7 +222,7 @@ func TestMessageToolTree(t *testing.T) {
 		u.observe("tool_end", call.With(Item{"result": "Resumed " + id}))
 	}
 	u.frame()
-	for _, p := range []cell{{0, 3}, {1, 6}} {
+	for _, p := range []cell{{0, 3}, {1, 5}} {
 		mouseAt(u, "down", p.col, p.row)
 		mouseAt(u, "up", p.col, p.row)
 		u.frame()

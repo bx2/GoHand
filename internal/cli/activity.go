@@ -429,9 +429,10 @@ type commandDetail struct {
 }
 
 func (t *timeline) childBranch(node commandNode, open, last bool) (lead, stem string) {
-	lead, stem = rest+"├─", rest+"│  "
+	const base = pipe + " "
+	lead, stem = base+"├─", base+"│ "
 	if last {
-		lead, stem = rest+"╰─", rest+"   "
+		lead, stem = base+"╰─", base+"  "
 	}
 	return lead + t.markCommand(node, open), stem
 }
@@ -950,7 +951,7 @@ func (u *app) agentChild(t *timeline, node commandNode, links commandLinks, last
 		t.outputLine(rule+lead+dim, text(name+"("+args+")"), t.width-ansi.StringWidth(lead))
 		return
 	}
-	u.outputs.agentDetail(t, name, args, lead, stem+" ")
+	u.outputs.agentDetail(t, name, args, lead, stem+"  ")
 	result := "running"
 	if i, ok := links.results[pos]; ok {
 		result = u.log[i].String("result")

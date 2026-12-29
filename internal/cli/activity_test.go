@@ -310,7 +310,7 @@ func TestClickCommandSummary(t *testing.T) {
 	check(false, false, false)
 	click(3, 0)
 	check(true, false, false)
-	click(6, 1)
+	click(5, 1)
 	check(true, true, false)
 	click(7, 0)
 	check(false, false, false)
@@ -385,16 +385,16 @@ func TestParallelCommandTree(t *testing.T) {
 	u.observe("tool_start", Item{"name": "parallel", "id": "batch", "args": Item{"commands": []Item{{"command": "one"}, {"command": "two"}, {"command": "three"}}}})
 	u.observe("tool_end", Item{"id": "batch", "results": []Item{{"result": "first\n[exit 0, 0.1s]"}, {"result": "second\n[exit 0, 0.2s]"}, {"result": "third\n[exit 0, 0.3s]"}}})
 	u.frame()
-	for _, p := range []cell{{0, 3}, {2, 6}} {
+	for _, p := range []cell{{0, 3}, {2, 5}} {
 		mouseAt(u, "down", p.col, p.row)
 		mouseAt(u, "up", p.col, p.row)
 		u.frame()
 	}
 	got := visibleLines(u.conversation())
-	if !strings.HasPrefix(got, " ├─○ Ran 3 shell commands\n │  ├─● $ one") || !strings.Contains(got, ` │  ├─○ $ two
- │  │  │  second
- │  │  ╰─ exit 0 · 0.2s
- │  ╰─● $ three`) || strings.Contains(got, "first") || strings.Contains(got, "third") {
+	if !strings.HasPrefix(got, " ├─○ Ran 3 shell commands\n │ ├─● $ one") || !strings.Contains(got, ` │ ├─○ $ two
+ │ │ │  second
+ │ │ ╰─ exit 0 · 0.2s
+ │ ╰─● $ three`) || strings.Contains(got, "first") || strings.Contains(got, "third") {
 		t.Fatal(got)
 	}
 }

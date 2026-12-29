@@ -36,7 +36,7 @@ func TestParallelCommandSummary(t *testing.T) {
 	}
 	u.expanded = true
 	got := visibleLines(u.conversation())
-	if strings.Count(got, " │  ├─○ $ ") != 4 || !strings.Contains(got, " │  ╰─○ $ git status") || strings.Contains(got, "Read another file") {
+	if strings.Count(got, " │ ├─○ $ ") != 4 || !strings.Contains(got, " │ ╰─○ $ git status") || strings.Contains(got, "Read another file") {
 		t.Fatal(got)
 	}
 	for _, part := range []string{"$ cat a", "first", "$ head b", "second", "$ ls -la", "listing", "$ go test ./...", "pass", "$ git status", "clean"} {
