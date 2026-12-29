@@ -133,6 +133,11 @@ func TestScheduledReminderIndicator(t *testing.T) {
 	if got := view(); !strings.Contains(got, " ● Scheduled reminders  2 pending · next Jan 2 14:17:53 local") || strings.Contains(got, "private") || u.activityRow >= 0 {
 		t.Fatal(got)
 	}
+	u.remindersPaused = true
+	if got := view(); !strings.Contains(got, "2 pending · paused") {
+		t.Fatal(got)
+	}
+	u.remindersPaused = false
 	u.cancel = func() {}
 	u.activity, u.tail = "Running", "first\nlast"
 	u.screen.Height = 8
@@ -141,6 +146,15 @@ func TestScheduledReminderIndicator(t *testing.T) {
 	if got := view(); !strings.Contains(got, "Running…") || !strings.Contains(got, "Background jobs") || !strings.Contains(got, "Scheduled reminders  1 pending") {
 		t.Fatal(got)
 	}
+	u.screen.Height = 7
+	if got := view(); !strings.Contains(got, "Running…") || !strings.Contains(got, "Background jobs") || strings.Contains(got, "Scheduled reminders") {
+		t.Fatal(got)
+	}
+	u.screen.Height = 6
+	if got := view(); !strings.Contains(got, "Background jobs") || strings.Contains(got, "Scheduled reminders") {
+		t.Fatal(got)
+	}
+	u.screen.Height = 8
 	u.observe("reminders", Item{"pending": []session.Reminder(nil)})
 	if got := view(); strings.Contains(got, "Scheduled reminders") || !strings.Contains(got, "Background jobs") {
 		t.Fatal(got)
