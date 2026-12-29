@@ -106,14 +106,12 @@ func (u *app) pendingMessages(yield func(queuedMessage) bool) {
 }
 
 func (u *app) nextTurn() {
-	for len(u.turns) > 0 && !u.turnsPaused && !u.busy() && !u.quitting {
-		q := u.turns[0]
-		u.turns = slices.Delete(u.turns, 0, 1)
-		if preparingImages(q.Images) || u.finalizeQueuedImages(&q) {
-			u.sendMessage(q.Draft, q.Message)
-			return
-		}
+	if len(u.turns) == 0 || u.turnsPaused || u.busy() || u.quitting {
+		return
 	}
+	q := u.turns[0]
+	u.turns = slices.Delete(u.turns, 0, 1)
+	u.sendMessage(q.Draft, q.Message)
 }
 
 func (u *app) settleQueue(action queueAction) {

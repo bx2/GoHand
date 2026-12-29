@@ -195,7 +195,10 @@ func (u *app) appendProgress(rows []string, now time.Time) []string {
 		} else if i >= len(u.queued) {
 			note = " · queued turn"
 			if u.turnsPaused {
-				note = " · paused · alt+enter resumes"
+				note = " · paused"
+				if !u.busy() && u.editor.Text == "" {
+					note += " · alt+enter resumes"
+				}
 			}
 		}
 		if !v.Forwarded && i == len(u.queued)+len(u.turns)-1 && ansi.StringWidth(first+note)+26 <= w {

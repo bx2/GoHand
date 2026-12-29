@@ -148,6 +148,17 @@ func (u *app) finishImage(job *imageUpload, url string, err error) {
 		}
 	}
 	u.resizeNext()
+	// Future turns may stay paused indefinitely. Resolve failed pastes and
+	// report excess attachments here, without forwarding to the agent.
+	for i := len(u.turns) - 1; i >= 0; i-- {
+		q := &u.turns[i]
+		if !preparingImages(q.Images) && !u.finalizeQueuedImages(q) {
+			u.turns = slices.Delete(u.turns, i, i+1)
+		}
+	}
+	if len(u.turns) == 0 {
+		u.turnsPaused = false
+	}
 	u.dispatchReady()
 }
 
@@ -304,6 +315,9 @@ func (u *app) removeHistory(i int) {
 
 // A submitted paste can fail while blocked behind a different prompt.
 func (u *app) finalizeQueuedImages(q *queuedMessage) bool {
+	if readyCount(q.Images) > maxAttachments {
+		u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
+	}
 	before := q.Images
 	send := finalizeImages(&q.Message, &q.Draft)
 	if len(before) != len(q.Images) {
@@ -356,9 +370,6 @@ func (u *app) dispatchReady() {
 		}
 		if preparingImages(q.Images) {
 			break
-		}
-		if readyCount(q.Images) > maxAttachments {
-			u.show(fmt.Sprintf("Only %d images can be attached per message.", maxAttachments))
 		}
 		if u.finalizeQueuedImages(q) {
 			q.QueuedInput = u.a.Queue(q.Message)

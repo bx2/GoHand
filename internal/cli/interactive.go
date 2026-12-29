@@ -472,7 +472,7 @@ func (u *app) startReminders() bool {
 	// Only the idle UI owns the agent. RunTurn rechecks the deadline under
 	// the writer lock, in case another terminal already handled it.
 	if u.busy() || u.a == nil || u.quitting || u.ctx.Err() != nil || u.remindersPaused || u.levelSave != nil ||
-		u.panel != nil || u.view != nil || u.searching || time.Now().Before(u.reminderRetry) || len(u.queued) != 0 || len(u.turns) != 0 {
+		u.panel != nil || u.view != nil || u.searching || time.Now().Before(u.reminderRetry) || len(u.queued) != 0 {
 		return false
 	}
 	if !u.a.Session.State.Due(time.Now()) {

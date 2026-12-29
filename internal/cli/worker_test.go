@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,4 +128,56 @@ func TestClearDraftWhileBusy(t *testing.T) {
 		t.Fatal("did not quit")
 	}
 	nextUploadEvent(t, u).done()
+}
+
+func TestPausedQueueAllowsReminders(t *testing.T) {
+	u := reminderApp(t, "http://127.0.0.1:1")
+	u.turns = []queuedMessage{{Draft: "later"}}
+	u.turnsPaused = true
+	u.screen.Width = 90
+	hint := func() bool { return strings.Contains(strings.Join(u.progress(time.Now()), " "), "alt+enter resumes") }
+	if !hint() {
+		t.Fatal("missing resume shortcut")
+	}
+	u.editor.Set("draft")
+	if hint() || !u.startReminders() {
+		t.Fatal("draft hid reminder or advertised resume")
+	}
+	u.editor.Set("")
+	if hint() {
+		t.Fatal("cannot resume during reminder")
+	}
+	finishImageTurn(t, u)
+	if !u.turnsPaused || len(u.turns) != 1 {
+		t.Fatal("reminder disturbed paused queue")
+	}
+}
+
+func TestFutureTurnUploads(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		u := sessionApp(t, "http://127.0.0.1:1")
+		u.cancel = func() {}
+		data := previewPNG(t, 2304, 30)
+		count := maxAttachments + 1
+		if broken {
+			data = data[:33]
+			count = 1
+		}
+		for range count {
+			u.addImage(data)
+		}
+		u.key(termui.AltEnter)
+		u.cancel = nil
+		u.turnsPaused = true
+		for range count {
+			nextUploadEvent(t, u).done()
+		}
+		if broken {
+			if len(u.turns) != 0 || u.turnsPaused {
+				t.Fatal("failed image left a paused turn")
+			}
+		} else if len(u.turns) != 1 || len(u.turns[0].Images) != maxAttachments || !strings.Contains(u.flash, "Only 8 images") {
+			t.Fatal("missing attachment limit", u.flash)
+		}
+	}
 }
