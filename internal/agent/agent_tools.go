@@ -136,7 +136,11 @@ func (a *Agent) send(ctx context.Context, from, id, message string) string {
 			text = "[agent] " + obj.Compact(Item{"from": from, "message": message})
 		}
 		incoming := j.worker.route(from, "send_message", Item{"standby": true})
-		j.start(Turn{Message: Message{Text: text}, incoming: incoming, InitialContext: j.worker.initial, HeadlessTask: true})
+		msg := Message{Text: text}
+		if from == "user" {
+			msg.SubmittedAt = incoming.queued
+		}
+		j.start(Turn{Message: msg, incoming: incoming, InitialContext: j.worker.initial, HeadlessTask: true})
 		return "Started " + id
 	}
 	j.worker.post(from, Item{"message": message}, nil)

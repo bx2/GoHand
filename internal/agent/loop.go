@@ -37,7 +37,8 @@ func (a *Agent) status() string {
 	if m.MissingCache {
 		cached = "unknown"
 	}
-	return fmt.Sprintf("[harness] turn %d | context %s%s tokens | total in %s (cached %s) out %s%s | %.1f min elapsed", m.Turn, Number(m.Context), window, Number(m.Input), cached, Number(m.Output), cost, time.Since(a.Session.Created).Minutes())
+	now := time.Now()
+	return fmt.Sprintf("[harness] turn %d | context %s%s tokens | total in %s (cached %s) out %s%s | %.1f min elapsed | %s", m.Turn, Number(m.Context), window, Number(m.Input), cached, Number(m.Output), cost, now.Sub(a.Session.Created).Minutes(), now.Format(time.RFC3339))
 }
 
 // An explicit zero is a measurement. Missing, null or malformed usage
@@ -212,7 +213,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 				a.appendContext(msg.Text, msg.Shell)
 				a.received(msg.incoming, "context")
 			} else {
-				a.add(prompt{Message: msg.Message, input: msg.Text, queueID: msg.ID})
+				a.add(prompt{Message: msg.Message, input: msg.ModelText(), queueID: msg.ID})
 			}
 		}
 		a.syncWorkers()

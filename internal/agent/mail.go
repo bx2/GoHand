@@ -2,6 +2,7 @@ package agent
 
 import (
 	"slices"
+	"time"
 
 	"gohand/internal/obj"
 )
@@ -16,6 +17,9 @@ type agentMail struct {
 }
 
 func (a *Agent) post(from string, body Item, completion *agentRun) {
+	if from == "user" {
+		body = body.With(Item{"sent_at": time.Now().Format(time.RFC3339)})
+	}
 	text := "[agent] " + obj.Compact(body.With(Item{"from": from}))
 	kind := "send_message"
 	var extra Item

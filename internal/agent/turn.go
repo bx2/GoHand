@@ -22,6 +22,20 @@ type Turn struct {
 	HeadlessTask   bool // only a new -p task ends in "done" rather than "replied"
 }
 
+func (m *Message) stamp() {
+	if m.SubmittedAt.IsZero() {
+		m.SubmittedAt = time.Now()
+	}
+}
+
+// ModelText keeps generated metadata out of drafts and prompt history.
+func (m Message) ModelText() string {
+	if m.SubmittedAt.IsZero() {
+		return m.Text
+	}
+	return "[sent " + m.SubmittedAt.Format(time.RFC3339) + "]\n" + m.Text
+}
+
 // Submit a plain prompt without adding environment instructions.
 func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcome {
 	return a.RunTurn(ctx, Turn{Message: m, HeadlessTask: headlessTask})
@@ -29,6 +43,9 @@ func (a *Agent) Submit(ctx context.Context, m Message, headlessTask bool) Outcom
 
 // RunTurn refreshes before deciding which context to send.
 func (a *Agent) RunTurn(ctx context.Context, turn Turn) Outcome {
+	if a.self == nil && !turn.Reminders {
+		turn.stamp()
+	}
 	var result Outcome
 	err := a.withWriter(func() error {
 		result = a.submit(ctx, turn)
@@ -81,7 +98,7 @@ func (a *Agent) recordPrompt(p prompt, steered bool) {
 }
 
 func (a *Agent) beginTurn(t Turn) error {
-	p := prompt{Message: t.Message, input: t.Text}
+	p := prompt{Message: t.Message, input: t.ModelText()}
 	first := a.First()
 	var initial string
 	var err error
@@ -98,9 +115,9 @@ func (a *Agent) beginTurn(t Turn) error {
 		}
 	}
 	if !first {
-		p.input = t.ResumeContext + t.Text
+		p.input = t.ResumeContext + p.input
 	} else if t.InitialContext != nil {
-		p.input = initial + t.Text
+		p.input = initial + p.input
 		p.Text = strings.TrimSuffix(t.Text, "\n")
 	}
 	// Parent mail accumulated between turns predates the new prompt. A

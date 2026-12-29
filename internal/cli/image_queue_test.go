@@ -47,7 +47,7 @@ func finishImageTurn(t *testing.T, u *app) {
 func checkImages(t *testing.T, msg Item, caption string, images ...[]byte) {
 	t.Helper()
 	parts := msg.Objects("content")
-	if msg["role"] != "user" || msg["type"] != "message" || len(parts) != 1+len(images) || parts[0]["type"] != "input_text" || parts[0]["text"] != caption {
+	if msg["role"] != "user" || msg["type"] != "message" || len(parts) != 1+len(images) || parts[0]["type"] != "input_text" || parts[0]["text"] != caption && sentBody(t, parts[0].String("text")) != caption {
 		t.Errorf("wrong message for %q: role=%v parts=%d text=%q", caption, msg["role"], len(parts), model.Text(msg["content"]))
 		return
 	}
@@ -266,7 +266,7 @@ func TestImageSteer(t *testing.T) {
 			}
 			found = 0
 			for _, m := range model.Outgoing(u.c.Provider, u.s.Path, transcript.Objects("items")) {
-				if model.Text(m["content"]) == draft {
+				if strings.HasSuffix(model.Text(m["content"]), "]\n"+draft) {
 					found++
 					checkImages(t, m, draft, wide, tall)
 				}

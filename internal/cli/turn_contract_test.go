@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gohand/internal/config"
 	"gohand/internal/files"
@@ -83,6 +84,9 @@ func TestHeadlessTaskMatchesFirstRequest(t *testing.T) {
 				got = append(got, model.Text(m["content"]))
 			}
 		}
+		if len(got) == 2 {
+			got[1] = sentBody(t, got[1])
+		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("got model input %q, want %q", got, want)
 		}
@@ -90,4 +94,16 @@ func TestHeadlessTaskMatchesFirstRequest(t *testing.T) {
 	if !slices.Equal(s.Prompts(), []string{"first task", "second task"}) || files.Text(s.File("task.md")) != task {
 		t.Fatal("headless resume changed task.md or leaked instructions to history", s.Prompts())
 	}
+}
+
+func sentBody(t *testing.T, input string) string {
+	t.Helper()
+	stamp, text, ok := strings.Cut(input, "]\n")
+	if !ok || !strings.HasPrefix(stamp, "[sent ") {
+		t.Fatalf("missing submission time: %q", input)
+	}
+	if _, err := time.Parse(time.RFC3339, strings.TrimPrefix(stamp, "[sent ")); err != nil {
+		t.Fatal(err)
+	}
+	return text
 }

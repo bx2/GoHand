@@ -36,6 +36,10 @@ func teamProvider(t *testing.T, a *Agent, respond func(context.Context, Item, st
 		}
 		input := body.Objects("input")
 		task := model.Text(input[0]["content"])
+		if prefix, stamped, ok := strings.Cut(task, "[sent "); ok {
+			_, text, _ := strings.Cut(stamped, "]\n")
+			task = prefix + text
+		}
 		results := map[string]string{}
 		for _, it := range input {
 			if id := model.AnswerID(it); id != "" {

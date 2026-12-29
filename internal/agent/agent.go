@@ -61,8 +61,9 @@ func sessionPrompt(c config.Config, interactive bool) (string, error) {
 }
 
 type Message struct {
-	Text   string
-	Images []Item
+	SubmittedAt time.Time // Set before queueing, even when waiting for uploads.
+	Text        string
+	Images      []Item
 }
 type Outcome struct{ Status, Summary string }
 
