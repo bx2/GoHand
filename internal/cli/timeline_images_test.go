@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"gohand/internal/config"
 	"gohand/internal/model"
 	"gohand/internal/termui"
@@ -42,7 +44,7 @@ func TestTimelineImagesSendAndResume(t *testing.T) {
 			t.Fatal("identical attachments did not get separate placements", u.placements)
 		}
 		p, q := u.placements[0], u.placements[1]
-		if p.X != 3 || p.X+p.Columns >= q.X || p.Y != q.Y || p.Y < 1 || !strings.Contains(rows[p.Y-1], "compare [Image #1] [Image #2]") || p.Y+p.Rows > u.viewport || x != 2 || y != u.screen.Height-3 {
+		if p.X != 3 || p.X+p.Columns >= q.X || p.Y != q.Y || p.Y < 1 || !strings.Contains(ansi.Strip(rows[p.Y-1]), "compare [Image #1] [Image #2]") || p.Y+p.Rows > u.viewport || x != 2 || y != u.screen.Height-3 {
 			t.Fatalf("unexpected placement %+v %+v in %s", p, q, visibleLines(rows))
 		}
 		if strings.Contains(strings.Join(rows, ""), "\x1b_G") {

@@ -373,3 +373,43 @@ func BenchmarkDraftRedraw(b *testing.B) {
 		u.draftRows(12)
 	}
 }
+
+func TestInlineReferences(t *testing.T) {
+	u := screenApp(t)
+	const body = "see [Image #1] [A07v2][A07/v2] [A07] [other] [A07v0] [Image #"
+	u.editor.Set(body)
+	draft, x, y := u.draftRows(3)
+	u.push("user", body)
+	sent := u.conversation()
+	if x != 2+len(body) || y != 0 || visibleLines(draft) != "› "+body || visibleLines(sent) != " › "+body {
+		t.Fatalf("cursor %d,%d, draft %q, sent %q", x, y, draft, sent)
+	}
+	for _, row := range []string{draft[0], sent[0]} {
+		for _, ref := range []string{"[Image #1]", "[A07v2]", "[A07/v2]", "[A07]"} {
+			if !strings.Contains(row, accent+ref+"\x1b[39m") {
+				t.Errorf("missing highlight for %s in %q", ref, row)
+			}
+		}
+		if strings.Count(row, accent+"[") != 4 {
+			t.Error(row)
+		}
+	}
+}
+
+func TestWrappedInlineReferences(t *testing.T) {
+	u := screenApp(t)
+	u.screen.Width = 8
+	u.editor.Set("界\n[Image #1]!")
+	rows, x, y := u.draftRows(1)
+	if x != 7 || y != 0 || !strings.Contains(rows[0], accent+" #1]"+"\x1b[39m!") {
+		t.Fatalf("cursor %d,%d: %q", x, y, rows)
+	}
+	tl := timeline{width: 9}
+	tl.message("[Image #1]!", true)
+	if len(tl.rows) != 2 || !strings.Contains(tl.rows[0], accent+"[Image") || !strings.Contains(tl.rows[1], accent+"#1]"+"\x1b[39m!") {
+		t.Fatalf("%q", tl.rows)
+	}
+	if tl.runs[0].text+tl.runs[1].before+tl.runs[1].text != "[Image #1]!" {
+		t.Fatal(tl.runs)
+	}
+}
