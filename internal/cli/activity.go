@@ -461,18 +461,26 @@ type commandLinks struct {
 func linkCommands(events []Item, outcomes map[agentBlock]agentResult) commandLinks {
 	links := commandLinks{results: make(map[int]int), pending: make(map[string]int)}
 	// Progress notifications can arrive on either side of the wait result.
+	// A resumed agent can have the same task and rounded token label.
+	// Consume at most one notification per report using the exact counters.
 	type completion struct {
-		turn int
-		line string
+		turn                 int
+		id, status, task     string
+		calls, input, output int
 	}
-	notices := make(map[int]completion)
-	reported := make(map[completion]bool)
 	turn := 0
+	completionOf := func(d Item) completion {
+		usage := d.Get("usage")
+		return completion{turn, d.String("id"), d.String("status"), d.String("task"), usage.Int("model_calls"), usage.Int("input_tokens"), usage.Int("output_tokens")}
+	}
+	notices := make(map[completion][]int)
+	reported := make(map[completion]int)
 	for i, e := range events {
 		switch e.String("type") {
 		case "notice":
-			if e.Bool("agent_completion") {
-				notices[i] = completion{turn, e.String("text")}
+			if d := e.Get("agent_completion"); d != nil {
+				key := completionOf(d)
+				notices[key] = append(notices[key], i)
 			}
 		case "tool_call":
 			if shellTool(e.String("name")) || (outcomes != nil && e.String("id") != "") {
@@ -509,7 +517,7 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentResult) commandLin
 						}
 						links.reports[call] = result.reports
 						for _, report := range result.reports {
-							reported[completion{turn, agentLine(report)}] = true
+							reported[completionOf(report)]++
 						}
 					}
 				}
@@ -525,8 +533,8 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentResult) commandLin
 			clear(links.pending)
 		}
 	}
-	for pos, key := range notices {
-		if reported[key] {
+	for key, positions := range notices {
+		for _, pos := range positions[max(0, len(positions)-reported[key]):] {
 			if links.hidden == nil {
 				links.hidden = make(map[int]bool)
 			}

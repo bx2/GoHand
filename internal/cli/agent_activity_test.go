@@ -232,3 +232,20 @@ func TestMessageToolTree(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWaitMatchesOneExactCompletion(t *testing.T) {
+	u := screenApp(t)
+	call := Item{"name": "wait_agent", "id": "wait"}
+	u.observe("tool_start", call)
+	for _, tokens := range []int{99901, 99901, 99902} {
+		u.observe("agent_progress", Item{"id": "a", "status": "done", "task": "same task", "usage": Item{"input_tokens": tokens}})
+	}
+	u.observe("tool_end", call.With(Item{"result": `[{"id":"a","status":"done","task":"same task","usage":{"input_tokens":99901}}]`}))
+	links := linkCommands(u.log, make(map[agentBlock]agentResult))
+	if len(links.hidden) != 1 || links.hidden[3] {
+		t.Fatalf("wrong completions hidden: %v", links.hidden)
+	}
+	if got := visibleLines(u.conversation()); strings.Count(got, "same task") != 2 {
+		t.Fatal(got)
+	}
+}
