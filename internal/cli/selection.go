@@ -66,6 +66,7 @@ type selection struct {
 	edge            int
 	nextScroll      time.Time
 	image           *previewImage
+	command         int // log position + 1 while a summary is pressed
 }
 
 func (s *selection) clear() {
@@ -298,6 +299,19 @@ func selectionLine(line string, runs textRuns, a, b cell) string {
 	return out.String()
 }
 
+func (u *app) commandAt(x, y int) int {
+	s := &u.selection
+	row := s.top + y
+	t := &u.layoutCache.frame
+	if u.searching || u.expanded || row >= s.end || x < 4 {
+		return 0
+	}
+	if pos, ok := t.commandRows[row]; ok && x < ansi.StringWidth(t.rows[row]) {
+		return pos + 1
+	}
+	return 0
+}
+
 func (u *app) mouse(k string) {
 	if !u.screen.Mouse || u.panel != nil {
 		return
@@ -319,6 +333,8 @@ func (u *app) mouse(k string) {
 		return
 	}
 	u.hover = nil
+	command := s.command
+	s.command = 0
 	pressed := s.image
 	s.image = nil
 	now := time.Now()
@@ -359,9 +375,25 @@ func (u *app) mouse(k string) {
 				return
 			}
 			s.press(x, y, now)
-			if image := u.imageAt(x, y); image != nil {
+			if id := u.commandAt(x, y); id != 0 {
+				s.last, s.command = cell{y, x}, id
+			} else if image := u.imageAt(x, y); image != nil {
 				s.last, s.image = cell{y, x}, image
 			}
+			return
+		}
+		if command != 0 && strings.HasSuffix(k, "m") && s.last == (cell{y, x}) && u.commandAt(x, y) == command {
+			pos := command - 1
+			if u.openCommands[pos] {
+				delete(u.openCommands, pos)
+			} else {
+				if u.openCommands == nil {
+					u.openCommands = make(map[int]bool)
+				}
+				u.openCommands[pos] = true
+			}
+			u.commandAnchor = s.top + y + 1
+			u.layoutCache = layoutCache{}
 			return
 		}
 		if pressed != nil && strings.HasSuffix(k, "m") && s.last == (cell{y, x}) && u.imageAt(x, y) == pressed {

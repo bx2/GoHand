@@ -433,11 +433,15 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentOutcome) commandLi
 }
 
 // Fold adjacent shell calls together, counting each command inside a batch.
-func (t *timeline) commands(events []Item, start int, links commandLinks, expanded bool, tail string, cache map[string]int) int {
+func (t *timeline) commands(events []Item, start int, links commandLinks, expanded, open bool, tail string, cache map[string]int) int {
 	var counts [len(kinds)]int
 	n, failed := 0, 0
 	running, stopped := false, false
-	failures := timeline{width: t.width}
+	// Locally opened groups keep their clickable summary above the details.
+	details := t
+	if !expanded {
+		details = &timeline{width: t.width, outputs: t.outputs, inTurn: t.inTurn}
+	}
 	for start+n < len(events) {
 		pos := start + n
 		call := events[pos]
@@ -505,8 +509,8 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 				if !ok {
 					meta = bad + text(state)
 					failed++
-					if !expanded && failed <= 3 {
-						failures.failure(command, body, state)
+					if !expanded && !open && failed <= 3 {
+						details.failure(command, body, state)
 					}
 				}
 			} else if pending && active == pos {
@@ -518,11 +522,11 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 			} else {
 				stopped = true
 			}
-			if expanded {
+			if expanded || open {
 				if n > 0 || i > 0 {
-					t.gap("tool")
+					details.gap("tool")
 				}
-				t.expandedCommand(command, body, meta, done)
+				details.expandedCommand(command, body, meta, done)
 			}
 		}
 		n += used
@@ -560,10 +564,17 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 	if stopped {
 		title += dim + " · stopped"
 	}
+	first := len(t.rows)
 	t.gutter(rule+branch+reset, rule+rest+reset, title)
-	t.runs.appendAt(failures.runs, len(t.rows), 0)
-	t.rows = append(t.rows, failures.rows...)
-	if failed > 3 {
+	if t.commandRows == nil {
+		t.commandRows = make(map[int]int)
+	}
+	for row := first; row < len(t.rows); row++ {
+		t.commandRows[row] = start
+	}
+	t.runs.appendAt(details.runs, len(t.rows), 0)
+	t.rows = append(t.rows, details.rows...)
+	if !open && failed > 3 {
 		t.gutter(rule+indent, rule+indent, dim+fmt.Sprintf("… and %d more failed (ctrl+o for every command)", failed-3))
 	}
 	return n

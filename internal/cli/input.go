@@ -183,6 +183,8 @@ func (u *app) key(k string) {
 		return
 	case "\x0f":
 		u.expanded = !u.expanded
+		u.openCommands = nil
+		u.commandAnchor = 0
 		u.scroll = 0
 		if u.expanded {
 			u.show("Showing every command and its output · ctrl+o to fold")
