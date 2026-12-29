@@ -189,7 +189,7 @@ func TestAgentReportTree(t *testing.T) {
 	frame := func() string { u.frame(); return visibleLines(u.conversation()) }
 	click := func(x, y int) string { mouseAt(u, "down", x, y); mouseAt(u, "up", x, y); return frame() }
 	folded := frame()
-	if !strings.HasPrefix(folded, " ├─● Waited for agents") || strings.Contains(folded, "review") || !strings.Contains(folded, "unrelated") {
+	if !strings.HasPrefix(folded, " ├─● Waited for agents") || strings.Contains(folded, "review") || !strings.Contains(folded, "├─● Agent other · done") || strings.Contains(folded, "unrelated") {
 		t.Fatal(folded)
 	}
 	if got := click(3, 0); !strings.HasPrefix(got, ` ├─○ Waited for agents
@@ -245,7 +245,36 @@ func TestWaitMatchesOneExactCompletion(t *testing.T) {
 	if len(links.hidden) != 1 || links.hidden[3] {
 		t.Fatalf("wrong completions hidden: %v", links.hidden)
 	}
-	if got := visibleLines(u.conversation()); strings.Count(got, "same task") != 2 {
+	if got := visibleLines(u.conversation()); strings.Count(got, "├─● Agent a · done") != 2 {
+		t.Fatal(got)
+	}
+}
+
+func TestStandaloneAgentCompletion(t *testing.T) {
+	u, _ := mouseApp(t)
+	u.observe("agent_progress", Item{"id": "a", "status": "done", "task": "Check files\nReport results", "usage": Item{"input_tokens": 6200}})
+	frame := func() string { u.frame(); return visibleLines(u.conversation()) }
+	folded := " ├─● Agent a · done · 6.2K tokens"
+	opened := " ├─○ Agent a · done · 6.2K tokens\n │  ╰─ Task: Check files\n │     Report results"
+	if got := frame(); got != folded {
+		t.Fatal(got)
+	}
+	for _, want := range []string{opened, folded} {
+		mouseAt(u, "down", 3, 0)
+		mouseAt(u, "up", 3, 0)
+		if got := frame(); got != want {
+			t.Fatal(got)
+		}
+	}
+	u.key("\x0f")
+	if got := frame(); got != opened {
+		t.Fatal(got)
+	}
+	u.key("\x0f")
+	call := Item{"name": "wait_agent", "id": "w"}
+	u.observe("tool_start", call)
+	u.observe("tool_end", call.With(Item{"result": `[{"id":"a","status":"done","task":"Check files\nReport results","usage":{"input_tokens":6200},"result":"ok"}]`}))
+	if got := frame(); got != " ├─● Waited for agents" {
 		t.Fatal(got)
 	}
 }

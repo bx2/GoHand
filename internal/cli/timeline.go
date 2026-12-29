@@ -513,8 +513,21 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 				t.content("  "+bad, "  "+bad, text(body))
 			}
 		case "notice":
-			if !links.hidden[pos] {
+			if links.hidden[pos] {
+				continue
+			}
+			completion := e.Get("agent_completion")
+			task := text(completion.String("task"))
+			if strings.TrimSpace(task) == "" {
 				t.note(body, dim)
+				continue
+			}
+			t.gap("notice")
+			node := commandNode{call: pos + 1}
+			open := u.expanded != u.commandToggles[node]
+			t.groupBranch(node, open, dim+text(agentHeading(completion)))
+			if open {
+				t.content(rule+rest+"╰─ "+dim, rule+rest+"   "+dim, "Task: "+task)
 			}
 		}
 	}
