@@ -129,3 +129,29 @@ func TestOversizedDraftHistory(t *testing.T) {
 		t.Fatal("undo skipped over an evicted draft")
 	}
 }
+
+func TestTerminalStatus(t *testing.T) {
+	var screen Terminal
+	working := func() string { return screen.setStatus("G ● Review\a\x1b\u009c\nnotes", "working", "") }
+	if got := working(); got != "" {
+		t.Fatalf("redirected: %q", got)
+	}
+	screen.tty = true
+	first := working()
+	if first != "\x1b[22;0t\x1b]0;G ● Review notes\a\x1b]7501;state=working:app=gohand\a" || working() != "" {
+		t.Fatalf("initial: %q", first)
+	}
+	if got := screen.setStatus("G ○ Review notes", "working", ""); got != "\x1b]0;G ○ Review notes\a" {
+		t.Fatalf("pulse: %q", got)
+	}
+	screen.setStatus("G ! Review notes", "blocked", "question")
+	if got := screen.setStatus("G ! Review notes", "blocked", "auth"); got != "\x1b]7501;state=blocked:app=gohand:kind=auth\a" {
+		t.Fatalf("auth: %q", got)
+	}
+	if got := screen.clearStatus(); got != "\x1b]7501;state=clear\a\x1b[23;0t" || screen.clearStatus() != "" {
+		t.Fatalf("close: %q", got)
+	}
+	if got := working(); got != first {
+		t.Fatalf("after editor: %q", got)
+	}
+}

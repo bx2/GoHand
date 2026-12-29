@@ -53,7 +53,8 @@ type app struct {
 	streamed                  int
 	replyBuffer, reasonBuffer strings.Builder
 	headingDone               bool
-	titling                   string
+	titling, generatedTitle   string
+	outcome                   string
 	signIn                    string
 	estimate                  int
 	viewport, bodyLines       int
@@ -213,6 +214,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
 	u.a, u.s = a, a.Session
+	u.outcome = ""
 	u.remindersPaused = false
 	u.reminderRetry = time.Time{}
 	u.useModel(c)
@@ -362,6 +364,9 @@ func (u *app) run() {
 		if u.scrollSelection(time.Now()) {
 			dirty = true
 		}
+		if dirty || u.busy() || len(u.agents)+len(u.jobs) > 0 {
+			u.screen.Status(u.terminalStatus(time.Now()))
+		}
 		if dirty {
 			u.rows, x, y = u.frame()
 		} else if (u.activityRow >= 0 || u.jobsRow >= 0) && accent != "" {
@@ -498,6 +503,7 @@ func (u *app) runTurn(turn agent.Turn) {
 			case result.OK():
 				u.autoTitle()
 				u.push("receipt", "Worked for "+elapsed(took))
+				u.outcome = "done"
 			case result.Status == "interrupted":
 				if u.live != "" {
 					u.push("assistant", u.live)
@@ -505,8 +511,10 @@ func (u *app) runTurn(turn agent.Turn) {
 					u.live = ""
 				}
 				u.push("interrupt", "Interrupted · tell the model what to do instead")
+				u.outcome = ""
 			default:
 				u.push("error", result.Summary)
+				u.outcome = "error"
 			}
 			if took >= 30*time.Second && u.opts.settings["notify"] != "off" {
 				if runtime.GOOS == "darwin" && u.opts.settings["notify"] == "system" {
@@ -800,12 +808,22 @@ func (u *app) autoTitle() {
 		return
 	}
 	s, generate := u.s, u.a.TitleRequest()
-	u.titling = s.ID
+	u.titling, u.generatedTitle = s.ID, ""
 	go func() {
 		ctx, cancel := context.WithTimeout(u.ctx, 60*time.Second)
 		defer cancel()
 		if title := generate(ctx); title != "" {
-			s.Append("auto_title", Item{"title": title})
+			if err := s.Append("auto_title", Item{"title": title}); err != nil {
+				return
+			}
+			select {
+			case u.events <- event{done: func() {
+				if u.titling == s.ID {
+					u.generatedTitle = title
+				}
+			}}:
+			case <-u.ctx.Done():
+			}
 		}
 	}()
 }
