@@ -130,7 +130,7 @@ func TestLoginExchangeError(t *testing.T) {
 		code string
 		want []string
 	}{
-		{"invalid_grant", []string{"invalid_grant", "Go, Plus, Pro, or Business", "gohand auth openai", "gohand auth chatgpt"}},
+		{"invalid_grant", []string{"invalid_grant", "fresh code", "Go, Plus, Pro, or Business", "allow plan usage for GoHand", "API key", "gohand auth openai", "gohand auth chatgpt"}},
 		{"invalid_client", []string{"code exchange failed", "invalid_client", "gohand auth chatgpt"}},
 	} {
 		t.Run(tc.code, func(t *testing.T) {

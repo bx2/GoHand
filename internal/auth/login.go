@@ -99,7 +99,7 @@ func exchange(ctx context.Context, data url.Values) (tokenResponse, error) {
 func exchangeError(err error) error {
 	var oauth *oauthError
 	if errors.As(err, &oauth) && oauth.Code == "invalid_grant" {
-		return fmt.Errorf("Browser sign-in completed, but OpenAI rejected the token exchange (%w). ChatGPT plan usage needs a Go, Plus, Pro, or Business plan, and a Business workspace must allow plan usage for the app. Retry with an eligible account, or use `gohand auth openai`. If the plan is eligible, run `gohand auth chatgpt` again in case the sign-in code was used or expired", err)
+		return fmt.Errorf("OpenAI rejected the sign-in code (%w). Run `gohand auth chatgpt` for a fresh code. If that fails, check your plan (Go, Plus, Pro, or Business). On Business, ask your admin to allow plan usage for GoHand. To use an API key, run `gohand auth openai`.", err)
 	}
 	return fmt.Errorf("code exchange failed (%w); run `gohand auth chatgpt` again", err)
 }
