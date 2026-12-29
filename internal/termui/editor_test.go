@@ -199,14 +199,31 @@ func TestPartialStatusReply(t *testing.T) {
 	}
 }
 
-func TestResumeStatusReply(t *testing.T) {
+func TestFinishStatusReply(t *testing.T) {
 	fragment := rexStatusReply[:30]
-	for _, keys := range []string{"", "abc\r\x03"} {
-		if got := resumeStatusReply([]byte(fragment+keys), len(fragment)); string(got) != keys {
-			t.Fatalf("truncated reply left %q, want %q", got, keys)
+	for _, tc := range []struct {
+		initial string
+		reads   []string
+		want    string
+	}{
+		{fragment, nil, ""},
+		{fragment, []string{"abc", "\r\x03"}, "abc\r\x03"},
+		{fragment + "\x03", nil, "\x03"},
+		{fragment + "\r", nil, "\r"},
+		{fragment, []string{rexStatusReply[30:50], rexStatusReply[50:]}, rexStatusReply},
+		{rexStatusReply[:len(rexStatusReply)-1], []string{"\\"}, rexStatusReply},
+	} {
+		screen := Terminal{buf: []byte(tc.initial)}
+		err := screen.finishStatusReply(func(timeout int) (bool, error) {
+			if len(tc.reads) == 0 {
+				return false, nil
+			}
+			screen.buf = append(screen.buf, tc.reads[0]...)
+			tc.reads = tc.reads[1:]
+			return true, nil
+		})
+		if err != nil || string(screen.buf) != tc.want {
+			t.Fatalf("initial %q: left %q, want %q, err=%v", tc.initial, screen.buf, tc.want, err)
 		}
-	}
-	if got := resumeStatusReply([]byte(rexStatusReply), len(fragment)); string(got) != rexStatusReply {
-		t.Fatalf("lost delayed reply: %q", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -216,6 +217,12 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 	for len(t.buf) > 0 {
 		key, n := decode(t.buf)
 		if n == 0 {
+			if partialStatusReply(t.buf) {
+				if err := t.finishStatusReply(t.read); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			ok, err := t.read(42)
 			if err != nil {
 				return nil, err
@@ -225,16 +232,6 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 			}
 			if bytes.HasPrefix(t.buf, []byte(Paste)) {
 				break
-			}
-			if partialStatusReply(t.buf) {
-				// Give a delayed reply one more read. If it is truncated,
-				// discard only the old fragment, not new keyboard input.
-				fragment := len(t.buf)
-				if _, err := t.read(200); err != nil {
-					return nil, err
-				}
-				t.buf = resumeStatusReply(t.buf, fragment)
-				continue
 			}
 			key, n = string(t.buf[:1]), 1
 		}
@@ -259,11 +256,39 @@ func partialStatusReply(b []byte) bool {
 		len(b) < 4096 && bytes.HasPrefix(b, []byte(statusCapabilities))
 }
 
-func resumeStatusReply(b []byte, fragment int) []byte {
-	if _, n := decode(b); n == 0 {
-		return b[fragment:]
+// Bound the whole wait, not each read. On timeout, keep input received
+// after the original fragment and any keyboard controls already present.
+func (t *Terminal) finishStatusReply(read func(int) (bool, error)) error {
+	fragment := len(t.buf)
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for partialStatusReply(t.buf) {
+		remaining := time.Until(deadline).Milliseconds()
+		if remaining <= 0 {
+			break
+		}
+		ok, err := read(int(remaining))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+		if _, n := decode(t.buf); n != 0 {
+			return nil
+		}
 	}
-	return b
+	for i := 2; i < fragment; i++ {
+		c := t.buf[i]
+		if c == 27 && i == fragment-1 {
+			break
+		} // Possible split ST.
+		if c < 32 || c == 127 {
+			fragment = i
+			break
+		}
+	}
+	t.buf = t.buf[fragment:]
+	return nil
 }
 
 func decode(b []byte) (string, int) {
