@@ -52,7 +52,12 @@ func (u *app) terminalStatus(now time.Time) (title, state, kind string) {
 	default:
 		state = "idle"
 	}
-	return "𝓖 " + mark + " " + obj.Clip(label, 80), state, kind
+	if u.screen.NativeStatus {
+		mark = ""
+	} else {
+		mark += " "
+	}
+	return "𝓖 " + mark + obj.Clip(label, 80), state, kind
 }
 
 func (u *app) quietCheck() bool { return u.checking && !u.expanded }

@@ -35,6 +35,8 @@ const (
 	Faster   = "\x1b'"
 	Paste    = "\x1b[200~"
 	endPaste = "\x1b[201~"
+
+	statusQuery = "\x1b]7501;?\x1b\\"
 )
 
 var mappings = map[string]string{"\x1bOA": Up, "\x1bOB": Down, "\x1bOC": Right, "\x1bOD": Left, "\x1bOH": "\x01", "\x1bOF": End, "\x1b[H": "\x01", "\x1b[1;5F": End, "\x1b[1~": "\x01", "\x1b[4~": End, "\x1b\r": "\n", "\x1b[1;5D": "\x1bb", "\x1b[1;5C": "\x1bf", "\x1b[1;3D": "\x1bb", "\x1b[1;3C": "\x1bf"}
@@ -75,6 +77,7 @@ type Terminal struct {
 	buf                []byte
 	Mouse              bool
 	Graphics           bool
+	NativeStatus       bool
 	cellAspect         float64
 	shown              []Placement
 	Width, Height      int
@@ -153,6 +156,7 @@ func (t *Terminal) setStatus(title, state, kind string) string {
 	var out strings.Builder
 	if t.state == "" {
 		out.WriteString("\x1b[22;0t") // Save the shell's icon and window titles.
+		out.WriteString(statusQuery)  // Supporting terminals echo this query.
 	}
 	if title != t.title {
 		t.title = title
@@ -180,6 +184,7 @@ func (t *Terminal) clearStatus() string {
 	if t.state == "" {
 		return ""
 	}
+	t.NativeStatus = false
 	t.title, t.state, t.kind = "", "", ""
 	return "\x1b]7501;state=clear\a\x1b[23;0t"
 }
@@ -221,11 +226,15 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 			}
 			key, n = string(t.buf[:1]), 1
 		}
+		t.buf = t.buf[n:]
+		if key == statusQuery || key == "\x1b]7501;?\a" {
+			t.NativeStatus = true
+			continue
+		}
 		if mapped, ok := mappings[key]; ok {
 			key = mapped
 		}
 		keys = append(keys, key)
-		t.buf = t.buf[n:]
 	}
 	return keys, nil
 }
