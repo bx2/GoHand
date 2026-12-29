@@ -121,7 +121,7 @@ func TestWorkerLayoutPrefix(t *testing.T) {
 		u.frame()
 		fresh := &app{log: v.log}
 		fresh.screen.Width, fresh.screen.Height = u.screen.Width, u.screen.Height
-		if want := fresh.layoutHistory(false).rows; !slices.Equal(v.rows, want) {
+		if want := fresh.layoutFrom(false, &workerPrefix{}).rows; !slices.Equal(v.rows, want) {
 			t.Fatalf("after event %d: got %q, want %q", i, v.rows, want)
 		}
 	}

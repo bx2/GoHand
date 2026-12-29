@@ -66,7 +66,7 @@ type selection struct {
 	edge            int
 	nextScroll      time.Time
 	image           *previewImage
-	command         int // log position + 1 while a summary is pressed
+	command         commandNode
 }
 
 func (s *selection) clear() {
@@ -299,17 +299,19 @@ func selectionLine(line string, runs textRuns, a, b cell) string {
 	return out.String()
 }
 
-func (u *app) commandAt(x, y int) int {
+func (u *app) commandAt(x, y int) commandNode {
 	s := &u.selection
 	row := s.top + y
 	t := &u.layoutCache.frame
-	if u.searching || u.expanded || row >= s.end || x < 4 {
-		return 0
+	node, ok := t.commandRows[row]
+	left := 3 // circle after the main branch
+	if node.child > 0 {
+		left += 3
 	}
-	if pos, ok := t.commandRows[row]; ok && x < ansi.StringWidth(t.rows[row]) {
-		return pos + 1
+	if !ok || u.searching || row >= s.end || x < left || x >= ansi.StringWidth(t.rows[row]) {
+		return commandNode{}
 	}
-	return 0
+	return node
 }
 
 func (u *app) mouse(k string) {
@@ -334,7 +336,7 @@ func (u *app) mouse(k string) {
 	}
 	u.hover = nil
 	command := s.command
-	s.command = 0
+	s.command = commandNode{}
 	pressed := s.image
 	s.image = nil
 	now := time.Now()
@@ -375,22 +377,22 @@ func (u *app) mouse(k string) {
 				return
 			}
 			s.press(x, y, now)
-			if id := u.commandAt(x, y); id != 0 {
+			if id := u.commandAt(x, y); id.call != 0 {
 				s.last, s.command = cell{y, x}, id
 			} else if image := u.imageAt(x, y); image != nil {
 				s.last, s.image = cell{y, x}, image
 			}
 			return
 		}
-		if command != 0 && strings.HasSuffix(k, "m") && s.last == (cell{y, x}) && u.commandAt(x, y) == command {
-			pos := command - 1
-			if u.openCommands[pos] {
-				delete(u.openCommands, pos)
+		if command.call != 0 && strings.HasSuffix(k, "m") && s.last == (cell{y, x}) && u.commandAt(x, y) == command {
+			s.clear()
+			if u.commandToggles[command] {
+				delete(u.commandToggles, command)
 			} else {
-				if u.openCommands == nil {
-					u.openCommands = make(map[int]bool)
+				if u.commandToggles == nil {
+					u.commandToggles = make(map[commandNode]bool)
 				}
-				u.openCommands[pos] = true
+				u.commandToggles[command] = true
 			}
 			u.commandAnchor = s.top + y + 1
 			u.layoutCache = layoutCache{}

@@ -74,9 +74,9 @@ type app struct {
 	layoutCache               layoutCache
 	outputs                   outputCache
 	commandKinds              map[string]int
-	openCommands              map[int]bool // first log position of each locally expanded group
-	commandAnchor             int          // clicked transcript row + 1
-	agentOutcomes             map[agentBlock]agentOutcome
+	commandToggles            map[commandNode]bool // exceptions to the Ctrl+O default
+	commandAnchor             int                  // clicked transcript row + 1
+	agentOutcomes             map[agentBlock]agentResult
 	editor                    termui.Editor
 	draftLayout               draftLayout
 	panel                     *termui.Panel
@@ -439,7 +439,7 @@ func (u *app) reloadHistory() {
 	u.markdown = markdownCache{}
 	u.outputs = outputCache{}
 	u.commandKinds = nil
-	u.openCommands = nil
+	u.commandToggles = nil
 	u.commandAnchor = 0
 	u.agentOutcomes = nil
 }
@@ -646,7 +646,7 @@ func (u *app) observe(kind string, d Item) {
 		i := slices.IndexFunc(u.agents, func(v Item) bool { return v["id"] == d["id"] })
 		switch {
 		case d["status"] != "running":
-			u.say(agentLine(d))
+			u.log = append(u.log, Item{"type": "notice", "text": agentLine(d), "agent_completion": d.Pick("id", "status", "task", "usage")})
 			if i >= 0 {
 				u.agents = slices.Delete(u.agents, i, i+1)
 			}
@@ -669,7 +669,7 @@ func (u *app) observe(kind string, d Item) {
 			u.activity = "Waiting for input"
 		}
 	case "parallel_progress":
-		if i, ok := linkCommands(u.log, nil).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {
+		if i, ok := linkCommands(u.log, nil, nil).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {
 			u.log[i]["progress"] = d["results"]
 			u.layoutCache = layoutCache{}
 			u.activity = fmt.Sprintf("Running in parallel · %d/%d done", d.Int("done"), len(d.Objects("results")))

@@ -14,13 +14,13 @@ func TestParallelCommandSummary(t *testing.T) {
 		{"command": "ls -la", "description": "List files"},
 		{"command": "go test ./...", "description": "Run tests"},
 	}}})
-	if got := visibleLines(u.conversation()); got != " ├─ Reading 2 files, listing 1 directory, running 1 shell command…" {
+	if got := visibleLines(u.conversation()); got != " ├─● Reading 2 files, listing 1 directory, running 1 shell command…" {
 		t.Fatal(got)
 	}
 	listed := Item{"result": "listing\n[exit 0, 0.1s]"}
 	u.observe("parallel_progress", Item{"id": "batch", "done": 1, "results": []Item{nil, listed, nil}})
 	u.expanded = true
-	if got := visibleLines(u.conversation()); strings.Count(got, "running") != 2 || !strings.Contains(got, "$ ls -la") || !strings.Contains(got, "listing") || !strings.Contains(u.activity, "1/3 done") {
+	if got := visibleLines(u.conversation()); strings.Count(got, "╰─ running") != 2 || !strings.Contains(got, "$ ls -la") || !strings.Contains(got, "listing") || !strings.Contains(u.activity, "1/3 done") {
 		t.Fatal(u.activity, got)
 	}
 	u.expanded = false
@@ -29,14 +29,14 @@ func TestParallelCommandSummary(t *testing.T) {
 	}})
 	u.observe("tool_start", Item{"name": "bash", "id": "after", "args": Item{"command": "git status"}})
 	u.observe("tool_end", Item{"id": "after", "result": "clean\n[exit 0, 0.1s]"})
-	const want = " ├─ Read 2 files, listed 1 directory, ran 2 shell commands"
+	const want = " ├─● Read 2 files, listed 1 directory, ran 2 shell commands"
 	rows := u.conversation()
 	if visibleLines(rows) != want || !strings.Contains(rows[0], dim+"Read "+bold+"2") {
 		t.Fatalf("folded: %q", rows)
 	}
 	u.expanded = true
 	got := visibleLines(u.conversation())
-	if strings.Count(got, " ├─ $ ") != 5 || strings.Contains(got, "Read another file") {
+	if strings.Count(got, " │  ├─○ $ ") != 4 || !strings.Contains(got, " │  ╰─○ $ git status") || strings.Contains(got, "Read another file") {
 		t.Fatal(got)
 	}
 	for _, part := range []string{"$ cat a", "first", "$ head b", "second", "$ ls -la", "listing", "$ go test ./...", "pass", "$ git status", "clean"} {
@@ -55,7 +55,7 @@ func TestParallelActivity(t *testing.T) {
 	failed := Item{"result": "broken\n[exit 2, 0.1s]"}
 	u.observe("tool_start", call)
 	u.observe("parallel_progress", Item{"id": "batch", "done": 1, "results": []Item{nil, failed}})
-	if got := view(); !strings.HasPrefix(got, " ├─ Reading 1 file, running 1 shell command… · 1 failed\n │    $ build") || !strings.Contains(got, "broken") {
+	if got := view(); !strings.HasPrefix(got, " ├─● Reading 1 file, running 1 shell command… · 1 failed\n │    $ build") || !strings.Contains(got, "broken") {
 		t.Fatal(got)
 	}
 	u.expanded = true
@@ -64,7 +64,7 @@ func TestParallelActivity(t *testing.T) {
 	}
 	u.observe("tool_end", call.With(Item{"results": []Item{{"result": "hello\n[exit 0, 0.2s]"}, failed}}))
 	u.expanded = false
-	if got := view(); !strings.HasPrefix(got, " ├─ Read 1 file, ran 1 shell command · 1 failed\n │    $ build") || !strings.Contains(got, "broken") || strings.Contains(got, "hello") {
+	if got := view(); !strings.HasPrefix(got, " ├─● Read 1 file, ran 1 shell command · 1 failed\n │    $ build") || !strings.Contains(got, "broken") || strings.Contains(got, "hello") {
 		t.Fatal(got)
 	}
 	u.expanded = true
@@ -104,7 +104,7 @@ func TestParallelSavedTimeline(t *testing.T) {
 	}
 	rows := u.conversation()
 	got := visibleLines(rows)
-	if !strings.Contains(got, " ├─ Ran 2 shell commands · 1 failed\n │    $ make") || !strings.Contains(got, " │      broken\n │\n ├─ Build failed.\n │\n ├─ Searched for 1 pattern, listed 1 directory\n │\n ╰─ ✓ Done") || strings.Contains(strings.Join(rows, ""), "[38;") {
+	if !strings.Contains(got, " ├─● Ran 2 shell commands · 1 failed\n │    $ make") || !strings.Contains(got, " │      broken\n │\n ├─ Build failed.\n │\n ├─● Searched for 1 pattern, listed 1 directory\n │\n ╰─ ✓ Done") || strings.Contains(strings.Join(rows, ""), "[38;") {
 		t.Fatal(got)
 	}
 }
@@ -166,7 +166,7 @@ func TestToolResultsKeepTheirCallIDs(t *testing.T) {
 		{"type": "tool_result", "id": "a", "result": "a-result\n[exit 0, 0.2s]"},
 	}
 	got := visibleLines(u.conversation())
-	if strings.Count(got, "stopped") != 1 || strings.Count(got, "a-result") != 1 || strings.Count(got, "b-result") != 1 || !strings.Contains(got, "local-result") || strings.Index(got, "a-result") > strings.Index(got, "local-result") {
+	if strings.Count(got, "╰─ stopped") != 1 || strings.Count(got, "a-result") != 1 || strings.Count(got, "b-result") != 1 || !strings.Contains(got, "local-result") || strings.Index(got, "a-result") > strings.Index(got, "local-result") {
 		t.Fatal(got)
 	}
 }

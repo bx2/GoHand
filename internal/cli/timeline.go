@@ -87,12 +87,13 @@ func (u *app) welcome(w int) []string {
 type timeline struct {
 	paragraphs  []paragraph
 	showsTail   bool
-	commandRows map[int]int // summary row -> first log position
+	worker      bool
+	commandRows map[int]commandNode
 	width       int
 	rows        []string
 	runs        textRuns
 	strips      []timelineStrip
-	outputs     map[string]timeline
+	outputs     map[outputKey]timeline
 	inTurn      bool
 	last        string
 }
@@ -354,17 +355,23 @@ type workerPrefix struct {
 
 func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 	w := u.screen.Width
-	t := timeline{width: w}
-	if !u.expanded {
-		if u.commandKinds == nil {
-			u.commandKinds = make(map[string]int)
+	t := timeline{width: w, worker: prefix != nil}
+	if u.commandKinds == nil {
+		u.commandKinds = make(map[string]int)
+	}
+	// Remember hidden child toggles without retaining their rendered output.
+	cacheOutput := u.expanded
+	for node := range u.commandToggles {
+		if node.child == 0 && node.call > 0 && node.call <= len(u.log) && u.log[node.call-1]["type"] == "tool_call" {
+			cacheOutput = true
+			break
 		}
 	}
-	if !u.expanded && len(u.openCommands) == 0 {
+	if !cacheOutput {
 		u.outputs = outputCache{}
 	} else {
 		if prefix := rule + indent + dim; u.outputs.width != w || u.outputs.prefix != prefix {
-			u.outputs = outputCache{width: w, prefix: prefix, blocks: make(map[string]timeline)}
+			u.outputs = outputCache{width: w, prefix: prefix, blocks: make(map[outputKey]timeline)}
 		}
 		t.outputs = u.outputs.blocks
 	}
@@ -372,15 +379,27 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		t.rows = u.welcome(w)
 	}
 	var started time.Time
-	var outcomes map[agentBlock]agentOutcome
-	if foldAgents {
+	var outcomes map[agentBlock]agentResult
+	if foldAgents || u.expanded {
 		if u.agentOutcomes == nil {
-			u.agentOutcomes = make(map[agentBlock]agentOutcome)
+			u.agentOutcomes = make(map[agentBlock]agentResult)
 		}
 		outcomes = u.agentOutcomes
 	}
 	quietUntil := 0
-	links := linkCommands(u.log, outcomes)
+	// A hidden wait must not suppress a visible completion notice.
+	var quietEnds map[int]int
+	if foldAgents {
+		for i, e := range u.log {
+			if e["type"] == "reminder_start" {
+				if quietEnds == nil {
+					quietEnds = make(map[int]int)
+				}
+				quietEnds[i] = quietCheckEnd(u.log, i, u.busy())
+			}
+		}
+	}
+	links := linkCommands(u.log, outcomes, quietEnds)
 	first, pending := 0, len(u.log)
 	if prefix != nil {
 		first, started = prefix.events, prefix.started
@@ -404,9 +423,7 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		case "command":
 			t.message(body, false)
 		case "reminder_start":
-			if foldAgents {
-				quietUntil = quietCheckEnd(u.log, pos, u.busy())
-			}
+			quietUntil = quietEnds[pos]
 			started, _ = time.Parse(time.RFC3339Nano, e.String("timestamp"))
 		case "user":
 			if e.Bool("context_only") {
@@ -424,17 +441,17 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		case "tool_call":
 			t.gap("tool")
 			if shellTool(e.String("name")) {
-				pos += t.commands(u.log, pos, links, u.expanded, u.openCommands[pos], u.tail, u.commandKinds) - 1
+				pos += t.commands(u.log, pos, links, u.expanded, u.commandToggles, u.tail, u.commandKinds) - 1
 			} else {
-				if u.expanded {
-					u.outputs.agentDetail(&t, e.String("name"), obj.Spaced(e.Get("args")))
-					continue
-				}
-				if foldAgents {
-					if n := t.agentGroup(u.log, pos, links, u.busy(), u.opts.settings["thinking"] == "full"); n > 0 {
+				if outcomes != nil {
+					if n := u.agentGroup(&t, pos, links); n > 0 {
 						pos += n - 1
 						continue
 					}
+				}
+				if u.expanded {
+					u.outputs.agentDetail(&t, e.String("name"), obj.Spaced(e.Get("args")), branch, rest)
+					continue
 				}
 				label := bold + text(e.String("name")) + reset + "(" + text(obj.Spaced(e.Get("args"))) + ")"
 				t.outputLine(rule+branch+reset, label, min(w, 110)-5)
@@ -444,7 +461,7 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 				continue
 			}
 			if u.expanded {
-				u.outputs.agentDetail(&t, "", e.String("result"))
+				u.outputs.agentDetail(&t, "", e.String("result"), indent, indent)
 			} else {
 				if links.failedWait[pos] {
 					t.content(rule+indent+bad, rule+indent+bad, "Agent failed or stopped · Ctrl+O for details")
@@ -506,7 +523,22 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 				t.content("  "+bad, "  "+bad, text(body))
 			}
 		case "notice":
-			t.note(body, dim)
+			if links.hidden[pos] {
+				continue
+			}
+			completion := e.Get("agent_completion")
+			task := text(completion.String("task"))
+			if strings.TrimSpace(task) == "" {
+				t.note(body, dim)
+				continue
+			}
+			t.gap("notice")
+			node := commandNode{call: pos + 1}
+			open := u.expanded != u.commandToggles[node]
+			t.groupBranch(node, open, dim+text(agentHeading(completion)))
+			if open {
+				t.content(rule+rest+"╰─ "+dim, rule+rest+"   "+dim, "Task: "+task)
+			}
 		}
 	}
 	if prefix != nil {

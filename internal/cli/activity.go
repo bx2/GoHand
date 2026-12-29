@@ -179,7 +179,7 @@ func (u *app) appendProgress(rows []string, now time.Time) []string {
 		since := " · " + elapsed(now.Sub(u.phase))
 		rows = append(rows, rule+" │  "+shellColor+"$ "+reset+ansi.Truncate(text(u.running), max(1, w-8-ansi.StringWidth(since)), "…")+dim+since)
 	}
-	if !u.expanded && !u.layoutCache.frame.showsTail && u.tail != "" {
+	if !u.layoutCache.frame.showsTail && u.tail != "" {
 		lines := strings.Split(strings.TrimSpace(text(u.tail)), "\n")
 		for _, line := range lines[max(0, len(lines)-5):] {
 			rows = append(rows, rule+" │    "+dim+ansi.Truncate(line, w-8, "…"))
@@ -272,8 +272,7 @@ func header(w int, label, meta string) string {
 	return label + strings.Repeat(" ", max(2, edge-ansi.StringWidth(label+meta))) + meta
 }
 
-func (t *timeline) bashLine(lead string, args Item, meta string) {
-	w := t.width
+func bashLabel(args Item) (string, string) {
 	lines := strings.Split(strings.TrimSpace(text(args.String("command"))), "\n")
 	note := ""
 	if n := len(lines) - 1; n > 0 {
@@ -285,9 +284,24 @@ func (t *timeline) bashLine(lead string, args Item, meta string) {
 	if n := args.Number("timeout_s"); n > 0 {
 		note += " · timeout " + elapsed(time.Duration(n*float64(time.Second)))
 	}
-	room := min(w, 110) - 1 - ansi.StringWidth(lead+"$ "+note+meta) - 2
+	return lines[0], note
+}
+
+func (t *timeline) bashLine(lead string, args Item, meta string) {
+	line, note := bashLabel(args)
+	t.bashHeader(lead, line, note, meta)
+}
+
+func (t *timeline) bashHeader(lead, line, note, meta string) {
+	w := t.width
+	room := min(w, 110) - 1 - ansi.StringWidth(lead+"$ ")
+	if meta != "" {
+		room -= 2 + ansi.StringWidth(meta)
+	}
+	// Keep the start of the command visible even if annotations need clipping.
+	room = max(min(room, 12), room-ansi.StringWidth(note))
 	prefix := rule + lead + shellColor + "$ " + reset
-	label := prefix + t.clippedText(prefix, lines[0], room)
+	label := prefix + t.clippedText(prefix, line, room)
 	if note != "" {
 		label += dim + note + reset
 	}
@@ -338,7 +352,7 @@ func (t *timeline) outputLines(lines []string, prefix string, hint int) {
 	}
 }
 
-func (t *timeline) failure(args Item, body, state string) {
+func (t *timeline) failure(args Item, body, state string, expanded bool) {
 	t.bashLine(indent, args, bad+text(state))
 	if body == "" {
 		return
@@ -351,6 +365,9 @@ func (t *timeline) failure(args Item, body, state string) {
 		if t.width < 56 {
 			hint = " (ctrl+o)"
 		}
+		if expanded {
+			hint = " (click group)"
+		}
 		lines[len(lines)-8] = fmt.Sprintf("… +%d earlier lines%s", len(lines)-7, hint)
 		lines = lines[len(lines)-8:]
 	}
@@ -362,30 +379,99 @@ func (t *timeline) failure(args Item, body, state string) {
 type outputCache struct {
 	width  int
 	prefix string
-	blocks map[string]timeline
-	agents map[agentBlock]timeline
+	blocks map[outputKey]timeline
+	agents map[agentDetailKey]timeline
 }
 
-func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) {
-	t.bashLine(branch, args, meta)
+type outputKey struct{ body, lead string }
+
+func (t *timeline) commandOutput(args Item, body, lead string, finished bool) {
 	for _, line := range strings.Split(strings.TrimSpace(text(args.String("command"))), "\n")[1:] {
-		t.outputLine(rule+indent+reset, line, t.width-7)
+		t.outputLine(rule+lead+reset, line, t.width-ansi.StringWidth(lead)-1)
 	}
 	if !finished && body == "" {
 		return
 	}
 	if !finished || t.outputs == nil {
-		t.output(body, indent, 500)
+		t.output(body, lead, 500)
 		return
 	}
-	block, ok := t.outputs[body]
+	key := outputKey{body, lead}
+	block, ok := t.outputs[key]
 	if !ok {
 		block.width = t.width
-		block.output(body, indent, 500)
-		t.outputs[body] = block
+		block.output(body, lead, 500)
+		t.outputs[key] = block
 	}
 	t.runs.appendAt(block.runs, len(t.rows), 0)
 	t.rows = append(t.rows, block.rows...)
+}
+
+// Both positions are one-based; child zero identifies the group itself.
+type commandNode struct{ call, child int }
+
+func (t *timeline) markCommand(node commandNode, open bool) string {
+	if t.commandRows == nil {
+		t.commandRows = make(map[int]commandNode)
+	}
+	t.commandRows[len(t.rows)] = node
+	if open {
+		return "○ "
+	}
+	return "● "
+}
+
+type commandDetail struct {
+	node                    commandNode
+	args                    Item
+	body, meta              string
+	finished, success, live bool
+}
+
+func (t *timeline) childBranch(node commandNode, open, last bool) (lead, stem string) {
+	lead, stem = rest+"├─", rest+"│  "
+	if last {
+		lead, stem = rest+"╰─", rest+"   "
+	}
+	return lead + t.markCommand(node, open), stem
+}
+
+func (t *timeline) groupBranch(node commandNode, open bool, title string) {
+	first := len(t.rows)
+	marker := t.markCommand(node, open)
+	t.gutter(rule+" ├─"+marker+reset, rule+rest+" "+reset, title)
+	for row := first + 1; row < len(t.rows); row++ {
+		t.commandRows[row] = node
+	}
+}
+
+func (t *timeline) commandChild(c commandDetail, open, last bool) {
+	lead, stem := t.childBranch(c.node, open, last)
+	line, note := bashLabel(c.args)
+	// Move status below the header if it would crowd out a short command.
+	if !open && min(t.width, 110) >= ansi.StringWidth(lead+"$ "+note+c.meta)+3+min(12, ansi.StringWidth(line)) {
+		t.bashHeader(lead, line, note, c.meta)
+		return
+	}
+	if t.width < 12 {
+		t.outputLine(rule+lead+reset, line, t.width-ansi.StringWidth(lead))
+	} else {
+		t.bashHeader(lead, line, note, "")
+	}
+	output, status, next := stem+"│  ", stem+"╰─ ", stem+"   "
+	if t.width < 18 {
+		output, status, next = pipe+" ", pipe+" ", pipe+" "
+	}
+	if open {
+		if c.live {
+			t.showsTail = true
+		}
+		t.commandOutput(c.args, c.body, output, c.finished)
+		if c.success {
+			c.meta = dim + "exit 0 · " + c.meta
+		}
+	}
+	t.gutter(rule+status, rule+next, c.meta)
 }
 
 // A slash command, notice or local shell result can arrive between a tool
@@ -394,12 +480,35 @@ type commandLinks struct {
 	results    map[int]int // log index of a call -> its result, and vice versa
 	pending    map[string]int
 	failedWait map[int]bool
+	reports    map[int][]Item
+	hidden     map[int]bool // completion notices already covered by a wait report
 }
 
-func linkCommands(events []Item, outcomes map[agentBlock]agentOutcome) commandLinks {
+func linkCommands(events []Item, outcomes map[agentBlock]agentResult, quietEnds map[int]int) commandLinks {
 	links := commandLinks{results: make(map[int]int), pending: make(map[string]int)}
+	// Progress notifications can arrive on either side of the wait result.
+	// A resumed agent can have the same task and rounded token label.
+	// Consume at most one notification per report using the exact counters.
+	type completion struct {
+		id, status, task     string
+		calls, input, output int
+	}
+	quietUntil := 0
+	completionOf := func(d Item) completion {
+		usage := d.Get("usage")
+		return completion{d.String("id"), d.String("status"), d.String("task"), usage.Int("model_calls"), usage.Int("input_tokens"), usage.Int("output_tokens")}
+	}
+	notices := make(map[completion][]int)
+	reported := make(map[completion]int)
 	for i, e := range events {
 		switch e.String("type") {
+		case "reminder_start":
+			quietUntil = quietEnds[i]
+		case "notice":
+			if d := e.Get("agent_completion"); d != nil {
+				key := completionOf(d)
+				notices[key] = append(notices[key], i)
+			}
 		case "tool_call":
 			if shellTool(e.String("name")) || (outcomes != nil && e.String("id") != "") {
 				links.pending[e.String("id")] = i
@@ -415,19 +524,28 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentOutcome) commandLi
 						continue
 					}
 					key := agentBlock{name, e.String("result")}
-					outcome, known := outcomes[key]
+					result, known := outcomes[key]
 					if !known {
-						outcome = classifyAgentResult(name, key.body)
-						outcomes[key] = outcome
+						result = classifyAgentResult(name, key.body)
+						outcomes[key] = result
 					}
-					if outcome == failedWait {
+					if result.outcome == failedWait {
 						if links.failedWait == nil {
 							links.failedWait = make(map[int]bool)
 						}
 						links.failedWait[i] = true
 					}
-					if outcome != routineAgentResult {
+					if result.outcome != routineAgentResult {
 						continue
+					}
+					if len(result.reports) > 0 && call >= quietUntil {
+						if links.reports == nil {
+							links.reports = make(map[int][]Item)
+						}
+						links.reports[call] = result.reports
+						for _, report := range result.reports {
+							reported[completionOf(report)]++
+						}
 					}
 				}
 				links.results[call], links.results[i] = i, call
@@ -440,19 +558,26 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentOutcome) commandLi
 			clear(links.pending)
 		}
 	}
+	for key, positions := range notices {
+		for _, pos := range positions[max(0, len(positions)-reported[key]):] {
+			if links.hidden == nil {
+				links.hidden = make(map[int]bool)
+			}
+			links.hidden[pos] = true
+		}
+	}
 	return links
 }
 
 // Fold adjacent shell calls together, counting each command inside a batch.
-func (t *timeline) commands(events []Item, start int, links commandLinks, expanded, open bool, tail string, cache map[string]int) int {
+func (t *timeline) commands(events []Item, start int, links commandLinks, expanded bool, toggles map[commandNode]bool, tail string, cache map[string]int) int {
 	var counts [len(kinds)]int
 	n, failed := 0, 0
 	running, stopped := false, false
-	// Locally opened groups keep their clickable summary above the details.
-	details := t
-	if !expanded {
-		details = &timeline{width: t.width, outputs: t.outputs, inTurn: t.inTurn}
-	}
+	group := commandNode{call: start + 1}
+	open := expanded != toggles[group]
+	var children []commandDetail
+	details := timeline{width: t.width}
 	for start+n < len(events) {
 		pos := start + n
 		call := events[pos]
@@ -478,7 +603,8 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 					commands = call.Get("args").Objects("commands")
 				}
 				for _, c := range commands {
-					t.expandedCommand(c, "", dim+"background", true)
+					t.bashLine(branch, c, dim+"background")
+					t.commandOutput(c, "", indent, true)
 				}
 			}
 			return used
@@ -501,50 +627,40 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 			}
 		}
 		for i, command := range commands {
-			if !expanded {
-				// Only the folded summary uses this classification. Identical
-				// commands share it across batches, progress updates and redraws.
-				cmd := command.String("command")
-				kind, ok := cache[cmd]
-				if !ok {
-					kind = commandKind(cmd)
-					cache[cmd] = kind
-				}
-				counts[kind]++
+			cmd := command.String("command")
+			kind, ok := cache[cmd]
+			if !ok {
+				kind = commandKind(cmd)
+				cache[cmd] = kind
 			}
+			counts[kind]++
 			done := i < len(results) && results[i] != nil
 			body, meta := "", dim+"stopped"
+			success, live := false, false
 			if done {
 				output, state, ok := shell.Parts(results[i].String("result"))
-				body, meta = output, dim+text(state)
+				body, meta, success = output, dim+text(state), ok
 				if !ok {
 					meta = bad + text(state)
 					failed++
-					if !expanded && !open && failed <= 3 {
-						details.failure(command, body, state)
+					if !open && failed <= 3 {
+						details.failure(command, body, state, expanded)
 					}
 				}
 			} else if pending && active == pos {
 				running = true
 				meta = accent + "running"
-				if call["name"] == "bash" && (expanded || open) {
-					t.showsTail = true
-					body = tail
+				if call["name"] == "bash" {
+					live, body = true, tail
 				}
 			} else {
 				stopped = true
 			}
-			if expanded || open {
-				if n > 0 || i > 0 {
-					details.gap("tool")
-				}
-				details.expandedCommand(command, body, meta, done)
+			if open {
+				children = append(children, commandDetail{node: commandNode{pos + 1, i + 1}, args: command, body: body, meta: meta, finished: done, success: success, live: live})
 			}
 		}
 		n += used
-	}
-	if expanded {
-		return n
 	}
 	var parts []string
 	for i, c := range counts {
@@ -576,18 +692,22 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 	if stopped {
 		title += dim + " · stopped"
 	}
-	first := len(t.rows)
-	t.gutter(rule+branch+reset, rule+rest+reset, title)
-	if t.commandRows == nil {
-		t.commandRows = make(map[int]int)
+	if t.worker {
+		t.gutter(rule+branch+reset, rule+rest+reset, title)
+	} else {
+		t.groupBranch(group, open, title)
 	}
-	for row := first; row < len(t.rows); row++ {
-		t.commandRows[row] = start
+	for i, c := range children {
+		t.commandChild(c, expanded != toggles[c.node], i == len(children)-1)
 	}
 	t.runs.appendAt(details.runs, len(t.rows), 0)
 	t.rows = append(t.rows, details.rows...)
 	if !open && failed > 3 {
-		t.gutter(rule+indent, rule+indent, dim+fmt.Sprintf("… and %d more failed (ctrl+o for every command)", failed-3))
+		hint := "ctrl+o for every command"
+		if expanded {
+			hint = "click group for every command"
+		}
+		t.gutter(rule+indent, rule+indent, dim+fmt.Sprintf("… and %d more failed (%s)", failed-3, hint))
 	}
 	return n
 }
@@ -598,21 +718,22 @@ func shellTool(name string) bool {
 }
 
 type agentBlock struct{ name, body string }
+type agentDetailKey struct{ name, body, first, next string }
 
 // Like expanded shell output, agent reports can be long. Cache relative
 // rows so a live shell tail doesn't rewrap all previous calls and results.
-func (c *outputCache) agentDetail(t *timeline, name, body string) {
+func (c *outputCache) agentDetail(t *timeline, name, body, first, next string) {
 	if c.agents == nil {
-		c.agents = make(map[agentBlock]timeline)
+		c.agents = make(map[agentDetailKey]timeline)
 	}
-	key := agentBlock{name, body}
+	key := agentDetailKey{name, body, first, next}
 	block, ok := c.agents[key]
 	if !ok {
 		block.width = t.width
 		if name == "" {
-			block.content(rule+indent+dim, rule+indent+dim, text(body))
+			block.content(rule+first+dim, rule+next+dim, text(body))
 		} else {
-			block.content(rule+branch+reset, rule+rest+reset, text(name)+"("+text(body)+")")
+			block.content(rule+first+reset, rule+next+reset, text(name)+"("+text(body)+")")
 		}
 		c.agents[key] = block
 	}
@@ -628,61 +749,125 @@ const (
 	failedWait
 )
 
+type agentResult struct {
+	outcome agentOutcome
+	reports []Item
+}
+
 // A successful wait can still carry a failed worker's report. Only fold
 // recognized, routine outcomes; older or unexpected results stay visible.
-func classifyAgentResult(name, result string) agentOutcome {
+func classifyAgentResult(name, result string) agentResult {
 	type report struct{ ID, Status string }
 	switch name {
 	case "spawn_agent":
 		var worker report
 		if json.Unmarshal([]byte(result), &worker) == nil && worker.ID != "" && worker.Status == "started" {
-			return routineAgentResult
+			return agentResult{outcome: routineAgentResult}
 		}
 	case "wait_agent":
-		var reports []report
+		var reports []Item
 		if json.Unmarshal([]byte(result), &reports) != nil || reports == nil {
-			return showAgentResult
+			return agentResult{}
 		}
 		outcome := routineAgentResult
 		for _, w := range reports {
-			switch w.Status {
+			switch w.String("status") {
 			case "done", "running", "replied":
 			case "error", "interrupted", "context_full", "stopped", "stopped_max_cost", "stopped_max_turns", "stopped_usage_limit", "stopped_refusal":
-				return failedWait
+				return agentResult{outcome: failedWait}
 			default: // Standby workers are idle, not failed.
 				outcome = showAgentResult
 			}
-			if w.ID == "" {
+			if w.String("id") == "" {
 				outcome = showAgentResult
 			}
 		}
-		return outcome
+		return agentResult{outcome, reports}
 	case "wait_event":
 		if result == "input available" || result == "timed out" {
-			return routineAgentResult
+			return agentResult{outcome: routineAgentResult}
 		}
 	default:
 		// Tool validation and execution errors conventionally start with the tool name.
 		body := strings.TrimSpace(result)
 		if body == "" || strings.HasPrefix(body, name+":") || strings.HasPrefix(body, name+" requires ") ||
 			strings.HasPrefix(body, "unknown tool ") || strings.EqualFold(body[:min(len(body), 5)], "error") {
-			return showAgentResult
+			return agentResult{}
 		}
-		return routineAgentResult
+		return agentResult{outcome: routineAgentResult}
 	}
-	return showAgentResult
+	return agentResult{}
+}
+
+// Keep the raw tool name and arguments on the child rows.
+func toolGroupLabel(name string, count, cancellations int, active bool) string {
+	tense := func(done, running string) string {
+		if active {
+			return running
+		}
+		return done
+	}
+	counted := func(verb, single, plural string) string {
+		if count == 1 {
+			return verb + " " + single
+		}
+		return fmt.Sprintf("%s %d %s", verb, count, plural)
+	}
+	var label string
+	switch name {
+	case "spawn_agent":
+		return counted(tense("Spawned", "Spawning"), "1 agent", "agents")
+	case "send_message":
+		return counted(tense("Sent", "Sending"), "a message", "messages")
+	case "stop_agent":
+		return counted(tense("Asked", "Asking"), "an agent", "agents") + " to stop"
+	case "ask_agent":
+		return counted(tense("Asked", "Asking"), "a question", "questions")
+	case "list_agents":
+		label = tense("Listed agents", "Listing agents")
+	case "wait_agent":
+		label = tense("Waited for agents", "Waiting for agents")
+	case "wait_event":
+		label = tense("Waited for input", "Waiting for input")
+	case "session_search":
+		label = tense("Searched session history", "Searching session history")
+	case "cancel_job":
+		return counted(tense("Requested cancellation of", "Requesting cancellation of"), "a background job", "background jobs")
+	case "remind_self":
+		switch cancellations {
+		case 0:
+			return counted(tense("Scheduled", "Scheduling"), "a reminder", "reminders")
+		case count:
+			return counted(tense("Requested cancellation of", "Requesting cancellation of"), "a reminder", "reminders")
+		default:
+			label = tense("Requested reminder changes", "Requesting reminder changes")
+		}
+	case "end_turn_silently":
+		label = tense("Ended turn silently", "Ending turn silently")
+	default:
+		label = text(name)
+	}
+	if count > 1 {
+		label += fmt.Sprintf(" ×%d", count)
+	}
+	return label
 }
 
 // Fold consecutive calls of one kind, including across hidden inbox messages
 // on resume. A visible notice still occupies its original place in the log.
-func (t *timeline) agentGroup(events []Item, start int, links commandLinks, busy, thinking bool) int {
+func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
+	events := u.log
+	thinking := u.opts.settings["thinking"] == "full"
+	group := commandNode{call: start + 1}
+	open := u.expanded != u.commandToggles[group]
+	var children []commandNode
 	name := events[start].String("name")
-	count := 0
+	count, cancellations := 0, 0
 	active := false
 	pos := start
 	for ; pos < len(events); pos++ {
 		e := events[pos]
-		if e["type"] == "user" && e.Bool("context_only") || e["type"] == "reasoning" && (!thinking || e.String("text") == "") {
+		if links.hidden[pos] || e["type"] == "user" && e.Bool("context_only") || e["type"] == "reasoning" && (!thinking || e.String("text") == "") {
 			continue
 		}
 		if e["type"] == "tool_result" {
@@ -695,47 +880,80 @@ func (t *timeline) agentGroup(events []Item, start int, links commandLinks, busy
 		}
 		if _, done := links.results[pos]; !done {
 			pending, ok := links.pending[e.String("id")]
-			if !busy || !ok || pending != pos {
+			if !u.busy() || !ok || pending != pos {
 				break
 			}
 			active = true
+		}
+		if open {
+			for i := range max(1, len(links.reports[pos])) {
+				children = append(children, commandNode{pos + 1, i + 1})
+			}
+		}
+		if name == "remind_self" && len(e.Get("args")) == 1 && e.Get("args").String("key") != "" {
+			cancellations++
 		}
 		count++
 	}
 	if count == 0 {
 		return 0
 	}
-	var label string
-	if name == "spawn_agent" {
-		verb, noun := "Spawned", "agents"
-		if active {
-			verb = "Spawning"
-		}
-		if count == 1 {
-			noun = "agent"
-		}
-		label = fmt.Sprintf("%s %d %s", verb, count, noun)
-	} else if name == "wait_agent" || name == "wait_event" {
-		label = "Waited for "
-		if active {
-			label = "Waiting for "
-		}
-		if name == "wait_agent" {
-			label += "agents"
-		} else {
-			label += "input"
-		}
-	} else {
-		label = text(name)
-	}
-	if name != "spawn_agent" && count > 1 {
-		label += fmt.Sprintf(" ×%d", count)
-	}
+	label := toolGroupLabel(name, count, cancellations, active)
 	if active {
 		label += "…"
 	} else {
 		label = dim + label
 	}
-	t.gutter(rule+branch+reset, rule+rest+reset, label)
+	t.groupBranch(group, open, label)
+	for i, node := range children {
+		u.agentChild(t, node, links, i == len(children)-1)
+	}
 	return pos - start
+}
+
+func (u *app) agentChild(t *timeline, node commandNode, links commandLinks, last bool) {
+	pos := node.call - 1
+	call := u.log[pos]
+	name := call.String("name")
+	args := obj.Spaced(call.Get("args"))
+	open := u.expanded != u.commandToggles[node]
+	lead, stem := t.childBranch(node, open, last)
+	detail := stem + "│  "
+	end := stem + "╰─ "
+	next := stem + "   "
+	if t.width < 18 {
+		detail, end, next = pipe+" ", pipe+" ", pipe+" "
+	}
+	if reports := links.reports[pos]; len(reports) > 0 {
+		report := reports[node.child-1]
+		label := strings.Join(strings.Fields(agentHeading(report)), " ")
+		t.outputLine(rule+lead+dim, text(label), t.width-ansi.StringWidth(lead))
+		if !open {
+			return
+		}
+		if node.child == 1 {
+			u.outputs.agentDetail(t, name, args, detail, detail)
+		}
+		extra := report.Without()
+		if task, ok := report["task"].(string); ok {
+			delete(extra, "task")
+			u.outputs.agentDetail(t, "", "Task: "+task, detail, detail)
+		}
+		if result, ok := report["result"].(string); ok {
+			delete(extra, "result")
+			u.outputs.agentDetail(t, "", "Result: "+result, detail, detail)
+		}
+		u.outputs.agentDetail(t, "", obj.Spaced(extra), end, next)
+		return
+	}
+	if !open {
+		t.outputLine(rule+lead+dim, text(name+"("+args+")"), t.width-ansi.StringWidth(lead))
+		return
+	}
+	u.outputs.agentDetail(t, name, args, lead, stem+" ")
+	result := "running"
+	if i, ok := links.results[pos]; ok {
+		result = u.log[i].String("result")
+	}
+	u.outputs.agentDetail(t, "", result, end, next)
 }
