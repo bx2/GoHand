@@ -68,7 +68,7 @@ func TestThreadedTimeline(t *testing.T) {
 		t.Fatal("reply moved at end of stream")
 	}
 	u.observe("tool_start", Item{"name": "bash", "id": "one", "args": Item{"command": "cat f"}})
-	if got := visibleLines(u.conversation()); !strings.HasSuffix(got, " │\n ├─○ Reading 1 file…") {
+	if got := visibleLines(u.conversation()); !strings.HasSuffix(got, " │\n ├─● Reading 1 file…") {
 		t.Fatal(got)
 	}
 	u.observe("tool_end", Item{"id": "one", "result": "ok\n[exit 0, 0.1s]"})
@@ -84,7 +84,7 @@ func TestThreadedTimeline(t *testing.T) {
  │
  │  Here is one file.
  │
- ├─○ Read 1 file
+ ├─● Read 1 file
  │
  ◆ The model edited its own context · 119.0K → ≈109.6K tokens (-8%)
  │
@@ -309,7 +309,7 @@ func TestNarrowAndBusyFrames(t *testing.T) {
 	}
 	u.screen.Width = 44
 	got := visibleLines(u.conversation())
-	for _, part := range []string{" ├─○ Searched for 1 pattern, read 1 file,\n │  ", "… +13 earlier lines (ctrl+o)", " │    … and 1 more failed (ctrl+o for every\n │    command)"} {
+	for _, part := range []string{" ├─● Searched for 1 pattern, read 1 file,\n │  ", "… +13 earlier lines (ctrl+o)", " │    … and 1 more failed (ctrl+o for every\n │    command)"} {
 		if !strings.Contains(got, part) {
 			t.Error(got, part)
 		}

@@ -391,9 +391,9 @@ func (t *timeline) markCommand(node commandNode, open bool) string {
 	}
 	t.commandRows[len(t.rows)] = node
 	if open {
-		return "● "
+		return "○ "
 	}
-	return "○ "
+	return "● "
 }
 
 type commandDetail struct {

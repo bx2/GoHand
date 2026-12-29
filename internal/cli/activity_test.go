@@ -391,10 +391,10 @@ func TestParallelCommandTree(t *testing.T) {
 		u.frame()
 	}
 	got := visibleLines(u.conversation())
-	if !strings.HasPrefix(got, " ├─● Ran 3 shell commands\n │  ├─○ $ one") || !strings.Contains(got, ` │  ├─● $ two
+	if !strings.HasPrefix(got, " ├─○ Ran 3 shell commands\n │  ├─● $ one") || !strings.Contains(got, ` │  ├─○ $ two
  │  │  │  second
  │  │  ╰─ exit 0 · 0.2s
- │  ╰─○ $ three`) || strings.Contains(got, "first") || strings.Contains(got, "third") {
+ │  ╰─● $ three`) || strings.Contains(got, "first") || strings.Contains(got, "third") {
 		t.Fatal(got)
 	}
 }
