@@ -254,7 +254,7 @@ func terminalInterrupt(t *testing.T, s *sandbox) {
 	term := s.launch(t)
 	term.send("start\r")
 	term.wait("Half of a reply")
-	term.send("\x03")
+	term.send("\x1b")
 	term.wait("Interrupted")
 	term.send("go on\r")
 	term.wait("Worked for")

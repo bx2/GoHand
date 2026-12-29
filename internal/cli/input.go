@@ -248,23 +248,20 @@ func (u *app) key(k string) {
 			u.page = 0
 			return
 		}
-	case termui.Esc, "\x03":
-		if u.busy() {
-			if u.closing && k == "\x03" {
-				u.quit()
-				return
-			}
-			u.discardPaths(u.queued)
-			u.interrupt()
+	case "\x03":
+		if ed.Text == "" {
+			u.quit()
 			return
 		}
-		if k == "\x03" {
-			if ed.Text == "" {
-				u.quit()
-			} else {
-				ed.Set("")
-				u.menu = nil
-			}
+		ed.Set("")
+		u.savedDraft = ""
+		u.historyAt, u.historyGap = len(u.history), false
+		u.menu = nil
+		return
+	case termui.Esc:
+		if u.busy() {
+			u.discardPaths(u.queued)
+			u.interrupt()
 			return
 		}
 		if ed.Key(k) {
@@ -291,8 +288,18 @@ func (u *app) key(k string) {
 			}
 			return
 		}
-	case termui.Enter:
-		if strings.HasSuffix(ed.Before(), "\\") {
+	case termui.Enter, termui.AltEnter:
+		later := k == termui.AltEnter
+		if later && ed.Text == "" && u.turnsPaused && !u.busy() {
+			u.turnsPaused = false
+			u.nextTurn()
+			return
+		}
+		if later && (u.busy() || len(u.turns) > 0) && commandDraft(ed.Text) {
+			u.show("Only messages can be queued · Enter runs a command")
+			return
+		}
+		if !later && strings.HasSuffix(ed.Before(), "\\") {
 			ed.Replace(1, "\n")
 			u.refreshMenu()
 			return
@@ -303,9 +310,20 @@ func (u *app) key(k string) {
 		u.menu = nil
 		u.historyAt, u.historyGap = len(u.history), false
 		u.scroll = 0
-		u.submit(draft)
+		u.submitMessage(draft, later)
 		return
 	case termui.Up:
+		if n := len(u.turns); ed.Text == "" && n > 0 {
+			last := u.turns[n-1]
+			u.discardPaths(u.turns[n-1:])
+			u.finalizeQueuedImages(&last)
+			ed.Set(last.Draft)
+			u.turns = slices.Delete(u.turns, n-1, n)
+			if n == 1 {
+				u.turnsPaused = false
+			}
+			return
+		}
 		if ed.Text == "" && u.busy() && len(u.queued) > 0 {
 			n := len(u.queued) - 1
 			last := u.queued[n]
@@ -503,7 +521,9 @@ func commandDraft(text string) bool {
 	return !slashPath(strings.ToLower(cmd))
 }
 
-func (u *app) submit(raw string) {
+func (u *app) submit(raw string) { u.submitMessage(raw, false) }
+
+func (u *app) submitMessage(raw string, later bool) {
 	u.finishLevelSave()
 	v := strings.TrimSpace(raw)
 	if v == "" {
@@ -564,6 +584,14 @@ func (u *app) submit(raw string) {
 	}
 	u.history = append(u.history, raw)
 	u.historyAt, u.historyGap = len(u.history), false
+	if later && (u.busy() || len(u.turns) > 0) {
+		u.turns = append(u.turns, queuedMessage{Draft: raw, QueuedInput: agent.QueuedInput{Message: msg}})
+		return
+	}
+	u.sendMessage(raw, msg)
+}
+
+func (u *app) sendMessage(raw string, msg agent.Message) {
 	if u.busy() || preparingImages(msg.Images) {
 		u.queue(raw, msg)
 		if !u.busy() {
@@ -710,7 +738,7 @@ func (u *app) pruneDrafts() {
 		return
 	}
 	mark(u.savedDraft)
-	for _, m := range u.queued {
+	for m := range u.pendingMessages {
 		mark(m.Draft)
 		for _, part := range m.Images {
 			if marker, ok := part["image_url"].(pendingImage); ok && marker != "" {
@@ -805,7 +833,7 @@ func (u *app) newImageKey() string {
 	u.nextImage = max(u.nextImage, len(u.images)) + 1
 	key := fmt.Sprintf("[Image #%d]", u.nextImage)
 	texts := []string{u.editor.Text, u.savedDraft}
-	for _, q := range u.queued {
+	for q := range u.pendingMessages {
 		texts = append(texts, q.Draft, q.Text)
 	}
 	for _, paste := range u.pastes {

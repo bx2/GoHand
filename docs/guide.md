@@ -10,11 +10,15 @@
 
 Type `/` for commands or press `?` in an empty input for shortcuts. Use `@` to find a file, **Ctrl+O** to expand tool output, and **Ctrl+F** to search the conversation. To run a command yourself, type `!git status` to share the result with the model, or `!!git status` to keep it out of the model's context.
 
-**Esc** stops the current turn. Enter `/quit` or press **Ctrl+D** with an empty input to exit.
+**Shift+Enter** inserts a new line. **Ctrl+C** clears the draft and its attachments without stopping the model. With an empty input, **Ctrl+C** quits GoHand. Press **Esc** to stop the current turn without quitting.
 
 ## Send a follow-up while GoHand works
 
-Type a message and press **Enter** without waiting for the reply. To include a screenshot, press **Ctrl+V** to paste it or drag the image into the terminal. Each attachment appears as `[Image #1]`, `[Image #2]`, and so on. You can send up to eight images per message, with or without a caption.
+Press **Enter** or **Cmd+Enter** to steer the current turn. Press **Alt+Enter** to queue a separate turn instead. GoHand runs queued messages in order, one turn per message. If GoHand is idle and the queue is empty, **Alt+Enter** sends immediately. Modified keys work only if your terminal forwards them.
+
+Press **Up** with an empty input to take back the last queued turn for editing. **Esc** interrupts the current turn and pauses the queue. To resume, press **Alt+Enter** with an empty input when GoHand is idle.
+
+To include a screenshot, press **Ctrl+V** to paste it or drag the image into the terminal. Each attachment appears as `[Image #1]`, `[Image #2]`, and so on. You can send up to eight images per message, with or without a caption.
 
 In Kitty and Ghostty, GoHand shows small previews above the input while you edit. Delete an image marker to remove the attachment. If you take back a queued message, its previews return to the input.
 
@@ -23,9 +27,9 @@ When your message appears in the conversation, its previews appear just below it
 Other terminals, multiplexers such as tmux and screen, and small windows show the markers without previews. You can still send the images. To use markers only in every terminal, set `terminal.image_previews` to `false` in `~/.gohand/config.json` and restart GoHand.
 
 - **Steering** means GoHand is sending the follow-up to the running response. You can't take it back while it's on its way.
-- **At the next step** means the message is queued locally. This happens while a tool runs or if the service doesn't support steering. Press **Up** with an empty input to edit the last queued message, including its images.
+- **At the next step** means the steering message is waiting locally. This happens while a tool runs or if the service doesn't support steering. If no separate turns are queued, press **Up** with an empty input to edit the last waiting message.
 
-If the reply finishes first, GoHand sends the queued messages as a follow-up. If you interrupt instead, GoHand returns undelivered messages to the editor.
+If the reply finishes first, GoHand sends waiting steering messages as a follow-up before starting queued turns. If you interrupt instead, GoHand returns undelivered steering messages to the editor.
 
 ## Follow up on a long-running task
 

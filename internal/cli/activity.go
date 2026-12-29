@@ -120,7 +120,7 @@ func (u *app) activityLines(now time.Time) (primary, jobs string) {
 	switch {
 	case !u.busy() && len(u.agents) > 0:
 		primary = background("Background agents", "  can edit files · /subagents")
-	case u.busy() || len(u.jobs) == 0 || u.closing:
+	case u.busy() || len(u.jobs) == 0 && len(u.turns) == 0 || u.closing:
 		primary = u.activityLine(now)
 	}
 	if len(u.jobs) > 0 && !u.closing {
@@ -147,14 +147,14 @@ func (u *app) progress(now time.Time) []string {
 
 func (u *app) appendProgress(rows []string, now time.Time) []string {
 	w := u.screen.Width
-	if u.quietCheck() {
+	if u.quietCheck() && len(u.turns) == 0 && len(u.queued) == 0 {
 		return rows
 	}
 	if u.preview != nil && !u.closing {
 		// Show the latest descriptions, not the command text. Keep room
 		// for the prompt and queued messages on short terminals.
 		labels, _ := u.preview["descriptions"].([]string)
-		limit := min(3, max(0, u.screen.Height-7-len(u.queued)))
+		limit := min(3, max(0, u.screen.Height-7-len(u.queued)-len(u.turns)))
 		for i := max(0, len(labels)-limit); i < len(labels); i++ {
 			label := strings.Join(strings.Fields(text(labels[i])), " ")
 			if label == "" {
@@ -167,7 +167,7 @@ func (u *app) appendProgress(rows []string, now time.Time) []string {
 		}
 	}
 	if len(u.agents) > 0 && !u.closing {
-		limit := min(3, max(0, u.screen.Height-7-len(u.queued)-len(rows)))
+		limit := min(3, max(0, u.screen.Height-7-len(u.queued)-len(u.turns)-len(rows)))
 		for _, agent := range u.agents[:min(limit, len(u.agents))] {
 			rows = append(rows, ansi.Truncate(rule+" │  "+dim+agentLine(agent), w, "…"))
 		}
@@ -185,12 +185,20 @@ func (u *app) appendProgress(rows []string, now time.Time) []string {
 			rows = append(rows, rule+" │    "+dim+ansi.Truncate(line, w-8, "…"))
 		}
 	}
-	for i, v := range u.queued {
+	i := -1
+	for v := range u.pendingMessages {
+		i++
 		first, _, _ := strings.Cut(text(v.Draft), "\n")
 		note := " · at the next step"
 		if v.Forwarded {
 			note = " · steering"
-		} else if i == len(u.queued)-1 && ansi.StringWidth(first+note)+26 <= w {
+		} else if i >= len(u.queued) {
+			note = " · queued turn"
+			if u.turnsPaused {
+				note = " · paused · alt+enter resumes"
+			}
+		}
+		if !v.Forwarded && i == len(u.queued)+len(u.turns)-1 && ansi.StringWidth(first+note)+26 <= w {
 			note += " · ↑ takes it back"
 		}
 		rows = append(rows, rule+" │  "+accent+"↳ "+dim+ansi.Truncate(first, max(12, w-8-ansi.StringWidth(note)), "…")+note)

@@ -110,7 +110,9 @@ type app struct {
 	commands                                []choice
 	menu                                    []choice
 	menuAt, replace                         int
-	queued                                  []queuedMessage
+	queued                                  []queuedMessage // current turn and steering
+	turns                                   []queuedMessage // future turns, never in the agent inbox
+	turnsPaused                             bool
 	uploads                                 []*imageUpload
 	imagesReady                             chan struct{}
 	starting                                bool // preparing the first prompt of an idle turn
@@ -225,7 +227,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.reloadHistory()
 	u.resetStreams()
 	u.output, u.tail, u.flash = "", "", ""
-	u.queued = nil
+	u.queued, u.turns, u.turnsPaused = nil, nil, false
 	u.uploads = nil
 	u.resetWorkers()
 	u.panel = nil
@@ -470,7 +472,7 @@ func (u *app) startReminders() bool {
 	// Only the idle UI owns the agent. RunTurn rechecks the deadline under
 	// the writer lock, in case another terminal already handled it.
 	if u.busy() || u.a == nil || u.quitting || u.ctx.Err() != nil || u.remindersPaused || u.levelSave != nil ||
-		u.panel != nil || u.view != nil || u.searching || time.Now().Before(u.reminderRetry) || len(u.queued) != 0 {
+		u.panel != nil || u.view != nil || u.searching || time.Now().Before(u.reminderRetry) || len(u.queued) != 0 || len(u.turns) != 0 {
 		return false
 	}
 	if !u.a.Session.State.Due(time.Now()) {

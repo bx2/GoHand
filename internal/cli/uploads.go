@@ -208,9 +208,12 @@ func sameImageSlots(a, b []Item) bool {
 }
 
 func (u *app) stagedSlots(parts []Item) bool {
-	return len(parts) > 0 && slices.ContainsFunc(u.queued, func(q queuedMessage) bool {
-		return q.ID == 0 && sameImageSlots(q.Images, parts)
-	})
+	for q := range u.pendingMessages {
+		if q.ID == 0 && sameImageSlots(q.Images, parts) {
+			return true
+		}
+	}
+	return false
 }
 
 // An interrupted prompt can share the draft's live paste bindings even

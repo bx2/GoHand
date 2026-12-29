@@ -148,9 +148,7 @@ func (u *app) savedImages(pos int, saved []Item) {
 			if updated == nil {
 				// Before inbox submission, the UI owns these slots and
 				// can still be preparing other images in the same slice.
-				if slices.ContainsFunc(u.queued, func(q queuedMessage) bool {
-					return q.ID == 0 && sameImages(old, q.Images)
-				}) {
+				if u.stagedSlots(old) {
 					updated = old
 				} else {
 					updated = slices.Clone(old)
