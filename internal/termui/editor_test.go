@@ -186,15 +186,27 @@ func TestPartialStatusReply(t *testing.T) {
 	for _, reply := range []string{statusQuery, rexStatusReply} {
 		for i := 2; i < len(reply); i++ {
 			prefix := []byte(reply[:i])
-			if _, n := decode(prefix); n != 0 || !keepPartialInput(prefix) {
+			if _, n := decode(prefix); n != 0 || !partialStatusReply(prefix) {
 				t.Fatalf("lost partial reply %q", prefix)
 			}
 		}
 	}
-	if keepPartialInput([]byte("\x1b]7501;?:" + strings.Repeat("x", 4096))) {
+	if partialStatusReply([]byte("\x1b]7501;?:" + strings.Repeat("x", 4096))) {
 		t.Fatal("held oversized reply")
 	}
-	if keepPartialInput([]byte(Esc)) || keepPartialInput([]byte("\x1b]x")) {
+	if partialStatusReply([]byte(Esc)) || partialStatusReply([]byte("\x1b]x")) {
 		t.Fatal("held unrelated input")
+	}
+}
+
+func TestResumeStatusReply(t *testing.T) {
+	fragment := rexStatusReply[:30]
+	for _, keys := range []string{"", "abc\r\x03"} {
+		if got := resumeStatusReply([]byte(fragment+keys), len(fragment)); string(got) != keys {
+			t.Fatalf("truncated reply left %q, want %q", got, keys)
+		}
+	}
+	if got := resumeStatusReply([]byte(rexStatusReply), len(fragment)); string(got) != rexStatusReply {
+		t.Fatalf("lost delayed reply: %q", got)
 	}
 }

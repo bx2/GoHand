@@ -223,8 +223,18 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 			if ok {
 				continue
 			}
-			if keepPartialInput(t.buf) {
+			if bytes.HasPrefix(t.buf, []byte(Paste)) {
 				break
+			}
+			if partialStatusReply(t.buf) {
+				// Give a delayed reply one more read. If it is truncated,
+				// discard only the old fragment, not new keyboard input.
+				fragment := len(t.buf)
+				if _, err := t.read(200); err != nil {
+					return nil, err
+				}
+				t.buf = resumeStatusReply(t.buf, fragment)
+				continue
 			}
 			key, n = string(t.buf[:1]), 1
 		}
@@ -244,10 +254,16 @@ func (t *Terminal) Read(timeout int) ([]string, error) {
 
 // Keep fragmented replies across read timeouts once we can distinguish
 // the OSC introducer from a standalone Escape key.
-func keepPartialInput(b []byte) bool {
-	return bytes.HasPrefix(b, []byte(Paste)) ||
-		len(b) >= 2 && bytes.HasPrefix([]byte(statusQuery), b) ||
+func partialStatusReply(b []byte) bool {
+	return len(b) >= 2 && bytes.HasPrefix([]byte(statusQuery), b) ||
 		len(b) < 4096 && bytes.HasPrefix(b, []byte(statusCapabilities))
+}
+
+func resumeStatusReply(b []byte, fragment int) []byte {
+	if _, n := decode(b); n == 0 {
+		return b[fragment:]
+	}
+	return b
 }
 
 func decode(b []byte) (string, int) {
