@@ -188,3 +188,18 @@ func TestShellGroupAcrossHiddenReasoning(t *testing.T) {
 		t.Fatal(before, after)
 	}
 }
+
+func TestWorkerShellGroupShowsEveryFailure(t *testing.T) {
+	u := screenApp(t)
+	for i, id := range []string{"one", "two", "three", "four"} {
+		if i == 2 {
+			u.log = append(u.log, Item{"type": "reasoning", "text": "next step"})
+		}
+		u.observe("tool_start", Item{"name": "bash", "id": id, "args": Item{"command": id}})
+		u.observe("tool_end", Item{"id": id, "result": strings.Repeat("line\n", 9) + "failed " + id + "\n[exit 1, 0.1s]"})
+	}
+	got := visibleLines(u.layoutFrom(false, &workerPrefix{}).rows)
+	if !strings.Contains(got, "Ran 4 shell commands") || !strings.Contains(got, "failed four") || strings.Contains(got, "ctrl+o") {
+		t.Fatal(got)
+	}
+}

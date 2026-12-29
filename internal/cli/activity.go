@@ -365,7 +365,9 @@ func (t *timeline) failure(args Item, body, state string, expanded bool) {
 		if t.width < 56 {
 			hint = " (ctrl+o)"
 		}
-		if expanded {
+		if t.worker {
+			hint = ""
+		} else if expanded {
 			hint = " (click group)"
 		}
 		lines[len(lines)-8] = fmt.Sprintf("… +%d earlier lines%s", len(lines)-7, hint)
@@ -592,7 +594,7 @@ func (u *app) shellGroup(t *timeline, start int, links commandLinks) int {
 	group := commandNode{call: start + 1}
 	open := expanded != toggles[group]
 	var children []commandDetail
-	details := timeline{width: t.width}
+	details := timeline{width: t.width, worker: t.worker}
 	for start+n < len(events) {
 		pos := start + n
 		call := events[pos]
@@ -662,7 +664,8 @@ func (u *app) shellGroup(t *timeline, start int, links commandLinks) int {
 				if !ok {
 					meta = bad + text(state)
 					failed++
-					if !open && failed <= 3 {
+					// Workers cannot expand a group to see omitted failures.
+					if !open && (t.worker || failed <= 3) {
 						details.failure(command, body, state, expanded)
 					}
 				}
@@ -721,7 +724,7 @@ func (u *app) shellGroup(t *timeline, start int, links commandLinks) int {
 	}
 	t.runs.appendAt(details.runs, len(t.rows), 0)
 	t.rows = append(t.rows, details.rows...)
-	if !open && failed > 3 {
+	if !open && !t.worker && failed > 3 {
 		hint := "ctrl+o for every command"
 		if expanded {
 			hint = "click group for every command"
