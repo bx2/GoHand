@@ -115,6 +115,7 @@ type app struct {
 	files                                   []string
 	rows                                    []string
 	selection                               selection
+	status                                  statusReport
 }
 
 func terminal(ctx context.Context, o options) int {
@@ -133,7 +134,10 @@ func terminal(ctx context.Context, o options) int {
 	defer u.screen.Close()
 	u.appearance()
 	u.open(s, o.fork, true)
+	u.startStatus()
+	defer u.stopStatus()
 	u.run()
+	u.stopStatus()
 	u.screen.Close()
 	if u.a != nil {
 		u.closeAgent()
@@ -362,6 +366,7 @@ func (u *app) run() {
 		if u.scrollSelection(time.Now()) {
 			dirty = true
 		}
+		u.syncStatus(time.Now())
 		if dirty {
 			u.rows, x, y = u.frame()
 		} else if (u.activityRow >= 0 || u.jobsRow >= 0) && accent != "" {
@@ -381,6 +386,12 @@ func (u *app) run() {
 			continue
 		}
 		if len(keys) > 0 {
+			for _, k := range keys {
+				if k != termui.FocusIn && k != termui.FocusOut {
+					u.clearStatusOutcome()
+					break
+				}
+			}
 			u.handleKeys(keys)
 			dirty = true
 		}
@@ -498,6 +509,7 @@ func (u *app) runTurn(turn agent.Turn) {
 			case result.OK():
 				u.autoTitle()
 				u.push("receipt", "Worked for "+elapsed(took))
+				u.noteStatusOutcome("done", result.Summary)
 			case result.Status == "interrupted":
 				if u.live != "" {
 					u.push("assistant", u.live)
@@ -505,8 +517,10 @@ func (u *app) runTurn(turn agent.Turn) {
 					u.live = ""
 				}
 				u.push("interrupt", "Interrupted · tell the model what to do instead")
+				u.clearStatusOutcome()
 			default:
 				u.push("error", result.Summary)
+				u.noteStatusOutcome("error", result.Summary)
 			}
 			if took >= 30*time.Second && u.opts.settings["notify"] != "off" {
 				if runtime.GOOS == "darwin" && u.opts.settings["notify"] == "system" {
