@@ -361,8 +361,8 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 	}
 	// Remember hidden child toggles without retaining their rendered output.
 	cacheOutput := u.expanded
-	for node := range u.commandToggles {
-		if node.child == 0 && node.call > 0 && node.call <= len(u.log) && u.log[node.call-1]["type"] == "tool_call" {
+	for node, toggled := range u.commandToggles {
+		if toggled && node.child == 0 && node.call > 0 && node.call <= len(u.log) && u.log[node.call-1]["type"] == "tool_call" {
 			cacheOutput = true
 			break
 		}

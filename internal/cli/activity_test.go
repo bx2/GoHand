@@ -310,7 +310,7 @@ func TestClickCommandSummary(t *testing.T) {
 	check(false, false, false)
 	click(3, 0)
 	check(true, false, false)
-	click(6, 1)
+	click(5, 1)
 	check(true, true, false)
 	click(7, 0)
 	check(false, false, false)
@@ -385,16 +385,16 @@ func TestParallelCommandTree(t *testing.T) {
 	u.observe("tool_start", Item{"name": "parallel", "id": "batch", "args": Item{"commands": []Item{{"command": "one"}, {"command": "two"}, {"command": "three"}}}})
 	u.observe("tool_end", Item{"id": "batch", "results": []Item{{"result": "first\n[exit 0, 0.1s]"}, {"result": "second\n[exit 0, 0.2s]"}, {"result": "third\n[exit 0, 0.3s]"}}})
 	u.frame()
-	for _, p := range []cell{{0, 3}, {2, 6}} {
+	for _, p := range []cell{{0, 3}, {2, 5}} {
 		mouseAt(u, "down", p.col, p.row)
 		mouseAt(u, "up", p.col, p.row)
 		u.frame()
 	}
 	got := visibleLines(u.conversation())
-	if !strings.HasPrefix(got, " ├─○ Ran 3 shell commands\n │  ├─● $ one") || !strings.Contains(got, ` │  ├─○ $ two
- │  │  │  second
- │  │  ╰─ exit 0 · 0.2s
- │  ╰─● $ three`) || strings.Contains(got, "first") || strings.Contains(got, "third") {
+	if !strings.HasPrefix(got, " ├─○ Ran 3 shell commands\n │ ├─● $ one") || !strings.Contains(got, ` │ ├─○ $ two
+ │ │ │  second
+ │ │ ╰─ exit 0 · 0.2s
+ │ ╰─● $ three`) || strings.Contains(got, "first") || strings.Contains(got, "third") {
 		t.Fatal(got)
 	}
 }
@@ -403,14 +403,14 @@ func TestNarrowCommandTree(t *testing.T) {
 	u := screenApp(t)
 	u.observe("tool_start", Item{"name": "bash", "id": "cmd", "args": Item{"command": "make"}})
 	u.tail = "build"
-	for _, w := range []int{10, 16, 18} {
+	for _, w := range []int{10, 12, 16, 18} {
 		u.screen.Width = w
 		for _, open := range []bool{false, true} {
 			u.commandToggles = map[commandNode]bool{{call: 1}: true, {call: 1, child: 1}: open}
 			u.layoutCache = layoutCache{}
 			rows := u.conversation()
 			got := visibleLines(rows)
-			if !strings.Contains(got, "running") || strings.Contains(got, "build") != open {
+			if !strings.Contains(got, "running") || (w == 12 && !strings.Contains(got, "make")) || strings.Contains(got, "build") != open {
 				t.Fatal(got)
 			}
 			for _, row := range rows {
@@ -432,5 +432,25 @@ func TestNarrowCommandAnnotations(t *testing.T) {
 		if got := visibleLines(u.conversation()); !strings.Contains(got, "$ pwd") || !strings.Contains(got, "0.1s") {
 			t.Error(got)
 		}
+	}
+}
+
+func TestFoldDropsOnlyHiddenOutputs(t *testing.T) {
+	u, _ := mouseApp(t)
+	for _, id := range []string{"first", "second"} {
+		u.observe("tool_start", Item{"name": "bash", "id": id, "args": Item{"command": "echo " + id}})
+		u.observe("tool_end", Item{"id": id, "result": id + "\n[exit 0, 0.1s]"})
+		u.say("between")
+	}
+	u.key("\x0f")
+	u.frame()
+	if len(u.outputs.blocks) != 2 {
+		t.Fatal(u.outputs.blocks)
+	}
+	mouseAt(u, "down", 3, 0)
+	mouseAt(u, "up", 3, 0)
+	u.frame()
+	if len(u.outputs.blocks) != 1 || !strings.Contains(visibleLines(u.conversation()), "echo second") {
+		t.Fatal(u.outputs.blocks)
 	}
 }

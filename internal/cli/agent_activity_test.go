@@ -193,11 +193,11 @@ func TestAgentReportTree(t *testing.T) {
 		t.Fatal(folded)
 	}
 	if got := click(3, 0); !strings.HasPrefix(got, ` ├─○ Waited for agents
- │  ├─● Agent a · done · 23 tokens
- │  ╰─● Agent b · done`) || strings.Contains(got, "approved") {
+ │ ├─● Agent a · done · 23 tokens
+ │ ╰─● Agent b · done`) || strings.Contains(got, "approved") {
 		t.Fatal(got)
 	}
-	opened := click(6, 2)
+	opened := click(5, 2)
 	if !strings.Contains(opened, "Task: review B") || !strings.Contains(opened, "Result: approved B") || strings.Contains(opened, "review A") || strings.Count(opened, "review B") != 1 {
 		t.Fatal(opened)
 	}
@@ -222,7 +222,7 @@ func TestMessageToolTree(t *testing.T) {
 		u.observe("tool_end", call.With(Item{"result": "Resumed " + id}))
 	}
 	u.frame()
-	for _, p := range []cell{{0, 3}, {1, 6}} {
+	for _, p := range []cell{{0, 3}, {1, 5}} {
 		mouseAt(u, "down", p.col, p.row)
 		mouseAt(u, "up", p.col, p.row)
 		u.frame()
@@ -344,6 +344,46 @@ func TestCompletionAcrossTurns(t *testing.T) {
 		u.key("\x0f")
 		if got := visibleLines(u.conversation()); strings.Count(got, "Agent a · done") != 1 || !strings.Contains(got, "approved") {
 			t.Errorf("expanded, silent=%v: %s", silent, got)
+		}
+	}
+}
+
+func TestGroupingAcrossMatchedCompletion(t *testing.T) {
+	for _, name := range []string{"bash", "send_message"} {
+		u, _ := mouseApp(t)
+		for _, id := range []string{"one", "two"} {
+			call := Item{"name": name, "id": id, "args": Item{"command": "echo " + id}}
+			u.observe("tool_start", call)
+			if id == "one" {
+				u.observe("agent_progress", Item{"id": "a", "status": "done", "task": "review"})
+			}
+			u.observe("tool_end", call.With(Item{"result": "ok\n[exit 0, 0.1s]"}))
+		}
+		call := Item{"name": "wait_agent", "id": "w"}
+		u.observe("tool_start", call)
+		u.observe("tool_end", call.With(Item{"result": `[{"id":"a","status":"done","task":"review"}]`}))
+		if got := visibleLines(u.conversation()); strings.Count(got, "├─●") != 2 {
+			t.Fatal(name, got)
+		}
+		// The second group was opened before the wait absorbed the notice.
+		u.commandToggles = map[commandNode]bool{{call: 4}: true}
+		u.layoutCache = layoutCache{}
+		if got := visibleLines(u.conversation()); !strings.Contains(got, "├─○") || !strings.Contains(got, "echo two") || strings.Contains(got, "echo one") {
+			t.Fatal(name, got)
+		}
+
+		u.commandToggles[commandNode{call: 1}] = true
+		u.layoutCache = layoutCache{}
+		u.frame()
+		for row, node := range u.layoutCache.frame.commandRows {
+			if node == (commandNode{call: 4}) {
+				mouseAt(u, "down", 3, row)
+				mouseAt(u, "up", 3, row)
+				break
+			}
+		}
+		if got := visibleLines(u.conversation()); !strings.Contains(got, "echo one") || strings.Contains(got, "echo two") || strings.Count(got, "├─●") != 2 {
+			t.Fatal(name, got)
 		}
 	}
 }

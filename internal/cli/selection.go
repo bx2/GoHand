@@ -306,7 +306,7 @@ func (u *app) commandAt(x, y int) commandNode {
 	node, ok := t.commandRows[row]
 	left := 3 // circle after the main branch
 	if node.child > 0 {
-		left += 3
+		left += 2
 	}
 	if !ok || u.searching || row >= s.end || x < left || x >= ansi.StringWidth(t.rows[row]) {
 		return commandNode{}
@@ -386,13 +386,15 @@ func (u *app) mouse(k string) {
 		}
 		if command.call != 0 && strings.HasSuffix(k, "m") && s.last == (cell{y, x}) && u.commandAt(x, y) == command {
 			s.clear()
-			if u.commandToggles[command] {
-				delete(u.commandToggles, command)
-			} else {
-				if u.commandToggles == nil {
-					u.commandToggles = make(map[commandNode]bool)
-				}
-				u.commandToggles[command] = true
+			if u.commandToggles == nil {
+				u.commandToggles = make(map[commandNode]bool)
+			}
+			// A group key preserves its boundary even after returning to the
+			// Ctrl+O default. Only its value controls the expansion override.
+			u.commandToggles[command] = !u.commandToggles[command]
+			if u.expanded == u.commandToggles[command] {
+				// Rebuild only the outputs still visible after folding.
+				u.outputs = outputCache{}
 			}
 			u.commandAnchor = s.top + y + 1
 			u.layoutCache = layoutCache{}

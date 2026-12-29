@@ -431,9 +431,10 @@ type commandDetail struct {
 }
 
 func (t *timeline) childBranch(node commandNode, open, last bool) (lead, stem string) {
-	lead, stem = rest+"├─", rest+"│  "
+	const base = pipe + " "
+	lead, stem = base+"├─", base+"│ "
 	if last {
-		lead, stem = rest+"╰─", rest+"   "
+		lead, stem = base+"╰─", base+"  "
 	}
 	return lead + t.markCommand(node, open), stem
 }
@@ -455,7 +456,7 @@ func (t *timeline) commandChild(c commandDetail, open, last bool) {
 		t.bashHeader(lead, line, note, c.meta)
 		return
 	}
-	if t.width < 12 {
+	if t.width <= 12 {
 		t.outputLine(rule+lead+reset, line, t.width-ansi.StringWidth(lead))
 	} else {
 		t.bashHeader(lead, line, note, "")
@@ -601,6 +602,11 @@ func (u *app) shellGroup(t *timeline, start int, links commandLinks) int {
 		if u.hiddenForGrouping(pos, links) {
 			n++
 			continue
+		}
+		// A later wait can hide the notice that previously separated two groups.
+		// Keep an explicitly toggled group independently clickable.
+		if _, boundary := toggles[commandNode{call: pos + 1}]; n > 0 && boundary {
+			break
 		}
 		if call["type"] != "tool_call" || !shellTool(call.String("name")) {
 			break
@@ -891,7 +897,8 @@ func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 		if u.hiddenForGrouping(pos, links) {
 			continue
 		}
-		if e["type"] != "tool_call" || e["name"] != name {
+		_, boundary := u.commandToggles[commandNode{call: pos + 1}]
+		if e["type"] != "tool_call" || e["name"] != name || (pos != start && boundary) {
 			break
 		}
 		if _, done := links.results[pos]; !done {
@@ -966,7 +973,7 @@ func (u *app) agentChild(t *timeline, node commandNode, links commandLinks, last
 		t.outputLine(rule+lead+dim, text(name+"("+args+")"), t.width-ansi.StringWidth(lead))
 		return
 	}
-	u.outputs.agentDetail(t, name, args, lead, stem+" ")
+	u.outputs.agentDetail(t, name, args, lead, stem+"  ")
 	result := "running"
 	if i, ok := links.results[pos]; ok {
 		result = u.log[i].String("result")
