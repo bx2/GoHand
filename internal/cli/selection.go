@@ -306,7 +306,7 @@ func (u *app) commandAt(x, y int) commandNode {
 	node, ok := t.commandRows[row]
 	left := 3 // circle after the main branch
 	if node.child > 0 {
-		left += 3
+		left += 2
 	}
 	if !ok || u.searching || row >= s.end || x < left || x >= ansi.StringWidth(t.rows[row]) {
 		return commandNode{}
