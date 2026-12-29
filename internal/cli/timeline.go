@@ -147,9 +147,20 @@ func (t *timeline) message(body string, user bool) {
 		if i != omitted {
 			t.runs.wrapped(len(t.rows), 3, source, wrapped)
 		}
+		refs := referenceSpans(inlineReference.FindAllStringIndex(source, -1))
+		offset := 0
 		for _, line := range wrapped {
+			// Word wrapping can consume spaces between rows.
+			if len(refs) > 0 {
+				if skip := strings.Index(source[offset:], line); skip >= 0 {
+					offset += skip
+				} else {
+					refs = nil
+				}
+			}
 			padding := strings.Repeat(" ", max(0, t.width-3-ansi.StringWidth(line)))
-			t.rows = append(t.rows, prefix+bold+line+reset+band+padding+reset)
+			t.rows = append(t.rows, prefix+bold+refs.paint(line, offset)+reset+band+padding+reset)
+			offset += len(line)
 			prefix = band + "   "
 		}
 	}

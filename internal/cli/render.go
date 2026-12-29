@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -314,10 +315,42 @@ func (u *app) cursorStyle() termui.CursorStyle {
 	return termui.CursorBar
 }
 
+// Accept compact revisions for display as well as the canonical [A07/v2].
+var inlineReference = regexp.MustCompile(`\[(?:Image #\d+|[A-Za-z][A-Za-z0-9]{2}(?:/?v[1-9]\d*)?)\]`)
+
+type referenceSpans [][]int
+
+// Clip to this row so a wrapped reference never colors the next prompt or padding.
+func (refs referenceSpans) paint(line string, offset int) string {
+	if len(refs) == 0 || accent == "" {
+		return line
+	}
+	i := sort.Search(len(refs), func(i int) bool { return refs[i][1] > offset })
+	var b strings.Builder
+	at := 0
+	for _, span := range refs[i:] {
+		if span[0] >= offset+len(line) {
+			break
+		}
+		start, end := max(0, span[0]-offset), min(len(line), span[1]-offset)
+		b.WriteString(line[at:start])
+		b.WriteString(accent)
+		b.WriteString(line[start:end])
+		b.WriteString("\x1b[39m") // retain bold and the message background
+		at = end
+	}
+	if at == 0 {
+		return line
+	}
+	b.WriteString(line[at:])
+	return b.String()
+}
+
 // Keep one unstyled wrap, not a slice entry for every newline in a large
 // recalled prompt. Only the visible rows need to be split and painted.
 type draftLayout struct {
 	raw, wrapped, marker string
+	refs                 referenceSpans
 	width, at, cursor    int
 	sanitized            bool
 }
@@ -332,6 +365,21 @@ func wrapDraft(raw string, w int) draftLayout {
 		d.marker = "!"
 	default:
 		d.wrapped = ansi.Hardwrap(s, w-2, true)
+		// Shift source offsets past soft newlines inserted by Hardwrap.
+		d.refs = inlineReference.FindAllStringIndex(s, -1)
+		pos, added := 0, 0
+		for _, span := range d.refs {
+			for i, boundary := range span {
+				for pos < boundary && pos+added < len(d.wrapped) {
+					if d.wrapped[pos+added] == '\n' && s[pos] != '\n' {
+						added++
+					} else {
+						pos++
+					}
+				}
+				span[i] += added
+			}
+		}
 		return d
 	}
 	// The shell marker replaces the prompt, so the first row is wider.
@@ -409,6 +457,7 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 		top = strings.LastIndexByte(wrapped[:top-1], '\n') + 1
 		y++
 	}
+	offset := top
 	for line := range strings.SplitSeq(wrapped[min(top, len(wrapped)):], "\n") {
 		prefix := "  "
 		if len(rows) == 0 && top == 0 {
@@ -421,7 +470,8 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 		if d.raw == "" {
 			prefix += dim
 		}
-		rows = append(rows, prefix+line)
+		rows = append(rows, prefix+d.refs.paint(line, offset))
+		offset += len(line) + 1
 		if len(rows) == maxLines {
 			break
 		}
