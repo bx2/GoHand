@@ -365,7 +365,9 @@ func (t *timeline) failure(args Item, body, state string, expanded bool) {
 		if t.width < 56 {
 			hint = " (ctrl+o)"
 		}
-		if expanded {
+		if t.worker {
+			hint = ""
+		} else if expanded {
 			hint = " (click group)"
 		}
 		lines[len(lines)-8] = fmt.Sprintf("… +%d earlier lines%s", len(lines)-7, hint)
@@ -570,23 +572,34 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentResult, quietEnds 
 	return links
 }
 
+func (u *app) hiddenForGrouping(pos int, links commandLinks) bool {
+	e := u.log[pos]
+	switch e["type"] {
+	case "user":
+		return e.Bool("context_only")
+	case "reasoning":
+		return u.opts.settings["thinking"] != "full" || e.String("text") == ""
+	case "tool_result":
+		_, linked := links.results[pos]
+		return linked
+	}
+	return links.hidden[pos]
+}
+
 // Fold adjacent shell calls together, counting each command inside a batch.
-func (t *timeline) commands(events []Item, start int, links commandLinks, expanded bool, toggles map[commandNode]bool, tail string, cache map[string]int) int {
+func (u *app) shellGroup(t *timeline, start int, links commandLinks) int {
+	events, expanded, toggles := u.log, u.expanded, u.commandToggles
 	var counts [len(kinds)]int
 	n, failed := 0, 0
 	running, stopped := false, false
 	group := commandNode{call: start + 1}
 	open := expanded != toggles[group]
 	var children []commandDetail
-	details := timeline{width: t.width}
+	details := timeline{width: t.width, worker: t.worker}
 	for start+n < len(events) {
 		pos := start + n
 		call := events[pos]
-		if links.hidden[pos] {
-			n++
-			continue
-		}
-		if _, linked := links.results[pos]; linked && call["type"] == "tool_result" {
+		if u.hiddenForGrouping(pos, links) {
 			n++
 			continue
 		}
@@ -642,10 +655,10 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 		}
 		for i, command := range commands {
 			cmd := command.String("command")
-			kind, ok := cache[cmd]
+			kind, ok := u.commandKinds[cmd]
 			if !ok {
 				kind = commandKind(cmd)
-				cache[cmd] = kind
+				u.commandKinds[cmd] = kind
 			}
 			counts[kind]++
 			done := i < len(results) && results[i] != nil
@@ -657,7 +670,8 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 				if !ok {
 					meta = bad + text(state)
 					failed++
-					if !open && failed <= 3 {
+					// Workers cannot expand a group to see omitted failures.
+					if !open && (t.worker || failed <= 3) {
 						details.failure(command, body, state, expanded)
 					}
 				}
@@ -665,7 +679,7 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 				running = true
 				meta = accent + "running"
 				if call["name"] == "bash" {
-					live, body = true, tail
+					live, body = true, u.tail
 				}
 			} else {
 				stopped = true
@@ -716,7 +730,7 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 	}
 	t.runs.appendAt(details.runs, len(t.rows), 0)
 	t.rows = append(t.rows, details.rows...)
-	if !open && failed > 3 {
+	if !open && !t.worker && failed > 3 {
 		hint := "ctrl+o for every command"
 		if expanded {
 			hint = "click group for every command"
@@ -871,7 +885,6 @@ func toolGroupLabel(name string, count, cancellations int, active bool) string {
 // on resume. A visible notice still occupies its original place in the log.
 func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 	events := u.log
-	thinking := u.opts.settings["thinking"] == "full"
 	group := commandNode{call: start + 1}
 	open := u.expanded != u.commandToggles[group]
 	var children []commandNode
@@ -881,13 +894,8 @@ func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 	pos := start
 	for ; pos < len(events); pos++ {
 		e := events[pos]
-		if links.hidden[pos] || e["type"] == "user" && e.Bool("context_only") || e["type"] == "reasoning" && (!thinking || e.String("text") == "") {
+		if u.hiddenForGrouping(pos, links) {
 			continue
-		}
-		if e["type"] == "tool_result" {
-			if _, ok := links.results[pos]; ok {
-				continue
-			}
 		}
 		_, boundary := u.commandToggles[commandNode{call: pos + 1}]
 		if e["type"] != "tool_call" || e["name"] != name || (pos != start && boundary) {
