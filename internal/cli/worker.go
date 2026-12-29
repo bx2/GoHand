@@ -95,7 +95,34 @@ func literalDraft(text string) string {
 	return text
 }
 
+func (u *app) pendingMessages(yield func(queuedMessage) bool) {
+	for _, queue := range [][]queuedMessage{u.queued, u.turns} {
+		for _, q := range queue {
+			if !yield(q) {
+				return
+			}
+		}
+	}
+}
+
+func (u *app) nextTurn() {
+	if len(u.turns) == 0 || u.turnsPaused || u.busy() || u.quitting {
+		return
+	}
+	q := u.turns[0]
+	u.turns = slices.Delete(u.turns, 0, 1)
+	u.sendMessage(q.Draft, q.Message)
+}
+
 func (u *app) settleQueue(action queueAction) {
+	// Undelivered steering gets the first chance to start a follow-up.
+	defer func() {
+		if action == restoreDraft {
+			u.turnsPaused = len(u.turns) > 0
+			return
+		}
+		u.nextTurn()
+	}()
 	if action == sendQueued && u.staged() && !u.initialReady() {
 		u.waitForImages()
 		return

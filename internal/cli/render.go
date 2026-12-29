@@ -122,10 +122,10 @@ func wrapStyled(s string, w int) []string {
 	return lines
 }
 
-var shortcuts = [][2]string{{"/", "commands"}, {"@", "mention a file"}, {"!", "shell command"}, {"enter", "send"}, {"alt+enter", "new line"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+< >", "adjust effort"}, {"alt+; '", "adjust speed"}, {"alt+- =", "context window"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
+var shortcuts = [][2]string{{"/", "commands"}, {"@", "mention a file"}, {"!", "shell command"}, {"enter", "send or steer"}, {"cmd+enter", "send or steer"}, {"shift+enter", "new line"}, {"alt+enter", "queue a turn"}, {"ctrl+c", "clear or quit"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+< >", "adjust effort"}, {"alt+; '", "adjust speed"}, {"alt+- =", "context window"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
 
 func (u *app) shortcutRows() []string {
-	cols := min(3, max(1, (u.screen.Width-1)/29))
+	cols := min(3, max(1, (u.screen.Width-1)/31))
 	n := (len(shortcuts) + cols - 1) / cols
 	capacity := u.screen.Height - 5
 	if u.busy() {
@@ -142,7 +142,7 @@ func (u *app) shortcutRows() []string {
 		line := ""
 		for c := 0; c < cols && i+c*n < len(shortcuts); c++ {
 			pair := shortcuts[i+c*n]
-			line += fmt.Sprintf("%s  %-10s%s%-17s", accent, pair[0], dim, pair[1])
+			line += fmt.Sprintf("%s  %-12s%s%-17s", accent, pair[0], dim, pair[1])
 		}
 		rows = append(rows, line)
 	}
@@ -496,7 +496,7 @@ func (u *app) bottom() (rows []string, x, y int) {
 		}
 		return
 	}
-	if u.busy() || len(u.agents) > 0 || len(u.jobs) > 0 {
+	if u.busy() || len(u.agents) > 0 || len(u.jobs) > 0 || len(u.turns) > 0 {
 		rows = append(rows, rule+" ┆")
 		rows = append(rows, u.progress(time.Now())...)
 	}

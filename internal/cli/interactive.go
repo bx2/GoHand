@@ -110,7 +110,9 @@ type app struct {
 	commands                                []choice
 	menu                                    []choice
 	menuAt, replace                         int
-	queued                                  []queuedMessage
+	queued                                  []queuedMessage // current turn and steering
+	turns                                   []queuedMessage // future turns, never in the agent inbox
+	turnsPaused                             bool
 	uploads                                 []*imageUpload
 	imagesReady                             chan struct{}
 	starting                                bool // preparing the first prompt of an idle turn
@@ -225,7 +227,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.reloadHistory()
 	u.resetStreams()
 	u.output, u.tail, u.flash = "", "", ""
-	u.queued = nil
+	u.queued, u.turns, u.turnsPaused = nil, nil, false
 	u.uploads = nil
 	u.resetWorkers()
 	u.panel = nil

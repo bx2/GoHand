@@ -24,7 +24,7 @@ func TestGraphemeAndAttachmentBoundaries(t *testing.T) {
 
 func TestTerminalSequences(t *testing.T) {
 	for seq, want := range map[string]string{
-		"\x1b[44:60;4u": Lower, "\x1b[27;4;46~": Raise, "\x1b[62;3u": Raise, "\x1b[13;2u": "\n",
+		"\x1b[44:60;4u": Lower, "\x1b[27;4;46~": Raise, "\x1b[62;3u": Raise,
 		"\x1b[45;3u": Smaller, "\x1b[61;3u": Larger, "\x1b[27;3;45~": Smaller, "\x1b[27;3;61~": Larger,
 		"\x1b[45:95;3u": Smaller, "\x1b[61:43;3u": Larger,
 		"\x1b[59;3u": Slower, "\x1b[39;3u": Faster, "\x1b[27;3;59~": Slower, "\x1b[27;3;39~": Faster,
@@ -47,6 +47,22 @@ func TestTerminalSequences(t *testing.T) {
 	key, n := decode([]byte(raw + endPaste + Enter))
 	if key != raw || n != len(raw+endPaste) {
 		t.Fatal(key, n)
+	}
+}
+
+func TestTerminalEnterKeys(t *testing.T) {
+	for seq, want := range map[string]string{
+		"\r": Enter, "\n": "\n", "\x1b\r": AltEnter,
+		"\x1b[13;2u": "\n", "\x1b[27;2;13~": "\n",
+		"\x1b[13;3u": AltEnter, "\x1b[27;3;13~": AltEnter,
+		"\x1b[13;5u": "\n", "\x1b[27;5;13~": "\n",
+		"\x1b[13;9u": Enter, "\x1b[27;9;13~": Enter,
+	} {
+		term := Terminal{buf: []byte(seq)}
+		keys, err := term.Read(0)
+		if err != nil || len(keys) != 1 || keys[0] != want {
+			t.Errorf("Read(%q) = %q, %v; want [%q], nil", seq, keys, err, want)
+		}
 	}
 }
 

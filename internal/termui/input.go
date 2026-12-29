@@ -19,6 +19,7 @@ import (
 const (
 	Esc      = "\x1b"
 	Enter    = "\r"
+	AltEnter = Esc + Enter
 	Up       = "\x1b[A"
 	Down     = "\x1b[B"
 	Left     = "\x1b[D"
@@ -42,12 +43,13 @@ const (
 	statusCapabilities = statusPrefix + ":"
 )
 
-var mappings = map[string]string{"\x1bOA": Up, "\x1bOB": Down, "\x1bOC": Right, "\x1bOD": Left, "\x1bOH": "\x01", "\x1bOF": End, "\x1b[H": "\x01", "\x1b[1;5F": End, "\x1b[1~": "\x01", "\x1b[4~": End, "\x1b\r": "\n", "\x1b[1;5D": "\x1bb", "\x1b[1;5C": "\x1bf", "\x1b[1;3D": "\x1bb", "\x1b[1;3C": "\x1bf"}
+var mappings = map[string]string{"\x1bOA": Up, "\x1bOB": Down, "\x1bOC": Right, "\x1bOD": Left, "\x1bOH": "\x01", "\x1bOF": End, "\x1b[H": "\x01", "\x1b[1;5F": End, "\x1b[1~": "\x01", "\x1b[4~": End, "\x1b[1;5D": "\x1bb", "\x1b[1;5C": "\x1bf", "\x1b[1;3D": "\x1bb", "\x1b[1;3C": "\x1bf"}
 
 func init() {
-	for _, mod := range []int{2, 3, 5} {
-		mappings[fmt.Sprintf("\x1b[13;%du", mod)] = "\n"
-		mappings[fmt.Sprintf("\x1b[27;%d;13~", mod)] = "\n"
+	// Enter modifiers: Shift, Alt, Ctrl, and Super (Command).
+	for mod, key := range map[int]string{2: "\n", 3: AltEnter, 5: "\n", 9: Enter} {
+		mappings[fmt.Sprintf("\x1b[13;%du", mod)] = key
+		mappings[fmt.Sprintf("\x1b[27;%d;13~", mod)] = key
 	}
 	// Terminals can report Alt+punctuation as CSI u or modifyOtherKeys
 	// instead of an Escape prefix. Keep the shifted effort keys separate.
