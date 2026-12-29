@@ -379,10 +379,10 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		t.rows = u.welcome(w)
 	}
 	var started time.Time
-	var outcomes map[agentBlock]agentOutcome
-	if foldAgents {
+	var outcomes map[agentBlock]agentResult
+	if foldAgents || u.expanded {
 		if u.agentOutcomes == nil {
-			u.agentOutcomes = make(map[agentBlock]agentOutcome)
+			u.agentOutcomes = make(map[agentBlock]agentResult)
 		}
 		outcomes = u.agentOutcomes
 	}
@@ -433,15 +433,15 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 			if shellTool(e.String("name")) {
 				pos += t.commands(u.log, pos, links, u.expanded, u.commandToggles, u.tail, u.commandKinds) - 1
 			} else {
-				if u.expanded {
-					u.outputs.agentDetail(&t, e.String("name"), obj.Spaced(e.Get("args")))
-					continue
-				}
-				if foldAgents {
-					if n := t.agentGroup(u.log, pos, links, u.busy(), u.opts.settings["thinking"] == "full"); n > 0 {
+				if outcomes != nil {
+					if n := u.agentGroup(&t, pos, links); n > 0 {
 						pos += n - 1
 						continue
 					}
+				}
+				if u.expanded {
+					u.outputs.agentDetail(&t, e.String("name"), obj.Spaced(e.Get("args")), branch, rest)
+					continue
 				}
 				label := bold + text(e.String("name")) + reset + "(" + text(obj.Spaced(e.Get("args"))) + ")"
 				t.outputLine(rule+branch+reset, label, min(w, 110)-5)
@@ -451,7 +451,7 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 				continue
 			}
 			if u.expanded {
-				u.outputs.agentDetail(&t, "", e.String("result"))
+				u.outputs.agentDetail(&t, "", e.String("result"), indent, indent)
 			} else {
 				if links.failedWait[pos] {
 					t.content(rule+indent+bad, rule+indent+bad, "Agent failed or stopped · Ctrl+O for details")
@@ -513,7 +513,9 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 				t.content("  "+bad, "  "+bad, text(body))
 			}
 		case "notice":
-			t.note(body, dim)
+			if !links.hidden[pos] {
+				t.note(body, dim)
+			}
 		}
 	}
 	if prefix != nil {

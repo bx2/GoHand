@@ -146,16 +146,20 @@ func bashHeader(args Item) string {
 	return header
 }
 
-func agentLine(d Item) string {
+func agentHeading(d Item) string {
 	label := d.String("status")
-	if label == "running" {
+	if label == "running" && d.String("activity") != "" {
 		label = d.String("activity")
 	}
 	u := d.Get("usage")
 	if n := u.Int("input_tokens") + u.Int("output_tokens"); n > 0 {
 		label += " · " + count(n) + " tokens"
 	}
-	line := "Agent " + d.String("id") + " · " + label + " · " + d.String("task")
+	return "Agent " + d.String("id") + " · " + label
+}
+
+func agentLine(d Item) string {
+	line := agentHeading(d) + " · " + d.String("task")
 	return strings.Join(strings.Fields(safe(line)), " ")
 }
 

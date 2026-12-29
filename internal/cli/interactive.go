@@ -76,7 +76,7 @@ type app struct {
 	commandKinds              map[string]int
 	commandToggles            map[commandNode]bool // exceptions to the Ctrl+O default
 	commandAnchor             int                  // clicked transcript row + 1
-	agentOutcomes             map[agentBlock]agentOutcome
+	agentOutcomes             map[agentBlock]agentResult
 	editor                    termui.Editor
 	draftLayout               draftLayout
 	panel                     *termui.Panel
@@ -644,7 +644,7 @@ func (u *app) observe(kind string, d Item) {
 		i := slices.IndexFunc(u.agents, func(v Item) bool { return v["id"] == d["id"] })
 		switch {
 		case d["status"] != "running":
-			u.say(agentLine(d))
+			u.log = append(u.log, Item{"type": "notice", "text": agentLine(d), "agent_completion": true})
 			if i >= 0 {
 				u.agents = slices.Delete(u.agents, i, i+1)
 			}
