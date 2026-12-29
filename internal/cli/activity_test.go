@@ -286,3 +286,87 @@ func TestTerminalStatus(t *testing.T) {
 	u.key("x")
 	check("𝓖 > Renamed", "idle", "")
 }
+
+func TestClickCommandSummary(t *testing.T) {
+	u, _ := mouseApp(t)
+	for _, id := range []string{"first", "second"} {
+		u.observe("tool_start", Item{"name": "bash", "id": id, "args": Item{"command": "echo " + id}})
+		u.observe("tool_end", Item{"id": id, "result": id + " output\n[exit 0, 0.1s]"})
+		u.say("between")
+	}
+	click := func() { mouseAt(u, "down", 7, 0); mouseAt(u, "up", 7, 0) }
+	check := func(first, second bool) {
+		t.Helper()
+		rows, _, _ := u.frame()
+		got := visibleLines(rows)
+		if strings.Contains(got, "first output") != first || strings.Contains(got, "second output") != second {
+			t.Fatal(got)
+		}
+	}
+	check(false, false)
+	mouseAt(u, "down", 7, 0)
+	mouseAt(u, "move", 9, 0)
+	mouseAt(u, "up", 7, 0)
+	check(false, false)
+	click()
+	check(true, false)
+	click()
+	check(false, false)
+	click()
+	check(true, false)
+	u.key("\x0f")
+	check(true, true)
+	u.key("\x0f")
+	check(false, false)
+	click()
+	check(true, false)
+	u.key("\x0f")
+	u.key("\x0f") // both keys before the next paint
+	check(false, false)
+
+}
+
+func TestClickScrolledCommandSummary(t *testing.T) {
+	u, _ := mouseApp(t)
+	u.screen.Height = 16
+	u.say(strings.Repeat("before\n", 25))
+	u.observe("tool_start", Item{"name": "bash", "id": "cmd", "args": Item{"command": "echo long"}})
+	u.observe("tool_end", Item{"id": "cmd", "result": strings.Repeat("output\n", 40) + "[exit 0, 0.1s]"})
+	u.say("after")
+	rows, _, _ := u.frame()
+	for y, row := range rows {
+		if strings.Contains(ansi.Strip(row), "Ran 1 shell command") {
+			mouseAt(u, "down", 6, y)
+			mouseAt(u, "up", 6, y)
+			rows, _, _ = u.frame()
+			if got := visibleLines(rows); !strings.Contains(got, "Ran 1 shell command") || !strings.Contains(got, "echo long") {
+				t.Fatal(got)
+			}
+			return
+		}
+	}
+	t.Fatal(visibleLines(rows))
+}
+
+func TestClickRunningSummary(t *testing.T) {
+	u, _ := mouseApp(t)
+	u.observe("tool_start", Item{"name": "bash", "id": "cmd", "args": Item{"command": "make"}})
+	check := func(tail string, open bool) {
+		t.Helper()
+		u.tail = tail
+		u.frame()
+		body, progress := visibleLines(u.conversation()), visibleLines(u.progress(time.Now()))
+		if strings.Contains(body, tail) != open || strings.Contains(progress, tail) == open {
+			t.Fatalf("body %q, progress %q", body, progress)
+		}
+	}
+	check("building", false)
+	mouseAt(u, "down", 6, 0)
+	mouseAt(u, "up", 6, 0)
+	check("building", true)
+	check("linking", true)
+	u.observe("tool_end", Item{"id": "cmd", "result": "done\n[exit 0, 0.1s]"})
+	u.say("next")
+	u.observe("tool_start", Item{"name": "bash", "id": "other", "args": Item{"command": "test"}})
+	check("checking", false)
+}

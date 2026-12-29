@@ -74,6 +74,8 @@ type app struct {
 	layoutCache               layoutCache
 	outputs                   outputCache
 	commandKinds              map[string]int
+	openCommands              map[int]bool // first log position of each locally expanded group
+	commandAnchor             int          // clicked transcript row + 1
 	agentOutcomes             map[agentBlock]agentOutcome
 	editor                    termui.Editor
 	draftLayout               draftLayout
@@ -435,6 +437,8 @@ func (u *app) reloadHistory() {
 	u.markdown = markdownCache{}
 	u.outputs = outputCache{}
 	u.commandKinds = nil
+	u.openCommands = nil
+	u.commandAnchor = 0
 	u.agentOutcomes = nil
 }
 

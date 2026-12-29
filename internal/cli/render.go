@@ -577,7 +577,12 @@ func (u *app) frame() ([]string, int, int) {
 	body := t.rows
 	bottom, x, y := u.bottom()
 	n := max(0, h-len(bottom))
-	if (u.scroll > 0 || u.selection.dragging && u.bodyLines >= u.viewport) && u.bodyLines > 0 && !u.searching {
+	if u.commandAnchor > 0 {
+		// Keep the summary in sight even when expanding from the live bottom.
+		top := max(u.selection.top, u.commandAnchor-1-max(0, n-4))
+		u.scroll = len(body) - n - top
+		u.commandAnchor = 0
+	} else if (u.scroll > 0 || u.selection.dragging && u.bodyLines >= u.viewport) && u.bodyLines > 0 && !u.searching {
 		u.scroll += len(body) - u.bodyLines
 		// Keep the top of a scrolled conversation steady when a resize or
 		// a growing draft takes rows away from a visible image strip.

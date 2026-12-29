@@ -85,14 +85,16 @@ func (u *app) welcome(w int) []string {
 }
 
 type timeline struct {
-	paragraphs []paragraph
-	width      int
-	rows       []string
-	runs       textRuns
-	strips     []timelineStrip
-	outputs    map[string]timeline
-	inTurn     bool
-	last       string
+	paragraphs  []paragraph
+	showsTail   bool
+	commandRows map[int]int // summary row -> first log position
+	width       int
+	rows        []string
+	runs        textRuns
+	strips      []timelineStrip
+	outputs     map[string]timeline
+	inTurn      bool
+	last        string
 }
 
 func (t *timeline) gap(kind string) {
@@ -255,16 +257,16 @@ func (u *app) conversation() []string { return u.layout().rows }
 // replacement. Those two paths explicitly discard the completed layout.
 // Keys exclude draft, selection and scroll state: none affect the transcript.
 type layoutKey struct {
-	width, height, events                               int
-	expanded, thinking, previews, busy                  bool
-	session, model, effort, provider, dir, signIn, tail string
-	styles                                              *md.StyleConfig
+	width, height, events                         int
+	expanded, thinking, previews, busy            bool
+	session, model, effort, provider, dir, signIn string
+	styles                                        *md.StyleConfig
 }
 type layoutCache struct {
-	key             layoutKey
-	base            timeline
-	live, reasoning string
-	frame           timeline
+	key                   layoutKey
+	base                  timeline
+	live, reasoning, tail string
+	frame                 timeline
 }
 
 func (u *app) layout() timeline {
@@ -274,16 +276,13 @@ func (u *app) layout() timeline {
 	key := layoutKey{width: u.screen.Width, height: u.screen.Height, events: len(u.log),
 		busy: u.busy(), expanded: u.expanded, thinking: u.opts.settings["thinking"] == "full", previews: u.previewsEnabled(),
 		session: u.s.ID, model: u.c.Model, effort: u.c.Effort, provider: u.c.Provider, dir: u.c.Dir, signIn: u.signIn, styles: replyStyles}
-	if key.expanded {
-		key.tail = u.tail
-	}
 	reasoning := ""
 	if key.thinking && !u.quietCheck() {
 		reasoning = u.reasoning
 	}
 	c := &u.layoutCache
-	if c.key != key {
-		*c = layoutCache{key: key, base: u.layoutHistory(!u.expanded)}
+	if c.key != key || c.base.showsTail && c.tail != u.tail {
+		*c = layoutCache{key: key, base: u.layoutHistory(!u.expanded), tail: u.tail}
 	} else if c.live == u.live && c.reasoning == reasoning {
 		return c.frame
 	}
@@ -360,6 +359,8 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		if u.commandKinds == nil {
 			u.commandKinds = make(map[string]int)
 		}
+	}
+	if !u.expanded && len(u.openCommands) == 0 {
 		u.outputs = outputCache{}
 	} else {
 		if prefix := rule + indent + dim; u.outputs.width != w || u.outputs.prefix != prefix {
@@ -423,7 +424,7 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		case "tool_call":
 			t.gap("tool")
 			if shellTool(e.String("name")) {
-				pos += t.commands(u.log, pos, links, u.expanded, u.tail, u.commandKinds) - 1
+				pos += t.commands(u.log, pos, links, u.expanded, u.openCommands[pos], u.tail, u.commandKinds) - 1
 			} else {
 				if u.expanded {
 					u.outputs.agentDetail(&t, e.String("name"), obj.Spaced(e.Get("args")))
