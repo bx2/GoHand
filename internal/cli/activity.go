@@ -795,7 +795,7 @@ func toolGroupLabel(name string, count, cancellations int, active bool) string {
 	case "send_message":
 		return counted(tense("Sent", "Sending"), "a message", "messages")
 	case "stop_agent":
-		return counted(tense("Stopped", "Stopping"), "an agent", "agents")
+		return counted(tense("Asked", "Asking"), "an agent", "agents") + " to stop"
 	case "ask_agent":
 		return counted(tense("Asked", "Asking"), "a question", "questions")
 	case "list_agents":
@@ -809,13 +809,14 @@ func toolGroupLabel(name string, count, cancellations int, active bool) string {
 	case "cancel_job":
 		return counted(tense("Requested cancellation of", "Requesting cancellation of"), "a background job", "background jobs")
 	case "remind_self":
-		verb := tense("Scheduled", "Scheduling")
-		if cancellations == count {
-			verb = tense("Cancelled", "Cancelling")
-		} else if cancellations > 0 {
-			verb = tense("Updated", "Updating")
+		switch cancellations {
+		case 0:
+			return counted(tense("Scheduled", "Scheduling"), "a reminder", "reminders")
+		case count:
+			return counted(tense("Requested cancellation of", "Requesting cancellation of"), "a reminder", "reminders")
+		default:
+			label = tense("Requested reminder changes", "Requesting reminder changes")
 		}
-		return counted(verb, "a reminder", "reminders")
 	case "end_turn_silently":
 		label = tense("Ended turn silently", "Ending turn silently")
 	default:
