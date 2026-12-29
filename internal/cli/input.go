@@ -573,6 +573,7 @@ func (u *app) submitMessage(raw string, later bool) {
 		raw = expanded
 	}
 	msg := u.compose(modelText)
+	msg.SubmittedAt = time.Now()
 	if !preparingImages(msg.Images) && !finalizeImages(&msg, &raw) {
 		return
 	}

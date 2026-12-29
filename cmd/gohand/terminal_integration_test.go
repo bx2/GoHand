@@ -327,7 +327,7 @@ func terminalTransport(t *testing.T, s *sandbox, refuse bool) {
 		}
 		ws.WriteJSON(message{"type": "response.created", "response": message{"id": "parent"}})
 		started <- struct{}{}
-		if ws.ReadJSON(&steer) != nil || steer["type"] != "response.steer" || steer["previous_response_id"] != "parent" || steer["input"] != "also this" {
+		if ws.ReadJSON(&steer) != nil || steer["type"] != "response.steer" || steer["previous_response_id"] != "parent" || !strings.HasPrefix(steer.String("input"), "[sent ") || !strings.HasSuffix(steer.String("input"), "]\nalso this") {
 			t.Error("missing follow-up")
 			return
 		}

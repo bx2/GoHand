@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"gohand/internal/agent"
+	"gohand/internal/model"
 	"gohand/internal/termui"
 )
 
@@ -179,5 +181,21 @@ func TestFutureTurnUploads(t *testing.T) {
 		} else if len(u.turns) != 1 || len(u.turns[0].Images) != maxAttachments || !strings.Contains(u.flash, "Only 8 images") {
 			t.Fatal("missing attachment limit", u.flash)
 		}
+	}
+}
+
+func TestPendingTextKeepsSubmissionTimes(t *testing.T) {
+	u, requests := uploadSession(t)
+	sent := time.Date(2026, 12, 29, 1, 2, 3, 0, time.UTC)
+	u.queue("one", agent.Message{Text: "one", SubmittedAt: sent})
+	u.queue("two", agent.Message{Text: "two", SubmittedAt: sent.Add(time.Minute)})
+	u.settleQueue(sendQueued)
+	finishImageTurn(t, u)
+	if len(requests) != 1 || !slices.Equal(u.s.Prompts(), []string{"one", "two"}) {
+		t.Fatal(len(requests), u.s.Prompts())
+	}
+	items := (<-requests).Objects("input")
+	if len(items) < 2 || !strings.HasSuffix(model.Text(items[len(items)-2]["content"]), "[sent 2026-12-29T01:02:03Z]\none") || model.Text(items[len(items)-1]["content"]) != "[sent 2026-12-29T01:03:03Z]\ntwo" {
+		t.Fatal("lost original submission times")
 	}
 }

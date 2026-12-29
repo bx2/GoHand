@@ -33,7 +33,10 @@ type QueuedInput struct {
 	Forwarded bool
 }
 
-func (a *Agent) Queue(m Message) QueuedInput { return a.enqueue(QueuedInput{Message: m}) }
+func (a *Agent) Queue(m Message) QueuedInput {
+	m.stamp()
+	return a.enqueue(QueuedInput{Message: m})
+}
 
 func (a *Agent) QueueShell(result ShellOutput) QueuedInput {
 	return a.enqueue(QueuedInput{Message: Message{Text: result.text()}, Shell: &result})
@@ -46,7 +49,7 @@ func (a *Agent) enqueue(m QueuedInput) QueuedInput {
 	m.ID = a.nextInputID
 	// Never let a later message jump ahead of one waiting for the next call.
 	if (m.mail == nil || !m.mail.job && m.mail.completion == nil) && !slices.ContainsFunc(a.inbox, func(q QueuedInput) bool { return !q.Forwarded }) {
-		m.Forwarded = a.Client.Steering.Send(model.Steer{ID: m.ID, Text: m.Text, Images: m.Images})
+		m.Forwarded = a.Client.Steering.Send(model.Steer{ID: m.ID, Text: m.ModelText(), Images: m.Images})
 	}
 	a.inbox = append(a.inbox, m)
 	select {

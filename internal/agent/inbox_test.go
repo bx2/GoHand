@@ -98,13 +98,14 @@ func TestSharedOutputDuringSteering(t *testing.T) {
 
 func TestImageQueuedDuringTool(t *testing.T) {
 	a, requests := conversation(t, nil, []Item{call("c1", "printf tool-result")}, []Item{say("ok")})
+	sent := time.Date(2026, 12, 29, 1, 2, 3, 0, time.UTC)
 	image := Item{"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo=", "detail": "auto"}
 	a.Notify = func(kind string, d Item) {
 		if kind == "tool_start" {
-			if a.Queue(Message{Text: "[Image #1]", Images: []Item{image}}).Forwarded {
+			if a.Queue(Message{SubmittedAt: sent, Text: "[Image #1]", Images: []Item{image}}).Forwarded {
 				t.Error("forwarded to a completed request")
 			}
-			a.Queue(Message{Text: "use this instead"})
+			a.Queue(Message{SubmittedAt: sent.Add(time.Second), Text: "use this instead"})
 		}
 	}
 	submit(t, a, "run a tool")
@@ -122,11 +123,21 @@ func TestImageQueuedDuringTool(t *testing.T) {
 			users = append(users, m)
 		}
 	}
-	if len(users) != 2 || model.Text(users[0]["content"]) != "[Image #1]" || model.Text(users[1]["content"]) != "use this instead" {
+	if len(users) != 2 || model.Text(users[0]["content"]) != "[sent 2026-12-29T01:02:03Z]\n[Image #1]" || model.Text(users[1]["content"]) != "[sent 2026-12-29T01:02:04Z]\nuse this instead" {
 		t.Fatal("incorrect order of messages after tool result")
 	}
 	parts := users[0].Objects("content")
 	if len(parts) != 2 || parts[1]["image_url"] != image["image_url"] || strings.Count(obj.Compact(items), image.String("image_url")) != 1 {
 		t.Fatal("queued image missing or duplicated")
+	}
+}
+
+func TestStatusClock(t *testing.T) {
+	a, _ := conversation(t, nil)
+	before := time.Now().Truncate(time.Second)
+	_, stamp, _ := strings.Cut(a.status(), "min elapsed | ")
+	got, err := time.Parse(time.RFC3339, stamp)
+	if err != nil || got.Before(before) || got.After(time.Now()) {
+		t.Fatalf("unexpected status time %q", stamp)
 	}
 }

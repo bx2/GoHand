@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
@@ -326,7 +327,7 @@ func headless(ctx context.Context, o options) int {
 	if expanded, ok := config.Expand(c, task); ok {
 		task = expanded
 	}
-	turn := cliTurn(c, agent.Message{Text: task})
+	turn := cliTurn(c, agent.Message{Text: task, SubmittedAt: time.Now()})
 	if fresh {
 		turn.HeadlessTask = true
 		turn.Text += "\n"
@@ -334,7 +335,7 @@ func headless(ctx context.Context, o options) int {
 		if err != nil {
 			return problem(err)
 		}
-		if err = files.Write(s.File("task.md"), []byte(initial+turn.Text)); err != nil {
+		if err = files.Write(s.File("task.md"), []byte(initial+turn.ModelText())); err != nil {
 			return problem(err)
 		}
 	}
