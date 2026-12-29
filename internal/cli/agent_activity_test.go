@@ -347,3 +347,43 @@ func TestCompletionAcrossTurns(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupingAcrossMatchedCompletion(t *testing.T) {
+	for _, name := range []string{"bash", "send_message"} {
+		u, _ := mouseApp(t)
+		for _, id := range []string{"one", "two"} {
+			call := Item{"name": name, "id": id, "args": Item{"command": "echo " + id}}
+			u.observe("tool_start", call)
+			if id == "one" {
+				u.observe("agent_progress", Item{"id": "a", "status": "done", "task": "review"})
+			}
+			u.observe("tool_end", call.With(Item{"result": "ok\n[exit 0, 0.1s]"}))
+		}
+		call := Item{"name": "wait_agent", "id": "w"}
+		u.observe("tool_start", call)
+		u.observe("tool_end", call.With(Item{"result": `[{"id":"a","status":"done","task":"review"}]`}))
+		if got := visibleLines(u.conversation()); strings.Count(got, "├─●") != 2 {
+			t.Fatal(name, got)
+		}
+		// The second group was opened before the wait absorbed the notice.
+		u.commandToggles = map[commandNode]bool{{call: 4}: true}
+		u.layoutCache = layoutCache{}
+		if got := visibleLines(u.conversation()); !strings.Contains(got, "├─○") || !strings.Contains(got, "echo two") || strings.Contains(got, "echo one") {
+			t.Fatal(name, got)
+		}
+
+		u.commandToggles[commandNode{call: 1}] = true
+		u.layoutCache = layoutCache{}
+		u.frame()
+		for row, node := range u.layoutCache.frame.commandRows {
+			if node == (commandNode{call: 4}) {
+				mouseAt(u, "down", 3, row)
+				mouseAt(u, "up", 3, row)
+				break
+			}
+		}
+		if got := visibleLines(u.conversation()); !strings.Contains(got, "echo one") || strings.Contains(got, "echo two") || strings.Count(got, "├─●") != 2 {
+			t.Fatal(name, got)
+		}
+	}
+}
