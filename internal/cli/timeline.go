@@ -359,7 +359,15 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 	if u.commandKinds == nil {
 		u.commandKinds = make(map[string]int)
 	}
-	if !u.expanded && len(u.commandToggles) == 0 {
+	// Remember hidden child toggles without retaining their rendered output.
+	cacheOutput := u.expanded
+	for node := range u.commandToggles {
+		if node.child == 0 {
+			cacheOutput = true
+			break
+		}
+	}
+	if !cacheOutput {
 		u.outputs = outputCache{}
 	} else {
 		if prefix := rule + indent + dim; u.outputs.width != w || u.outputs.prefix != prefix {

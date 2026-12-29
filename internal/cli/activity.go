@@ -327,7 +327,7 @@ func (t *timeline) outputLines(lines []string, prefix string, hint int) {
 	}
 }
 
-func (t *timeline) failure(args Item, body, state string) {
+func (t *timeline) failure(args Item, body, state string, expanded bool) {
 	t.bashLine(indent, args, bad+text(state))
 	if body == "" {
 		return
@@ -339,6 +339,9 @@ func (t *timeline) failure(args Item, body, state string) {
 		hint := " (ctrl+o for all of it)"
 		if t.width < 56 {
 			hint = " (ctrl+o)"
+		}
+		if expanded {
+			hint = " (click group)"
 		}
 		lines[len(lines)-8] = fmt.Sprintf("… +%d earlier lines%s", len(lines)-7, hint)
 		lines = lines[len(lines)-8:]
@@ -406,19 +409,30 @@ func (t *timeline) commandChild(c commandDetail, open, last bool) {
 		lead, stem = rest+"╰─", rest+"   "
 	}
 	lead += t.markCommand(c.node, open)
-	if !open {
+	// Reserve space for the command itself before placing status inline.
+	if !open && t.width >= ansi.StringWidth(lead+"$ "+c.meta)+4 {
 		t.bashLine(lead, c.args, c.meta)
 		return
 	}
-	t.bashLine(lead, c.args, "")
-	if c.live {
-		t.showsTail = true
+	if t.width < 12 {
+		t.outputLine(rule+lead+reset, strings.SplitN(strings.TrimSpace(text(c.args.String("command"))), "\n", 2)[0], t.width-ansi.StringWidth(lead))
+	} else {
+		t.bashLine(lead, c.args, "")
 	}
-	t.commandOutput(c.args, c.body, stem+"│  ", c.finished)
-	if c.success {
-		c.meta = dim + "exit 0 · " + c.meta
+	output, status, next := stem+"│  ", stem+"╰─ ", stem+"   "
+	if t.width < 18 {
+		output, status, next = pipe+" ", pipe+" ", pipe+" "
 	}
-	t.gutter(rule+stem+"╰─ ", rule+stem+"   ", c.meta)
+	if open {
+		if c.live {
+			t.showsTail = true
+		}
+		t.commandOutput(c.args, c.body, output, c.finished)
+		if c.success {
+			c.meta = dim + "exit 0 · " + c.meta
+		}
+	}
+	t.gutter(rule+status, rule+next, c.meta)
 }
 
 // A slash command, notice or local shell result can arrive between a tool
@@ -551,7 +565,7 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 					meta = bad + text(state)
 					failed++
 					if !open && failed <= 3 {
-						details.failure(command, body, state)
+						details.failure(command, body, state, expanded)
 					}
 				}
 			} else if pending && active == pos {
@@ -615,7 +629,11 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 	t.runs.appendAt(details.runs, len(t.rows), 0)
 	t.rows = append(t.rows, details.rows...)
 	if !open && failed > 3 {
-		t.gutter(rule+indent, rule+indent, dim+fmt.Sprintf("… and %d more failed (ctrl+o for every command)", failed-3))
+		hint := "ctrl+o for every command"
+		if expanded {
+			hint = "click group for every command"
+		}
+		t.gutter(rule+indent, rule+indent, dim+fmt.Sprintf("… and %d more failed (%s)", failed-3, hint))
 	}
 	return n
 }

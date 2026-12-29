@@ -314,6 +314,9 @@ func TestClickCommandSummary(t *testing.T) {
 	check(true, true, false)
 	click(7, 0)
 	check(false, false, false)
+	if len(u.outputs.blocks) != 0 {
+		t.Fatal("hidden child kept output cached")
+	}
 	click(7, 0)
 	check(true, true, false)
 	u.key("\x0f")
@@ -393,5 +396,28 @@ func TestParallelCommandTree(t *testing.T) {
  │  │  ╰─ exit 0 · 0.2s
  │  ╰─○ $ three`) || strings.Contains(got, "first") || strings.Contains(got, "third") {
 		t.Fatal(got)
+	}
+}
+
+func TestNarrowCommandTree(t *testing.T) {
+	u := screenApp(t)
+	u.observe("tool_start", Item{"name": "bash", "id": "cmd", "args": Item{"command": "make"}})
+	u.tail = "build"
+	for _, w := range []int{10, 16, 18} {
+		u.screen.Width = w
+		for _, open := range []bool{false, true} {
+			u.commandToggles = map[commandNode]bool{{call: 1}: true, {call: 1, child: 1}: open}
+			u.layoutCache = layoutCache{}
+			rows := u.conversation()
+			got := visibleLines(rows)
+			if !strings.Contains(got, "running") || strings.Contains(got, "build") != open {
+				t.Fatal(got)
+			}
+			for _, row := range rows {
+				if ansi.StringWidth(row) > w {
+					t.Fatal(w, got)
+				}
+			}
+		}
 	}
 }

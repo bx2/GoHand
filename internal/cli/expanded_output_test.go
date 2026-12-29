@@ -32,7 +32,7 @@ func TestExpandedOutputRedraw(t *testing.T) {
 		}
 	}
 	check()
-	u.screen.Width = 18
+	u.screen.Width = 16
 	check()
 	u.expanded = false
 	u.layout()
