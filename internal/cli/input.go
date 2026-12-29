@@ -184,6 +184,7 @@ func (u *app) key(k string) {
 	case "\x0f":
 		u.expanded = !u.expanded
 		u.openCommands = nil
+		u.layoutCache = layoutCache{}
 		u.commandAnchor = 0
 		u.scroll = 0
 		if u.expanded {

@@ -318,6 +318,12 @@ func TestClickCommandSummary(t *testing.T) {
 	check(true, true)
 	u.key("\x0f")
 	check(false, false)
+	click()
+	check(true, false)
+	u.key("\x0f")
+	u.key("\x0f") // both keys before the next paint
+	check(false, false)
+
 }
 
 func TestClickScrolledCommandSummary(t *testing.T) {
@@ -340,4 +346,27 @@ func TestClickScrolledCommandSummary(t *testing.T) {
 		}
 	}
 	t.Fatal(visibleLines(rows))
+}
+
+func TestClickRunningSummary(t *testing.T) {
+	u, _ := mouseApp(t)
+	u.observe("tool_start", Item{"name": "bash", "id": "cmd", "args": Item{"command": "make"}})
+	check := func(tail string, open bool) {
+		t.Helper()
+		u.tail = tail
+		u.frame()
+		body, progress := visibleLines(u.conversation()), visibleLines(u.progress(time.Now()))
+		if strings.Contains(body, tail) != open || strings.Contains(progress, tail) == open {
+			t.Fatalf("body %q, progress %q", body, progress)
+		}
+	}
+	check("building", false)
+	mouseAt(u, "down", 6, 0)
+	mouseAt(u, "up", 6, 0)
+	check("building", true)
+	check("linking", true)
+	u.observe("tool_end", Item{"id": "cmd", "result": "done\n[exit 0, 0.1s]"})
+	u.say("next")
+	u.observe("tool_start", Item{"name": "bash", "id": "other", "args": Item{"command": "test"}})
+	check("checking", false)
 }

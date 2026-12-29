@@ -179,7 +179,7 @@ func (u *app) appendProgress(rows []string, now time.Time) []string {
 		since := " · " + elapsed(now.Sub(u.phase))
 		rows = append(rows, rule+" │  "+shellColor+"$ "+reset+ansi.Truncate(text(u.running), max(1, w-8-ansi.StringWidth(since)), "…")+dim+since)
 	}
-	if !u.expanded && u.tail != "" {
+	if !u.expanded && !u.layoutCache.frame.showsTail && u.tail != "" {
 		lines := strings.Split(strings.TrimSpace(text(u.tail)), "\n")
 		for _, line := range lines[max(0, len(lines)-5):] {
 			rows = append(rows, rule+" │    "+dim+ansi.Truncate(line, w-8, "…"))
@@ -516,7 +516,8 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 			} else if pending && active == pos {
 				running = true
 				meta = accent + "running"
-				if call["name"] == "bash" {
+				if call["name"] == "bash" && (expanded || open) {
+					t.showsTail = true
 					body = tail
 				}
 			} else {
