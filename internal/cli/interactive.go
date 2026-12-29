@@ -386,12 +386,6 @@ func (u *app) run() {
 			continue
 		}
 		if len(keys) > 0 {
-			for _, k := range keys {
-				if k != termui.FocusIn && k != termui.FocusOut {
-					u.clearStatusOutcome()
-					break
-				}
-			}
 			u.handleKeys(keys)
 			dirty = true
 		}
@@ -813,13 +807,23 @@ func (u *app) autoTitle() {
 	if u.c.MaxCost != nil || u.s.Named || u.titling == u.s.ID || u.opts.settings["session_titles"] == "off" {
 		return
 	}
-	s, generate := u.s, u.a.TitleRequest()
+	s, generate, enabled := u.s, u.a.TitleRequest(), u.status.enabled
 	u.titling = s.ID
 	go func() {
 		ctx, cancel := context.WithTimeout(u.ctx, 60*time.Second)
 		defer cancel()
 		if title := generate(ctx); title != "" {
-			s.Append("auto_title", Item{"title": title})
+			if err := s.Append("auto_title", Item{"title": title}); err != nil || !enabled {
+				return
+			}
+			select {
+			case u.events <- event{done: func() {
+				if u.s.ID == s.ID && !u.s.Named {
+					u.status.generatedID, u.status.generatedTitle = s.ID, title
+				}
+			}}:
+			case <-u.ctx.Done():
+			}
 		}
 	}()
 }

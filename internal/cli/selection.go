@@ -306,6 +306,9 @@ func (u *app) mouse(k string) {
 	if _, err := fmt.Sscanf(k, "\x1b[<%d;%d;%d", &code, &x, &y); err != nil || x < 1 || y < 1 {
 		return
 	}
+	if code&32 == 0 { // Pointer motion is not an acknowledgement.
+		u.clearStatusOutcome()
+	}
 	x--
 	y--
 	s := &u.selection

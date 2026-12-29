@@ -11,8 +11,6 @@ import (
 	"unicode"
 
 	"golang.org/x/term"
-
-	"gohand/internal/session"
 )
 
 // iTerm2 shows agent state on the tab through the Program Status Protocol.
@@ -23,15 +21,15 @@ var statusOut io.Writer = os.Stdout
 var statusSpinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 type statusReport struct {
-	enabled      bool
-	started      bool
-	last         string
-	lastTitle    string
-	outcome      string
-	outcomeMsg   string
-	spin         int
-	spinAt       time.Time
-	titleChecked time.Time
+	enabled                     bool
+	started                     bool
+	last                        string
+	lastTitle                   string
+	outcome                     string
+	outcomeMsg                  string
+	spin                        int
+	spinAt                      time.Time
+	generatedID, generatedTitle string
 }
 
 func itermStatusEnabled() bool {
@@ -44,6 +42,9 @@ func itermStatusEnabled() bool {
 func (u *app) startStatus() {
 	u.status.enabled = itermStatusEnabled()
 	u.status.started = true
+	if u.status.enabled {
+		u.writeStatus("\x1b[22;0t") // Save the original icon and window titles.
+	}
 	u.syncStatus(time.Now())
 }
 
@@ -55,7 +56,7 @@ func (u *app) stopStatus() {
 	if !u.status.enabled {
 		return
 	}
-	u.writeStatus("\x1b]7501;state=clear\a\x1b]21337;status=;indicator=;status-color=;detail=\a")
+	u.writeStatus("\x1b]7501;state=clear\a\x1b]21337;status=;indicator=;status-color=;detail=\a\x1b[23;0t")
 	u.status.last, u.status.lastTitle = "", ""
 }
 
@@ -71,7 +72,6 @@ func (u *app) syncStatus(now time.Time) {
 	if !u.status.enabled || !u.status.started || u.quitting {
 		return
 	}
-	u.refreshSessionTitle(now)
 	report, title := u.statusView(now)
 	if report != u.status.last {
 		u.writeStatus(report)
@@ -84,11 +84,15 @@ func (u *app) syncStatus(now time.Time) {
 }
 
 func (u *app) statusView(now time.Time) (report, title string) {
-	folder := filepath.Base(u.opts.dir)
+	folder := printableStatus(filepath.Base(u.opts.dir))
 	if folder == "" || folder == "." || folder == string(filepath.Separator) {
 		folder = "gohand"
 	}
-	label := clipStatus(u.s.Title, 60)
+	label := u.s.Title
+	if !u.s.Named && u.status.generatedID == u.s.ID && u.status.generatedTitle != "" {
+		label = u.status.generatedTitle
+	}
+	label = clipStatus(printableStatus(label), 60)
 	if label == "" {
 		label = folder
 	}
@@ -115,18 +119,6 @@ func (u *app) statusView(now time.Time) (report, title string) {
 		state, msg = u.status.outcome, u.status.outcomeMsg
 	}
 	return statusSequence(state, kind, msg), title
-}
-
-func (u *app) refreshSessionTitle(now time.Time) {
-	if u.s.Path == "" || (!u.status.titleChecked.IsZero() && now.Sub(u.status.titleChecked) < time.Second) {
-		return
-	}
-	u.status.titleChecked = now
-	fresh, err := session.Open(u.s.Path)
-	if err != nil {
-		return
-	}
-	u.s.Title, u.s.Named = fresh.Title, fresh.Named
 }
 
 func statusSequence(state, kind, msg string) string {
@@ -166,13 +158,17 @@ func clipStatus(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-func escapeStatus(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r < 32 || r == 127 || !unicode.IsPrint(r) {
+func printableStatus(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
 			return -1
 		}
 		return r
 	}, s)
+}
+
+func escapeStatus(s string) string {
+	s = printableStatus(s)
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	return strings.ReplaceAll(s, ";", `\;`)
 }

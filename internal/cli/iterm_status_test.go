@@ -85,3 +85,35 @@ func TestSyncStatusWritesOnce(t *testing.T) {
 		t.Fatalf("status was not cleared: %q", buf.String())
 	}
 }
+
+func TestStatusTitle(t *testing.T) {
+	u := &app{opts: options{dir: "/tmp/pro\aject\x1b\u009c"}}
+	u.s.ID, u.s.Title = "current", "Title\a\x1b\x7f"
+	u.status.generatedID, u.status.generatedTitle = "old", "Generated"
+	check := func(want string) {
+		t.Helper()
+		_, got := u.statusView(time.Now())
+		if got != want+" | project (gohand)" {
+			t.Fatalf("title: %q", got)
+		}
+	}
+	check("Title")
+	u.status.generatedID = u.s.ID
+	check("Generated")
+	u.s.Named, u.s.Title = true, "Renamed"
+	check("Renamed")
+}
+
+func TestStatusIgnoresPassiveInput(t *testing.T) {
+	u := &app{}
+	u.screen.Mouse = true
+	u.noteStatusOutcome("error", "failed")
+	u.handleKeys([]string{termui.FocusOut, "\x1b[<35;1;1M", termui.FocusIn})
+	if u.status.outcome != "error" {
+		t.Fatal("passive input cleared outcome")
+	}
+	u.key("x")
+	if u.status.outcome != "" {
+		t.Fatal("keypress did not clear outcome")
+	}
+}
