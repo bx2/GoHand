@@ -183,7 +183,7 @@ func (u *app) key(k string) {
 		return
 	case "\x0f":
 		u.expanded = !u.expanded
-		u.openCommands = nil
+		u.commandToggles = nil
 		u.layoutCache = layoutCache{}
 		u.commandAnchor = 0
 		u.scroll = 0

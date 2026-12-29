@@ -152,8 +152,8 @@ func TestFoldedCommandHistory(t *testing.T) {
 	}
 	u.expanded = true
 	u.layout()
-	if len(u.commandKinds) != 0 {
-		t.Fatal("expanded output classified commands")
+	if len(u.commandKinds) != 2 {
+		t.Fatal("expanded group did not reuse command classifications")
 	}
 	u.expanded = false
 	for range 2 {
@@ -294,36 +294,39 @@ func TestClickCommandSummary(t *testing.T) {
 		u.observe("tool_end", Item{"id": id, "result": id + " output\n[exit 0, 0.1s]"})
 		u.say("between")
 	}
-	click := func() { mouseAt(u, "down", 7, 0); mouseAt(u, "up", 7, 0) }
-	check := func(first, second bool) {
+	click := func(x, y int) { mouseAt(u, "down", x, y); mouseAt(u, "up", x, y) }
+	check := func(group, first, second bool) {
 		t.Helper()
 		rows, _, _ := u.frame()
 		got := visibleLines(rows)
-		if strings.Contains(got, "first output") != first || strings.Contains(got, "second output") != second {
+		if strings.Contains(got, "$ echo first") != group || strings.Contains(got, "first output") != first || strings.Contains(got, "second output") != second {
 			t.Fatal(got)
 		}
 	}
-	check(false, false)
+	check(false, false, false)
 	mouseAt(u, "down", 7, 0)
 	mouseAt(u, "move", 9, 0)
 	mouseAt(u, "up", 7, 0)
-	check(false, false)
-	click()
-	check(true, false)
-	click()
-	check(false, false)
-	click()
-	check(true, false)
+	check(false, false, false)
+	click(3, 0)
+	check(true, false, false)
+	click(6, 1)
+	check(true, true, false)
+	click(7, 0)
+	check(false, false, false)
+	click(7, 0)
+	check(true, true, false)
 	u.key("\x0f")
-	check(true, true)
+	check(true, true, true)
+	click(11, 1)
+	check(true, false, true)
 	u.key("\x0f")
-	check(false, false)
-	click()
-	check(true, false)
+	check(false, false, false)
+	click(7, 0)
+	check(true, false, false)
 	u.key("\x0f")
 	u.key("\x0f") // both keys before the next paint
-	check(false, false)
-
+	check(false, false, false)
 }
 
 func TestClickScrolledCommandSummary(t *testing.T) {
@@ -363,10 +366,32 @@ func TestClickRunningSummary(t *testing.T) {
 	check("building", false)
 	mouseAt(u, "down", 6, 0)
 	mouseAt(u, "up", 6, 0)
+	check("building", false)
+	mouseAt(u, "down", 6, 1)
+	mouseAt(u, "up", 6, 1)
 	check("building", true)
 	check("linking", true)
 	u.observe("tool_end", Item{"id": "cmd", "result": "done\n[exit 0, 0.1s]"})
 	u.say("next")
 	u.observe("tool_start", Item{"name": "bash", "id": "other", "args": Item{"command": "test"}})
 	check("checking", false)
+}
+
+func TestParallelCommandTree(t *testing.T) {
+	u, _ := mouseApp(t)
+	u.observe("tool_start", Item{"name": "parallel", "id": "batch", "args": Item{"commands": []Item{{"command": "one"}, {"command": "two"}, {"command": "three"}}}})
+	u.observe("tool_end", Item{"id": "batch", "results": []Item{{"result": "first\n[exit 0, 0.1s]"}, {"result": "second\n[exit 0, 0.2s]"}, {"result": "third\n[exit 0, 0.3s]"}}})
+	u.frame()
+	for _, p := range []cell{{0, 3}, {2, 6}} {
+		mouseAt(u, "down", p.col, p.row)
+		mouseAt(u, "up", p.col, p.row)
+		u.frame()
+	}
+	got := visibleLines(u.conversation())
+	if !strings.HasPrefix(got, " ├─● Ran 3 shell commands\n │  ├─○ $ one") || !strings.Contains(got, ` │  ├─● $ two
+ │  │  │  second
+ │  │  ╰─ exit 0 · 0.2s
+ │  ╰─○ $ three`) || strings.Contains(got, "first") || strings.Contains(got, "third") {
+		t.Fatal(got)
+	}
 }

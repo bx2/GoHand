@@ -179,7 +179,7 @@ func (u *app) appendProgress(rows []string, now time.Time) []string {
 		since := " · " + elapsed(now.Sub(u.phase))
 		rows = append(rows, rule+" │  "+shellColor+"$ "+reset+ansi.Truncate(text(u.running), max(1, w-8-ansi.StringWidth(since)), "…")+dim+since)
 	}
-	if !u.expanded && !u.layoutCache.frame.showsTail && u.tail != "" {
+	if !u.layoutCache.frame.showsTail && u.tail != "" {
 		lines := strings.Split(strings.TrimSpace(text(u.tail)), "\n")
 		for _, line := range lines[max(0, len(lines)-5):] {
 			rows = append(rows, rule+" │    "+dim+ansi.Truncate(line, w-8, "…"))
@@ -351,30 +351,74 @@ func (t *timeline) failure(args Item, body, state string) {
 type outputCache struct {
 	width  int
 	prefix string
-	blocks map[string]timeline
+	blocks map[outputKey]timeline
 	agents map[agentBlock]timeline
 }
 
-func (t *timeline) expandedCommand(args Item, body, meta string, finished bool) {
-	t.bashLine(branch, args, meta)
+type outputKey struct{ body, lead string }
+
+func (t *timeline) commandOutput(args Item, body, lead string, finished bool) {
 	for _, line := range strings.Split(strings.TrimSpace(text(args.String("command"))), "\n")[1:] {
-		t.outputLine(rule+indent+reset, line, t.width-7)
+		t.outputLine(rule+lead+reset, line, t.width-ansi.StringWidth(lead)-1)
 	}
 	if !finished && body == "" {
 		return
 	}
 	if !finished || t.outputs == nil {
-		t.output(body, indent, 500)
+		t.output(body, lead, 500)
 		return
 	}
-	block, ok := t.outputs[body]
+	key := outputKey{body, lead}
+	block, ok := t.outputs[key]
 	if !ok {
 		block.width = t.width
-		block.output(body, indent, 500)
-		t.outputs[body] = block
+		block.output(body, lead, 500)
+		t.outputs[key] = block
 	}
 	t.runs.appendAt(block.runs, len(t.rows), 0)
 	t.rows = append(t.rows, block.rows...)
+}
+
+// Both positions are one-based; child zero identifies the group itself.
+type commandNode struct{ call, child int }
+
+func (t *timeline) markCommand(node commandNode, open bool) string {
+	if t.commandRows == nil {
+		t.commandRows = make(map[int]commandNode)
+	}
+	t.commandRows[len(t.rows)] = node
+	if open {
+		return "● "
+	}
+	return "○ "
+}
+
+type commandDetail struct {
+	node                    commandNode
+	args                    Item
+	body, meta              string
+	finished, success, live bool
+}
+
+func (t *timeline) commandChild(c commandDetail, open, last bool) {
+	lead, stem := rest+"├─", rest+"│  "
+	if last {
+		lead, stem = rest+"╰─", rest+"   "
+	}
+	lead += t.markCommand(c.node, open)
+	if !open {
+		t.bashLine(lead, c.args, c.meta)
+		return
+	}
+	t.bashLine(lead, c.args, "")
+	if c.live {
+		t.showsTail = true
+	}
+	t.commandOutput(c.args, c.body, stem+"│  ", c.finished)
+	if c.success {
+		c.meta = dim + "exit 0 · " + c.meta
+	}
+	t.gutter(rule+stem+"╰─ ", rule+stem+"   ", c.meta)
 }
 
 // A slash command, notice or local shell result can arrive between a tool
@@ -433,15 +477,14 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentOutcome) commandLi
 }
 
 // Fold adjacent shell calls together, counting each command inside a batch.
-func (t *timeline) commands(events []Item, start int, links commandLinks, expanded, open bool, tail string, cache map[string]int) int {
+func (t *timeline) commands(events []Item, start int, links commandLinks, expanded bool, toggles map[commandNode]bool, tail string, cache map[string]int) int {
 	var counts [len(kinds)]int
 	n, failed := 0, 0
 	running, stopped := false, false
-	// Locally opened groups keep their clickable summary above the details.
-	details := t
-	if !expanded {
-		details = &timeline{width: t.width, outputs: t.outputs, inTurn: t.inTurn}
-	}
+	group := commandNode{call: start + 1}
+	open := expanded != toggles[group]
+	var children []commandDetail
+	details := timeline{width: t.width}
 	for start+n < len(events) {
 		pos := start + n
 		call := events[pos]
@@ -467,7 +510,8 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 					commands = call.Get("args").Objects("commands")
 				}
 				for _, c := range commands {
-					t.expandedCommand(c, "", dim+"background", true)
+					t.bashLine(branch, c, dim+"background")
+					t.commandOutput(c, "", indent, true)
 				}
 			}
 			return used
@@ -490,50 +534,40 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 			}
 		}
 		for i, command := range commands {
-			if !expanded {
-				// Only the folded summary uses this classification. Identical
-				// commands share it across batches, progress updates and redraws.
-				cmd := command.String("command")
-				kind, ok := cache[cmd]
-				if !ok {
-					kind = commandKind(cmd)
-					cache[cmd] = kind
-				}
-				counts[kind]++
+			cmd := command.String("command")
+			kind, ok := cache[cmd]
+			if !ok {
+				kind = commandKind(cmd)
+				cache[cmd] = kind
 			}
+			counts[kind]++
 			done := i < len(results) && results[i] != nil
 			body, meta := "", dim+"stopped"
+			success, live := false, false
 			if done {
 				output, state, ok := shell.Parts(results[i].String("result"))
-				body, meta = output, dim+text(state)
+				body, meta, success = output, dim+text(state), ok
 				if !ok {
 					meta = bad + text(state)
 					failed++
-					if !expanded && !open && failed <= 3 {
+					if !open && failed <= 3 {
 						details.failure(command, body, state)
 					}
 				}
 			} else if pending && active == pos {
 				running = true
 				meta = accent + "running"
-				if call["name"] == "bash" && (expanded || open) {
-					t.showsTail = true
-					body = tail
+				if call["name"] == "bash" {
+					live, body = true, tail
 				}
 			} else {
 				stopped = true
 			}
-			if expanded || open {
-				if n > 0 || i > 0 {
-					details.gap("tool")
-				}
-				details.expandedCommand(command, body, meta, done)
+			if open {
+				children = append(children, commandDetail{node: commandNode{pos + 1, i + 1}, args: command, body: body, meta: meta, finished: done, success: success, live: live})
 			}
 		}
 		n += used
-	}
-	if expanded {
-		return n
 	}
 	var parts []string
 	for i, c := range counts {
@@ -565,13 +599,18 @@ func (t *timeline) commands(events []Item, start int, links commandLinks, expand
 	if stopped {
 		title += dim + " · stopped"
 	}
-	first := len(t.rows)
-	t.gutter(rule+branch+reset, rule+rest+reset, title)
-	if t.commandRows == nil {
-		t.commandRows = make(map[int]int)
+	if t.worker {
+		t.gutter(rule+branch+reset, rule+rest+reset, title)
+	} else {
+		first := len(t.rows)
+		marker := t.markCommand(group, open)
+		t.gutter(rule+" ├─"+marker+reset, rule+rest+" "+reset, title)
+		for row := first + 1; row < len(t.rows); row++ {
+			t.commandRows[row] = group
+		}
 	}
-	for row := first; row < len(t.rows); row++ {
-		t.commandRows[row] = start
+	for i, c := range children {
+		t.commandChild(c, expanded != toggles[c.node], i == len(children)-1)
 	}
 	t.runs.appendAt(details.runs, len(t.rows), 0)
 	t.rows = append(t.rows, details.rows...)

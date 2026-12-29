@@ -87,12 +87,13 @@ func (u *app) welcome(w int) []string {
 type timeline struct {
 	paragraphs  []paragraph
 	showsTail   bool
-	commandRows map[int]int // summary row -> first log position
+	worker      bool
+	commandRows map[int]commandNode
 	width       int
 	rows        []string
 	runs        textRuns
 	strips      []timelineStrip
-	outputs     map[string]timeline
+	outputs     map[outputKey]timeline
 	inTurn      bool
 	last        string
 }
@@ -354,17 +355,15 @@ type workerPrefix struct {
 
 func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 	w := u.screen.Width
-	t := timeline{width: w}
-	if !u.expanded {
-		if u.commandKinds == nil {
-			u.commandKinds = make(map[string]int)
-		}
+	t := timeline{width: w, worker: prefix != nil}
+	if u.commandKinds == nil {
+		u.commandKinds = make(map[string]int)
 	}
-	if !u.expanded && len(u.openCommands) == 0 {
+	if !u.expanded && len(u.commandToggles) == 0 {
 		u.outputs = outputCache{}
 	} else {
 		if prefix := rule + indent + dim; u.outputs.width != w || u.outputs.prefix != prefix {
-			u.outputs = outputCache{width: w, prefix: prefix, blocks: make(map[string]timeline)}
+			u.outputs = outputCache{width: w, prefix: prefix, blocks: make(map[outputKey]timeline)}
 		}
 		t.outputs = u.outputs.blocks
 	}
@@ -424,7 +423,7 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		case "tool_call":
 			t.gap("tool")
 			if shellTool(e.String("name")) {
-				pos += t.commands(u.log, pos, links, u.expanded, u.openCommands[pos], u.tail, u.commandKinds) - 1
+				pos += t.commands(u.log, pos, links, u.expanded, u.commandToggles, u.tail, u.commandKinds) - 1
 			} else {
 				if u.expanded {
 					u.outputs.agentDetail(&t, e.String("name"), obj.Spaced(e.Get("args")))
