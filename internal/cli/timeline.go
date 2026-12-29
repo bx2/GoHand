@@ -441,7 +441,7 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		case "tool_call":
 			t.gap("tool")
 			if shellTool(e.String("name")) {
-				pos += t.commands(u.log, pos, links, u.expanded, u.commandToggles, u.tail, u.commandKinds) - 1
+				pos += u.shellGroup(&t, pos, links) - 1
 			} else {
 				if outcomes != nil {
 					if n := u.agentGroup(&t, pos, links); n > 0 {

@@ -170,3 +170,21 @@ func TestToolResultsKeepTheirCallIDs(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestShellGroupAcrossHiddenReasoning(t *testing.T) {
+	u := screenApp(t)
+	u.observe("tool_start", Item{"name": "parallel", "id": "batch", "args": Item{"commands": []Item{{"command": "one"}, {"command": "two"}}}})
+	ok := Item{"result": "[exit 0, 0.1s]"}
+	u.observe("tool_end", Item{"id": "batch", "results": []Item{ok, ok}})
+	u.log = append(u.log, Item{"type": "reasoning", "text": "next step"})
+	u.observe("tool_start", Item{"name": "bash", "id": "after", "args": Item{"command": "three"}})
+	u.observe("tool_end", Item{"id": "after", "result": ok.String("result")})
+	if got := visibleLines(u.conversation()); got != " ├─● Ran 3 shell commands" {
+		t.Fatal(got)
+	}
+	u.opts.settings = Item{"thinking": "full"}
+	before, after, found := strings.Cut(visibleLines(u.conversation()), "next step")
+	if !found || !strings.Contains(before, "Ran 2 shell commands") || !strings.Contains(after, "Ran 1 shell command") {
+		t.Fatal(before, after)
+	}
+}
