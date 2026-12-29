@@ -96,6 +96,14 @@ func exchange(ctx context.Context, data url.Values) (tokenResponse, error) {
 	return t, err
 }
 
+func exchangeError(err error) error {
+	var oauth *oauthError
+	if errors.As(err, &oauth) && oauth.Code == "invalid_grant" {
+		return fmt.Errorf("OpenAI rejected the sign-in code (%w). Run `gohand auth chatgpt` for a fresh code. If that fails, check your plan (Go, Plus, Pro, or Business). On Business, ask your admin to allow plan usage for GoHand. To use an API key, run `gohand auth openai`.", err)
+	}
+	return fmt.Errorf("code exchange failed (%w); run `gohand auth chatgpt` again", err)
+}
+
 func randomString() string {
 	var b [32]byte
 	rand.Read(b[:])
@@ -221,7 +229,7 @@ func Login(ctx context.Context, port int, newAccount bool, open func(string)) (*
 	}
 	token, err := exchange(ctx, url.Values{"grant_type": {"authorization_code"}, "client_id": {issued}, "code": {q.Get("code")}, "code_verifier": {verifier}, "redirect_uri": {redirect}, "resource": {config.OpenAI}})
 	if err != nil {
-		return nil, fmt.Errorf("code exchange failed (%w); run `gohand auth chatgpt` again", err)
+		return nil, exchangeError(err)
 	}
 	c, err := claims(token.IDToken, issued, nonce)
 	if err != nil {

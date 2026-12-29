@@ -124,3 +124,63 @@ func TestLoginRefreshLogout(t *testing.T) {
 		t.Fatal("refresh credential survived logout", err)
 	}
 }
+
+func TestLoginExchangeError(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		want []string
+	}{
+		{"invalid_grant", []string{"invalid_grant", "fresh code", "Go, Plus, Pro, or Business", "allow plan usage for GoHand", "API key", "gohand auth openai", "gohand auth chatgpt"}},
+		{"invalid_client", []string{"code exchange failed", "invalid_client", "gohand auth chatgpt"}},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			t.Setenv("GOHAND_HOME", t.TempDir())
+			t.Setenv("OPENAI_API_KEY", "")
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/accounts/oauth/token" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				json.NewEncoder(w).Encode(obj.Object{"error": tc.code})
+			}))
+			defer server.Close()
+			t.Setenv("GOHAND_AUTH_BASE", server.URL)
+			_, err := Login(ctx, 0, false, func(raw string) {
+				u, parseErr := url.Parse(raw)
+				if parseErr != nil {
+					t.Fatal(parseErr)
+				}
+				q := u.Query()
+				values := url.Values{"code": {"local-code"}, "client_id": {"oaiapp_test"}, "state": {q.Get("state")}}
+				req, reqErr := http.NewRequestWithContext(ctx, "GET", q.Get("redirect_uri")+"?"+values.Encode(), nil)
+				if reqErr != nil {
+					t.Fatal(reqErr)
+				}
+				resp, doErr := client.Do(req)
+				if doErr != nil {
+					t.Fatal(doErr)
+				}
+				resp.Body.Close()
+			})
+			if err == nil {
+				t.Fatal("expected sign-in to fail")
+			}
+			msg := err.Error()
+			for _, want := range tc.want {
+				if !strings.Contains(msg, want) {
+					t.Fatalf("error %q missing %q", msg, want)
+				}
+			}
+			if tc.code == "invalid_grant" && strings.Contains(msg, "code exchange failed") {
+				t.Fatalf("invalid_grant still used the generic exchange error: %q", msg)
+			}
+			if _, statErr := os.Stat(config.Path("auth.json")); !os.IsNotExist(statErr) {
+				t.Fatal("failed sign-in saved credentials", statErr)
+			}
+		})
+	}
+}
