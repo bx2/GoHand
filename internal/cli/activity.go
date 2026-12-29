@@ -52,7 +52,7 @@ func (u *app) terminalStatus(now time.Time) (title, state, kind string) {
 	default:
 		state = "idle"
 	}
-	return "G " + mark + " " + obj.Clip(label, 80), state, kind
+	return "𝓖 " + mark + " " + obj.Clip(label, 80), state, kind
 }
 
 func (u *app) quietCheck() bool { return u.checking && !u.expanded }

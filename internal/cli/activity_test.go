@@ -252,31 +252,31 @@ func TestTerminalStatus(t *testing.T) {
 			t.Fatalf("got %q %q %q, want %q %q %q", a, b, c, title, state, kind)
 		}
 	}
-	check("G > project", "idle", "")
+	check("𝓖 > project", "idle", "")
 	u.s.ID, u.s.Title = "current", "Review"
 	u.cancel = func() {}
-	check("G ● Review", "working", "")
+	check("𝓖 ● Review", "working", "")
 	now = now.Add(1300 * time.Millisecond)
-	check("G ○ Review", "working", "")
+	check("𝓖 ○ Review", "working", "")
 	u.activity = "Waiting for ChatGPT"
-	check("G ! Review", "blocked", "auth")
+	check("𝓖 ! Review", "blocked", "auth")
 	u.panel = &termui.Panel{}
-	check("G ! Review", "blocked", "question")
+	check("𝓖 ! Review", "blocked", "question")
 	u.cancel, u.panel = nil, nil
 	u.jobs = []string{"job"}
 	u.outcome = "done"
-	check("G ○ Review", "working", "")
+	check("𝓖 ○ Review", "working", "")
 	u.jobs = nil
-	check("G > Review", "done", "")
+	check("𝓖 > Review", "done", "")
 	u.titling, u.generatedTitle = "old", "Generated"
-	check("G > Review", "done", "")
+	check("𝓖 > Review", "done", "")
 	u.titling = u.s.ID
-	check("G > Generated", "done", "")
+	check("𝓖 > Generated", "done", "")
 	u.s.Title, u.s.Named = "Renamed", true
 	u.outcome = "error"
 	u.screen.Mouse = true
 	u.handleKeys([]string{termui.FocusOut, "\x1b[<35;1;1M", termui.FocusIn})
-	check("G > Renamed", "error", "")
+	check("𝓖 > Renamed", "error", "")
 	u.key("x")
-	check("G > Renamed", "idle", "")
+	check("𝓖 > Renamed", "idle", "")
 }
