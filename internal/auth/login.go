@@ -96,9 +96,6 @@ func exchange(ctx context.Context, data url.Values) (tokenResponse, error) {
 	return t, err
 }
 
-// OpenAI can finish the browser sign-in and still reject the code exchange with
-// a bare invalid_grant. That commonly means the selected account cannot use
-// ChatGPT plan usage. The same code also covers a used or expired sign-in code.
 func exchangeError(err error) error {
 	var oauth *oauthError
 	if errors.As(err, &oauth) && oauth.Code == "invalid_grant" {
