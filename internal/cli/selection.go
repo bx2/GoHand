@@ -405,10 +405,17 @@ func (u *app) mouse(k string) {
 						ref = " " + ref
 					}
 					after := u.editor.Text[u.editor.At:]
-					if !strings.HasSuffix(ref, "\n") && (after == "" || !strings.ContainsAny(after[:1], " \t\n")) {
+					reuseSpace := after != "" && strings.ContainsAny(after[:1], " \t")
+					if !strings.HasSuffix(ref, "\n") && !reuseSpace {
 						ref += " "
 					}
+					if !u.safeTopicEdit(0, ref) {
+						return
+					}
 					u.editor.Insert(ref)
+					if reuseSpace {
+						u.editor.At++
+					}
 					u.menu = nil
 					return
 				} else {

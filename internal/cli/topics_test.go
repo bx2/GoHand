@@ -58,3 +58,47 @@ func TestMentionHighlighting(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveMentionMenu(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.files = []string{"A00"}
+	u.editor.Set("@A00 more")
+	u.editor.At = 4
+	u.refreshMenu()
+	u.observe("assistant", Item{"anchored": true, "text": "[#A00/v1] First."})
+	if got := u.menu[u.menuAt].Label; got != "@./A00" {
+		t.Fatal(got)
+	}
+	u.menuAt = 0
+	u.observe("assistant", Item{"anchored": true, "text": "[#A01/v1] Second."})
+	if got := u.menu[u.menuAt].Label; got != "@A00" {
+		t.Fatal(got)
+	}
+	u.key("\x05")
+	if len(u.menu) != 0 || u.editor.At != len(u.editor.Text) {
+		t.Fatal(u.menu, u.editor.At)
+	}
+}
+
+func TestClickTopicSeparators(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Width, u.screen.Height, u.screen.Mouse = 60, 35, true
+	u.observe("assistant", Item{"anchored": true, "text": "[#A00/v1] First."})
+	for _, draft := range []string{"docs/private.png", "docs/ more"} {
+		u.editor.Set(draft)
+		u.editor.At = len("docs/")
+		u.frame()
+		y := u.layoutCache.frame.paragraphs[0].first - u.selection.top
+		for range 2 {
+			mouseAt(u, "down", 5, y)
+			mouseAt(u, "up", 5, y)
+		}
+		if draft == "docs/private.png" {
+			if u.editor.Text != draft {
+				t.Fatal(u.editor.Text)
+			}
+		} else if u.editor.Before() != "docs/ @A00/v1 " {
+			t.Fatal(u.editor.Before())
+		}
+	}
+}

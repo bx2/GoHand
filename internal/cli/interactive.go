@@ -657,6 +657,9 @@ func (u *app) observe(kind string, d Item) {
 		u.replyBuffer.Reset()
 		u.live = ""
 		u.log = append(u.log, d.With(Item{"type": "assistant"}))
+		if d.Bool("anchored") {
+			u.refreshOpenMentions()
+		}
 	case "job_start", "job_end":
 		u.jobEvent(kind, d)
 		if kind == "job_end" && u.view != nil && d["agent_id"] == u.view.id {

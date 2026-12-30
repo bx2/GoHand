@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"slices"
 	"strings"
 
 	"gohand/internal/anchors"
@@ -74,4 +75,35 @@ func (idx *topicIndex) matches(log []Item, query string) []choice {
 		}
 	}
 	return append(append(ids, revisions...), content...)
+}
+
+// A separator inserted inside a path can turn its suffix into a different attachment.
+func (u *app) safeTopicEdit(replace int, insert string) bool {
+	ed := &u.editor
+	candidate := ed.Before()[:ed.At-replace] + insert + ed.Text[ed.At:]
+	images := func(draft string) []string { return imageName.FindAllString(unquoted(u.expandPastes(draft)), -1) }
+	if !slices.Equal(images(ed.Text), images(candidate)) {
+		u.show("Move the cursor outside the image path before mentioning a topic")
+		return false
+	}
+	return true
+}
+
+func (u *app) refreshOpenMentions() {
+	if len(u.menu) == 0 || !strings.HasPrefix(u.menu[u.menuAt].Label, "@") {
+		return
+	}
+	selected := u.menu[u.menuAt].Label
+	wasTopic := u.topics.has[strings.ToLower(selected[1:])]
+	u.refreshMenu()
+	// A new topic may have taken the old spelling of a selected file.
+	for i, row := range u.menu {
+		if !wasTopic && row.Label == "@./"+selected[1:] {
+			u.menuAt = i
+			return
+		}
+		if row.Label == selected {
+			u.menuAt = i
+		}
+	}
 }

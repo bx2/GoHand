@@ -154,6 +154,10 @@ func (u *app) key(k string) {
 				u.menu = nil
 				break
 			}
+			if !slash && u.topics.has[strings.ToLower(current[1:])] && !strings.HasPrefix(ed.Text, "!") && !u.safeTopicEdit(u.replace, current+suffix) {
+				u.menu = nil
+				return
+			}
 			ed.Replace(u.replace, current+suffix)
 			u.refreshMenu()
 			return
@@ -169,6 +173,7 @@ func (u *app) key(k string) {
 	case "\x05":
 		if ed.Text != "" {
 			ed.Key(k)
+			u.refreshMenu()
 		} else {
 			u.scroll = 0
 		}
