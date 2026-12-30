@@ -74,7 +74,7 @@ func TestParallelActivity(t *testing.T) {
 	}
 	u.observe("tool_end", call.With(Item{"results": []Item{{"result": "hello\n[exit 0, 0.2s]"}, failed}}))
 	u.expanded = false
-	if got := view(); !strings.HasPrefix(got, " ├─● Read 1 file, ran 1 shell command · 1 failed\n │    $ build") || !strings.Contains(got, "broken") || strings.Contains(got, "hello") {
+	if got := view(); !strings.HasPrefix(got, " ├─● Read 1 file, ran 1 shell command · 1 failed") || strings.Contains(got, "$ build") || strings.Contains(got, "broken") || strings.Contains(got, "hello") {
 		t.Fatal(got)
 	}
 	u.expanded = true

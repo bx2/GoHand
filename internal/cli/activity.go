@@ -475,7 +475,7 @@ func (t *timeline) outputLines(lines []string, prefix string, hint int) {
 	}
 }
 
-func (t *timeline) failure(args Item, body, state string, expanded bool) {
+func (t *timeline) workerFailure(args Item, body, state string) {
 	t.bashLine(indent, args, bad+text(state))
 	if body == "" {
 		return
@@ -484,16 +484,7 @@ func (t *timeline) failure(args Item, body, state string, expanded bool) {
 	omitted := -1
 	if len(lines) > 8 {
 		omitted = 0
-		hint := " (ctrl+o for all of it)"
-		if t.width < 56 {
-			hint = " (ctrl+o)"
-		}
-		if t.worker {
-			hint = ""
-		} else if expanded {
-			hint = " (click group)"
-		}
-		lines[len(lines)-8] = fmt.Sprintf("… +%d earlier lines%s", len(lines)-7, hint)
+		lines[len(lines)-8] = fmt.Sprintf("… +%d earlier lines", len(lines)-7)
 		lines = lines[len(lines)-8:]
 	}
 	t.outputLines(lines, rule+indent+"  "+dim, omitted)
@@ -795,8 +786,8 @@ func (u *app) shellGroup(t *timeline, start int, links commandLinks) int {
 					meta = bad + text(state)
 					failed++
 					// Workers cannot expand a group to see omitted failures.
-					if !open && (t.worker || failed <= 3) {
-						details.failure(command, body, state, expanded)
+					if !open && t.worker {
+						details.workerFailure(command, body, state)
 					}
 				}
 			} else if pending && active == pos {
@@ -851,13 +842,6 @@ func (u *app) shellGroup(t *timeline, start int, links commandLinks) int {
 	}
 	t.runs.appendAt(details.runs, len(t.rows), 0)
 	t.rows = append(t.rows, details.rows...)
-	if !open && !t.worker && failed > 3 {
-		hint := "ctrl+o for every command"
-		if expanded {
-			hint = "click group for every command"
-		}
-		t.gutter(rule+indent, rule+indent, dim+fmt.Sprintf("… and %d more failed (%s)", failed-3, hint))
-	}
 	return n
 }
 

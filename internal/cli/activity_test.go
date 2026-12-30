@@ -29,12 +29,12 @@ func TestCommandDisplay(t *testing.T) {
 		u.observe("tool_end", Item{"id": i, "result": out})
 	}
 	folded := ansi.Strip(strings.Join(u.conversation(), "\n"))
-	if !strings.Contains(folded, "Read 1 file, listed 1 directory, ran 1 shell command · 1 failed") || strings.Contains(folded, "cat a.txt") || !strings.Contains(folded, "+19 earlier lines") || !strings.Contains(folded, "boom") {
+	if !strings.Contains(folded, "Read 1 file, listed 1 directory, ran 1 shell command · 1 failed") || strings.Contains(folded, "cat a.txt") || strings.Contains(folded, "pytest") || strings.Contains(folded, "boom") {
 		t.Fatal(folded)
 	}
 	u.expanded = true
 	full := ansi.Strip(strings.Join(u.conversation(), "\n"))
-	if !strings.Contains(full, "cat a.txt") || strings.Count(full, "older output") != 25 {
+	if !strings.Contains(full, "cat a.txt") || strings.Count(full, "older output") != 25 || !strings.Contains(full, "boom") {
 		t.Fatal(full)
 	}
 }

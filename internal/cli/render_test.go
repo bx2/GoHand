@@ -307,10 +307,8 @@ func TestNarrowAndBusyFrames(t *testing.T) {
 	}
 	u.screen.Width = 44
 	got := visibleLines(u.conversation())
-	for _, part := range []string{" ├─● Searched for 1 pattern, read 1 file,\n │  ", "… +13 earlier lines (ctrl+o)", " │    … and 1 more failed (ctrl+o for every\n │    command)"} {
-		if !strings.Contains(got, part) {
-			t.Error(got, part)
-		}
+	if !strings.Contains(got, " ├─● Searched for 1 pattern, read 1 file,\n │  ") || !strings.Contains(got, "4 failed") || strings.Contains(got, "more failed") || strings.Contains(got, "$ make") {
+		t.Fatal(got)
 	}
 	for _, w := range []int{10, 23, 44, 82, 125} {
 		u.screen.Width = w
