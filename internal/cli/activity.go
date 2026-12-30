@@ -120,13 +120,13 @@ func (u *app) reminderDetails(limit int) []string {
 	w := u.screen.Width
 	for i, r := range pending {
 		line := r.At.Local().Format("Jan 2 15:04:05") + "  " + text(r.Message)
-		prefix := "   ├─ "
+		prefix, continuation := " ├─ ", " │  "
 		if i == len(pending)-1 {
-			prefix = "   └─ "
+			prefix, continuation = " └─ ", "    "
 		}
-		for _, part := range wrapStyled(line, w-6) {
+		for _, part := range wrapStyled(line, w-4) {
 			rows = append(rows, ansi.Truncate(dim+prefix+part, w, "…"))
-			prefix = "      "
+			prefix = continuation
 		}
 	}
 	v := &u.reminderView
