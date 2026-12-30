@@ -18,6 +18,7 @@ import (
 
 func TestSubagentActivity(t *testing.T) {
 	u := screenApp(t)
+	u.expanded = true
 	u.observe("tool_start", Item{"name": "wait_agent", "id": "call"})
 	u.started = time.Now()
 	view := func() string { return visibleLines(u.progress(time.Now())) }
@@ -26,7 +27,7 @@ func TestSubagentActivity(t *testing.T) {
 	}
 	u.observe("agent_progress", Item{"status": "running", "id": "1", "activity": "parallel", "task": "Run tests", "usage": Item{"input_tokens": 79, "output_tokens": 9}})
 	got := view()
-	if !strings.Contains(got, "Agent 1 · parallel · 88 tokens · Run tests") || !strings.Contains(got, "+1 more running") || !strings.Contains(got, "Implement feature check output") || u.activity != "Waiting for agents" || len(u.log) != 1 {
+	if !strings.Contains(got, "Run tests · parallel · 88 tokens · Agent 1") || !strings.Contains(got, "+1 more running") || !strings.Contains(got, "Implement feature check output") || u.activity != "Waiting for agents" || len(u.log) != 1 {
 		t.Fatal(got)
 	}
 	u.observe("agent_progress", Item{"id": "1", "status": "done"})
@@ -183,7 +184,7 @@ func TestSubagentViewDuringIdleParent(t *testing.T) {
 		t.Fatal("no live worker")
 	}
 	rows, _, _ := u.frame()
-	if !strings.Contains(visibleLines(rows), "Background agents") || u.activityRow < 0 {
+	if !strings.Contains(visibleLines(rows), "Background agents") || u.agentView.row < 0 {
 		t.Fatal(visibleLines(rows))
 	}
 	u.editor.Set("saved parent draft")

@@ -147,7 +147,7 @@ func bashHeader(args Item) string {
 	return header
 }
 
-func agentHeading(d Item) string {
+func agentStatus(d Item) string {
 	label := d.String("status")
 	if label == "running" && d.String("activity") != "" {
 		label = d.String("activity")
@@ -156,7 +156,11 @@ func agentHeading(d Item) string {
 	if n := u.Int("input_tokens") + u.Int("output_tokens"); n > 0 {
 		label += " · " + count(n) + " tokens"
 	}
-	return "Agent " + d.String("id") + " · " + label
+	return label
+}
+
+func agentHeading(d Item) string {
+	return "Agent " + d.String("id") + " · " + agentStatus(d)
 }
 
 func agentLine(d Item) string {

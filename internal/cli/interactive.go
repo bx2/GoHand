@@ -60,6 +60,7 @@ type app struct {
 	viewport, bodyLines       int
 	activityRow, jobsRow      int
 	reminderView              reminderView
+	agentView                 disclosure
 	match, matches            int
 	moving                    bool
 	hit                       searchHit
@@ -374,7 +375,7 @@ func (u *app) run() {
 		}
 		if dirty {
 			u.rows, x, y = u.frame()
-		} else if (u.activityRow >= 0 || u.jobsRow >= 0) && accent != "" {
+		} else if (u.activityRow >= 0 || u.jobsRow >= 0 || u.agentView.row >= 0) && accent != "" {
 			dirty = u.refreshActivity(time.Now())
 		}
 		if dirty {
@@ -382,7 +383,7 @@ func (u *app) run() {
 			dirty = u.finishLevelSave()
 		}
 		timeout := 25
-		if (u.activityRow >= 0 || u.jobsRow >= 0) && accent != "" {
+		if (u.activityRow >= 0 || u.jobsRow >= 0 || u.agentView.row >= 0) && accent != "" {
 			timeout = 1000 / 30
 		}
 		nativeStatus := u.screen.NativeStatus
@@ -442,6 +443,7 @@ func (u *app) reloadHistory() {
 	u.commandKinds = nil
 	u.commandToggles = nil
 	u.reminderView = reminderView{}
+	u.agentView = disclosure{row: -1}
 	u.commandAnchor = 0
 	u.agentOutcomes = nil
 }
@@ -655,6 +657,9 @@ func (u *app) observe(kind string, d Item) {
 			u.log = append(u.log, Item{"type": "notice", "text": agentLine(d), "agent_completion": d.Pick("id", "status", "task", "usage")})
 			if i >= 0 {
 				u.agents = slices.Delete(u.agents, i, i+1)
+				if len(u.agents) == 0 {
+					u.agentView = disclosure{row: -1}
+				}
 			}
 		case i >= 0:
 			u.agents[i] = d
@@ -848,7 +853,7 @@ func (u *app) autoTitle() {
 
 // Paint retains the last frame. Only replace visible status rows between events.
 func (u *app) refreshActivity(now time.Time) bool {
-	primary, jobs := u.activityLines(now)
+	primary, jobs, agents := u.activityLines(now)
 	changed := false
 	update := func(row int, line string) {
 		if row < 0 || u.rows[row] == line {
@@ -862,5 +867,6 @@ func (u *app) refreshActivity(now time.Time) bool {
 	}
 	update(u.activityRow, primary)
 	update(u.jobsRow, jobs)
+	update(u.agentView.row, agents)
 	return changed
 }
