@@ -539,12 +539,15 @@ func (u *app) bottom() (rows []string, x, y int) {
 		y += height
 	}
 	// Drop agent details, then older command details, before clipping headers.
-	if u.agentView.row >= 0 && len(rows) > h+1 {
-		agents := u.agentRowCount()
+	if u.agentView.row >= 0 && u.agentView.height > 0 && len(rows) > h+1 {
+		agents := u.agentView.height
 		end := start + u.agentView.row + 1 + agents
 		n := min(agents, len(rows)-h-1)
 		rows = slices.Delete(rows, end-n, end)
-		if n > 0 && n < agents {
+		u.agentView.height -= n
+		if u.agentView.height == 0 {
+			rows[start+u.agentView.row] = u.agentHeader(time.Now())
+		} else {
 			rows[end-n-1] = u.agentSummary(agents - n - 1)
 		}
 		if u.activityRow >= 0 {
@@ -553,8 +556,8 @@ func (u *app) bottom() (rows []string, x, y int) {
 		y -= n
 		progressEnd -= n
 	}
-	if u.activityRow >= 0 && len(rows) > h+1 {
-		first := start + u.activityRow + 1
+	if last := max(u.activityRow, u.agentView.row); last >= 0 && len(rows) > h+1 {
+		first := start + last + 1
 		n := min(progressEnd-first, len(rows)-h-1)
 		rows = slices.Delete(rows, first, first+n)
 		y -= n

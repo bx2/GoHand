@@ -96,14 +96,14 @@ func (u *app) backgroundLine(label, suffix string) string {
 }
 
 type disclosure struct {
-	toggled    bool // exception to the Ctrl+O default
-	row, width int
-	pressed    cell // one-based mouse position
+	toggled            bool // exception to the Ctrl+O default
+	row, width, height int
+	pressed            cell // one-based mouse position
 }
 
 type reminderView struct {
 	disclosure
-	offset, height, overflow int
+	offset, overflow int
 }
 
 func (u *app) reminderDetails(limit int) []string {
@@ -166,12 +166,7 @@ func (u *app) activityLines(now time.Time) (primary, jobs, agents string) {
 		primary = u.activityLine(now)
 	}
 	if len(u.agents) > 0 && !u.closing {
-		label := activitySweep("Background agents", time.Duration(now.UnixNano()))
-		mark := " ● "
-		if u.agentRowCount() > 0 {
-			mark = " ○ "
-		}
-		agents = ansi.Truncate(warn+mark+label+dim+fmt.Sprintf("  %d running · can edit files · /subagents", len(u.agents)), u.screen.Width, "…")
+		agents = u.agentHeader(now)
 	}
 	if len(u.jobs) > 0 && !u.closing {
 		jobs = background("Background jobs", fmt.Sprintf("  %d running · can edit files", len(u.jobs)))
@@ -179,7 +174,17 @@ func (u *app) activityLines(now time.Time) (primary, jobs, agents string) {
 	return primary, jobs, agents
 }
 
+func (u *app) agentHeader(now time.Time) string {
+	label := activitySweep("Background agents", time.Duration(now.UnixNano()))
+	mark := " ● "
+	if u.agentView.height > 0 {
+		mark = " ○ "
+	}
+	return ansi.Truncate(warn+mark+label+dim+fmt.Sprintf("  %d running · can edit files · /subagents", len(u.agents)), u.screen.Width, "…")
+}
+
 func (u *app) progress(now time.Time) []string {
+	u.agentView.height = u.agentRowCount()
 	primary, jobs, agents := u.activityLines(now)
 	u.activityRow, u.jobsRow, u.agentView.row = -1, -1, -1
 	u.agentView.width = ansi.StringWidth(agents)
@@ -208,7 +213,7 @@ func (u *app) hideProgressDetails() bool {
 }
 
 func (u *app) agentRowCount() int {
-	if u.expanded == u.agentView.toggled || u.closing || u.hideProgressDetails() {
+	if u.expanded == u.agentView.toggled || u.closing {
 		return 0
 	}
 	return min(4, len(u.agents), max(0, u.screen.Height-7-len(u.queued)-len(u.turns)))
@@ -223,7 +228,7 @@ func (u *app) agentSummary(shown int) string {
 }
 
 func (u *app) appendAgents(rows []string) []string {
-	shown := u.agentRowCount()
+	shown := u.agentView.height
 	if shown == 0 {
 		return rows
 	}

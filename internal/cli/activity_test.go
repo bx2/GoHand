@@ -499,3 +499,37 @@ func TestFoldDropsOnlyHiddenOutputs(t *testing.T) {
 		t.Fatal(u.outputs.blocks)
 	}
 }
+
+func TestAgentHeaderTransitions(t *testing.T) {
+	u, _ := mouseApp(t)
+	u.observe("agent_progress", Item{"id": "a", "status": "running", "task": "Check files"})
+	u.cancel = func() {}
+	u.checking = true
+	u.running = "private command"
+	u.rows, _, _ = u.frame()
+	mouseAt(u, "down", 4, u.agentView.row)
+	mouseAt(u, "up", 4, u.agentView.row)
+	u.rows, _, _ = u.frame()
+	if got := visibleLines(u.rows); !strings.Contains(got, "Check files") || strings.Contains(got, "private command") {
+		t.Fatal(got)
+	}
+	u.checking = false
+	u.running = ""
+	u.screen.Height = 8
+	u.jobs = []string{"job"}
+	u.rows, _, _ = u.frame()
+	for range 2 {
+		if got := visibleLines(u.rows); !strings.Contains(got, "● Background agents") || strings.Contains(got, "Check files") {
+			t.Fatal(got)
+		}
+		u.refreshActivity(time.Now().Add(time.Second))
+	}
+	u.cancel = nil
+	u.screen.Height = 6
+	u.turnsPaused = true
+	u.turns = []queuedMessage{{Draft: "later"}}
+	u.rows, _, _ = u.frame()
+	if got := visibleLines(u.rows); u.agentView.row != 0 || !strings.Contains(got, "Background agents") || strings.Contains(got, "later") {
+		t.Fatal(got)
+	}
+}
