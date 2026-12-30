@@ -181,10 +181,10 @@ func (a *Agent) setPrompt(s session.Session, prompt string) {
 	}
 	if a.Config.SystemPromptPath == "" {
 		// Older sessions keep a copy of their original tool list.
-  prompt = strings.ReplaceAll(prompt, ` To view an image, add it as {image_part} to "$GOHAND_SESSION/transcript.json"; you will see it on the next turn.`, "")
+		prompt = strings.ReplaceAll(prompt, ` To view an image, add it as {image_part} to "$GOHAND_SESSION/transcript.json"; you will see it on the next turn.`, "")
 		for _, old := range []string{
 			"Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent, stop_agent and session_search.",
-   "Tool: bash.",
+			"Tool: bash.",
 			"Tools: bash and parallel.",
 			"Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and cancel_agent.",
 			"Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent and stop_agent.",

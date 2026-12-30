@@ -16,7 +16,7 @@ import (
 	"gohand/internal/obj"
 )
 
-// Version is set by build.sh at link time.
+// Version is set at link time.
 var Version = "dev"
 
 const (
