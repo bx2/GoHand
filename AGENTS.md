@@ -1,18 +1,8 @@
 # GoHand
 
-## Build and verify
+## Development environment
 
-Use macOS or Linux with Git, Make, Go 1.27.5 or later, Bash or `sh`, and a C compiler for the race detector. From the repository root, with `pipx` on `PATH`:
-
-```sh
-pipx install semgrep==1.189.0  # one-time setup, matching CI
-make build                    # builds ./gohand with the Git version
-./gohand --version
-make lint                     # gofmt check, go vet, local .semgrep/ rules
-make tests                    # go test -count=1 -race ./...
-```
-
-For a focused run, use `go test -count=1 -race ./internal/config -run '^TestExamplePreservesDefaults$'`. Fix formatting with `gofmt -w` on changed Go files.
+GoHand is a Go terminal application for macOS and Linux. Use the Go version specified in `go.mod`, Git, Make, and Bash or `sh`. The race detector needs a C compiler, and linting needs Semgrep. See the `Makefile` for build and verification targets.
 
 The default suite needs no credentials. Keep live tests disabled unless requested. `./gohand check` uses a real account and runs a tool; it is not a build check.
 
