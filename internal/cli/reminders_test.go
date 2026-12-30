@@ -217,3 +217,63 @@ func TestScrollScheduledReminders(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestManageReminders(t *testing.T) {
+	u := reminderApp(t, "http://127.0.0.1:1")
+	defer u.closeAgent()
+	s := u.a.Session
+	if err := s.Append("checkpoint", Item{"state": s.State, "status": "idle"}); err != nil {
+		t.Fatal(err)
+	}
+	u.s = s
+	u.remindersPaused = true
+	open := func() {
+		t.Helper()
+		if !u.slash("/reminders", "") || u.panel == nil {
+			t.Fatal(u.log)
+		}
+		u.panel.Key(termui.Enter)
+	}
+	u.cancel = func() {}
+	open()
+	if len(u.panel.Choices) != 1 || !strings.Contains(u.panel.Subtitle, "check job") {
+		t.Fatal(u.panel)
+	}
+	u.panel.Key(termui.Esc)
+	u.cancel = nil
+	open()
+	u.panel.Complete(1, "")
+	for _, bad := range []string{"0", "-1s", "1.5s", "25h", "garbage"} {
+		u.panel.Complete(0, bad)
+		if u.panel == nil || !u.panel.Prompt || !u.a.Session.State.Due(time.Now()) {
+			t.Fatal(bad)
+		}
+	}
+	before := time.Now()
+	u.panel.Complete(0, "1h30m")
+	saved, err := session.Open(s.Path)
+	if err != nil || len(saved.State.Reminders) != 1 || u.remindersPaused || u.startReminders() {
+		t.Fatal(saved.State.Reminders, err)
+	}
+	r := saved.State.Reminders[0]
+	if r.At.Before(before.Add(90*time.Minute)) || r.At.After(time.Now().Add(90*time.Minute)) || r.Message != "check job" || r.Key != "job" {
+		t.Fatal(r)
+	}
+	open()
+	u.panel.Complete(2, "")
+	u.panel.Key(termui.Enter)
+	if len(u.s.State.Reminders) != 1 {
+		t.Fatal("default action cancelled reminder")
+	}
+	open()
+	u.panel.Complete(2, "")
+	u.panel.Complete(1, "")
+	saved, err = session.Open(s.Path)
+	if err != nil || len(saved.State.Reminders)+len(u.s.State.Reminders)+len(u.a.Session.State.Reminders) != 0 {
+		t.Fatal(err, saved.State.Reminders)
+	}
+	u.slash("/reminders", "")
+	if u.panel != nil || !strings.Contains(u.log[len(u.log)-1].String("text"), "No pending") {
+		t.Fatal(u.log)
+	}
+}
