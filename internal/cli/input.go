@@ -154,6 +154,10 @@ func (u *app) key(k string) {
 				u.menu = nil
 				break
 			}
+			if !slash && u.topics.has[strings.ToLower(current[1:])] && !strings.HasPrefix(ed.Text, "!") && !u.safeTopicEdit(u.replace, current+suffix) {
+				u.menu = nil
+				return
+			}
 			ed.Replace(u.replace, current+suffix)
 			u.refreshMenu()
 			return
@@ -169,6 +173,7 @@ func (u *app) key(k string) {
 	case "\x05":
 		if ed.Text != "" {
 			ed.Key(k)
+			u.refreshMenu()
 		} else {
 			u.scroll = 0
 		}
@@ -457,15 +462,45 @@ func (u *app) refreshMenu() {
 	if u.files == nil {
 		u.files = indexFiles(u.c.Dir)
 	}
-	query := strings.ToLower(word[1:])
-	for _, f := range u.files {
-		if strings.Contains(strings.ToLower(f), query) {
-			u.menu = append(u.menu, choice{Label: "@" + f})
-			if len(u.menu) == 100 {
-				break
-			}
+	path, explicit := strings.CutPrefix(word[1:], "./")
+	query := strings.ToLower(path)
+	var topics, files []choice
+	var collisions map[string]bool
+	if !explicit && !strings.HasPrefix(before, "!") {
+		topics = u.topics.matches(u.log, query)
+		collisions = u.topics.has
+	}
+	// The sorted file index can have more than 100 substring matches before the exact path.
+	exact := false
+	if !strings.HasSuffix(path, "/") {
+		_, exact = slices.BinarySearch(u.files, path)
+		if exact && collisions[query] {
+			files = append(files, choice{Label: "@./" + path})
+		} else if exact {
+			u.menu = append(u.menu, choice{Label: word})
 		}
 	}
+	for _, f := range u.files {
+		if exact && f == path {
+			continue
+		}
+		name := strings.ToLower(f)
+		if !strings.Contains(name, query) {
+			continue
+		}
+		if explicit || collisions[name] {
+			f = "./" + f
+		}
+		files = append(files, choice{Label: "@" + f})
+		if len(files) == 100 {
+			break
+		}
+	}
+	// Keep both kinds visible even in a long conversation or large repository.
+	n := min(3, len(topics))
+	u.menu = append(u.menu, topics[:n]...)
+	u.menu = append(u.menu, files...)
+	u.menu = append(u.menu, topics[n:]...)
 }
 
 func indexFiles(dir string) []string {
@@ -821,6 +856,7 @@ func (u *app) addImage(data []byte) {
 		u.show(err.Error())
 		return
 	}
+	u.menu = nil
 	if resize == nil {
 		u.editor.Insert(u.bindImage(model.DataURL(data)) + " ")
 		return

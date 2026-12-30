@@ -122,7 +122,7 @@ func wrapStyled(s string, w int) []string {
 	return lines
 }
 
-var shortcuts = [][2]string{{"/", "commands"}, {"@", "mention a file"}, {"!", "shell command"}, {"enter", "send or steer"}, {"cmd+enter", "send or steer"}, {"shift+enter", "new line"}, {"alt+enter", "queue a turn"}, {"ctrl+c", "clear or quit"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+< >", "adjust effort"}, {"alt+; '", "adjust speed"}, {"alt+- =", "context window"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
+var shortcuts = [][2]string{{"/", "commands"}, {"@", "file or topic"}, {"!", "shell command"}, {"enter", "send or steer"}, {"cmd+enter", "send or steer"}, {"shift+enter", "new line"}, {"alt+enter", "queue a turn"}, {"ctrl+c", "clear or quit"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+< >", "adjust effort"}, {"alt+; '", "adjust speed"}, {"alt+- =", "context window"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
 
 func (u *app) shortcutRows() []string {
 	cols := min(3, max(1, (u.screen.Width-1)/31))
@@ -315,8 +315,29 @@ func (u *app) cursorStyle() termui.CursorStyle {
 	return termui.CursorBar
 }
 
-// Accept compact revisions for display as well as the canonical [A07/v2].
-var inlineReference = regexp.MustCompile(`\[(?:Image #\d+|[A-Za-z][A-Za-z0-9]{2}(?:/?v[1-9]\d*)?)\]`)
+// Accept compact revisions for display as well as the canonical @A07/v2.
+var inlineReference = regexp.MustCompile(`\[(?:Image #\d+|[A-Za-z][A-Za-z0-9]{2}(?:/?v[1-9]\d*)?)\]|@[A-Za-z][A-Za-z0-9]{2}(?:/v[1-9]\d*)?\b`)
+
+func findReferences(s string) referenceSpans {
+	spans := inlineReference.FindAllStringIndex(s, -1)
+	return slices.DeleteFunc(spans, func(span []int) bool {
+		start, end := span[0], span[1]
+		if s[start] != '@' {
+			return false
+		}
+		// Avoid matching email domains and prefixes of file paths.
+		if start > 0 && !strings.ContainsRune(" \t\n([", rune(s[start-1])) {
+			return true
+		}
+		if end == len(s) {
+			return false
+		}
+		if s[end] == '.' {
+			end++
+		}
+		return end < len(s) && !strings.ContainsRune(" \t\n,;:!?)]", rune(s[end]))
+	})
+}
 
 type referenceSpans [][]int
 
@@ -366,7 +387,7 @@ func wrapDraft(raw string, w int) draftLayout {
 	default:
 		d.wrapped = ansi.Hardwrap(s, w-2, true)
 		// Shift source offsets past soft newlines inserted by Hardwrap.
-		d.refs = inlineReference.FindAllStringIndex(s, -1)
+		d.refs = findReferences(s)
 		pos, added := 0, 0
 		for _, span := range d.refs {
 			for i, boundary := range span {

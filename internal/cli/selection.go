@@ -388,7 +388,7 @@ func (u *app) mouse(k string) {
 					return
 				}
 				if p.ref != "" {
-					ref := "[" + p.ref + "]"
+					ref := "@" + p.ref
 					// Never break the literal quote prefix: doing so could activate
 					// a quoted image path or paste marker on submission.
 					before := u.editor.Before()
@@ -401,7 +401,23 @@ func (u *app) mouse(k string) {
 							ref = " " + ref
 						}
 					}
+					if before != "" && !strings.ContainsAny(before[len(before)-1:], " \t\n") && !strings.HasPrefix(ref, " ") {
+						ref = " " + ref
+					}
+					after := u.editor.Text[u.editor.At:]
+					reuseSpace := after != "" && strings.ContainsAny(after[:1], " \t")
+					if !strings.HasSuffix(ref, "\n") && !reuseSpace {
+						ref += " "
+					}
+					if !u.safeTopicEdit(0, ref) {
+						return
+					}
 					u.editor.Insert(ref)
+					if reuseSpace {
+						u.editor.At++
+					}
+					u.menu = nil
+					return
 				} else {
 					u.editor.Prepend("> " + strings.ReplaceAll(p.text, "\n", "\n> ") + "\n\n")
 				}

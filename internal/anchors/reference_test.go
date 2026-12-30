@@ -12,7 +12,7 @@ func TestTopicReference(t *testing.T) {
 	for id := 1; id <= capacity; id++ {
 		for _, version := range []int{0, 12} {
 			ref := Reference{id, version}
-			for _, s := range []string{ref.URI(), "[" + ref.String() + "]"} {
+			for _, s := range []string{ref.URI(), "@" + ref.String(), "[" + ref.String() + "]"} {
 				if got, ok := ParseReference(s); !ok || got != ref {
 					t.Fatalf("%q did not round-trip", s)
 				}

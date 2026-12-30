@@ -8,7 +8,7 @@
 2. Review **Do you trust this folder?** Trust loads project instructions, skills, commands, and MCP servers. **Use it without its instructions** skips those additions. Neither choice limits the model's shell permissions.
 3. Type a request and press **Enter**. You can also start with a message, for example `gohand "Explain how this project starts"`.
 
-Type `/` for commands or press `?` in an empty input for shortcuts. Use `@` to find a file, **Ctrl+O** to expand tool output, and **Ctrl+F** to search the conversation. To run a command yourself, type `!git status` to share the result with the model, or `!!git status` to keep it out of the model's context.
+Type `/` for commands or press `?` in an empty input for shortcuts. Use `@` to find a file or conversation topic, **Ctrl+O** to expand tool output, and **Ctrl+F** to search the conversation. To run a command yourself, type `!git status` to share the result with the model, or `!!git status` to keep it out of the model's context.
 
 **Shift+Enter** inserts a new line. **Ctrl+C** clears the draft and its attachments without stopping the model. With an empty input, **Ctrl+C** quits GoHand. Press **Esc** to stop the current turn without quitting.
 
@@ -162,9 +162,9 @@ GoHand groups consecutive calls to the same tool. Silent follow-up checks stay h
 
 ## Refer to an idea or quote a paragraph
 
-An ID in the margin identifies an idea in this conversation. Type `A00` to discuss the first idea. The ID stays the same across revisions. IDs are case-insensitive. They run from `A00` through `Z99`, then continue at `A0A`, skipping used IDs. After 33,696 ideas, new paragraphs use ordinary quoting instead.
+An ID in the margin identifies an idea in this conversation. Type `@` followed by an ID or a word from a paragraph to find a topic alongside files. Select `@A00` to discuss the first idea. Type `@A00/` to see its revisions. The ID stays the same across revisions. IDs are case-insensitive. They run from `A00` through `Z99`, then continue at `A0A`, skipping used IDs. After 33,696 ideas, new paragraphs use ordinary quoting instead.
 
-To refer to the exact wording, wait for the reply to finish and double-click the highlighted paragraph. GoHand inserts the reference at your cursor, for example `[A00/v2]` for the second occurrence. If the paragraph has no ID, GoHand quotes its text above your draft instead. Drag to copy text as usual.
+To refer to the exact wording, wait for the reply to finish and double-click the highlighted paragraph. GoHand inserts the reference at your cursor, for example `@A00/v2` for the second occurrence. If the paragraph has no ID, GoHand quotes its text above your draft instead. Drag to copy text as usual.
 
 Clear any shell or slash command before quoting. Lines beginning with `> ` are literal: GoHand won’t expand paste markers or attach images from them.
 

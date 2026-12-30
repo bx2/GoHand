@@ -17,10 +17,12 @@ const topicPrefix = "gohand://topic/"
 
 var topicPath = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9]{2})(?:/v([1-9][0-9]*))?$`)
 
-// ParseReference accepts a topic path, bracketed shorthand or a GoHand URI.
+// ParseReference accepts an @mention, topic path, bracketed shorthand or a GoHand URI.
 func ParseReference(s string) (Reference, bool) {
 	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
 		s = s[1 : len(s)-1]
+	} else if strings.HasPrefix(s, "@") {
+		s = s[1:]
 	} else {
 		s = strings.TrimPrefix(s, topicPrefix)
 	}
