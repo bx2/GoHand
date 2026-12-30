@@ -7,7 +7,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	"math"
-	"math/rand/v2"
+	"math/rand/v2" // Kitty image IDs only. // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used
 	"os"
 	"slices"
 	"strings"

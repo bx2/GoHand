@@ -29,6 +29,8 @@ Use Git, Make, Go 1.27.5 or later, Bash or `sh`, and a Unix terminal.
 
    A clean release build shows the Git tag (for example, `0.1.0`). Later builds include the commit count and short hash (`0.1.0-12-gabc1234`). Uncommitted changes to tracked files add `-dirty`. Without Git history or when building directly with `go build`, the version is `dev`.
 
+   Use `make run` to build and start GoHand in one step. To pass arguments, use `make run ARGS="--version"`.
+
    Alternatively, [install with Fish](#install-and-update-with-fish) and use `gohand` instead of `./gohand` in the following steps.
 
 2. Run one of these commands to add a wallet and set the default for new sessions. ChatGPT opens a browser. OpenAI and OpenRouter read an API key without displaying it. To add another wallet without setting a default, omit `--default`.
@@ -63,16 +65,17 @@ ghd --version
 
 You should see `gohand` and a version number. Run `gohand` or `ghd` from any folder. Both accept the same arguments, such as `ghd sessions`.
 
+To refresh an existing `ghd-update` shortcut, rerun the `alias --save ghd-update` command above.
+
 After changing the code or merging a branch, run `ghd-update` from any folder. It rebuilds the installed command from that checkout, including uncommitted changes. It doesn’t pull from Git or replace `./gohand` in the repository. Restart GoHand to use the new build.
 
 For other shells, add `~/.local/bin` to your `PATH` and run `env GOBIN="$HOME/.local/bin" make install` from the repository to install or update GoHand.
 
 ## Verify the build
 
-```sh
-go vet ./...
-go test -race ./...
-```
+Run `make lint` to check formatting with `gofmt`, run `go vet`, and scan with [Semgrep](https://semgrep.dev/docs/getting-started/). Linting requires the Semgrep CLI and network access to download the `p/golang` rules.
+
+Run `make tests` to run the full suite with the race detector and without cached test results.
 
 The Go test suite builds the CLI and runs it in temporary folders with local test servers. It checks terminal input and output, session resume, model requests, and tool execution without using your account.
 
