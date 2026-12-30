@@ -9,6 +9,8 @@ import (
 
 type Choice struct{ Label, Hint string }
 type Panel struct {
+	ScrollSubtitle                                          bool
+	subtitleOffset, subtitlePage, subtitleMax               int
 	WrapInput                                               bool
 	inputWidth                                              int
 	Title, Subtitle                                         string
@@ -37,6 +39,16 @@ func (p *Panel) filtered() []int {
 }
 
 func (p *Panel) Key(key string) bool {
+	if p.ScrollSubtitle && p.subtitleMax > 0 {
+		switch key {
+		case PgUp:
+			p.subtitleOffset = max(0, p.subtitleOffset-p.subtitlePage)
+			return false
+		case PgDn:
+			p.subtitleOffset = min(p.subtitleMax, p.subtitleOffset+p.subtitlePage)
+			return false
+		}
+	}
 	if p.WrapInput && p.inputWidth > 0 && (key == Up || key == Down) {
 		lines, row, col := p.wrappedInput()
 		if key == Up {
@@ -107,7 +119,15 @@ func (p *Panel) Rows(w, h int, accent, dim, band string) (rows []string, x, y in
 	y = -1
 	rows = append(rows, "\x1b[1m "+ansi.Truncate(ansi.Strip(p.Title), w-2, "…")+reset)
 	if p.Subtitle != "" {
-		for _, line := range strings.Split(ansi.Wrap(ansi.Strip(p.Subtitle), w-2, ""), "\n") {
+		lines := strings.Split(ansi.Wrap(ansi.Strip(p.Subtitle), max(1, w-2), ""), "\n")
+		if p.ScrollSubtitle {
+			// Reserve the title, spacer, actions and keyboard hints.
+			p.subtitlePage = max(1, h-len(p.Choices)-4)
+			p.subtitleMax = max(0, len(lines)-p.subtitlePage)
+			p.subtitleOffset = min(p.subtitleOffset, p.subtitleMax)
+			lines = lines[p.subtitleOffset:min(len(lines), p.subtitleOffset+p.subtitlePage)]
+		}
+		for _, line := range lines {
 			if len(rows) >= h-4 {
 				break
 			}
@@ -201,6 +221,9 @@ func (p *Panel) Rows(w, h int, accent, dim, band string) (rows []string, x, y in
 		rows = append(rows, fmt.Sprintf("   %s%d of %d", dim, p.Index+1, len(list)))
 	}
 	help := "↑↓ move · enter select · esc cancel"
+	if p.ScrollSubtitle && p.subtitleMax > 0 {
+		help = "pgup/pgdn scroll · " + help
+	}
 	if p.Effort {
 		help += " · alt+< lower · alt+> raise"
 	}

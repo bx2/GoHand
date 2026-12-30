@@ -53,3 +53,31 @@ func (a *Agent) beginChecks(now time.Time) {
 	a.notify("reminders", Item{"pending": pending})
 	a.note("[harness] Automatic follow-up. Unless a person sends a new message, skip progress updates, including before tools. Check current status and respect later instructions. Report only meaningful developments. If unchanged, reschedule unfinished work with remind_self at an appropriate interval, then call end_turn_silently without text.")
 }
+
+// EditReminder changes a pending check selected in the terminal. A zero delay
+// cancels it. Never overwrite a replacement scheduled under the same key.
+func (a *Agent) EditReminder(selected session.Reminder, delay time.Duration) error {
+	if delay < 0 || delay > 24*time.Hour || delay%time.Second != 0 {
+		return fmt.Errorf("use a whole number of seconds between 1s and 24h")
+	}
+	return a.withWriter(func() error {
+		pending := slices.Clone(a.Session.State.Reminders)
+		i := slices.IndexFunc(pending, func(r session.Reminder) bool {
+			return r.Key == selected.Key && r.Message == selected.Message && r.At.Equal(selected.At)
+		})
+		if i < 0 {
+			return fmt.Errorf("reminder changed or already ran; reopen /reminders")
+		}
+		if delay == 0 {
+			pending = slices.Delete(pending, i, i+1)
+		} else {
+			pending[i].At = time.Now().Add(delay)
+		}
+		// A checkpoint would also close an interrupted tool batch.
+		if err := a.Session.Append("reminders", Item{"state": session.State{Reminders: pending}}); err != nil {
+			return err
+		}
+		a.Session.State.Reminders = pending
+		return nil
+	})
+}

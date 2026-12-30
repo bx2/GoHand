@@ -123,3 +123,33 @@ func TestReminderVisibleTextStillNotifies(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestEditPendingReminder(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	if err := a.beginTools(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tool(t.Context(), model.Call{ID: "id", Name: "remind_self", Args: Item{"key": "run", "after_s": 60, "message": "check"}}, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	selected := a.Session.State.Reminders[0]
+	lock, err := a.Session.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.EditReminder(selected, 0); err == nil || len(a.Session.State.Reminders) != 1 {
+		t.Fatal("edited while locked", err)
+	}
+	lock.Close()
+	if err := a.EditReminder(selected, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.EditReminder(selected, 0); err == nil {
+		t.Fatal("cancelled a replacement")
+	}
+	fresh, err := session.Open(a.Session.Path)
+	if err != nil || !fresh.HasToolProgress() || len(fresh.State.Reminders) != 1 || !fresh.State.Reminders[0].At.After(selected.At) {
+		t.Fatal(err, fresh.State)
+	}
+}

@@ -323,6 +323,8 @@ func (s *Session) apply(e metadata) {
 		s.State.Tools++
 	case "tool_result":
 		s.State.Bash = max(s.State.Bash, e.Bash)
+		fallthrough
+	case "reminders":
 		if e.State != nil {
 			s.State.Reminders = e.State.Reminders
 		}
