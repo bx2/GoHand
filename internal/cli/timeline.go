@@ -536,6 +536,9 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 				}
 				t.content("  "+bad, "  "+bad, text(body))
 			}
+		case "resume":
+			t.gap("resume")
+			t.content(dim+" ● ", dim+"   ", text(body))
 		case "notice":
 			if links.hidden[pos] {
 				continue
