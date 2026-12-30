@@ -1,6 +1,9 @@
 package cli
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestTopicMentions(t *testing.T) {
 	u := screenApp(t)
@@ -61,7 +64,10 @@ func TestMentionHighlighting(t *testing.T) {
 
 func TestLiveMentionMenu(t *testing.T) {
 	u := sessionApp(t, "http://127.0.0.1:1")
-	u.files = []string{"A00"}
+	for i := range 101 {
+		u.files = append(u.files, fmt.Sprintf("%03d/A00", i))
+	}
+	u.files = append(u.files, "A00")
 	u.editor.Set("@A00 more")
 	u.editor.At = 4
 	u.refreshMenu()

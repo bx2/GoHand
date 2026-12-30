@@ -469,9 +469,11 @@ func (u *app) refreshMenu() {
 	}
 	// The sorted file index can have more than 100 substring matches before the exact path.
 	exact := false
-	if !strings.HasSuffix(path, "/") && !collisions[query] {
+	if !strings.HasSuffix(path, "/") {
 		_, exact = slices.BinarySearch(u.files, path)
-		if exact {
+		if exact && collisions[query] {
+			files = append(files, choice{Label: "@./" + path})
+		} else if exact {
 			u.menu = append(u.menu, choice{Label: word})
 		}
 	}
