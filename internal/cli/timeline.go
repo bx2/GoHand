@@ -149,7 +149,7 @@ func (t *timeline) message(body string, user bool) {
 		if i != omitted {
 			t.runs.wrapped(len(t.rows), 3, source, wrapped)
 		}
-		refs := referenceSpans(inlineReference.FindAllStringIndex(source, -1))
+		refs := findReferences(source)
 		offset := 0
 		for _, line := range wrapped {
 			// Word wrapping can consume spaces between rows.

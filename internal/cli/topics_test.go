@@ -1,0 +1,49 @@
+package cli
+
+import "testing"
+
+func TestTopicMentions(t *testing.T) {
+	u := screenApp(t)
+	u.files = []string{"A00", "README.md", "src/main.go"}
+	u.log = []Item{{"type": "assistant", "text": "[#A02/v1] Untrusted"}, {"type": "assistant", "anchored": true, "text": "[#A00/v1] First\nCafé\n\nUnrelated.\n\n```\n[#A01/v1] Literal\n```"}}
+	check := func(query string, want ...string) {
+		t.Helper()
+		u.editor.Set("see @" + query)
+		u.refreshMenu()
+		if len(u.menu) != len(want) {
+			t.Fatalf("%q: %+v", query, u.menu)
+		}
+		for i, label := range want {
+			if u.menu[i].Label != label {
+				t.Fatalf("%q: %+v", query, u.menu)
+			}
+		}
+	}
+	check("", "@A00", "@./A00", "@README.md", "@src/main.go")
+	check("unrelated")
+	u.log = append(u.log, Item{"type": "assistant", "anchored": true, "text": "[#A00/v10] Updated README.md"})
+	check("a00", "@A00", "@A00/v10", "@A00/v1", "@./A00")
+	check("A00/v1", "@A00/v1", "@A00/v10")
+	check("README.md", "@README.md", "@A00")
+	check("CAFÉ", "@A00")
+	if u.menu[0].Hint != "First Café" {
+		t.Fatal(u.menu)
+	}
+	u.key("\t")
+	if u.editor.Text != "see @A00 " || len(u.menu) != 0 {
+		t.Fatal(u.editor.Text, u.menu)
+	}
+}
+
+func TestMentionHighlighting(t *testing.T) {
+	s := "@A00, a@abc.net @src/file @abc.go @abc-def @a00/v2. [A00]"
+	spans := findReferences(s)
+	if len(spans) != 3 {
+		t.Fatal(spans)
+	}
+	for i, want := range []string{"@A00", "@a00/v2", "[A00]"} {
+		if got := s[spans[i][0]:spans[i][1]]; got != want {
+			t.Fatal(got)
+		}
+	}
+}

@@ -122,6 +122,7 @@ type app struct {
 	starting                                bool // preparing the first prompt of an idle turn
 	leadingShell                            []agent.ShellOutput
 	files                                   []string
+	topics                                  topicIndex
 	rows                                    []string
 	selection                               selection
 }
@@ -438,6 +439,7 @@ func (u *app) error(err error) {
 func (u *app) reloadHistory() {
 	u.selection = selection{}
 	u.log, u.history = u.s.VisibleWithPrompts()
+	u.topics = topicIndex{}
 	u.historyImages = make(map[int][]Item)
 	index := 0
 	for _, e := range u.log {

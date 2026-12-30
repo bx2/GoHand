@@ -455,14 +455,31 @@ func (u *app) refreshMenu() {
 		u.files = indexFiles(u.c.Dir)
 	}
 	query := strings.ToLower(word[1:])
+	topics := u.topics.matches(u.log, query)
+	var files []choice
 	for _, f := range u.files {
-		if strings.Contains(strings.ToLower(f), query) {
-			u.menu = append(u.menu, choice{Label: "@" + f})
-			if len(u.menu) == 100 {
-				break
-			}
+		name := strings.ToLower(f)
+		if !strings.Contains(name, query) {
+			continue
+		}
+		if u.topics.has[name] {
+			f = "./" + f
+		}
+		row := choice{Label: "@" + f}
+		if f == word[1:] {
+			u.menu = append(u.menu, row)
+		} else if len(files) < 100 {
+			files = append(files, row)
+		}
+		if query == "" && len(files) == 100 {
+			break
 		}
 	}
+	// Keep both kinds visible even in a long conversation or large repository.
+	n := min(3, len(topics))
+	u.menu = append(u.menu, topics[:n]...)
+	u.menu = append(u.menu, files...)
+	u.menu = append(u.menu, topics[n:]...)
 }
 
 func indexFiles(dir string) []string {

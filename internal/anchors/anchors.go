@@ -12,8 +12,9 @@ import (
 )
 
 type Marker struct {
-	Start, End int
-	Ref        Reference
+	Start, End   int
+	ParagraphEnd int
+	Ref          Reference
 }
 
 // Parse only top-level paragraph starts, never examples in code, quotes,
@@ -45,7 +46,7 @@ func Parse(body string) []Marker {
 				continue
 			}
 		}
-		markers = append(markers, Marker{line.Start, line.Start + len(raw) + 2, ref})
+		markers = append(markers, Marker{line.Start, line.Start + len(raw) + 2, p.Lines().At(p.Lines().Len() - 1).Stop, ref})
 	}
 	return markers
 }
