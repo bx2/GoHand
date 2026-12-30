@@ -656,6 +656,9 @@ func (u *app) observe(kind string, d Item) {
 		u.log = append(u.log, d.With(Item{"type": "assistant"}))
 	case "job_start", "job_end":
 		u.jobEvent(kind, d)
+		if kind == "job_end" && u.view != nil && d["agent_id"] == u.view.id {
+			u.view.refresh(u.view.status)
+		}
 		if msg := d.String("save_error"); msg != "" {
 			u.say("Could not save result for job " + d.String("job_id") + ": " + msg)
 		}

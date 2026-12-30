@@ -279,3 +279,28 @@ func TestActorModeAndJobReceipts(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerJobFinishesAfterTurn(t *testing.T) {
+	u := screenApp(t)
+	s := session.Session{Path: t.TempDir()}
+	v := &workerView{id: "worker", path: s.Path, input: termui.Panel{Prompt: true, WrapInput: true}}
+	u.view = v
+	if err := s.Append("tool_call", Item{"id": "cmd", "name": "bash", "args": Item{"command": "make"}}); err != nil {
+		t.Fatal(err)
+	}
+	job := Item{"id": "cmd", "job_id": "abc", "agent_id": v.id}
+	u.observe("job_start", job)
+	if err := s.Append("tool_result", job.With(Item{"result": "Running job abc"})); err != nil {
+		t.Fatal(err)
+	}
+	v.refresh("done")
+	u.frame()
+	if err := s.Append("job_result", job.With(Item{"result": "broken\n[exit 2, 0.1s]"})); err != nil {
+		t.Fatal(err)
+	}
+	u.observe("job_end", job)
+	rows, _, _ := u.frame()
+	if got := visibleLines(rows); v.status != "done" || !strings.Contains(got, "broken") || strings.Contains(got, "Sent to background") {
+		t.Fatal(got)
+	}
+}
