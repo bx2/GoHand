@@ -482,11 +482,58 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 	return
 }
 
+func (u *app) trimProgress(rows []string, start, excess int, now time.Time) []string {
+	primary, jobs, agents := &u.toolView, &u.jobView, &u.agentView
+	removed := 0
+	for _, d := range []*disclosure{jobs, agents, primary} {
+		if d.row < 0 {
+			continue
+		}
+		d.row -= removed
+		n := min(d.height, excess-removed)
+		if n == 0 {
+			continue
+		}
+		d.height -= n
+		first := start + d.row + 1
+		if d != primary {
+			first += d.height // keep the start of background lists
+		}
+		rows = slices.Delete(rows, first, first+n)
+		removed += n
+		if d == agents && d.height > 0 {
+			rows[first-1] = u.agentSummary(d.height - 1)
+		}
+	}
+	// The animated marks reflect visible details, not the requested height.
+	if removed > 0 {
+		tool, job, agent := u.activityLines(now)
+		if jobs.row >= 0 {
+			rows[start+jobs.row] = job
+		}
+		if agents.row >= 0 {
+			rows[start+agents.row] = agent
+		}
+		if primary.row >= 0 {
+			rows[start+primary.row] = tool
+		}
+	}
+	// With no foreground header, leave room for active background work
+	// before showing paused queued turns on very short screens.
+	if primary.row < 0 && removed < excess {
+		n := min(excess-removed, len(u.turns)+len(u.queued))
+		at := start + max(jobs.row+jobs.height, agents.row+agents.height) + 1
+		rows = slices.Delete(rows, at, at+n)
+	}
+	return rows
+}
+
 func (u *app) bottom() (rows []string, x, y int) {
-	u.activityRow, u.jobsRow, u.agentView.row = -1, -1, -1
+	u.activityRow, u.jobsRow = -1, -1
+	u.toolView.row, u.jobView.row, u.agentView.row = -1, -1, -1
 	u.placements = nil
 	v := &u.reminderView
-	v.width, v.height, v.overflow = 0, 0, 0
+	v.row, v.width, v.height, v.overflow = -1, 0, 0, 0
 	w, h := u.screen.Width, u.screen.Height
 	if p := u.panel; p != nil {
 		rows, x, y = p.Rows(w, h, accent, dim, band)
@@ -507,10 +554,10 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = append(rows, "") // filled after budgeting space for details
 	}
 	start := len(rows)
+	now := time.Now()
 	if hasProgress {
-		rows = append(rows, u.progress(time.Now())...)
+		rows = append(rows, u.progress(now)...)
 	}
-	progressEnd := len(rows)
 	color := rule
 	if strings.HasPrefix(u.editor.Text, "!") {
 		color = shellColor
@@ -538,34 +585,20 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = slices.Insert(rows, at, make([]string, height)...)
 		y += height
 	}
-	// Drop agent details, then older command details, before clipping headers.
-	if u.agentView.row >= 0 && u.agentView.height > 0 && len(rows) > h+1 {
-		agents := u.agentView.height
-		end := start + u.agentView.row + 1 + agents
-		n := min(agents, len(rows)-h-1)
-		rows = slices.Delete(rows, end-n, end)
-		u.agentView.height -= n
-		if u.agentView.height == 0 {
-			rows[start+u.agentView.row] = u.agentHeader(time.Now())
-		} else {
-			rows[end-n-1] = u.agentSummary(agents - n - 1)
-		}
-		if u.activityRow >= 0 {
-			u.activityRow -= n
-		}
-		y -= n
-		progressEnd -= n
-	}
-	if last := max(u.activityRow, u.agentView.row); last >= 0 && len(rows) > h+1 {
-		first := start + last + 1
-		n := min(progressEnd-first, len(rows)-h-1)
-		rows = slices.Delete(rows, first, first+n)
-		y -= n
+	// The connector may scroll off the top. Trim details before headers,
+	// keeping the latest foreground output and all queued messages.
+	if hasProgress && len(rows) > h+1 {
+		before := len(rows)
+		rows = u.trimProgress(rows, start, before-h-1, now)
+		y -= before - len(rows)
 	}
 	// Reserve reminders first so they clip before active work. When visible,
 	// move the slot past jobs and the entire visible agent group.
 	if hasReminder && len(rows) <= h+1 {
-		background := u.jobsRow + 1
+		background := 0
+		if u.jobView.row >= 0 {
+			background = u.jobView.row + 1 + u.jobView.height
+		}
 		if u.agentView.row >= 0 {
 			background = u.agentView.row + 1 + u.agentView.height
 		}
@@ -578,21 +611,18 @@ func (u *app) bottom() (rows []string, x, y int) {
 		v.height = len(details)
 		rows[at] = u.reminderLine()
 		v.row, v.width = h-len(rows)+at, ansi.StringWidth(rows[at])
-		if u.activityRow >= 0 {
-			u.activityRow += 1 + len(details)
+		if u.toolView.row >= 0 {
+			u.toolView.row += 1 + len(details)
 		}
 	}
 	// Convert progress-relative offsets to screen coordinates.
 	offset := h - len(rows) + start
-	if u.activityRow >= 0 {
-		u.activityRow += offset
+	for _, d := range []*disclosure{&u.jobView, &u.agentView, &u.toolView} {
+		if d.row >= 0 {
+			d.row += offset
+		}
 	}
-	if u.jobsRow >= 0 {
-		u.jobsRow += offset
-	}
-	if u.agentView.row >= 0 {
-		u.agentView.row += offset
-	}
+	u.jobsRow, u.activityRow = u.jobView.row, u.toolView.row
 	if len(rows) > h {
 		y -= len(rows) - h
 		rows = rows[len(rows)-h:]

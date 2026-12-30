@@ -68,7 +68,7 @@ func TestThreadedTimeline(t *testing.T) {
 		t.Fatal("reply moved at end of stream")
 	}
 	u.observe("tool_start", Item{"name": "bash", "id": "one", "args": Item{"command": "cat f"}})
-	if got := visibleLines(u.conversation()); !strings.HasSuffix(got, " │\n ├─● Reading 1 file…") {
+	if got := visibleLines(u.conversation()); got != visibleLines(live) {
 		t.Fatal(got)
 	}
 	u.observe("tool_end", Item{"id": "one", "result": "ok\n[exit 0, 0.1s]"})

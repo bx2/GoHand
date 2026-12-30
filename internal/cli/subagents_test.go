@@ -268,7 +268,7 @@ func TestActorModeAndJobReceipts(t *testing.T) {
 			u.expanded = expanded
 			rows, _, _ := u.frame()
 			view := visibleLines(rows)
-			if !strings.Contains(view, "Background jobs") || !strings.Contains(view, "job abc123") || strings.Contains(view, "not run") || strings.Contains(view, "failed") || expanded && !strings.Contains(view, "echo running") {
+			if !strings.Contains(view, "Background jobs") || strings.Contains(view, "job abc123") != expanded || strings.Contains(view, "not run") || strings.Contains(view, "failed") || strings.Contains(view, "echo running") != expanded {
 				t.Fatal(view)
 			}
 		}

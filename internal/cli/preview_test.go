@@ -20,6 +20,7 @@ import (
 
 func TestPreviewRows(t *testing.T) {
 	u := screenApp(t)
+	u.expanded = true
 	u.cancel = func() {}
 	u.started = time.Now()
 	u.observe("model_call", nil)
@@ -114,6 +115,7 @@ func TestWebSocketPreview(t *testing.T) {
 			}))
 			defer srv.Close()
 			u := sessionApp(t, srv.URL)
+			u.expanded = true
 			u.screen.Width, u.screen.Height = 90, 26
 			u.c.Steering = true
 			if err := u.a.Update(u.c); err != nil {

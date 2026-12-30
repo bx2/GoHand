@@ -3,6 +3,7 @@ package cli
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParallelCommandSummary(t *testing.T) {
@@ -14,14 +15,17 @@ func TestParallelCommandSummary(t *testing.T) {
 		{"command": "ls -la", "description": "List files"},
 		{"command": "go test ./...", "description": "Run tests"},
 	}}})
-	if got := visibleLines(u.conversation()); got != " ├─● Reading 2 files, listing 1 directory, running 1 shell command…" {
+	if got := visibleLines(u.conversation()); got != " ├─● Read 1 file" {
 		t.Fatal(got)
 	}
 	listed := Item{"result": "listing\n[exit 0, 0.1s]"}
 	u.observe("parallel_progress", Item{"id": "batch", "done": 1, "results": []Item{nil, listed, nil}})
 	u.expanded = true
-	if got := visibleLines(u.conversation()); strings.Count(got, "╰─ running") != 2 || !strings.Contains(got, "$ ls -la") || !strings.Contains(got, "listing") || !strings.Contains(u.activity, "1/3 done") {
-		t.Fatal(u.activity, got)
+	if got := visibleLines(u.conversation()); !strings.Contains(got, "$ cat a") || strings.Contains(got, "$ ls -la") || strings.Contains(got, "listing") {
+		t.Fatal(got)
+	}
+	if got := visibleLines(u.progress(time.Now())); strings.Count(got, "running") != 2 || !strings.Contains(got, "$ ls -la") || !strings.Contains(got, "listing") || !strings.Contains(got, "exit 0") || !strings.Contains(got, "1/3 done") {
+		t.Fatal(got)
 	}
 	u.expanded = false
 	u.observe("tool_end", Item{"id": "batch", "results": []Item{
@@ -55,12 +59,18 @@ func TestParallelActivity(t *testing.T) {
 	failed := Item{"result": "broken\n[exit 2, 0.1s]"}
 	u.observe("tool_start", call)
 	u.observe("parallel_progress", Item{"id": "batch", "done": 1, "results": []Item{nil, failed}})
-	if got := view(); !strings.HasPrefix(got, " ├─● Reading 1 file, running 1 shell command… · 1 failed\n │    $ build") || !strings.Contains(got, "broken") {
+	if got := view(); got != "" {
+		t.Fatal(got)
+	}
+	if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, "1/2 done") || strings.Contains(got, "$ build") || strings.Contains(got, "broken") || strings.Contains(got, "exit 2") {
 		t.Fatal(got)
 	}
 	u.expanded = true
-	if got := view(); !strings.Contains(u.activity, "1/2 done") || !strings.Contains(got, "running") || !strings.Contains(got, "exit 2") || !strings.Contains(got, "broken") {
-		t.Fatal(u.activity, got)
+	if got := view(); got != "" {
+		t.Fatal(got)
+	}
+	if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, "1/2 done") || !strings.Contains(got, "$ cat file") || !strings.Contains(got, "running") || !strings.Contains(got, "$ build") || !strings.Contains(got, "exit 2") || !strings.Contains(got, "broken") {
+		t.Fatal(got)
 	}
 	u.observe("tool_end", call.With(Item{"results": []Item{{"result": "hello\n[exit 0, 0.2s]"}, failed}}))
 	u.expanded = false
@@ -128,14 +138,17 @@ func TestStatusDuringShellCalls(t *testing.T) {
 			u.observe("tool_start", Item{"id": "active", "name": name, "args": args})
 			u.submit("/status")
 			view := func() string { return visibleLines(u.conversation()) }
-			if got := view(); !strings.Contains(got, "Running ") || !strings.Contains(got, "/status") || strings.Contains(got, "stopped") {
+			if got := view(); strings.Contains(got, "Running ") || strings.Contains(got, "Ran ") || !strings.Contains(got, "/status") || strings.Contains(got, "stopped") {
+				t.Fatal(got)
+			}
+			if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, "Running") || strings.Contains(got, "echo first") {
 				t.Fatal(got)
 			}
 			if name == "parallel" {
 				u.observe("parallel_progress", Item{"id": "active", "done": 1, "results": []Item{first, nil}})
 				u.observe("parallel_progress", Item{"id": "different", "done": 2, "results": end["results"]})
 				u.expanded = true
-				if got := view(); !strings.Contains(u.activity, "1/2 done") || !strings.Contains(got, "first-result") || !strings.Contains(got, "running") || strings.Contains(got, "second-result") {
+				if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, "1/2 done") || !strings.Contains(got, "first-result") || !strings.Contains(got, "running") || strings.Contains(got, "second-result") {
 					t.Fatal(u.activity, got)
 				}
 				u.expanded = false

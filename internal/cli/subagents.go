@@ -29,6 +29,9 @@ func (u *app) takeWorkerEvents() []event {
 func (u *app) resetWorkers() {
 	u.takeWorkerEvents()
 	u.agents, u.view, u.jobs = nil, nil, nil
+	u.jobData = nil
+	u.jobView = disclosure{row: -1}
+	u.layoutCache = layoutCache{}
 	if u.a != nil {
 		u.s.State.IncludeWorkers(u.a.WorkerUsage())
 	}

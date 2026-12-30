@@ -340,8 +340,14 @@ func (u *app) mouse(k string) {
 	pressed := s.image
 	s.image = nil
 	v := &u.reminderView
-	reminderDown, agentDown := v.pressed, u.agentView.pressed
-	v.pressed, u.agentView.pressed = cell{}, cell{}
+	var header *disclosure
+	var down cell
+	for _, d := range []*disclosure{&u.jobView, &u.agentView, &v.disclosure, &u.toolView} {
+		if code == 0 && y == d.row && x >= 1 && x < d.width {
+			header, down = d, d.pressed
+		}
+		d.pressed = cell{}
+	}
 	if (code == 64 || code == 65) && v.overflow > 0 && y >= v.row && y <= v.row+v.height {
 		step := min(3, v.height)
 		if code == 64 {
@@ -350,25 +356,19 @@ func (u *app) mouse(k string) {
 		v.offset = max(0, min(v.overflow, v.offset+step))
 		return
 	}
-	if code == 0 {
-		header, down := &v.disclosure, reminderDown
-		if y == u.agentView.row {
-			header, down = &u.agentView, agentDown
+	if header != nil {
+		at := cell{y + 1, x + 1}
+		if strings.HasSuffix(k, "M") {
+			s.clear()
+			header.pressed = at
+			return
 		}
-		if y == header.row && x >= 1 && x < header.width {
-			at := cell{y + 1, x + 1}
-			if strings.HasSuffix(k, "M") {
-				s.clear()
-				header.pressed = at
-				return
+		if down == at && strings.HasSuffix(k, "m") {
+			header.toggled = !header.toggled
+			if header == &v.disclosure {
+				v.offset = 0
 			}
-			if down == at && strings.HasSuffix(k, "m") {
-				header.toggled = !header.toggled
-				if header == &v.disclosure {
-					v.offset = 0
-				}
-				return
-			}
+			return
 		}
 	}
 	now := time.Now()

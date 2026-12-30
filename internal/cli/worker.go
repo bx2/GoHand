@@ -14,6 +14,7 @@ import (
 type foreground struct {
 	cancel      context.CancelFunc
 	closing     bool
+	toolPos     int // one-based position of the active tool call
 	imagePrompt int // one-based log position awaiting snapshot references
 }
 
