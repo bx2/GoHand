@@ -180,7 +180,7 @@ func (a *Agent) setPrompt(s session.Session, prompt string) {
 		part = "an image_url part"
 	}
 	if a.Config.SystemPromptPath == "" {
-		// The saved tool list may not match the tools available in this session.
+		// Older sessions keep a copy of their original tool list.
   prompt = strings.ReplaceAll(prompt, ` To view an image, add it as {image_part} to "$GOHAND_SESSION/transcript.json"; you will see it on the next turn.`, "")
 		for _, old := range []string{
 			"Tools: bash, parallel, spawn_agent, send_message, list_agents, wait_agent, stop_agent and session_search.",

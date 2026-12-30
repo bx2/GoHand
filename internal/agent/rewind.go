@@ -25,7 +25,7 @@ type rewindPoint struct {
 	Base             string `json:"base,omitempty"`
 	Items            []Item `json:"items"`
 	// Only an unverified edit needs a separate rollback context. An empty
-	// list is a valid fallback; null or a missing key means none.
+	// list is a valid fallback; null (or absent in older files) means none.
 	Recovery []Item `json:"recovery"`
 }
 
@@ -84,7 +84,7 @@ func (a *Agent) restoreContext(id string) (rewindPoint, error) {
 	for _, tail := range slices.Backward(chain) {
 		items = append(items, tail...)
 	}
-	// Never replay reasoning without a matching endpoint identity.
+	// Legacy checkpoints have no endpoint identity; never replay their reasoning.
 	if restored.Provider != a.Config.Provider || restored.APIBase == "" || restored.APIBase != a.Config.Base {
 		items = model.Convert(items, a.Config.Provider)
 		if restored.Recovery != nil {

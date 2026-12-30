@@ -20,7 +20,7 @@ import (
 // the append-only log. Keep the snapshot immutable: a Session is copied to the
 // UI while the worker advances a separate copy of the active conversation.
 const indexFile = "metadata.json"
-const indexVersion = 3
+const indexVersion = 3 // Earlier indexes omit anchor versions.
 
 type span struct{ Start, End int64 }
 
@@ -199,8 +199,8 @@ func (s Session) indexAt(f *os.File, info os.FileInfo) (*historyIndex, error) {
 			next.CallTimes = nil
 			next.Calls = nil // copies aren't additional charges
 		case "trace_request":
-			// Inline traces can dwarf the conversation. Reading small trace
-			// references costs less than seeking past each one.
+			// Only the old inline format can dwarf the conversation. The new
+			// references are smaller than the cost of another seek per request.
 			if len(line) > 4096 {
 				next.Traces = append(next.Traces, pos)
 			}
@@ -267,7 +267,7 @@ func (s Session) ToolProgress(provider string) ([]Event, error) {
 	return tail, err
 }
 
-// Skip the diagnostic payloads without changing or copying the log.
+// Skip the diagnostic payloads without changing or copying an old log.
 func (s Session) conversation(fn func([]byte)) error {
 	f, err := os.Open(s.File(HistoryFile))
 	if err != nil {

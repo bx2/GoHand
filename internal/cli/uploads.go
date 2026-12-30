@@ -162,8 +162,8 @@ func (u *app) finishImage(job *imageUpload, url string, err error) {
 	u.dispatchReady()
 }
 
-// Remove a rejected paste’s marker and slot together so adjacent
-// images can be recalled after resume.
+// Remove a rejected paste's marker along with its slot so a good paste
+// beside it can still be recalled after resume.
 // Never compact the slice shared with history or earlier candidate checks.
 func finalizeImages(m *agent.Message, draft *string) bool {
 	failed := func(part Item) bool { _, bad := part["image_url"].(failedImage); return bad }

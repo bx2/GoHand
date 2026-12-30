@@ -5,7 +5,8 @@ import (
 	"testing"
 )
 
-// A branch inherits the parent's input history, not its trace deltas.
+// Include records without timestamps to exercise older logs, and a fork marker:
+// a branch inherits the parent's input history, not its trace deltas.
 func TestHistoryAcrossReplacements(t *testing.T) {
 	s := newSession(t)
 	for _, e := range []Event{

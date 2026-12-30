@@ -185,7 +185,7 @@ func (a *Agent) prepareBash(args Item, k int, suffix string) (bashJob, string) {
 	}
 	file := fmt.Sprintf("t%03d_c%d%s.txt", a.Session.State.Turn, k, suffix)
 	path := a.Session.File(filepath.Join("log", "outputs", file))
-	// Output files can be ahead of the last saved turn number.
+	// Older sessions can have logs ahead of their last saved turn number.
 	if files.Exists(path) {
 		path = strings.TrimSuffix(path, ".txt") + "-" + files.ID(4) + ".txt"
 	}

@@ -6,7 +6,7 @@ import (
 )
 
 // LiveTimeline follows one open conversation. The initial read uses the normal
-// index to skip large inline traces. Following appends needs only the stable
+// index (including legacy trace skips). Following appends needs only the stable
 // prefix, not a rewrite of metadata.json on every progress notification.
 type LiveTimeline struct {
 	prefix historyPrefix

@@ -27,7 +27,8 @@ const ImageMax = 20000000
 var urlScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 var digestName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// Accept both schemes in transcripts and traces. Write only gohand-image: URLs.
+// Read both generations of snapshot URLs so old transcripts and trace entries
+// still resolve against their original blobs. Only write the current scheme.
 var snapshotScheme = regexp.MustCompile(`^(?:go|free)hand-image:`)
 
 func MIME(b []byte) string {
@@ -219,7 +220,7 @@ func ViewImage(c config.Config, home, path, detail string) (Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	// prepareImage tolerates malformed PNG headers in transcripts.
+	// prepareImage tolerates malformed PNG headers for legacy transcripts.
 	if _, _, err := image.DecodeConfig(bytes.NewReader(b)); err != nil {
 		return nil, err
 	}
@@ -326,7 +327,7 @@ func outgoing(c config.Config, home string, items []Item, refs map[string]files.
 			}
 			data, err := inlineImage(raw)
 			if err != nil {
-				// Keep malformed parts untouched, but never forward
+				// Keep legacy malformed parts untouched, but never forward
 				// a payload that could exceed the input byte cap.
 				if len(raw) >= base64.StdEncoding.EncodedLen(ImageMax) {
 					return "", err

@@ -49,7 +49,7 @@ func TestSessionWindowFromCatalog(t *testing.T) {
 		cache(456789)
 		resume(c, tc.refreshed)
 	}
-	// Without model_defaults, a saved window may be a user preference.
+	// Older sessions may have no model_defaults to distinguish a user setting.
 	c.Defaults, c.Window = nil, 90000
 	resume(c, 90000)
 }

@@ -1,6 +1,6 @@
 // Modified by GoHand from mermaidtext a6b0c76; see THIRD_PARTY_NOTICES.md.
-// ABOUTME: Tests for sequence-diagram layout and rendering: upstream Group 12
-// ABOUTME: ports, exact goldens, note geometry, gap resolution, and fallbacks.
+// ABOUTME: Tests for sequence-diagram layout and rendering:
+// ABOUTME: exact goldens, note geometry, gap resolution, and fallbacks.
 // Derived from crates/codegen/xai-grok-markdown/src/mermaid.rs in
 // https://github.com/xai-org/grok-build at commit
 // b189869b7755d2b482969acf6c92da3ecfeffd36 (Apache-2.0). See THIRD_PARTY_NOTICES.md.

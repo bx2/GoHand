@@ -25,7 +25,7 @@ cp -n config.example.json ~/.gohand/config.json
 
 Don't overwrite an existing file. GoHand also saves folder trust, provider choices, and preferences you change in the terminal there. Delete a key to restore its current default. Copying the full example pins explicit values, including the model and API address.
 
-Names such as `network.preconnect` mean the `preconnect` key inside the `network` object. You can also use flat keys. Grouped values take precedence, even when set to `false` or `null`. GoHand groups these keys when it saves preferences. Back up the file first if you also use a version that requires flat keys.
+Names such as `network.preconnect` mean the `preconnect` key inside the `network` object. Existing flat settings still work. Grouped values take precedence, even when set to `false` or `null`. GoHand migrates old keys when it saves preferences. Back up your file first if you plan to use an older version.
 
 ## Set defaults for new sessions
 
@@ -114,7 +114,7 @@ For example, keep a smaller context budget for a Codex subscription without limi
 
 In `/model`, `codex:` marks ChatGPT-plan models and `openai:` marks models billed to an OpenAI API key; both appear when you hold both credentials.
 
-Use `codex:gpt-6.3-astra` for a ChatGPT subscription, `openai:gpt-6.3-astra` for direct API access, or `openrouter:openai/gpt-6.3-astra` for OpenRouter. Use a bare model ID to match across access methods. For a custom model whose ID starts with `openai:`, `codex:`, or `openrouter:`, add a leading colon to its override key. For example, use `:openai:latest` for the local model `openai:latest`. If both entries match, the scoped entry wins for each field it sets. To restrict an existing override to one access method, rename its key rather than copying it.
+Use `codex:gpt-6.3-astra` for a ChatGPT subscription, `openai:gpt-6.3-astra` for direct API access, or `openrouter:openai/gpt-6.3-astra` for OpenRouter. A bare model ID still works. For a custom model whose ID starts with `openai:`, `codex:`, or `openrouter:`, add a leading colon to its override key. For example, use `:openai:latest` for the local model `openai:latest`. If both entries match, the scoped entry wins for each field it sets. To restrict an existing override to one access method, rename its key rather than copying it.
 
 Each entry accepts `reasoning_effort`, `service_tier`, `context_window`, `context_presets`, `max_output_tokens`, `max_image_bytes`, `resend_reasoning`, `mid_turn_steering`, `prompt_cache_key`, and `extra_params`. Set `context_window` to choose the starting budget. `context_presets` only supplies choices for `/window`. Use positive token counts in increasing order. The first is `default`, the last is `maximum`, and the first intermediate size is `extended`. You can always enter an exact token count.
 
@@ -140,7 +140,7 @@ GoHand applies shorter prefixes first and exact IDs last. For the same pattern, 
 
 When `--api-base` points to a different endpoint, GoHand skips bare wildcard overrides and API request parameters from the configured endpoint. GoHand also drops paid speed preferences from that endpoint. Exact model limits, window presets, and explicit Standard settings (`service_tier: "default"`) still apply. Use a scoped key such as `openai:*` to target the official endpoint.
 
-The example sets `cache_control` once per request. Matching uses the model ID you select, so `openrouter:anthropic/*` doesn't match `openrouter/auto-code` even if it routes to Claude.
+GoHand doesn’t add cache markers to Claude messages automatically. The example sets `cache_control` once per request. Matching uses the model ID you select, so `openrouter:anthropic/*` doesn't match `openrouter/auto-code` even if it routes to Claude.
 
 ## Record requests for debugging
 

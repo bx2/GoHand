@@ -436,7 +436,8 @@ func (c *Config) SetModel(name string) error {
 		c.Tier = c.Defaults.String("service_tier")
 	}
 	if len(c.ModelOptions) > 0 {
-		// Use top-level preferences when the snapshot lacks per-model defaults.
+		// Sessions saved before these became per-model preferences have
+		// their original values at the top level only.
 		if _, ok := c.Defaults["prompt_cache_key"]; !ok {
 			c.Defaults = obj.Object{"prompt_cache_key": c.Cache, "mid_turn_steering": c.Steering, "send_reasoning": c.SendReasoning}.With(c.Defaults)
 		}

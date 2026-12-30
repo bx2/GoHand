@@ -51,9 +51,9 @@ Use your terminal’s link shortcut on a web link, file, or image in a Markdown 
 
 In Kitty or Ghostty, click a thumbnail in the input or conversation to open the full attachment in your default image app. If the terminal selects text instead, enter `/mouse` to turn GoHand's mouse controls back on. Opening an image doesn't send a request or interrupt a reply. This shortcut isn't available over SSH.
 
-GoHand saves attachments in the session's `image-blobs` folder. Identical images share a file, but each attachment still appears in its message. Keep the folder with the session and use **Save As** in your image app if you want to edit a copy. The saved version may be smaller than the original if GoHand resized it for sending.
+GoHand saves new attachments in the session's `image-blobs` folder. Identical images share a file, but each attachment still appears in its message. Keep the folder with the session and use **Save As** in your image app if you want to edit a copy. The saved version may be smaller than the original if GoHand resized it for sending.
 
-GoHand can also open unsent images and images embedded in saved sessions. When it needs a temporary copy, it removes that copy when GoHand exits normally.
+GoHand can also open unsent images and images embedded in older sessions. When it needs a temporary copy, it removes that copy when GoHand exits normally.
 
 ## Control when GoHand connects
 
@@ -194,14 +194,14 @@ To rewind the conversation, press **Esc** twice with an empty input, select a me
 GoHand stores sessions in `~/.gohand/sessions/ID/`. Set `GOHAND_HOME` to change the directory that holds your settings and sessions. Commands the model runs can use `GOHAND_SESSION` to find the current session folder.
 
 - `session.jsonl` is append-only. It records the conversation, tool calls, results, and usage. A rewind adds a boundary instead of deleting old entries.
-- `metadata.json` is a local index. GoHand builds it from `session.jsonl` and updates it as the conversation grows. Building the index for a large log can take a few seconds when you open the session or check usage. You can delete the index without losing history.
+- `metadata.json` is a local index. GoHand builds it from `session.jsonl` and updates it as the conversation grows. The first time you open an older session or check usage, indexing large logs can take a few seconds. You can delete the index without losing history.
 - `transcript.json` is the model's editable context. `/context` opens it in your editor. Keep the `{"items": [...]}` structure. `/compact` uses the model to summarize earlier context; `/trim` instead shortens long older tool results locally. Neither operation rewrites the conversation you see on resume or export.
 
 Editing context isn't a way to erase sensitive information. History, traces, and recovery files can still contain it.
 
 ## Record model requests for debugging
 
-Request tracing is **off by default**. Traces can include earlier messages, images, and tool output. GoHand saves request data in the session’s `traces` folder. `session.jsonl` can also contain embedded traces. When backing up or moving a session, copy the entire folder, including `traces` and `image-blobs`.
+Request tracing is **off by default**. Traces can include earlier messages, images, and tool output. GoHand saves new request data in the session’s `traces` folder and can still read older traces embedded in `session.jsonl`. When backing up or moving a session, copy the entire folder, including `traces` and `image-blobs`.
 
 1. Set `debug.trace_requests` to `true` in `~/.gohand/config.json` and restart GoHand. The setting applies to new and resumed sessions, including scripts and editor connections.
 2. Reproduce the issue. Run `gohand trace ID` to list recorded requests or `gohand trace ID --verify` to check that GoHand can reconstruct them.
