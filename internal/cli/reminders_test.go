@@ -277,3 +277,35 @@ func TestManageReminders(t *testing.T) {
 		t.Fatal(u.log)
 	}
 }
+
+func TestReminderPickerRefreshAndScroll(t *testing.T) {
+	u := reminderApp(t, "http://127.0.0.1:1")
+	defer u.closeAgent()
+	s := u.a.Session
+	s.State.Reminders = []session.Reminder{{Key: "other", At: time.Now().Add(time.Hour), Message: "first\n" + strings.Repeat("details\n", 15) + "last"}}
+	if err := s.Append("reminders", Item{"state": s.State}); err != nil {
+		t.Fatal(err)
+	}
+	u.slash("/reminders", "")
+	if u.panel == nil || u.a.Session.State.Due(time.Now()) || u.s.State.Reminders[0].Key != "other" {
+		t.Fatal("stale schedule")
+	}
+	u.panel.Key(termui.Enter)
+	view := func(h int) string { rows, _, _ := u.panel.Rows(65, h, "", "", ""); return visibleLines(rows) }
+	if got := view(10); !strings.Contains(got, "first") || strings.Contains(got, "last") || !strings.Contains(got, "pgup/pgdn") {
+		t.Fatal(got)
+	}
+	for range 6 {
+		u.panel.Key(termui.PgDn)
+	}
+	if got := view(10); !strings.Contains(got, "last") || !strings.Contains(got, "Cancel reminder") || u.panel.Index != 0 {
+		t.Fatal(got)
+	}
+	u.panel.Key(termui.PgUp)
+	if got := view(10); strings.Contains(got, "last") {
+		t.Fatal(got)
+	}
+	if got := view(30); !strings.Contains(got, "first") || !strings.Contains(got, "last") || strings.Contains(got, "pgup/pgdn") {
+		t.Fatal(got)
+	}
+}

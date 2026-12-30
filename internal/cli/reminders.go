@@ -9,6 +9,17 @@ import (
 )
 
 func (u *app) pickReminder() {
+	// Other terminals can edit the schedule between turns. During a turn
+	// the worker owns the agent and publishes changes to the UI instead.
+	if !u.busy() {
+		fresh, err := session.Open(u.s.Path)
+		if err != nil {
+			u.error(err)
+			return
+		}
+		u.a.Session.State.Reminders = fresh.State.Reminders
+		u.observe("reminders", Item{"pending": fresh.State.Reminders})
+	}
 	pending := slices.Clone(u.s.State.Reminders)
 	if len(pending) == 0 {
 		u.say("No pending reminders in this session.")
@@ -45,6 +56,7 @@ func (u *app) pickReminder() {
 				})
 			}
 		})
+		u.panel.ScrollSubtitle = true
 	})
 }
 
