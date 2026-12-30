@@ -483,7 +483,7 @@ func (u *app) draftRows(maxLines int) (rows []string, x, y int) {
 }
 
 func (u *app) bottom() (rows []string, x, y int) {
-	u.activityRow, u.jobsRow = -1, -1
+	u.activityRow, u.jobsRow, u.agentView.row = -1, -1, -1
 	u.placements = nil
 	v := &u.reminderView
 	v.width, v.height, v.overflow = 0, 0, 0
@@ -498,18 +498,19 @@ func (u *app) bottom() (rows []string, x, y int) {
 		}
 		return
 	}
-	if u.busy() || len(u.agents) > 0 || len(u.jobs) > 0 || len(u.turns) > 0 {
+	hasReminder := len(u.s.State.Reminders) > 0 && !u.closing
+	hasProgress := u.busy() || len(u.agents)+len(u.jobs)+len(u.turns) > 0
+	if hasReminder || hasProgress {
 		rows = append(rows, rule+" ┆")
+	}
+	if hasReminder {
+		rows = append(rows, "") // filled after budgeting space for details
+	}
+	start := len(rows)
+	if hasProgress {
 		rows = append(rows, u.progress(time.Now())...)
 	}
 	progressEnd := len(rows)
-	hasReminder := len(u.s.State.Reminders) > 0 && !u.closing
-	if hasReminder {
-		if len(rows) == 0 {
-			rows = append(rows, rule+" ┆")
-		}
-		rows = append(rows, "") // filled after budgeting space for details
-	}
 	color := rule
 	if strings.HasPrefix(u.editor.Text, "!") {
 		color = shellColor
@@ -537,41 +538,60 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = slices.Insert(rows, at, make([]string, height)...)
 		y += height
 	}
-	// Drop older detail rows before clipping either status on short screens.
-	if u.activityRow >= 0 && len(rows) > h+1 {
-		first := 2 // connector and primary status
-		end := progressEnd
-		if u.jobsRow >= 0 {
-			end = 1 + u.jobsRow
+	// Drop agent details, then older command details, before clipping headers.
+	if u.agentView.row >= 0 && u.agentView.height > 0 && len(rows) > h+1 {
+		agents := u.agentView.height
+		end := start + u.agentView.row + 1 + agents
+		n := min(agents, len(rows)-h-1)
+		rows = slices.Delete(rows, end-n, end)
+		u.agentView.height -= n
+		if u.agentView.height == 0 {
+			rows[start+u.agentView.row] = u.agentHeader(time.Now())
+		} else {
+			rows[end-n-1] = u.agentSummary(agents - n - 1)
 		}
-		n := min(end-first, len(rows)-h-1)
-		rows = slices.Delete(rows, first, first+n)
+		if u.activityRow >= 0 {
+			u.activityRow -= n
+		}
 		y -= n
 		progressEnd -= n
-		if u.jobsRow >= 0 {
-			u.jobsRow -= n
+	}
+	if last := max(u.activityRow, u.agentView.row); last >= 0 && len(rows) > h+1 {
+		first := start + last + 1
+		n := min(progressEnd-first, len(rows)-h-1)
+		rows = slices.Delete(rows, first, first+n)
+		y -= n
+	}
+	// Reserve reminders first so they clip before active work. When visible,
+	// move the slot past jobs and the entire visible agent group.
+	if hasReminder && len(rows) <= h+1 {
+		background := u.jobsRow + 1
+		if u.agentView.row >= 0 {
+			background = u.agentView.row + 1 + u.agentView.height
+		}
+		start--
+		at := start + background
+		copy(rows[start:at], rows[start+1:at+1])
+		details := u.reminderDetails(min(h/3, h-len(rows)-1))
+		rows = slices.Insert(rows, at+1, details...)
+		y += len(details)
+		v.height = len(details)
+		rows[at] = u.reminderLine()
+		v.row, v.width = h-len(rows)+at, ansi.StringWidth(rows[at])
+		if u.activityRow >= 0 {
+			u.activityRow += 1 + len(details)
 		}
 	}
-	// Keep active work visible before scheduled work.
-	if hasReminder {
-		at := max(1, progressEnd)
-		if progressEnd > 0 && len(rows) > h+1 {
-			rows = slices.Delete(rows, at, at+1)
-			y--
-		} else {
-			details := u.reminderDetails(min(h/3, h-len(rows)-1))
-			rows = slices.Insert(rows, at+1, details...)
-			y += len(details)
-			v.height = len(details)
-			rows[at] = u.reminderLine()
-			v.row, v.width = h-len(rows)+at, ansi.StringWidth(rows[at])
-		}
-	}
+	// Convert progress-relative offsets to screen coordinates.
+	offset := h - len(rows) + start
 	if u.activityRow >= 0 {
-		u.activityRow += h - len(rows) + 1
+		u.activityRow += offset
 	}
 	if u.jobsRow >= 0 {
-		u.jobsRow += h - len(rows) + 1
+		u.jobsRow += offset
+	}
+	if u.agentView.row >= 0 {
+		u.agentView.row += offset
 	}
 	if len(rows) > h {
 		y -= len(rows) - h

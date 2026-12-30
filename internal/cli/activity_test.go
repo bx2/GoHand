@@ -193,14 +193,14 @@ func TestBackgroundAnimation(t *testing.T) {
 	jobs := "  1 running · can edit files"
 	check("Background jobs", jobs)
 	u.observe("agent_progress", Item{"id": "1", "status": "running", "activity": "Thinking"})
-	check("Background agents", "  can edit files · /subagents")
+	check("Background agents", "  1 running · can edit files · /subagents")
 	check("Background jobs", jobs)
 	u.agents = nil
 	u.cancel = func() {}
 	u.screen.Height = 6
-	check("Background jobs", jobs)
-	if u.activityRow != -1 {
-		t.Fatal("expected clipped foreground")
+	u.rows, _, _ = u.frame()
+	if u.activityRow != 0 || u.jobsRow >= 0 {
+		t.Fatal("expected clipped background")
 	}
 	t.Setenv("NO_COLOR", "1")
 	palette(false)
@@ -208,6 +208,51 @@ func TestBackgroundAnimation(t *testing.T) {
 	u.rows, _, _ = u.frame()
 	if u.refreshActivity(u.started) {
 		t.Fatal("NO_COLOR should stay static")
+	}
+}
+
+func TestBackgroundBeforeForeground(t *testing.T) {
+	u := screenApp(t)
+	u.expanded = true
+	u.cancel = func() {}
+	u.activity = "Thinking"
+	u.jobs = []string{"abc"}
+	u.observe("agent_progress", Item{"id": "1", "status": "running", "activity": "Reading", "task": strings.Repeat("東京", 30)})
+	for _, w := range []int{8, 36, 90} {
+		u.screen.Width = w
+		rows := u.progress(time.Now())
+		if len(rows) != 4 || u.jobsRow != 0 || u.activityRow != 3 || !strings.HasPrefix(ansi.Strip(rows[2]), " └─ 東") || ansi.StringWidth(rows[2]) > w {
+			t.Fatal(visibleLines(rows))
+		}
+		if w == 36 && !strings.Contains(ansi.Strip(rows[2]), "… · Reading") {
+			t.Fatal(visibleLines(rows))
+		}
+	}
+}
+
+func TestClippedAgentSummary(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		u := screenApp(t)
+		u.expanded = true
+		u.jobs = []string{"abc"}
+		for _, id := range []string{"a", "b", "c", "d", "e"} {
+			u.observe("agent_progress", Item{"id": id, "status": "running", "task": "Task " + id})
+		}
+		if busy {
+			u.cancel = func() {}
+			u.activity, u.running = "Running", "make"
+		}
+		for h, want := range map[int]string{8: "5 agents running", 9: "+4 more running", 10: "+3 more running"} {
+			u.screen.Height = h
+			if busy {
+				u.screen.Height += 2
+			}
+			rows, _, _ := u.frame()
+			got := visibleLines(rows)
+			if !strings.Contains(got, " └─ "+want) || strings.Contains(got, "Task a") != (h > 8) || u.jobsRow != 0 || u.agentView.row != 1 {
+				t.Fatal(got)
+			}
+		}
 	}
 }
 
@@ -220,18 +265,18 @@ func TestPinnedBackgroundJobs(t *testing.T) {
 	check := func() {
 		t.Helper()
 		u.rows, _, _ = u.frame()
-		if u.jobsRow != u.screen.Height-6 || !strings.Contains(ansi.Strip(u.rows[u.jobsRow]), " ● Background jobs  1 running") {
+		if u.jobsRow < 0 || !strings.Contains(ansi.Strip(u.rows[u.jobsRow]), " ● Background jobs  1 running") {
 			t.Fatal(visibleLines(u.rows))
 		}
 	}
 	check()
 	u.refreshActivity(u.started)
-	if !strings.Contains(ansi.Strip(u.rows[u.jobsRow-1]), "last") || !strings.Contains(ansi.Strip(u.rows[u.activityRow]), " ● Running…") {
+	if !strings.Contains(ansi.Strip(u.rows[u.activityRow+3]), "last") || !strings.Contains(ansi.Strip(u.rows[u.activityRow]), " ● Running…") {
 		t.Fatal(visibleLines(u.rows))
 	}
 	u.screen.Height = 7
 	check()
-	if u.activityRow != 0 {
+	if u.jobsRow != 0 || u.activityRow != 1 {
 		t.Fatal(visibleLines(u.rows))
 	}
 	u.cancel, u.running, u.tail = nil, "", ""
@@ -452,5 +497,39 @@ func TestFoldDropsOnlyHiddenOutputs(t *testing.T) {
 	u.frame()
 	if len(u.outputs.blocks) != 1 || !strings.Contains(visibleLines(u.conversation()), "echo second") {
 		t.Fatal(u.outputs.blocks)
+	}
+}
+
+func TestAgentHeaderTransitions(t *testing.T) {
+	u, _ := mouseApp(t)
+	u.observe("agent_progress", Item{"id": "a", "status": "running", "task": "Check files"})
+	u.cancel = func() {}
+	u.checking = true
+	u.running = "private command"
+	u.rows, _, _ = u.frame()
+	mouseAt(u, "down", 4, u.agentView.row)
+	mouseAt(u, "up", 4, u.agentView.row)
+	u.rows, _, _ = u.frame()
+	if got := visibleLines(u.rows); !strings.Contains(got, "Check files") || strings.Contains(got, "private command") {
+		t.Fatal(got)
+	}
+	u.checking = false
+	u.running = ""
+	u.screen.Height = 8
+	u.jobs = []string{"job"}
+	u.rows, _, _ = u.frame()
+	for range 2 {
+		if got := visibleLines(u.rows); !strings.Contains(got, "● Background agents") || strings.Contains(got, "Check files") {
+			t.Fatal(got)
+		}
+		u.refreshActivity(time.Now().Add(time.Second))
+	}
+	u.cancel = nil
+	u.screen.Height = 6
+	u.turnsPaused = true
+	u.turns = []queuedMessage{{Draft: "later"}}
+	u.rows, _, _ = u.frame()
+	if got := visibleLines(u.rows); u.agentView.row != 0 || !strings.Contains(got, "Background agents") || strings.Contains(got, "later") {
+		t.Fatal(got)
 	}
 }
