@@ -34,12 +34,19 @@ func (idx *topicIndex) matches(log []Item, query string) []choice {
 			}
 			rev := "@" + m.Ref.String()
 			topic, _, _ := strings.Cut(rev, "/")
-			hint := strings.Join(strings.Fields(body[m.End:m.ParagraphEnd]), " ")
+			paragraph := strings.Join(strings.Fields(body[m.End:m.ParagraphEnd]), " ")
+			hint := paragraph
+			if len(hint) > 256 {
+				runes := []rune(hint)
+				if len(runes) > 256 {
+					hint = string(runes[:255]) + "…"
+				}
+			}
 			id, path := strings.ToLower(topic[1:]), strings.ToLower(rev[1:])
 			idx.has[id], idx.has[path] = true, true
 			idx.paragraphs = append(idx.paragraphs, topicParagraph{
 				topic: choice{Label: topic, Hint: hint}, revision: choice{Label: rev, Hint: hint},
-				id: id, path: path, lower: strings.ToLower(hint),
+				id: id, path: path, lower: strings.ToLower(paragraph),
 			})
 		}
 	}
@@ -97,13 +104,15 @@ func (u *app) refreshOpenMentions() {
 	wasTopic := u.topics.has[strings.ToLower(selected[1:])]
 	u.refreshMenu()
 	// A new topic may have taken the old spelling of a selected file.
+	if !wasTopic && u.topics.has[strings.ToLower(selected[1:])] {
+		selected = "@./" + selected[1:]
+	}
 	for i, row := range u.menu {
-		if !wasTopic && row.Label == "@./"+selected[1:] {
+		if row.Label == selected {
 			u.menuAt = i
 			return
 		}
-		if row.Label == selected {
-			u.menuAt = i
-		}
 	}
+	// Never silently substitute another result if the selected topic fell off the list.
+	u.menu = nil
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -106,5 +107,37 @@ func TestClickTopicSeparators(t *testing.T) {
 		} else if u.editor.Before() != "docs/ @A00/v1 " {
 			t.Fatal(u.editor.Before())
 		}
+	}
+}
+
+func TestMentionMenuInvalidation(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.files = []string{}
+	var body strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&body, "[#A%02d/v1] Topic.\n\n", i)
+	}
+	u.observe("assistant", Item{"anchored": true, "text": body.String()})
+	u.editor.Set("@")
+	u.refreshMenu()
+	u.menuAt = 99
+	u.observe("assistant", Item{"anchored": true, "text": "[#B00/v1] Another."})
+	if len(u.menu) != 0 {
+		t.Fatal("selection changed after eviction")
+	}
+	u.editor.Set("@A00")
+	u.refreshMenu()
+	u.addImage(shotA)
+	if len(u.menu) != 0 || !strings.Contains(u.editor.Text, "[Image #1]") {
+		t.Fatal(u.editor.Text, u.menu)
+	}
+}
+
+func TestTopicPreviewLimit(t *testing.T) {
+	var idx topicIndex
+	log := []Item{{"type": "assistant", "anchored": true, "text": "[#A00/v1] " + strings.Repeat("界", 300) + " needle"}}
+	matches := idx.matches(log, "needle")
+	if len(matches) != 1 || matches[0].Hint != strings.Repeat("界", 255)+"…" {
+		t.Fatal(matches)
 	}
 }

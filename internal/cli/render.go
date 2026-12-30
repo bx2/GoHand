@@ -122,7 +122,7 @@ func wrapStyled(s string, w int) []string {
 	return lines
 }
 
-var shortcuts = [][2]string{{"/", "commands"}, {"@", "mention a file or topic"}, {"!", "shell command"}, {"enter", "send or steer"}, {"cmd+enter", "send or steer"}, {"shift+enter", "new line"}, {"alt+enter", "queue a turn"}, {"ctrl+c", "clear or quit"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+< >", "adjust effort"}, {"alt+; '", "adjust speed"}, {"alt+- =", "context window"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
+var shortcuts = [][2]string{{"/", "commands"}, {"@", "file or topic"}, {"!", "shell command"}, {"enter", "send or steer"}, {"cmd+enter", "send or steer"}, {"shift+enter", "new line"}, {"alt+enter", "queue a turn"}, {"ctrl+c", "clear or quit"}, {"↑ ↓", "history"}, {"ctrl+r", "search history"}, {"ctrl+g", "edit in $EDITOR"}, {"alt+p", "switch model"}, {"alt+< >", "adjust effort"}, {"alt+; '", "adjust speed"}, {"alt+- =", "context window"}, {"esc", "stop the model"}, {"esc esc", "rewind, or clear"}, {"ctrl+o", "command output"}, {"ctrl+v", "paste an image"}, {"pgup pgdn", "scroll"}, {"ctrl+f", "search"}, {"alt+↑ ↓", "your messages"}, {"ctrl+l", "redraw"}, {"ctrl+d", "quit"}}
 
 func (u *app) shortcutRows() []string {
 	cols := min(3, max(1, (u.screen.Width-1)/31))

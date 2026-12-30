@@ -849,6 +849,7 @@ func (u *app) addImage(data []byte) {
 		u.show(err.Error())
 		return
 	}
+	u.menu = nil
 	if resize == nil {
 		u.editor.Insert(u.bindImage(model.DataURL(data)) + " ")
 		return
