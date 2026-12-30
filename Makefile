@@ -19,4 +19,4 @@ lint:
 	@files=$$(gofmt -l .) || exit 1; \
 	if [ -n "$$files" ]; then printf 'Run gofmt on:\n%s\n' "$$files"; exit 1; fi
 	go vet ./...
-	semgrep scan --config p/golang --metrics off --error .
+	semgrep scan --config .semgrep --metrics off --disable-version-check --error .

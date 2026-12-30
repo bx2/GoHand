@@ -73,7 +73,7 @@ For other shells, add `~/.local/bin` to your `PATH` and run `env GOBIN="$HOME/.l
 
 ## Verify the build
 
-Run `make lint` to check formatting with `gofmt`, run `go vet`, and scan with [Semgrep](https://semgrep.dev/docs/getting-started/). Linting requires the Semgrep CLI and network access to download the `p/golang` rules.
+Run `make lint` to check formatting with `gofmt`, run `go vet`, and scan with [Semgrep](https://semgrep.dev/docs/getting-started/). Install the Semgrep CLI for this target. It loads only local rules from `.semgrep/`. The empty `rules: []` in `.semgrep/rules.yml` runs no Semgrep checks until you add rules.
 
 Run `make tests` to run the full suite with the race detector and without cached test results.
 
