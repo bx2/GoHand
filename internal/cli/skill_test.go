@@ -61,7 +61,7 @@ func TestSlashAliasBeforeFuzzySkill(t *testing.T) {
 	u.editor.Set("/status")
 	u.refreshMenu()
 	u.key(termui.Enter)
-	if len(u.log) == start || u.log[start]["text"] != "/status" {
+	if len(u.log) == start || u.log[start]["type"] != "notice" || !slices.Equal(u.history, []string{"/status"}) {
 		t.Fatalf("expected /status command, got %v", u.log)
 	}
 

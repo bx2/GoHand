@@ -75,7 +75,6 @@ func TestThreadedTimeline(t *testing.T) {
 	u.observe("context_edit", Item{"tokens_before": 119000, "tokens_after_est": 109600})
 	u.push("assistant", "All done.")
 	u.push("receipt", "Worked for 1m 07s")
-	u.push("command", "/status")
 	u.say("Model  gpt")
 	rows := u.conversation()
 	const want = ` › Check the files
@@ -92,7 +91,6 @@ func TestThreadedTimeline(t *testing.T) {
  │
  ╰─ ✓ Worked for 1m 07s
 
- › /status
   Model  gpt`
 	if got := visibleLines(rows); got != want {
 		t.Fatalf("%s\nwant:\n%s", got, want)
@@ -405,7 +403,7 @@ func TestWrappedInlineReferences(t *testing.T) {
 		t.Fatalf("cursor %d,%d: %q", x, y, rows)
 	}
 	tl := timeline{width: 9}
-	tl.message("[Image #1]!", true)
+	tl.message("[Image #1]!")
 	if len(tl.rows) != 2 || !strings.Contains(tl.rows[0], accent+"[Image") || !strings.Contains(tl.rows[1], accent+"#1]"+"\x1b[39m!") {
 		t.Fatalf("%q", tl.rows)
 	}

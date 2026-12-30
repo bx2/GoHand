@@ -128,13 +128,8 @@ func (t *timeline) content(first, next, body string) {
 	}
 }
 
-func (t *timeline) message(body string, user bool) {
+func (t *timeline) message(body string) {
 	body = text(body)
-	if !user {
-		t.gap("command")
-		t.content(accent+bold+" › "+reset, "   ", body)
-		return
-	}
 	t.gap("user")
 	t.inTurn = true
 	lines := strings.Split(body, "\n")
@@ -241,9 +236,7 @@ func (t *timeline) contextEdit(e Item) {
 }
 
 func (t *timeline) note(body, color string) {
-	if t.last != "command" {
-		t.gap("notice")
-	}
+	t.gap("notice")
 	prefix := "  "
 	if t.inTurn {
 		prefix = rule + rest + reset
@@ -431,8 +424,6 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 			continue
 		}
 		switch e.String("type") {
-		case "command":
-			t.message(body, false)
 		case "reminder_start":
 			quietUntil = quietEnds[pos]
 			started, _ = time.Parse(time.RFC3339Nano, e.String("timestamp"))
@@ -443,7 +434,7 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 			if !e.Bool("queued") {
 				started, _ = time.Parse(time.RFC3339Nano, e.String("timestamp"))
 			}
-			t.message(body, true)
+			t.message(body)
 			u.reserveImages(&t, pos, e)
 		case "assistant":
 			reply := u.markdown.completed(pos, body, w-4, e.Bool("anchored"))
@@ -531,10 +522,7 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 				t.content(rule+closing+reset+bad, "    "+bad, text(body))
 				t.inTurn = false
 			} else {
-				if t.last != "command" {
-					t.gap("notice")
-				}
-				t.content("  "+bad, "  "+bad, text(body))
+				t.note(body, bad)
 			}
 		case "resume":
 			t.gap("resume")

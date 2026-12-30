@@ -368,6 +368,8 @@ func (u *app) key(k string) {
 				u.historyAt--
 				u.recall(u.historyAt)
 			}
+			// Autocomplete would take the next arrow key away from history.
+			return
 		case termui.Down, "\x0e":
 			if u.historyAt < len(u.history) || u.historyGap {
 				if !u.historyGap {
@@ -379,6 +381,7 @@ func (u *app) key(k string) {
 					u.savedDraft = ""
 				} else {
 					u.recall(u.historyAt)
+					return
 				}
 			}
 		}
@@ -525,6 +528,11 @@ func commandDraft(text string) bool {
 	return !slashPath(strings.ToLower(cmd))
 }
 
+func (u *app) rememberInput(raw string) {
+	u.history = append(u.history, raw)
+	u.historyAt, u.historyGap = len(u.history), false
+}
+
 func (u *app) submit(raw string) { u.submitMessage(raw, false) }
 
 func (u *app) submitMessage(raw string, later bool) {
@@ -587,8 +595,7 @@ func (u *app) submitMessage(raw string, later bool) {
 		}
 		u.historyImages[len(u.history)] = msg.Images
 	}
-	u.history = append(u.history, raw)
-	u.historyAt, u.historyGap = len(u.history), false
+	u.rememberInput(raw)
 	if later && (u.busy() || len(u.turns) > 0) {
 		u.turns = append(u.turns, queuedMessage{Draft: raw, QueuedInput: agent.QueuedInput{Message: msg}})
 		return
