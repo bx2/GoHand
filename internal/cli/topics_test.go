@@ -21,7 +21,7 @@ func TestTopicMentions(t *testing.T) {
 	}
 	check("", "@A00", "@./A00", "@README.md", "@src/main.go")
 	check("unrelated")
-	check("./A", "@./A00")
+	check("./A0", "@./A00")
 	check("./A00", "@./A00")
 	for _, prefix := range []string{"!", "!!"} {
 		u.editor.Set(prefix + "npm install @First")
