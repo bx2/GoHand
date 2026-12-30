@@ -518,11 +518,10 @@ func (u *app) trimProgress(rows []string, start, excess int, now time.Time) []st
 			rows[start+primary.row] = tool
 		}
 	}
-	// With no foreground header, leave room for active background work
-	// before showing paused queued turns on very short screens.
-	if primary.row < 0 && removed < excess {
+	// Drop the oldest queue previews before clipping any active headers.
+	if removed < excess {
 		n := min(excess-removed, len(u.turns)+len(u.queued))
-		at := start + max(jobs.row+jobs.height, agents.row+agents.height) + 1
+		at := start + max(jobs.row+jobs.height, agents.row+agents.height, primary.row+primary.height) + 1
 		rows = slices.Delete(rows, at, at+n)
 	}
 	return rows

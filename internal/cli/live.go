@@ -17,9 +17,8 @@ func (u *app) currentTool() Item {
 	return u.log[u.toolPos-1]
 }
 
-// The foreground and worker queues drain independently. Either the handoff
-// receipt or the final output can arrive first. Join them by job ID without
-// changing the model's receipt or moving any transcript rows.
+// A root job reserves a UI-only result slot at handoff. Its worker may
+// finish before the foreground queue drains, or after the turn ends.
 type liveJob struct {
 	pos                     int
 	call, receipt, finished Item
@@ -36,18 +35,29 @@ func (u *app) job(id string) *liveJob {
 	return u.jobData[id]
 }
 
-func (u *app) handoffJob(id string, receipt Item) {
-	j := u.job(id)
-	j.pos, j.call, j.receipt = u.toolPos-1, u.currentTool(), receipt
-	u.joinJob(id, j)
-}
-
 func (u *app) jobEvent(kind string, d Item) {
 	id := d.String("job_id")
+	j := u.job(id)
 	if kind == "job_start" {
+		j.owner = d.String("agent_id")
 		u.jobs = append(u.jobs, id)
-		u.job(id).owner = d.String("agent_id")
-		return
+		if j.owner == "root" && u.currentTool() != nil {
+			j.pos, j.call = u.toolPos-1, u.currentTool()
+			j.receipt = Item{"type": "tool_result", "id": j.call.String("id"), "name": j.call.String("name"), "job_id": id}
+			u.log = append(u.log, j.receipt)
+			u.toolPos = 0
+			u.running, u.output, u.tail = "", "", ""
+			u.activity = "Thinking"
+		}
+		if j.finished == nil {
+			return
+		}
+	} else {
+		j.finished = d
+		// Only root starts travel separately from completions.
+		if d["agent_id"] == "root" && j.owner == "" {
+			return
+		}
 	}
 	if i := slices.Index(u.jobs, id); i >= 0 {
 		u.jobs = slices.Delete(u.jobs, i, i+1)
@@ -55,26 +65,13 @@ func (u *app) jobEvent(kind string, d Item) {
 	if len(u.jobs) == 0 {
 		u.jobView = disclosure{row: -1}
 	}
-	j := u.job(id)
-	if (j.owner != "" && j.owner != "root") || (j.receipt == nil && d["result"] == nil) {
-		delete(u.jobData, id)
-		return
-	}
-	j.finished = d
-	u.joinJob(id, j)
-}
-
-func (u *app) joinJob(id string, j *liveJob) {
-	if j.finished == nil || j.receipt == nil {
-		return
-	}
-	if _, ok := j.finished["result"]; ok {
+	if j.receipt != nil {
 		delete(j.receipt, "job_id")
 		j.receipt["result"] = j.finished["result"]
 		j.receipt["results"] = j.finished["results"]
+		u.layoutCache = layoutCache{}
 	}
 	delete(u.jobData, id)
-	u.layoutCache = layoutCache{}
 }
 
 const jobRows = 5
@@ -151,10 +148,11 @@ func (u *app) parallelDetails(call Item) []string {
 				state = "exit 0 · " + state
 			}
 		}
-		rows = append(rows, u.detailLine("$ "+c.String("command")+" · "+state))
+		line := "$ " + c.String("command") + " · " + state
 		if body != "" {
-			rows = append(rows, u.detailLine(body))
+			line += " · " + body
 		}
+		rows = append(rows, u.detailLine(line))
 	}
 	return rows
 }

@@ -402,8 +402,8 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 	// Keep call positions stable for grouping and click targets. A pending
 	// call without a live foreground (e.g. after interruption) is history.
 	if call := u.currentTool(); call != nil {
-		if pos, ok := links.pending[call.String("id")]; ok && pos == u.toolPos-1 {
-			links.hide(pos)
+		if pos, ok := links.pending[call.String("id")]; (ok && pos == u.toolPos-1) || call.String("id") == "" {
+			links.hide(u.toolPos - 1)
 		}
 	}
 	for _, job := range u.jobData {

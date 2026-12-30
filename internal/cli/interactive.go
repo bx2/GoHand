@@ -221,6 +221,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "window")
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
+	u.resetWorkers()
 	u.a, u.s = a, a.Session
 	u.outcome = ""
 	u.remindersPaused = false
@@ -233,7 +234,6 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.output, u.tail, u.flash = "", "", ""
 	u.queued, u.turns, u.turnsPaused = nil, nil, false
 	u.uploads = nil
-	u.resetWorkers()
 	u.panel = nil
 	u.searching = false
 	u.find.Set("")
@@ -251,7 +251,14 @@ func (u *app) open(s session.Session, fork, initial bool) {
 		// The UI joins workers synchronously on rewind and endpoint changes.
 		// Never block their final notifications on the bounded UI queue.
 		switch k {
-		case "job_start", "job_end", "agent_progress":
+		case "job_start":
+			// Root handoff is synchronous with tool_start, before the next
+			// call. Keep that ordering even if interruption skips tool_end.
+			if d["agent_id"] == "root" {
+				break
+			}
+			fallthrough
+		case "job_end", "agent_progress":
 			if k == "job_end" {
 				d = d.Pick("job_id", "agent_id", "result", "results")
 			}
@@ -696,11 +703,10 @@ func (u *app) observe(kind string, d Item) {
 	case "tool_end":
 		u.running = ""
 		u.activity = "Thinking"
-		result := d.With(Item{"type": "tool_result"})
-		if id := d.String("job_id"); id != "" {
-			u.handoffJob(id, result)
+		// Root job_start already reserved the result slot.
+		if d.String("job_id") == "" {
+			u.log = append(u.log, d.With(Item{"type": "tool_result"}))
 		}
-		u.log = append(u.log, result)
 		u.toolPos = 0
 		u.toolView = disclosure{row: -1}
 		u.output = ""
@@ -790,6 +796,7 @@ func (u *app) save(key string, value any) {
 // changes, not on every keystroke or animation frame.
 func (u *app) useModel(c config.Config) {
 	if !u.c.KeepsWorkers(c) {
+		u.flushWorkers()
 		u.resetWorkers()
 	}
 	u.c, u.efforts = c, c.Efforts()

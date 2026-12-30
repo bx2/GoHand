@@ -67,9 +67,9 @@ func TestLiveProgressResize(t *testing.T) {
 		u.rows, _, _ = u.frame()
 		u.refreshActivity(time.Now())
 		got := visibleLines(u.rows)
-		if !strings.Contains(got, "keep queued") || !strings.Contains(got, "Running…") ||
-			!strings.Contains(got, "Background agents") || strings.Contains(got, "Background jobs") != (h >= 9) ||
-			strings.Contains(got, "Scheduled reminders") != (h >= 10) ||
+		if strings.Contains(got, "keep queued") != (h >= 10) || !strings.Contains(got, "Running…") ||
+			!strings.Contains(got, "Background agents") || !strings.Contains(got, "Background jobs") ||
+			strings.Contains(got, "Scheduled reminders") != (h >= 9) ||
 			strings.Contains(got, "Check files") != (h == 32) || strings.Contains(got, "make check") != (h == 32) {
 			t.Fatalf("height %d:\n%s", h, got)
 		}
@@ -88,10 +88,10 @@ func TestBackgroundRunsJoinHistory(t *testing.T) {
 		event := Item{"job_id": "abc", "agent_id": "root"}
 		done := event.With(Item{"result": "broken\n[exit 2, 0.1s]"})
 		u.observe("tool_start", call)
-		u.observe("job_start", event)
 		if early {
 			u.observe("job_end", done)
 		}
+		u.observe("job_start", event)
 		u.observe("tool_end", event.With(Item{"id": "call", "result": "Running job abc"}))
 		if !early {
 			if got := visibleLines(u.conversation()); got != "" {
@@ -112,5 +112,39 @@ func TestBackgroundRunsJoinHistory(t *testing.T) {
 		if got := visibleLines(u.conversation()); len(u.jobData) != 0 || len(u.jobs) != 0 || !strings.Contains(got, "Ran 2 shell commands · 1 failed") || strings.Count(got, "broken") != 1 || strings.Index(got, "make") > strings.Index(got, "pwd") {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestHandoffWithoutToolEnd(t *testing.T) {
+	u := screenApp(t)
+	u.expanded = true
+	u.observe("tool_start", Item{"name": "bash", "id": "cmd", "args": Item{"command": "make"}})
+	job := Item{"job_id": "abc", "agent_id": "root"}
+	u.observe("job_start", job)
+	u.resetStreams() // interruption can skip the foreground tool_end
+	if got := visibleLines(u.conversation()); got != "" {
+		t.Fatal(got)
+	}
+	u.workerEvents = []event{{kind: "job_end", data: job.With(Item{"result": "cancelled\n[exit 1, 0.1s]"})}}
+	u.flushWorkers()
+	u.resetWorkers()
+	if got := visibleLines(u.conversation()); !strings.Contains(got, "cancelled") || strings.Count(got, "make") != 1 {
+		t.Fatal(got)
+	}
+}
+
+func TestQueuedRowsKeepActiveHeader(t *testing.T) {
+	u := screenApp(t)
+	u.screen.Height = 8
+	u.cancel = func() {}
+	u.started = time.Now()
+	u.observe("tool_start", Item{"name": "wait_event"})
+	u.queued = []queuedMessage{{Draft: "one"}, {Draft: "two"}, {Draft: "three"}}
+	rows, _, _ := u.frame()
+	if u.activityRow < 0 || !strings.Contains(visibleLines(rows), "Waiting for input") || len(u.queued) != 3 {
+		t.Fatal(visibleLines(rows))
+	}
+	if got := visibleLines(u.conversation()); got != "" {
+		t.Fatal(got)
 	}
 }
