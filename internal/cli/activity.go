@@ -95,11 +95,15 @@ func (u *app) backgroundLine(label, suffix string) string {
 	return ansi.Truncate(warn+" ● "+label+dim+suffix, u.screen.Width, "…")
 }
 
+type disclosure struct {
+	toggled    bool // exception to the Ctrl+O default
+	row, width int
+	pressed    cell // one-based mouse position
+}
+
 type reminderView struct {
-	toggled                      bool // exception to the Ctrl+O default
-	offset                       int
-	row, width, height, overflow int
-	pressed                      cell // one-based mouse position
+	disclosure
+	offset, height, overflow int
 }
 
 func (u *app) reminderDetails(limit int) []string {
@@ -153,32 +157,40 @@ func (u *app) reminderLine() string {
 	return u.backgroundLine(accent+"Scheduled reminders", suffix)
 }
 
-func (u *app) activityLines(now time.Time) (primary, jobs string) {
+func (u *app) activityLines(now time.Time) (primary, jobs, agents string) {
 	background := func(label, suffix string) string {
 		age := time.Duration(now.UnixNano())
 		return u.backgroundLine(activitySweep(label, age), suffix)
 	}
-	switch {
-	case !u.busy() && len(u.agents) > 0:
-		primary = background("Background agents", "  can edit files · /subagents")
-	case u.busy() || len(u.jobs) == 0 && len(u.turns) == 0 || u.closing:
+	if u.busy() || len(u.agents)+len(u.jobs)+len(u.turns) == 0 || u.closing {
 		primary = u.activityLine(now)
+	}
+	if len(u.agents) > 0 && !u.closing {
+		label := activitySweep("Background agents", time.Duration(now.UnixNano()))
+		mark := " ● "
+		if u.agentRowCount() > 0 {
+			mark = " ○ "
+		}
+		agents = ansi.Truncate(warn+mark+label+dim+fmt.Sprintf("  %d running · can edit files · /subagents", len(u.agents)), u.screen.Width, "…")
 	}
 	if len(u.jobs) > 0 && !u.closing {
 		jobs = background("Background jobs", fmt.Sprintf("  %d running · can edit files", len(u.jobs)))
 	}
-	return primary, jobs
+	return primary, jobs, agents
 }
 
 func (u *app) progress(now time.Time) []string {
-	primary, jobs := u.activityLines(now)
-	u.activityRow, u.jobsRow = -1, -1
+	primary, jobs, agents := u.activityLines(now)
+	u.activityRow, u.jobsRow, u.agentView.row = -1, -1, -1
+	u.agentView.width = ansi.StringWidth(agents)
 	var rows []string
 	if jobs != "" {
 		u.jobsRow = len(rows)
 		rows = append(rows, jobs)
 	}
-	if u.busy() {
+	if agents != "" {
+		u.agentView.row = len(rows)
+		rows = append(rows, agents)
 		rows = u.appendAgents(rows)
 	}
 	if primary != "" {
@@ -188,9 +200,6 @@ func (u *app) progress(now time.Time) []string {
 	if u.hideProgressDetails() {
 		return rows
 	}
-	if !u.busy() {
-		rows = u.appendAgents(rows)
-	}
 	return u.appendProgress(rows, now)
 }
 
@@ -199,7 +208,7 @@ func (u *app) hideProgressDetails() bool {
 }
 
 func (u *app) agentRowCount() int {
-	if u.closing || u.hideProgressDetails() {
+	if u.expanded == u.agentView.toggled || u.closing || u.hideProgressDetails() {
 		return 0
 	}
 	return min(4, len(u.agents), max(0, u.screen.Height-7-len(u.queued)-len(u.turns)))

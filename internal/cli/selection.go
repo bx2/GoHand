@@ -340,8 +340,8 @@ func (u *app) mouse(k string) {
 	pressed := s.image
 	s.image = nil
 	v := &u.reminderView
-	down := v.pressed
-	v.pressed = cell{}
+	reminderDown, agentDown := v.pressed, u.agentView.pressed
+	v.pressed, u.agentView.pressed = cell{}, cell{}
 	if (code == 64 || code == 65) && v.overflow > 0 && y >= v.row && y <= v.row+v.height {
 		step := min(3, v.height)
 		if code == 64 {
@@ -350,17 +350,25 @@ func (u *app) mouse(k string) {
 		v.offset = max(0, min(v.overflow, v.offset+step))
 		return
 	}
-	if code == 0 && y == v.row && x >= 1 && x < v.width {
-		at := cell{y + 1, x + 1}
-		if strings.HasSuffix(k, "M") {
-			s.clear()
-			v.pressed = at
-			return
+	if code == 0 {
+		header, down := &v.disclosure, reminderDown
+		if y == u.agentView.row {
+			header, down = &u.agentView, agentDown
 		}
-		if down == at && strings.HasSuffix(k, "m") {
-			v.toggled = !v.toggled
-			v.offset = 0
-			return
+		if y == header.row && x >= 1 && x < header.width {
+			at := cell{y + 1, x + 1}
+			if strings.HasSuffix(k, "M") {
+				s.clear()
+				header.pressed = at
+				return
+			}
+			if down == at && strings.HasSuffix(k, "m") {
+				header.toggled = !header.toggled
+				if header == &v.disclosure {
+					v.offset = 0
+				}
+				return
+			}
 		}
 	}
 	now := time.Now()

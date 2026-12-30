@@ -217,3 +217,44 @@ func TestScrollScheduledReminders(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestActivityDisclosures(t *testing.T) {
+	u, _ := mouseApp(t)
+	u.s.State.Reminders = []session.Reminder{{At: time.Now(), Message: "Call back"}}
+	u.jobs = []string{"job"}
+	u.cancel = func() {}
+	u.activity = "Running"
+	agent := Item{"id": "abc", "status": "running", "task": "Check files", "activity": "Thinking", "usage": Item{"input_tokens": 31}}
+	u.observe("agent_progress", agent)
+	check := func(agents, reminders bool) {
+		t.Helper()
+		u.rows, _, _ = u.frame()
+		u.refreshActivity(time.Now().Add(time.Second))
+		got := visibleLines(u.rows)
+		if !(u.reminderView.row >= 0 && u.reminderView.row < u.jobsRow && u.jobsRow < u.agentView.row && u.agentView.row < u.activityRow) || !strings.Contains(got, "Background agents  1 running") || !strings.Contains(got, "Running…") || strings.Contains(got, "Check files · Thinking · 31 tokens") != agents || strings.Contains(got, "Call back") != reminders {
+			t.Fatal(got)
+		}
+	}
+	click := func(row int) { mouseAt(u, "down", 4, row); mouseAt(u, "up", 4, row) }
+	check(false, false)
+	mouseAt(u, "down", 4, u.agentView.row)
+	mouseAt(u, "move", 5, u.agentView.row)
+	mouseAt(u, "up", 4, u.agentView.row)
+	check(false, false)
+	click(u.agentView.row)
+	check(true, false)
+	click(u.reminderView.row)
+	check(true, true)
+	click(u.agentView.row)
+	check(false, true)
+	u.key("\x0f")
+	check(true, true)
+	click(u.agentView.row)
+	check(false, true)
+	u.key("\x0f")
+	check(false, false)
+	click(u.agentView.row)
+	u.observe("agent_progress", Item{"id": "abc", "status": "done"})
+	u.observe("agent_progress", agent)
+	check(false, false)
+}

@@ -193,7 +193,7 @@ func TestBackgroundAnimation(t *testing.T) {
 	jobs := "  1 running · can edit files"
 	check("Background jobs", jobs)
 	u.observe("agent_progress", Item{"id": "1", "status": "running", "activity": "Thinking"})
-	check("Background agents", "  can edit files · /subagents")
+	check("Background agents", "  1 running · can edit files · /subagents")
 	check("Background jobs", jobs)
 	u.agents = nil
 	u.cancel = func() {}
@@ -213,6 +213,7 @@ func TestBackgroundAnimation(t *testing.T) {
 
 func TestBackgroundBeforeForeground(t *testing.T) {
 	u := screenApp(t)
+	u.expanded = true
 	u.cancel = func() {}
 	u.activity = "Thinking"
 	u.jobs = []string{"abc"}
@@ -220,10 +221,10 @@ func TestBackgroundBeforeForeground(t *testing.T) {
 	for _, w := range []int{8, 36, 90} {
 		u.screen.Width = w
 		rows := u.progress(time.Now())
-		if len(rows) != 3 || u.jobsRow != 0 || u.activityRow != 2 || !strings.HasPrefix(ansi.Strip(rows[1]), " └─ 東") || ansi.StringWidth(rows[1]) > w {
+		if len(rows) != 4 || u.jobsRow != 0 || u.activityRow != 3 || !strings.HasPrefix(ansi.Strip(rows[2]), " └─ 東") || ansi.StringWidth(rows[2]) > w {
 			t.Fatal(visibleLines(rows))
 		}
-		if w == 36 && !strings.Contains(ansi.Strip(rows[1]), "… · Reading") {
+		if w == 36 && !strings.Contains(ansi.Strip(rows[2]), "… · Reading") {
 			t.Fatal(visibleLines(rows))
 		}
 	}
@@ -232,6 +233,7 @@ func TestBackgroundBeforeForeground(t *testing.T) {
 func TestClippedAgentSummary(t *testing.T) {
 	for _, busy := range []bool{false, true} {
 		u := screenApp(t)
+		u.expanded = true
 		u.jobs = []string{"abc"}
 		for _, id := range []string{"a", "b", "c", "d", "e"} {
 			u.observe("agent_progress", Item{"id": id, "status": "running", "task": "Task " + id})
@@ -243,11 +245,11 @@ func TestClippedAgentSummary(t *testing.T) {
 		for h, want := range map[int]string{8: "5 agents running", 9: "+4 more running", 10: "+3 more running"} {
 			u.screen.Height = h
 			if busy {
-				u.screen.Height++
+				u.screen.Height += 2
 			}
 			rows, _, _ := u.frame()
 			got := visibleLines(rows)
-			if !strings.Contains(got, " └─ "+want) || strings.Contains(got, "Task a") != (h > 8) || u.jobsRow != 0 || u.activityRow < 1 {
+			if !strings.Contains(got, " └─ "+want) || strings.Contains(got, "Task a") != (h > 8) || u.jobsRow != 0 || u.agentView.row != 1 {
 				t.Fatal(got)
 			}
 		}

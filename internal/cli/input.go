@@ -185,6 +185,7 @@ func (u *app) key(k string) {
 		u.expanded = !u.expanded
 		u.commandToggles = nil
 		u.reminderView = reminderView{}
+		u.agentView = disclosure{row: -1}
 		u.layoutCache = layoutCache{}
 		u.commandAnchor = 0
 		u.scroll = 0
