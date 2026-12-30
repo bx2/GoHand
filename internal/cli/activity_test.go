@@ -198,9 +198,9 @@ func TestBackgroundAnimation(t *testing.T) {
 	u.agents = nil
 	u.cancel = func() {}
 	u.screen.Height = 6
-	check("Background jobs", jobs)
-	if u.activityRow != -1 {
-		t.Fatal("expected clipped foreground")
+	u.rows, _, _ = u.frame()
+	if u.activityRow != 0 || u.jobsRow >= 0 {
+		t.Fatal("expected clipped background")
 	}
 	t.Setenv("NO_COLOR", "1")
 	palette(false)
@@ -208,6 +208,24 @@ func TestBackgroundAnimation(t *testing.T) {
 	u.rows, _, _ = u.frame()
 	if u.refreshActivity(u.started) {
 		t.Fatal("NO_COLOR should stay static")
+	}
+}
+
+func TestBackgroundBeforeForeground(t *testing.T) {
+	u := screenApp(t)
+	u.cancel = func() {}
+	u.activity = "Thinking"
+	u.jobs = []string{"abc"}
+	u.observe("agent_progress", Item{"id": "1", "status": "running", "activity": "Reading", "task": strings.Repeat("東京", 30)})
+	for _, w := range []int{8, 36, 90} {
+		u.screen.Width = w
+		rows := u.progress(time.Now())
+		if len(rows) != 3 || u.jobsRow != 0 || u.activityRow != 2 || !strings.HasPrefix(ansi.Strip(rows[1]), " └─ 東") || ansi.StringWidth(rows[1]) > w {
+			t.Fatal(visibleLines(rows))
+		}
+		if w == 36 && !strings.Contains(ansi.Strip(rows[1]), "… · Reading") {
+			t.Fatal(visibleLines(rows))
+		}
 	}
 }
 
@@ -220,18 +238,18 @@ func TestPinnedBackgroundJobs(t *testing.T) {
 	check := func() {
 		t.Helper()
 		u.rows, _, _ = u.frame()
-		if u.jobsRow != u.screen.Height-6 || !strings.Contains(ansi.Strip(u.rows[u.jobsRow]), " ● Background jobs  1 running") {
+		if u.jobsRow < 0 || !strings.Contains(ansi.Strip(u.rows[u.jobsRow]), " ● Background jobs  1 running") {
 			t.Fatal(visibleLines(u.rows))
 		}
 	}
 	check()
 	u.refreshActivity(u.started)
-	if !strings.Contains(ansi.Strip(u.rows[u.jobsRow-1]), "last") || !strings.Contains(ansi.Strip(u.rows[u.activityRow]), " ● Running…") {
+	if !strings.Contains(ansi.Strip(u.rows[u.activityRow+3]), "last") || !strings.Contains(ansi.Strip(u.rows[u.activityRow]), " ● Running…") {
 		t.Fatal(visibleLines(u.rows))
 	}
 	u.screen.Height = 7
 	check()
-	if u.activityRow != 0 {
+	if u.jobsRow != 0 || u.activityRow != 1 {
 		t.Fatal(visibleLines(u.rows))
 	}
 	u.cancel, u.running, u.tail = nil, "", ""

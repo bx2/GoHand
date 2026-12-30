@@ -537,20 +537,19 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = slices.Insert(rows, at, make([]string, height)...)
 		y += height
 	}
-	// Drop older detail rows before clipping either status on short screens.
+	// Drop agent rows above the foreground, then the oldest command details.
+	// The connector occupies row zero; jobs, when present, come first.
 	if u.activityRow >= 0 && len(rows) > h+1 {
-		first := 2 // connector and primary status
-		end := progressEnd
-		if u.jobsRow >= 0 {
-			end = 1 + u.jobsRow
-		}
-		n := min(end-first, len(rows)-h-1)
-		rows = slices.Delete(rows, first, first+n)
-		y -= n
-		progressEnd -= n
-		if u.jobsRow >= 0 {
-			u.jobsRow -= n
-		}
+		primary := 1 + u.activityRow
+		first := max(1, 2+u.jobsRow)
+		n := min(primary-first, len(rows)-h-1)
+		rows = slices.Delete(rows, primary-n, primary)
+		u.activityRow -= n
+		first = 2 + u.activityRow
+		m := min(progressEnd-n-first, len(rows)-h-1)
+		rows = slices.Delete(rows, first, first+m)
+		y -= n + m
+		progressEnd -= n + m
 	}
 	// Keep active work visible before scheduled work.
 	if hasReminder {

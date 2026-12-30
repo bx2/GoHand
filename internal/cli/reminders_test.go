@@ -152,7 +152,7 @@ func TestScheduledReminderIndicator(t *testing.T) {
 		t.Fatal(got)
 	}
 	u.screen.Height = 6
-	if got := view(); !strings.Contains(got, "Background jobs") || strings.Contains(got, "Scheduled reminders") {
+	if got := view(); !strings.Contains(got, "Running…") || strings.Contains(got, "Background jobs") || strings.Contains(got, "Scheduled reminders") {
 		t.Fatal(got)
 	}
 	u.screen.Height = 8

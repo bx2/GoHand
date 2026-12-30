@@ -174,23 +174,63 @@ func (u *app) progress(now time.Time) []string {
 	primary, jobs := u.activityLines(now)
 	u.activityRow, u.jobsRow = -1, -1
 	var rows []string
-	if primary != "" {
-		u.activityRow = 0
-		rows = append(rows, primary)
-	}
-	rows = u.appendProgress(rows, now)
 	if jobs != "" {
 		u.jobsRow = len(rows)
 		rows = append(rows, jobs)
 	}
+	quiet := u.quietCheck() && len(u.turns) == 0 && len(u.queued) == 0
+	if u.busy() && !quiet {
+		rows = u.appendAgents(rows)
+	}
+	if primary != "" {
+		u.activityRow = len(rows)
+		rows = append(rows, primary)
+	}
+	if quiet {
+		return rows
+	}
+	if !u.busy() {
+		rows = u.appendAgents(rows)
+	}
+	return u.appendProgress(rows, now)
+}
+
+func (u *app) appendAgents(rows []string) []string {
+	if u.closing || len(u.agents) == 0 {
+		return rows
+	}
+	limit := min(3, max(0, u.screen.Height-8-len(u.queued)-len(u.turns)))
+	shown := min(limit, len(u.agents))
+	for i, agent := range u.agents[:shown] {
+		prefix := " ├─ "
+		if i == len(u.agents)-1 {
+			prefix = " └─ "
+		}
+		rows = append(rows, ansi.Truncate(rule+prefix+dim+liveAgentLine(agent, u.screen.Width-4), u.screen.Width, "…"))
+	}
+	if n := len(u.agents) - shown; n > 0 && shown > 0 {
+		rows = append(rows, ansi.Truncate(rule+" └─ "+dim+fmt.Sprintf("+%d more running", n), u.screen.Width, "…"))
+	}
 	return rows
+}
+
+func liveAgentLine(agent Item, width int) string {
+	clean := func(s string) string { return strings.Join(strings.Fields(text(s)), " ") }
+	task := clean(agent.String("task"))
+	if task == "" {
+		return clean(agentHeading(agent))
+	}
+	status := " · " + clean(agentStatus(agent))
+	room := max(12, width-ansi.StringWidth(status))
+	line := ansi.Truncate(task, room, "…") + status
+	if withID := line + " · Agent " + clean(agent.String("id")); ansi.StringWidth(withID) <= width {
+		return withID
+	}
+	return line
 }
 
 func (u *app) appendProgress(rows []string, now time.Time) []string {
 	w := u.screen.Width
-	if u.quietCheck() && len(u.turns) == 0 && len(u.queued) == 0 {
-		return rows
-	}
 	if u.preview != nil && !u.closing {
 		// Show the latest descriptions, not the command text. Keep room
 		// for the prompt and queued messages on short terminals.
@@ -205,15 +245,6 @@ func (u *app) appendProgress(rows []string, now time.Time) []string {
 				label = fmt.Sprintf("%d. %s", i+1, label)
 			}
 			rows = append(rows, ansi.Truncate(rule+" │  "+dim+label, w, "…"))
-		}
-	}
-	if len(u.agents) > 0 && !u.closing {
-		limit := min(3, max(0, u.screen.Height-7-len(u.queued)-len(u.turns)-len(rows)))
-		for _, agent := range u.agents[:min(limit, len(u.agents))] {
-			rows = append(rows, ansi.Truncate(rule+" │  "+dim+agentLine(agent), w, "…"))
-		}
-		if n := len(u.agents) - limit; n > 0 && limit > 0 {
-			rows = append(rows, ansi.Truncate(rule+" │  "+dim+fmt.Sprintf("+%d more running", n), w, "…"))
 		}
 	}
 	if u.running != "" {
