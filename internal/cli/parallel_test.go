@@ -74,7 +74,7 @@ func TestParallelActivity(t *testing.T) {
 	}
 	u.observe("tool_end", call.With(Item{"results": []Item{{"result": "hello\n[exit 0, 0.2s]"}, failed}}))
 	u.expanded = false
-	if got := view(); !strings.HasPrefix(got, " ├─● Read 1 file, ran 1 shell command · 1 failed\n │    $ build") || !strings.Contains(got, "broken") || strings.Contains(got, "hello") {
+	if got := view(); !strings.HasPrefix(got, " ├─● Read 1 file, ran 1 shell command · 1 failed") || strings.Contains(got, "$ build") || strings.Contains(got, "broken") || strings.Contains(got, "hello") {
 		t.Fatal(got)
 	}
 	u.expanded = true
@@ -114,7 +114,7 @@ func TestParallelSavedTimeline(t *testing.T) {
 	}
 	rows := u.conversation()
 	got := visibleLines(rows)
-	if !strings.Contains(got, " ├─● Ran 2 shell commands · 1 failed\n │    $ make") || !strings.Contains(got, " │      broken\n │\n ├─ Build failed.\n │\n ├─● Searched for 1 pattern, listed 1 directory\n │\n ╰─ ✓ Done") || strings.Contains(strings.Join(rows, ""), "[38;") {
+	if !strings.Contains(got, " ├─● Ran 2 shell commands · 1 failed\n │\n ├─ Build failed.\n │\n ├─● Searched for 1 pattern, listed 1 directory\n │\n ╰─ ✓ Done") || strings.Contains(strings.Join(rows, ""), "[38;") {
 		t.Fatal(got)
 	}
 }
