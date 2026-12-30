@@ -146,6 +146,7 @@ func terminal(ctx context.Context, o options) int {
 	u.screen.Close()
 	if u.a != nil {
 		u.closeAgent()
+		u.flushWorkers() // include job completions queued while joining
 		lines := u.conversation()
 		for _, line := range lines[max(0, len(lines)-5000):] {
 			fmt.Println(line + reset)

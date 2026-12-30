@@ -172,3 +172,25 @@ func TestReopenBackgroundGroup(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestClippedLiveOutput(t *testing.T) {
+	u := screenApp(t)
+	u.expanded = true
+	u.jobs = []string{"abc"}
+	u.job("abc").tail = "oldest\nolder\nlatest"
+	now := time.Now()
+	rows := u.progress(now)
+	if got := visibleLines(u.trimProgress(rows, 0, 2, now)); !strings.Contains(got, "job abc") || !strings.Contains(got, "latest") || strings.Contains(got, "old") {
+		t.Fatal(got)
+	}
+	u.jobs = nil
+	u.cancel = func() {}
+	u.started = now
+	u.observe("tool_start", Item{"name": "parallel", "id": "batch", "args": Item{"commands": []Item{{"command": "make"}, {"command": "pwd"}, {"command": "ls"}}}})
+	done := Item{"result": "ok\n[exit 0, 0.1s]"}
+	u.observe("parallel_progress", Item{"id": "batch", "done": 2, "results": []Item{nil, done, done}})
+	rows = u.progress(now)
+	if got := visibleLines(u.trimProgress(rows, 0, 2, now)); !strings.Contains(got, "$ make · running") || strings.Contains(got, "exit 0") {
+		t.Fatal(got)
+	}
+}

@@ -298,9 +298,14 @@ func TestWorkerJobFinishesAfterTurn(t *testing.T) {
 	if err := s.Append("job_result", job.With(Item{"result": "broken\n[exit 2, 0.1s]"})); err != nil {
 		t.Fatal(err)
 	}
+	for _, text := range []string{`[job] {"id":"abc","result":"broken\n[exit 2, 0.1s]"}`, `[job] {"id":"older","result":"legacy"}`} {
+		if err := s.Append("user", Item{"text": text, "context_only": true}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	u.observe("job_end", job)
 	rows, _, _ := u.frame()
-	if got := visibleLines(rows); v.status != "done" || !strings.Contains(got, "broken") || strings.Contains(got, "Sent to background") {
+	if got := visibleLines(rows); v.status != "done" || strings.Count(got, "broken") != 1 || !strings.Contains(got, "legacy") || strings.Contains(got, "Sent to background") {
 		t.Fatal(got)
 	}
 }

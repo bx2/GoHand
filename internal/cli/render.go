@@ -496,8 +496,23 @@ func (u *app) trimProgress(rows []string, start, excess int, now time.Time) []st
 		}
 		d.height -= n
 		first := start + d.row + 1
-		if d != primary {
+		if d == jobs && len(u.jobs) == 1 && d.height > 0 {
+			first++ // keep the job description and the newest output
+		} else if d != primary {
 			first += d.height // keep the start of background lists
+		}
+		if d == primary && u.currentTool()["name"] == "parallel" && d.height > 0 {
+			// Prefer active commands when only part of the batch fits.
+			results := u.currentTool().Objects("progress")
+			lines := rows[first : first+n+d.height]
+			drop := n
+			for i := len(lines) - 1; i >= 0 && drop > 0; i-- {
+				if i < len(results) && results[i] != nil {
+					lines = slices.Delete(lines, i, i+1)
+					drop--
+				}
+			}
+			copy(rows[first+n:], lines[drop:])
 		}
 		rows = slices.Delete(rows, first, first+n)
 		removed += n

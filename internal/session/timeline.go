@@ -58,6 +58,7 @@ func (t *Timeline) jobEvent(event Event, kept *int) {
 		return
 	}
 	delete(t.jobs, key)
+	event["completed_job_id"] = key.job
 	delete(event, "job_id")
 	event["result"] = pending.result["result"]
 	if parts := pending.result["results"]; parts != nil {
