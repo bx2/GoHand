@@ -13,7 +13,7 @@ import (
 	"gohand/internal/session"
 )
 
-// EnableActors opts one unopened team into the experiment. No worker starts
+// EnableActors must run once before workers start. No worker starts
 // inference until spawn_agent or the first message to a standby conversation.
 func (a *Agent) EnableActors(standbys int) error {
 	if a.self != nil || a.team.jobs != nil || len(a.team.children) != 0 || standbys < 0 {

@@ -140,7 +140,7 @@ GoHand applies shorter prefixes first and exact IDs last. For the same pattern, 
 
 When `--api-base` points to a different endpoint, GoHand skips bare wildcard overrides and API request parameters from the configured endpoint. GoHand also drops paid speed preferences from that endpoint. Exact model limits, window presets, and explicit Standard settings (`service_tier: "default"`) still apply. Use a scoped key such as `openai:*` to target the official endpoint.
 
-GoHand no longer adds cache markers to Claude messages automatically. The example sends a single request-level `cache_control` instead. Matching uses the model ID you select, so `openrouter:anthropic/*` doesn't match `openrouter/auto-code` even if it routes to Claude.
+GoHand doesn’t add cache markers to Claude messages automatically. The example sets `cache_control` once per request. Matching uses the model ID you select, so `openrouter:anthropic/*` doesn't match `openrouter/auto-code` even if it routes to Claude.
 
 ## Record requests for debugging
 

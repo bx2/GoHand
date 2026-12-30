@@ -191,8 +191,7 @@ func TestFitLabel(t *testing.T) {
 }
 
 // Go-specific clean_label pipeline checks. The upstream equivalents assert the
-// same expectations through parse_graph (mermaid.rs:3671-3743); the render-path
-// versions are ported with the flowchart slice.
+// same expectations through parse_graph (mermaid.rs:3671-3743).
 func TestCleanLabelStripsFormattingTags(t *testing.T) {
 	if got := cleanLabel(`"<b>Bold</b> and <i>italic</i>"`); got != "Bold and italic" {
 		t.Errorf("got %q", got)
