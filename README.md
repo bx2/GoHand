@@ -1,6 +1,8 @@
 # GoHand
 
-GoHand is a standalone coding agent for the terminal. It connects to GPT with a ChatGPT subscription or OpenAI API key, or to OpenRouter.
+GoHand is a terminal coding agent written in Go. It began as a port of Microsoft’s [FreeHand](https://github.com/microsoft/FreeHand) and is maintained independently.
+
+GoHand connects to GPT with a ChatGPT subscription or OpenAI API key, or to OpenRouter.
 
 ## Install and update
 
