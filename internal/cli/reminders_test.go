@@ -188,7 +188,7 @@ func TestUnfoldScheduledReminders(t *testing.T) {
 		t.Fatal(got)
 	}
 	click()
-	if got := view(); !strings.Contains(got, "○ Scheduled reminders  2 pending · local\n   ├─ Jan 2 14:17:53  first\n   └─ Jan 2 15:17:53  later") || u.s.State.Reminders[0].Message != "later" {
+	if got := view(); !strings.Contains(got, "○ Scheduled reminders  2 pending · local\n ├─ Jan 2 14:17:53  first\n └─ Jan 2 15:17:53  later") || u.s.State.Reminders[0].Message != "later" {
 		t.Fatal(got)
 	}
 	click()
@@ -205,6 +205,21 @@ func TestUnfoldScheduledReminders(t *testing.T) {
 	}
 	u.key("\x0f")
 	if got := view(); strings.Contains(got, "later") {
+		t.Fatal(got)
+	}
+}
+
+func TestWrappedReminderDetails(t *testing.T) {
+	u, _ := mouseApp(t)
+	u.expanded = true
+	u.screen.Width = 25
+	at := time.Date(2027, 1, 2, 14, 17, 53, 0, time.Local)
+	u.s.State.Reminders = []session.Reminder{{At: at, Message: "first part"}, {At: at, Message: "final part"}}
+	const want = ` ├─ Jan 2 14:17:53  first
+ │  part
+ └─ Jan 2 14:17:53  final
+    part`
+	if got := visibleLines(u.reminderDetails(4)); got != want {
 		t.Fatal(got)
 	}
 }
