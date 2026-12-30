@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -29,6 +30,9 @@ func (u *app) takeWorkerEvents() []event {
 func (u *app) resetWorkers() {
 	u.takeWorkerEvents()
 	u.agents, u.view, u.jobs = nil, nil, nil
+	u.jobData = nil
+	u.jobView = disclosure{row: -1}
+	u.layoutCache = layoutCache{}
 	if u.a != nil {
 		u.s.State.IncludeWorkers(u.a.WorkerUsage())
 	}
@@ -98,11 +102,30 @@ func (v *workerView) refresh(status string) {
 		v.workerLayout = workerLayout{}
 	}
 	v.log = log
-	for _, entry := range log[kept:] {
-		if entry.Bool("context_only") {
+	for i, entry := range log[kept:] {
+		if entry.Bool("context_only") && !deliveredJob(entry.String("text"), log[:kept+i]) {
 			entry["type"] = "notice"
 		}
 	}
+}
+
+// A worker also receives its result as model context. Keep that mail
+// hidden only if the same result is already in the rendered transcript.
+func deliveredJob(text string, history []Item) bool {
+	body, ok := strings.CutPrefix(text, "[job] ")
+	if !ok {
+		return false
+	}
+	var mail struct{ ID, Result string }
+	if json.Unmarshal([]byte(body), &mail) != nil || mail.ID == "" {
+		return false
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i]["completed_job_id"] == mail.ID {
+			return history[i]["result"] == mail.Result
+		}
+	}
+	return false
 }
 
 func (u *app) workerKey(k string) {

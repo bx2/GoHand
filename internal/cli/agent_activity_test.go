@@ -21,7 +21,10 @@ func TestGroupedAgentActivity(t *testing.T) {
 	}
 	wait := Item{"name": "wait_event", "id": "w", "args": Item{"timeout_s": 30}}
 	u.observe("tool_start", wait)
-	if got := show(); got != launches+"\n\n ├─● Waiting for input…" {
+	if got := show(); got != launches {
+		t.Fatal(got)
+	}
+	if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, "Waiting for input") || strings.Contains(got, "wait_event(") {
 		t.Fatal(got)
 	}
 	u.observe("tool_end", wait.With(Item{"result": "input available"}))
@@ -306,9 +309,17 @@ func TestToolGroupLabels(t *testing.T) {
 			u.cancel = func() {}
 			call := Item{"name": tc.name, "id": "a", "args": tc.args}
 			u.observe("tool_start", call)
-			if got := visibleLines(u.conversation()); got != " ├─● "+tc.active+"…" {
+			if got := visibleLines(u.conversation()); got != "" {
 				t.Fatal(got)
 			}
+			if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, tc.active+"…") || strings.Contains(got, tc.name+"(") {
+				t.Fatal(got)
+			}
+			u.expanded = true
+			if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, tc.name+"(") {
+				t.Fatal(got)
+			}
+			u.expanded = false
 			u.observe("tool_end", call.With(Item{"result": "ok"}))
 			if got := visibleLines(u.conversation()); got != " ├─● "+tc.done {
 				t.Fatal(got)

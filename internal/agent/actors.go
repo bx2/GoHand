@@ -168,7 +168,7 @@ func (a *Agent) handoff(ctx context.Context, cancel context.CancelFunc, batch *c
 	g.mu.Unlock()
 	info["job_id"] = id
 	event := Item{"job_id": id, "agent_id": a.agentID(), "background": background, "name": info.String("name")}
-	turn := a.Session.State.Turn
+	owner, callID := a.Session, info.String("id")
 	start := time.Now()
 	g.activity("job_started", event)
 	g.notify("job_start", event)
@@ -187,11 +187,18 @@ func (a *Agent) handoff(ctx context.Context, cancel context.CancelFunc, batch *c
 		finished := event.With(nil)
 		result := batch.output(finished)
 		if delta.Bash > 0 {
-			if err := g.appendUsage(turn, "worker_usage", Item{"agent_id": a.agentID(), "job_id": id}, delta); err != nil {
+			if err := g.appendUsage(owner.State.Turn, "worker_usage", Item{"agent_id": a.agentID(), "job_id": id}, delta); err != nil {
 				result += "\nFailed to save job usage: " + err.Error()
 			}
 		}
 		finished["result"] = result
+		// The owner snapshot pins the originating conversation and turn.
+		// Unlike a tool_result, this row never enters model recovery.
+		saved := finished.Pick("job_id", "result", "results")
+		saved["id"] = callID
+		if err := owner.Append("job_result", saved); err != nil {
+			finished["save_error"] = err.Error()
+		}
 		text := "[job] " + obj.Compact(Item{"id": id, "result": result})
 		g.activity("job_finished", event.With(Item{"duration_us": time.Since(start).Microseconds()}))
 		a.enqueue(QueuedInput{Message: Message{Text: text}, mail: &agentMail{job: true}, incoming: a.route("job", "result", Item{"job_id": id})})

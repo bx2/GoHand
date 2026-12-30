@@ -86,7 +86,6 @@ func (u *app) welcome(w int) []string {
 
 type timeline struct {
 	paragraphs  []paragraph
-	showsTail   bool
 	worker      bool
 	commandRows map[int]commandNode
 	width       int
@@ -254,8 +253,8 @@ func (t *timeline) note(body, color string) {
 
 func (u *app) conversation() []string { return u.layout().rows }
 
-// The event log is append-only except for parallel progress and history
-// replacement. Those two paths explicitly discard the completed layout.
+// Background job completion and history replacement invalidate the cache.
+// Live output and partial parallel results are drawn only in progress.
 // Keys exclude draft, selection and scroll state: none affect the transcript.
 type layoutKey struct {
 	width, height, events                         int
@@ -264,10 +263,10 @@ type layoutKey struct {
 	styles                                        *md.StyleConfig
 }
 type layoutCache struct {
-	key                   layoutKey
-	base                  timeline
-	live, reasoning, tail string
-	frame                 timeline
+	key             layoutKey
+	base            timeline
+	live, reasoning string
+	frame           timeline
 }
 
 func (u *app) layout() timeline {
@@ -282,8 +281,8 @@ func (u *app) layout() timeline {
 		reasoning = u.reasoning
 	}
 	c := &u.layoutCache
-	if c.key != key || c.base.showsTail && c.tail != u.tail {
-		*c = layoutCache{key: key, base: u.layoutHistory(!u.expanded), tail: u.tail}
+	if c.key != key {
+		*c = layoutCache{key: key, base: u.layoutHistory(!u.expanded)}
 	} else if c.live == u.live && c.reasoning == reasoning {
 		return c.frame
 	}
@@ -400,6 +399,18 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 		}
 	}
 	links := linkCommands(u.log, outcomes, quietEnds)
+	// Keep call positions stable for grouping and click targets. A pending
+	// call without a live foreground (e.g. after interruption) is history.
+	if call := u.currentTool(); call != nil {
+		if pos, ok := links.pending[call.String("id")]; (ok && pos == u.toolPos-1) || call.String("id") == "" {
+			links.hide(u.toolPos - 1)
+		}
+	}
+	for _, job := range u.jobData {
+		if job.receipt != nil {
+			links.hide(job.pos)
+		}
+	}
 	first, pending := 0, len(u.log)
 	if prefix != nil {
 		first, started = prefix.events, prefix.started
@@ -439,6 +450,9 @@ func (u *app) layoutFrom(foldAgents bool, prefix *workerPrefix) timeline {
 			t.reply(reply)
 			t.indexParagraphs(reply)
 		case "tool_call":
+			if links.hidden[pos] {
+				continue
+			}
 			t.gap("tool")
 			if shellTool(e.String("name")) {
 				pos += u.shellGroup(&t, pos, links) - 1

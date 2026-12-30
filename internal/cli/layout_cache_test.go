@@ -3,6 +3,7 @@ package cli
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDraftAndStreamReuseHistory(t *testing.T) {
@@ -26,8 +27,11 @@ func TestDraftAndStreamReuseHistory(t *testing.T) {
 	u.observe("tool_start", Item{"id": "p", "name": "parallel", "args": Item{"commands": []Item{{"command": "abc"}, {"command": "def"}}}})
 	u.expanded = true
 	u.frame()
-	u.observe("parallel_progress", Item{"id": "p", "results": []Item{{"result": "progress\n[exit 0, 0.1s]"}, nil}})
-	if got := visibleLines(u.conversation()); !strings.Contains(got, "progress") || strings.Contains(got, "one two") {
+	u.observe("parallel_progress", Item{"id": "p", "done": 1, "results": []Item{{"result": "progress\n[exit 0, 0.1s]"}, nil}})
+	if got := visibleLines(u.conversation()); strings.Contains(got, "progress") || strings.Contains(got, "abc") || strings.Contains(got, "one two") {
+		t.Fatal(got)
+	}
+	if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, "progress") || !strings.Contains(got, "$ def") || !strings.Contains(got, "running") {
 		t.Fatal(got)
 	}
 }

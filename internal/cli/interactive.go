@@ -47,6 +47,8 @@ type app struct {
 	retire                    context.CancelFunc
 	agents                    []Item
 	jobs                      []string
+	jobData                   map[string]*liveJob
+	jobView, toolView         disclosure
 	running                   string
 	preview                   Item
 	phase                     time.Time
@@ -144,6 +146,7 @@ func terminal(ctx context.Context, o options) int {
 	u.screen.Close()
 	if u.a != nil {
 		u.closeAgent()
+		u.flushWorkers() // include job completions queued while joining
 		lines := u.conversation()
 		for _, line := range lines[max(0, len(lines)-5000):] {
 			fmt.Println(line + reset)
@@ -219,6 +222,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	delete(u.opts.flags, "window")
 	delete(u.opts.flags, "speed")
 	delete(u.opts.flags, "reasoning_effort")
+	u.resetWorkers()
 	u.a, u.s = a, a.Session
 	u.outcome = ""
 	u.remindersPaused = false
@@ -231,7 +235,6 @@ func (u *app) open(s session.Session, fork, initial bool) {
 	u.output, u.tail, u.flash = "", "", ""
 	u.queued, u.turns, u.turnsPaused = nil, nil, false
 	u.uploads = nil
-	u.resetWorkers()
 	u.panel = nil
 	u.searching = false
 	u.find.Set("")
@@ -249,9 +252,16 @@ func (u *app) open(s session.Session, fork, initial bool) {
 		// The UI joins workers synchronously on rewind and endpoint changes.
 		// Never block their final notifications on the bounded UI queue.
 		switch k {
-		case "job_start", "job_end", "agent_progress":
+		case "job_start":
+			// Root handoff is synchronous with tool_start, before the next
+			// call. Keep that ordering even if interruption skips tool_end.
+			if d["agent_id"] == "root" {
+				break
+			}
+			fallthrough
+		case "job_end", "agent_progress":
 			if k == "job_end" {
-				d = d.Pick("job_id")
+				d = d.Pick("job_id", "agent_id", "result", "results", "save_error")
 			}
 			u.workerMu.Lock()
 			u.workerEvents = append(u.workerEvents, event{kind: k, data: d})
@@ -350,11 +360,16 @@ func (u *app) run() {
 		if u.startReminders() {
 			dirty = true
 		}
-		if u.output != "" && time.Since(lastTail) > 200*time.Millisecond {
+		if (u.output != "" || len(u.jobs) > 0) && time.Since(lastTail) > 200*time.Millisecond {
 			lastTail = time.Now()
-			if tail := strings.TrimPrefix(readTail(u.output), "$ "+u.running+"\n"); tail != u.tail {
-				u.tail = tail
+			if u.refreshJobs() {
 				dirty = true
+			}
+			if u.output != "" {
+				if tail := strings.TrimPrefix(readTail(u.output), "$ "+u.running+"\n"); tail != u.tail {
+					u.tail = tail
+					dirty = true
+				}
 			}
 		}
 		if u.flash != "" && time.Now().After(u.flashUntil) {
@@ -444,6 +459,8 @@ func (u *app) reloadHistory() {
 	u.commandToggles = nil
 	u.reminderView = reminderView{}
 	u.agentView = disclosure{row: -1}
+	u.toolView, u.jobView = disclosure{row: -1}, disclosure{row: -1}
+	u.toolPos = 0
 	u.commandAnchor = 0
 	u.agentOutcomes = nil
 }
@@ -638,11 +655,13 @@ func (u *app) observe(kind string, d Item) {
 		u.replyBuffer.Reset()
 		u.live = ""
 		u.log = append(u.log, d.With(Item{"type": "assistant"}))
-	case "job_start":
-		u.jobs = append(u.jobs, d.String("job_id"))
-	case "job_end":
-		if i := slices.Index(u.jobs, d.String("job_id")); i != -1 {
-			u.jobs = slices.Delete(u.jobs, i, i+1)
+	case "job_start", "job_end":
+		u.jobEvent(kind, d)
+		if kind == "job_end" && u.view != nil && d["agent_id"] == u.view.id {
+			u.view.refresh(u.view.status)
+		}
+		if msg := d.String("save_error"); msg != "" {
+			u.say("Could not save result for job " + d.String("job_id") + ": " + msg)
 		}
 	case "agent_progress":
 		if w, ok := d["workers"].(session.WorkerUsage); ok {
@@ -668,27 +687,35 @@ func (u *app) observe(kind string, d Item) {
 		}
 	case "tool_start":
 		u.log = append(u.log, d.With(Item{"type": "tool_call"}))
+		u.toolPos = len(u.log)
+		u.toolView = disclosure{row: -1}
 		u.activity = "Running"
 		u.phase = time.Now()
 		u.running, _, _ = strings.Cut(strings.TrimSpace(d.Get("args").String("command")), "\n")
 		u.output = d.String("output")
 		if d["name"] == "parallel" {
 			u.activity = "Running in parallel"
-		} else if d["name"] == "wait_agent" {
-			u.activity = "Waiting for agents"
-		} else if d["name"] == "wait_event" {
-			u.activity = "Waiting for input"
+		} else if d["name"] != "bash" {
+			cancellations := 0
+			if cancelReminder(d) {
+				cancellations++
+			}
+			u.activity = toolGroupLabel(d.String("name"), 1, cancellations, true)
 		}
 	case "parallel_progress":
-		if i, ok := linkCommands(u.log, nil, nil).pending[d.String("id")]; ok && u.log[i]["name"] == "parallel" {
-			u.log[i]["progress"] = d["results"]
-			u.layoutCache = layoutCache{}
+		if call := u.currentTool(); call["name"] == "parallel" && call.String("id") == d.String("id") {
+			call["progress"] = d["results"]
 			u.activity = fmt.Sprintf("Running in parallel · %d/%d done", d.Int("done"), len(d.Objects("results")))
 		}
 	case "tool_end":
 		u.running = ""
 		u.activity = "Thinking"
-		u.log = append(u.log, d.With(Item{"type": "tool_result"}))
+		// Root job_start already reserved the result slot.
+		if d.String("job_id") == "" {
+			u.log = append(u.log, d.With(Item{"type": "tool_result"}))
+		}
+		u.toolPos = 0
+		u.toolView = disclosure{row: -1}
 		u.output = ""
 		u.tail = ""
 	case "context_edit":
@@ -776,6 +803,7 @@ func (u *app) save(key string, value any) {
 // changes, not on every keystroke or animation frame.
 func (u *app) useModel(c config.Config) {
 	if !u.c.KeepsWorkers(c) {
+		u.flushWorkers()
 		u.resetWorkers()
 	}
 	u.c, u.efforts = c, c.Efforts()

@@ -43,8 +43,9 @@ func TestActivityAndFooter(t *testing.T) {
 	now := time.Now()
 	u := app{activity: "Running", running: "pytest -q tests", started: now.Add(-75 * time.Second), phase: now.Add(-8 * time.Second), queued: []queuedMessage{{Draft: "also look at the docs"}}}
 	u.screen.Width = 60
+	u.toolView.toggled = true
 	got := ansi.Strip(strings.Join(u.progress(now), "\n"))
-	if got != " ● Running…  1m 15s · esc to interrupt\n │  $ pytest -q tests · 8s\n │  ↳ also look at the docs · at the next step" {
+	if got != " ○ Running…  1m 15s · esc to interrupt\n │  $ pytest -q tests · 8s\n │  ↳ also look at the docs · at the next step" {
 		t.Fatal(got)
 	}
 	u.c.Model = "gpt-6.1-sol"
@@ -221,10 +222,10 @@ func TestBackgroundBeforeForeground(t *testing.T) {
 	for _, w := range []int{8, 36, 90} {
 		u.screen.Width = w
 		rows := u.progress(time.Now())
-		if len(rows) != 4 || u.jobsRow != 0 || u.activityRow != 3 || !strings.HasPrefix(ansi.Strip(rows[2]), " └─ 東") || ansi.StringWidth(rows[2]) > w {
+		if len(rows) != 5 || u.jobsRow != 0 || u.activityRow != 4 || !strings.HasPrefix(ansi.Strip(rows[3]), " └─ 東") || ansi.StringWidth(rows[3]) > w {
 			t.Fatal(visibleLines(rows))
 		}
-		if w == 36 && !strings.Contains(ansi.Strip(rows[2]), "… · Reading") {
+		if w == 36 && !strings.Contains(ansi.Strip(rows[3]), "… · Reading") {
 			t.Fatal(visibleLines(rows))
 		}
 	}
@@ -261,6 +262,7 @@ func TestPinnedBackgroundJobs(t *testing.T) {
 	u.cancel = func() {}
 	u.started = time.Unix(0, 0)
 	u.activity, u.running, u.tail = "Running", "make", "first\nlast"
+	u.toolView.toggled = true
 	u.observe("job_start", Item{"job_id": "abc"})
 	check := func() {
 		t.Helper()
@@ -271,7 +273,7 @@ func TestPinnedBackgroundJobs(t *testing.T) {
 	}
 	check()
 	u.refreshActivity(u.started)
-	if !strings.Contains(ansi.Strip(u.rows[u.activityRow+3]), "last") || !strings.Contains(ansi.Strip(u.rows[u.activityRow]), " ● Running…") {
+	if !strings.Contains(ansi.Strip(u.rows[u.activityRow+3]), "last") || !strings.Contains(ansi.Strip(u.rows[u.activityRow]), " ○ Running…") {
 		t.Fatal(visibleLines(u.rows))
 	}
 	u.screen.Height = 7
@@ -401,28 +403,32 @@ func TestClickScrolledCommandSummary(t *testing.T) {
 
 func TestClickRunningSummary(t *testing.T) {
 	u, _ := mouseApp(t)
+	u.cancel = func() {}
 	u.observe("tool_start", Item{"name": "bash", "id": "cmd", "args": Item{"command": "make"}})
-	check := func(tail string, open bool) {
+	check := func(command, tail string, open bool) {
 		t.Helper()
 		u.tail = tail
-		u.frame()
-		body, progress := visibleLines(u.conversation()), visibleLines(u.progress(time.Now()))
-		if strings.Contains(body, tail) != open || strings.Contains(progress, tail) == open {
+		rows, _, _ := u.frame()
+		if u.activityRow < 0 {
+			t.Fatal("missing activity row")
+		}
+		body, progress := visibleLines(u.conversation()), visibleLines(rows[u.activityRow:])
+		if strings.Contains(body, tail) || strings.Contains(body, command) || strings.Contains(progress, tail) != open || strings.Contains(progress, command) != open {
 			t.Fatalf("body %q, progress %q", body, progress)
 		}
 	}
-	check("building", false)
+	check("$ make", "building", false)
 	mouseAt(u, "down", 6, 0)
 	mouseAt(u, "up", 6, 0)
-	check("building", false)
-	mouseAt(u, "down", 6, 1)
-	mouseAt(u, "up", 6, 1)
-	check("building", true)
-	check("linking", true)
+	check("$ make", "building", false)
+	mouseAt(u, "down", 6, u.activityRow)
+	mouseAt(u, "up", 6, u.activityRow)
+	check("$ make", "building", true)
+	check("$ make", "linking", true)
 	u.observe("tool_end", Item{"id": "cmd", "result": "done\n[exit 0, 0.1s]"})
 	u.say("next")
 	u.observe("tool_start", Item{"name": "bash", "id": "other", "args": Item{"command": "test"}})
-	check("checking", false)
+	check("$ test", "checking", false)
 }
 
 func TestParallelCommandTree(t *testing.T) {
@@ -446,16 +452,19 @@ func TestParallelCommandTree(t *testing.T) {
 
 func TestNarrowCommandTree(t *testing.T) {
 	u := screenApp(t)
+	u.cancel = func() {}
 	u.observe("tool_start", Item{"name": "bash", "id": "cmd", "args": Item{"command": "make"}})
 	u.tail = "build"
 	for _, w := range []int{10, 12, 16, 18} {
 		u.screen.Width = w
 		for _, open := range []bool{false, true} {
-			u.commandToggles = map[commandNode]bool{{call: 1}: true, {call: 1, child: 1}: open}
-			u.layoutCache = layoutCache{}
-			rows := u.conversation()
+			u.expanded = open
+			if got := visibleLines(u.conversation()); got != "" {
+				t.Fatal(got)
+			}
+			rows := u.progress(time.Now())
 			got := visibleLines(rows)
-			if !strings.Contains(got, "running") || (w == 12 && !strings.Contains(got, "make")) || strings.Contains(got, "build") != open {
+			if len(rows) == 0 || (len(rows) > 1) != open || w >= 18 && strings.Contains(got, "make") != open || w >= 16 && strings.Contains(got, "build") != open {
 				t.Fatal(got)
 			}
 			for _, row := range rows {

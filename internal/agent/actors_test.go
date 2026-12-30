@@ -12,6 +12,7 @@ import (
 	"gohand/internal/files"
 	"gohand/internal/model"
 	"gohand/internal/obj"
+	"gohand/internal/session"
 )
 
 func waitFile(ctx context.Context, path string) bool {
@@ -178,6 +179,22 @@ func TestActorExit(t *testing.T) {
 			a.Drain(ctx)
 			if finished["job_id"] != id || finished.String("result") == "" || action == "drain" && !strings.Contains(finished.String("result"), "drained") {
 				t.Fatal("missing job completion output", finished)
+			}
+			reopened, err := session.Open(a.Session.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 0
+			for _, e := range reopened.Visible() {
+				if e["type"] == "tool_result" && e["id"] == "bg" {
+					count++
+					if e["job_id"] != nil || e["result"] != finished["result"] {
+						t.Fatalf("reopened receipt: %v, want %v", e, finished)
+					}
+				}
+			}
+			if count != 1 {
+				t.Fatalf("got %d background results", count)
 			}
 			events := activityEvents(t, a)
 			if len(events) != 3 || events[0]["event"] != "job_started" || events[1]["event"] != "job_finished" || events[2]["kind"] != "result" {

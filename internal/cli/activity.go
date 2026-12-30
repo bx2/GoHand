@@ -70,7 +70,7 @@ func (u *app) activityLine(now time.Time) string {
 	switch {
 	case u.closing:
 		label = "Stopping"
-	case u.quietCheck():
+	case u.checking && u.expanded == u.toolView.toggled:
 		label = "Checking"
 	case u.preview.String("name") == "parallel":
 		label = "Preparing parallel commands"
@@ -88,7 +88,11 @@ func (u *app) activityLine(now time.Time) string {
 		suffix += " · esc to interrupt"
 	}
 	label = ansi.Truncate(label, max(1, w-5-ansi.StringWidth(suffix)), "")
-	return ansi.Truncate(animatedActivity(label+"…", now.Sub(u.started))+dim+suffix, w, "…")
+	line := animatedActivity(label+"…", now.Sub(u.started))
+	if u.toolView.height > 0 {
+		line = strings.Replace(line, " ● ", " ○ ", 1)
+	}
+	return ansi.Truncate(line+dim+suffix, w, "…")
 }
 
 func (u *app) backgroundLine(label, suffix string) string {
@@ -158,58 +162,52 @@ func (u *app) reminderLine() string {
 }
 
 func (u *app) activityLines(now time.Time) (primary, jobs, agents string) {
-	background := func(label, suffix string) string {
-		age := time.Duration(now.UnixNano())
-		return u.backgroundLine(activitySweep(label, age), suffix)
+	background := func(v disclosure, label, suffix string) string {
+		mark := " ● "
+		if v.height > 0 {
+			mark = " ○ "
+		}
+		label = activitySweep(label, time.Duration(now.UnixNano()))
+		return ansi.Truncate(warn+mark+label+dim+suffix, u.screen.Width, "…")
 	}
 	if u.busy() || len(u.agents)+len(u.jobs)+len(u.turns) == 0 || u.closing {
 		primary = u.activityLine(now)
 	}
 	if len(u.agents) > 0 && !u.closing {
-		agents = u.agentHeader(now)
+		agents = background(u.agentView, "Background agents", fmt.Sprintf("  %d running · can edit files · /subagents", len(u.agents)))
 	}
 	if len(u.jobs) > 0 && !u.closing {
-		jobs = background("Background jobs", fmt.Sprintf("  %d running · can edit files", len(u.jobs)))
+		jobs = background(u.jobView, "Background jobs", fmt.Sprintf("  %d running · can edit files", len(u.jobs)))
 	}
 	return primary, jobs, agents
 }
 
-func (u *app) agentHeader(now time.Time) string {
-	label := activitySweep("Background agents", time.Duration(now.UnixNano()))
-	mark := " ● "
-	if u.agentView.height > 0 {
-		mark = " ○ "
-	}
-	return ansi.Truncate(warn+mark+label+dim+fmt.Sprintf("  %d running · can edit files · /subagents", len(u.agents)), u.screen.Width, "…")
-}
-
 func (u *app) progress(now time.Time) []string {
+	var details []string
+	if len(u.jobs) > 0 && !u.closing && u.expanded != u.jobView.toggled {
+		details = u.jobDetails()
+	}
+	foreground := u.appendProgress(nil, now)
+	u.jobView.height = len(details)
 	u.agentView.height = u.agentRowCount()
+	// Queued messages follow foreground details but never fold with them.
+	u.toolView.height = max(0, len(foreground)-len(u.queued)-len(u.turns))
 	primary, jobs, agents := u.activityLines(now)
-	u.activityRow, u.jobsRow, u.agentView.row = -1, -1, -1
-	u.agentView.width = ansi.StringWidth(agents)
 	var rows []string
-	if jobs != "" {
-		u.jobsRow = len(rows)
-		rows = append(rows, jobs)
+	header := func(v *disclosure, line string) {
+		v.row, v.width = -1, ansi.StringWidth(line)
+		if line != "" {
+			v.row = len(rows)
+			rows = append(rows, line)
+		}
 	}
-	if agents != "" {
-		u.agentView.row = len(rows)
-		rows = append(rows, agents)
-		rows = u.appendAgents(rows)
-	}
-	if primary != "" {
-		u.activityRow = len(rows)
-		rows = append(rows, primary)
-	}
-	if u.hideProgressDetails() {
-		return rows
-	}
-	return u.appendProgress(rows, now)
-}
-
-func (u *app) hideProgressDetails() bool {
-	return u.quietCheck() && len(u.turns) == 0 && len(u.queued) == 0
+	header(&u.jobView, jobs)
+	rows = append(rows, details...)
+	header(&u.agentView, agents)
+	rows = u.appendAgents(rows)
+	header(&u.toolView, primary)
+	u.jobsRow, u.activityRow = u.jobView.row, u.toolView.row
+	return append(rows, foreground...)
 }
 
 func (u *app) agentRowCount() int {
@@ -263,8 +261,16 @@ func liveAgentLine(agent Item, width int) string {
 	return line
 }
 
-func (u *app) appendProgress(rows []string, now time.Time) []string {
+func (u *app) toolDetails(rows []string, now time.Time) []string {
 	w := u.screen.Width
+	call := u.currentTool()
+	if call["name"] == "parallel" {
+		return u.parallelDetails(call)
+	}
+	if call != nil && !shellTool(call.String("name")) {
+		line := call.String("name") + "(" + obj.Spaced(call.Get("args")) + ")"
+		return append(rows, u.detailLine(line))
+	}
 	if u.preview != nil && !u.closing {
 		// Show the latest descriptions, not the command text. Keep room
 		// for the prompt and queued messages on short terminals.
@@ -283,13 +289,24 @@ func (u *app) appendProgress(rows []string, now time.Time) []string {
 	}
 	if u.running != "" {
 		since := " · " + elapsed(now.Sub(u.phase))
+		if w < 9+ansi.StringWidth(since) {
+			since = ""
+		}
 		rows = append(rows, rule+" │  "+shellColor+"$ "+reset+ansi.Truncate(text(u.running), max(1, w-8-ansi.StringWidth(since)), "…")+dim+since)
 	}
-	if !u.layoutCache.frame.showsTail && u.tail != "" {
+	if u.tail != "" {
 		lines := strings.Split(strings.TrimSpace(text(u.tail)), "\n")
 		for _, line := range lines[max(0, len(lines)-5):] {
 			rows = append(rows, rule+" │    "+dim+ansi.Truncate(line, w-8, "…"))
 		}
+	}
+	return rows
+}
+
+func (u *app) appendProgress(rows []string, now time.Time) []string {
+	w := u.screen.Width
+	if u.expanded != u.toolView.toggled {
+		rows = u.toolDetails(rows, now)
 	}
 	i := -1
 	for v := range u.pendingMessages {
@@ -530,10 +547,10 @@ func (t *timeline) markCommand(node commandNode, open bool) string {
 }
 
 type commandDetail struct {
-	node                    commandNode
-	args                    Item
-	body, meta              string
-	finished, success, live bool
+	node              commandNode
+	args              Item
+	body, meta        string
+	finished, success bool
 }
 
 func (t *timeline) childBranch(node commandNode, open, last bool) (lead, stem string) {
@@ -572,9 +589,6 @@ func (t *timeline) commandChild(c commandDetail, open, last bool) {
 		output, status, next = pipe+" ", pipe+" ", pipe+" "
 	}
 	if open {
-		if c.live {
-			t.showsTail = true
-		}
 		t.commandOutput(c.args, c.body, output, c.finished)
 		if c.success {
 			c.meta = dim + "exit 0 · " + c.meta
@@ -590,7 +604,14 @@ type commandLinks struct {
 	pending    map[string]int
 	failedWait map[int]bool
 	reports    map[int][]Item
-	hidden     map[int]bool // completion notices already covered by a wait report
+	hidden     map[int]bool // live calls and notices covered by a wait report
+}
+
+func (links *commandLinks) hide(pos int) {
+	if links.hidden == nil {
+		links.hidden = make(map[int]bool)
+	}
+	links.hidden[pos] = true
 }
 
 func linkCommands(events []Item, outcomes map[agentBlock]agentResult, quietEnds map[int]int) commandLinks {
@@ -669,10 +690,7 @@ func linkCommands(events []Item, outcomes map[agentBlock]agentResult, quietEnds 
 	}
 	for key, positions := range notices {
 		for _, pos := range positions[max(0, len(positions)-reported[key]):] {
-			if links.hidden == nil {
-				links.hidden = make(map[int]bool)
-			}
-			links.hidden[pos] = true
+			links.hide(pos)
 		}
 	}
 	return links
@@ -769,7 +787,7 @@ func (u *app) shellGroup(t *timeline, start int, links commandLinks) int {
 			counts[kind]++
 			done := i < len(results) && results[i] != nil
 			body, meta := "", dim+"stopped"
-			success, live := false, false
+			success := false
 			if done {
 				output, state, ok := shell.Parts(results[i].String("result"))
 				body, meta, success = output, dim+text(state), ok
@@ -784,14 +802,11 @@ func (u *app) shellGroup(t *timeline, start int, links commandLinks) int {
 			} else if pending && active == pos {
 				running = true
 				meta = accent + "running"
-				if call["name"] == "bash" {
-					live, body = true, u.tail
-				}
 			} else {
 				stopped = true
 			}
 			if open {
-				children = append(children, commandDetail{node: commandNode{pos + 1, i + 1}, args: command, body: body, meta: meta, finished: done, success: success, live: live})
+				children = append(children, commandDetail{node: commandNode{pos + 1, i + 1}, args: command, body: body, meta: meta, finished: done, success: success})
 			}
 		}
 		n += used
@@ -934,6 +949,11 @@ func classifyAgentResult(name, result string) agentResult {
 }
 
 // Keep the raw tool name and arguments on the child rows.
+func cancelReminder(call Item) bool {
+	args := call.Get("args")
+	return call["name"] == "remind_self" && len(args) == 1 && args.String("key") != ""
+}
+
 func toolGroupLabel(name string, count, cancellations int, active bool) string {
 	tense := func(done, running string) string {
 		if active {
@@ -996,7 +1016,7 @@ func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 	var children []commandNode
 	name := events[start].String("name")
 	count, cancellations := 0, 0
-	active := false
+
 	pos := start
 	for ; pos < len(events); pos++ {
 		e := events[pos]
@@ -1008,18 +1028,14 @@ func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 			break
 		}
 		if _, done := links.results[pos]; !done {
-			pending, ok := links.pending[e.String("id")]
-			if !u.busy() || !ok || pending != pos {
-				break
-			}
-			active = true
+			break
 		}
 		if open {
 			for i := range max(1, len(links.reports[pos])) {
 				children = append(children, commandNode{pos + 1, i + 1})
 			}
 		}
-		if name == "remind_self" && len(e.Get("args")) == 1 && e.Get("args").String("key") != "" {
+		if cancelReminder(e) {
 			cancellations++
 		}
 		count++
@@ -1027,13 +1043,7 @@ func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 	if count == 0 {
 		return 0
 	}
-	label := toolGroupLabel(name, count, cancellations, active)
-	if active {
-		label += "…"
-	} else {
-		label = dim + label
-	}
-	t.groupBranch(group, open, label)
+	t.groupBranch(group, open, dim+toolGroupLabel(name, count, cancellations, false))
 	for i, node := range children {
 		u.agentChild(t, node, links, i == len(children)-1)
 	}
