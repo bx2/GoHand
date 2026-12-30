@@ -124,6 +124,7 @@ func TestRestoredSilentFinishHasNoReceipt(t *testing.T) {
 
 func TestResumeOnReminderRail(t *testing.T) {
 	u := screenApp(t)
+	u.push("assistant", strings.Repeat("earlier\n", u.screen.Height))
 	u.push("resume", "Resumed · 89 model calls so far")
 	u.s.State.Reminders = []session.Reminder{{At: time.Now().Add(time.Hour)}}
 	u.rows, _, _ = u.frame()
