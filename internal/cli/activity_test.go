@@ -229,6 +229,31 @@ func TestBackgroundBeforeForeground(t *testing.T) {
 	}
 }
 
+func TestClippedAgentSummary(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		u := screenApp(t)
+		u.jobs = []string{"abc"}
+		for _, id := range []string{"a", "b", "c", "d", "e"} {
+			u.observe("agent_progress", Item{"id": id, "status": "running", "task": "Task " + id})
+		}
+		if busy {
+			u.cancel = func() {}
+			u.activity, u.running = "Running", "make"
+		}
+		for h, want := range map[int]string{8: "5 agents running", 9: "+4 more running", 10: "+3 more running"} {
+			u.screen.Height = h
+			if busy {
+				u.screen.Height++
+			}
+			rows, _, _ := u.frame()
+			got := visibleLines(rows)
+			if !strings.Contains(got, " └─ "+want) || strings.Contains(got, "Task a") != (h > 8) || u.jobsRow != 0 || u.activityRow < 1 {
+				t.Fatal(got)
+			}
+		}
+	}
+}
+
 func TestPinnedBackgroundJobs(t *testing.T) {
 	u := screenApp(t)
 	u.cancel = func() {}

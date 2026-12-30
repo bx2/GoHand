@@ -178,15 +178,14 @@ func (u *app) progress(now time.Time) []string {
 		u.jobsRow = len(rows)
 		rows = append(rows, jobs)
 	}
-	quiet := u.quietCheck() && len(u.turns) == 0 && len(u.queued) == 0
-	if u.busy() && !quiet {
+	if u.busy() {
 		rows = u.appendAgents(rows)
 	}
 	if primary != "" {
 		u.activityRow = len(rows)
 		rows = append(rows, primary)
 	}
-	if quiet {
+	if u.hideProgressDetails() {
 		return rows
 	}
 	if !u.busy() {
@@ -195,12 +194,33 @@ func (u *app) progress(now time.Time) []string {
 	return u.appendProgress(rows, now)
 }
 
+func (u *app) hideProgressDetails() bool {
+	return u.quietCheck() && len(u.turns) == 0 && len(u.queued) == 0
+}
+
+func (u *app) agentRowCount() int {
+	if u.closing || u.hideProgressDetails() {
+		return 0
+	}
+	return min(4, len(u.agents), max(0, u.screen.Height-7-len(u.queued)-len(u.turns)))
+}
+
+func (u *app) agentSummary(shown int) string {
+	label := fmt.Sprintf("+%d more running", len(u.agents)-shown)
+	if shown == 0 {
+		label = fmt.Sprintf("%d agents running", len(u.agents))
+	}
+	return ansi.Truncate(rule+" └─ "+dim+label, u.screen.Width, "…")
+}
+
 func (u *app) appendAgents(rows []string) []string {
-	if u.closing || len(u.agents) == 0 {
+	shown := u.agentRowCount()
+	if shown == 0 {
 		return rows
 	}
-	limit := min(3, max(0, u.screen.Height-8-len(u.queued)-len(u.turns)))
-	shown := min(limit, len(u.agents))
+	if shown == 4 || shown < len(u.agents) {
+		shown-- // reserve the last row for the hidden count
+	}
 	for i, agent := range u.agents[:shown] {
 		prefix := " ├─ "
 		if i == len(u.agents)-1 {
@@ -208,8 +228,8 @@ func (u *app) appendAgents(rows []string) []string {
 		}
 		rows = append(rows, ansi.Truncate(rule+prefix+dim+liveAgentLine(agent, u.screen.Width-4), u.screen.Width, "…"))
 	}
-	if n := len(u.agents) - shown; n > 0 && shown > 0 {
-		rows = append(rows, ansi.Truncate(rule+" └─ "+dim+fmt.Sprintf("+%d more running", n), u.screen.Width, "…"))
+	if shown < len(u.agents) {
+		rows = append(rows, u.agentSummary(shown))
 	}
 	return rows
 }

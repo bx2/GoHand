@@ -537,14 +537,23 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = slices.Insert(rows, at, make([]string, height)...)
 		y += height
 	}
-	// Drop agent rows above the foreground, then the oldest command details.
-	// The connector occupies row zero; jobs, when present, come first.
+	// Trim agents from the end, preserving the hidden count, then drop
+	// the oldest command details. Row zero is the connector.
 	if u.activityRow >= 0 && len(rows) > h+1 {
-		primary := 1 + u.activityRow
-		first := max(1, 2+u.jobsRow)
-		n := min(primary-first, len(rows)-h-1)
-		rows = slices.Delete(rows, primary-n, primary)
-		u.activityRow -= n
+		agents := u.agentRowCount()
+		first := 2 + u.activityRow // below the idle background header
+		if u.busy() {
+			first = 1 + u.activityRow - agents
+		}
+		n := min(agents, len(rows)-h-1)
+		end := first + agents
+		rows = slices.Delete(rows, end-n, end)
+		if n > 0 && n < agents {
+			rows[end-n-1] = u.agentSummary(agents - n - 1)
+		}
+		if u.busy() {
+			u.activityRow -= n
+		}
 		first = 2 + u.activityRow
 		m := min(progressEnd-n-first, len(rows)-h-1)
 		rows = slices.Delete(rows, first, first+m)
