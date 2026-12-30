@@ -114,7 +114,7 @@ func TestParallelSavedTimeline(t *testing.T) {
 	}
 	rows := u.conversation()
 	got := visibleLines(rows)
-	if !strings.Contains(got, " ├─● Ran 2 shell commands · 1 failed\n │    $ make") || !strings.Contains(got, " │      broken\n │\n ├─ Build failed.\n │\n ├─● Searched for 1 pattern, listed 1 directory\n │\n ╰─ ✓ Done") || strings.Contains(strings.Join(rows, ""), "[38;") {
+	if !strings.Contains(got, " ├─● Ran 2 shell commands · 1 failed\n │\n ├─ Build failed.\n │\n ├─● Searched for 1 pattern, listed 1 directory\n │\n ╰─ ✓ Done") || strings.Contains(strings.Join(rows, ""), "[38;") {
 		t.Fatal(got)
 	}
 }
