@@ -109,7 +109,7 @@ scan:
 		case "logout":
 			return o, errors.New("`gohand logout` was replaced by `gohand auth forget SERVICE` (chatgpt, openai or openrouter)")
 		case "license":
-			// Never send the former offline command to the model as a prompt.
+			// Never send a license query to the model as a prompt.
 			return o, errors.New("unknown command: license")
 		case "--actors", "--resume", "-p", "--print", "--provider", "--model", "--effort", "--speed", "--window", "--api-base", "--api-key-env":
 			if i+1 < len(args) {

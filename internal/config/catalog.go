@@ -134,7 +134,7 @@ func (c Config) catalogWindow() int {
 			return n
 		}
 	}
-	// Older caches merged plan limits into public entries without provenance.
+	// Without separate plan windows, public entries can contain plan limits.
 	legacy := cache.PlanWindows == nil && cache.PlanFetched > 0 && cache.CatalogSynced <= cache.PlanFetched && strings.HasPrefix(name, "gpt-")
 	if n := cache.Models[name].Int("context_window"); n > 0 && (plan || !legacy) {
 		return n

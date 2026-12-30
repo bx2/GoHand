@@ -1,6 +1,5 @@
 // Modified by GoHand from mermaidtext a6b0c76; see THIRD_PARTY_NOTICES.md.
-// ABOUTME: Tests for the label cleaning pipeline and label wrapping/truncation,
-// ABOUTME: porting the upstream unit tests plus Go-specific pipeline checks.
+// ABOUTME: Tests for label cleaning, wrapping and truncation.
 // Derived from crates/codegen/xai-grok-markdown/src/mermaid.rs in
 // https://github.com/xai-org/grok-build at commit
 // b189869b7755d2b482969acf6c92da3ecfeffd36 (Apache-2.0). See THIRD_PARTY_NOTICES.md.
@@ -190,9 +189,6 @@ func TestFitLabel(t *testing.T) {
 	}
 }
 
-// Go-specific clean_label pipeline checks. The upstream equivalents assert the
-// same expectations through parse_graph (mermaid.rs:3671-3743); the render-path
-// versions are ported with the flowchart slice.
 func TestCleanLabelStripsFormattingTags(t *testing.T) {
 	if got := cleanLabel(`"<b>Bold</b> and <i>italic</i>"`); got != "Bold and italic" {
 		t.Errorf("got %q", got)
@@ -309,9 +305,7 @@ func TestStripMarkdownPreservesSnakeCaseInteriors(t *testing.T) {
 	}
 }
 
-// Deliberate divergence from the pinned upstream (PORTING.md §7): a literal
-// \n escape in a label is a line break, since upstream offers no multi-line
-// label mechanism at all (<br> strips to a space). Repo issue #1.
+// A literal \n forces a line break; <br> becomes a space.
 func TestWrapLabelSplitsOnEscapedNewline(t *testing.T) {
 	cases := []struct {
 		name  string

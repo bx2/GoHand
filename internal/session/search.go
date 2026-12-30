@@ -192,8 +192,8 @@ func (q *searchScan) record(row span, line []byte) {
 		}
 		return
 	}
-	// Match readTimeline's visibility first. On older or hand-edited rows,
-	// the case-insensitive header and exact map key can disagree.
+	// Match readTimeline's visibility first. The case-insensitive header
+	// and exact map key can disagree.
 	switch header.Type {
 	case "finish":
 		if header.Outcome == "interrupted" {

@@ -457,9 +457,7 @@ func TestSkippedStatementKeywords(t *testing.T) {
 	}
 }
 
-// Repo issue #1: escaped newlines in quoted labels render as box rows and do
-// not inflate the box width. Deliberate divergence from upstream
-// (PORTING.md §7).
+// Escaped newlines add rows without increasing the box width.
 func TestFlowchartLabelEscapedNewlineRendersRows(t *testing.T) {
 	src := "flowchart LR\n  A[\"First line\\nsecond line\"] --> B[Done]"
 	art, ok := Render(src, Options{MaxWidth: 120})

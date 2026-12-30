@@ -222,8 +222,8 @@ func effortOptions(raw any) ([]string, bool) {
 	return levels, known
 }
 
-// PlanWindows migrates the whole legacy cache before either discovery path
-// updates it. A partial plan response must not expose omitted GPT windows to API users.
+// PlanWindows separates plan limits from public entries before cache updates.
+// A partial plan response must not expose omitted GPT windows to API users.
 func PlanWindows(cache obj.Object) obj.Object {
 	if windows := cache.Get("plan_windows"); windows != nil {
 		return windows

@@ -137,8 +137,8 @@ type TraceEntry struct {
 func (t TraceEntry) Body() Event    { return t.body }
 func (t TraceEntry) Verified() bool { return digest(t.body) == t.Hash }
 
-// ListTrace reads only counts from new markers. Older markers must still
-// resolve their payloads, but never need to materialize image contents.
+// ListTrace resolves payloads only for markers without a tail count.
+// It never needs to load image contents.
 func (s Session) ListTrace(fn func(TraceEntry)) (int, error) { return s.walkTrace(false, fn) }
 
 // WalkTrace reconstructs full requests for export and verification.

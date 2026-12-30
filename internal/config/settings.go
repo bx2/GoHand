@@ -9,7 +9,7 @@ import (
 	"gohand/internal/obj"
 )
 
-// Personal config group -> on-disk key -> flat runtime and legacy key.
+// Personal config group -> on-disk key -> flat key.
 // Session snapshots and CLI settings keep the flat representation.
 var settingGroups = map[string]map[string]string{
 	"defaults": {
@@ -102,7 +102,7 @@ func flattenSettings(o obj.Object) error {
 		if group == nil {
 			return fmt.Errorf("%s must be an object", name)
 		}
-		// Accept the original grouped spelling as well as the flat key.
+		// Accept both spellings of the grouped key.
 		if name == "globals" {
 			if v, ok := group["global_agents_path"]; ok {
 				o["global_agents_path"] = v

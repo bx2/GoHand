@@ -67,8 +67,8 @@ func planResize(b []byte, limit int, originalDetail bool) (func() ([]byte, error
 	}
 	size, kind, err := image.DecodeConfig(bytes.NewReader(b))
 	if err != nil {
-		// Keep the legacy pass-through for malformed PNG data, not
-		// unsupported variants whose dimensions we cannot budget.
+		// Allow malformed PNG data, but reject unsupported variants
+		// whose dimensions we cannot budget.
 		var unsupported png.UnsupportedError
 		if len(b) <= limit && kind == "png" && !errors.As(err, &unsupported) {
 			return nil, nil

@@ -49,8 +49,8 @@ func (c Config) Speeds() []string {
 	return []string{"standard", "fast"}
 }
 
-// Speed is the selected speed, not the tier ultimately served. Keep the
-// existing wire value for saved sessions, including legacy Priority requests.
+// Speed is the selected speed, not the tier ultimately served. Preserve
+// the saved wire value, including priority.
 func (c Config) Speed() string {
 	switch c.Tier {
 	case "", "auto", "default":

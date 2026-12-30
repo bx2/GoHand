@@ -57,7 +57,7 @@ var slashAliases = map[string]string{
 	"/exit":   "/quit",
 	"/clear":  "/new",
 	"/branch": "/fork",
-	"/login":  "", // Retired in favor of /auth.
+	"/login":  "",
 	"/logout": "",
 }
 

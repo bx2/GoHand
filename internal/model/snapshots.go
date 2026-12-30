@@ -90,7 +90,7 @@ func snapshot(home, hash string) ([]byte, string, error) {
 }
 
 // Attachment reads only inline image data or a verified session snapshot.
-// The path is empty for inline images such as a draft or an older session.
+// The path is empty for inline images.
 func Attachment(home, ref string) ([]byte, string, error) {
 	if hash, ok := snapshotHash(ref); ok {
 		return snapshot(home, hash)
@@ -240,7 +240,7 @@ func RestoreTraceImages(home string, items []Item) []Item {
 }
 
 // ImageFile returns a verified snapshot for the system opener. Unsent drafts,
-// old inline images and legacy blobs without an extension use a private copy.
+// inline images and blobs without an extension use a private copy.
 func ImageFile(home, ref, temp string) (string, error) {
 	data, path, err := Attachment(home, ref)
 	if err != nil {

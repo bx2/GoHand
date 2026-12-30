@@ -137,7 +137,7 @@ func AnswerID(i Item) string {
 	return ""
 }
 
-// A provider (or an older generated ID) can reuse an ID on later turns.
+// Call IDs can repeat across turns.
 // Each result belongs to one preceding call, never to a future occurrence.
 type unanswered struct {
 	index int
