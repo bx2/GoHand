@@ -78,7 +78,7 @@ func (u *app) slash(cmd, arg string) bool {
 		u.show(cmd + " runs once the model is done; it is back in the input (esc stops the model)")
 		return true
 	}
-	u.push("command", strings.TrimSpace(entered+" "+arg))
+	u.rememberInput(strings.TrimSpace(entered + " " + arg))
 	switch cmd {
 	case "/quit":
 		u.quit()

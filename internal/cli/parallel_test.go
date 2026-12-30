@@ -138,7 +138,7 @@ func TestStatusDuringShellCalls(t *testing.T) {
 			u.observe("tool_start", Item{"id": "active", "name": name, "args": args})
 			u.submit("/status")
 			view := func() string { return visibleLines(u.conversation()) }
-			if got := view(); strings.Contains(got, "Running ") || strings.Contains(got, "Ran ") || !strings.Contains(got, "/status") || strings.Contains(got, "stopped") {
+			if got := view(); strings.Contains(got, "Running ") || strings.Contains(got, "Ran ") || strings.Contains(got, "/status") || !strings.Contains(got, "Session directory:") || strings.Contains(got, "stopped") {
 				t.Fatal(got)
 			}
 			if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, "Running") || strings.Contains(got, "echo first") {
@@ -155,7 +155,7 @@ func TestStatusDuringShellCalls(t *testing.T) {
 			}
 			u.observe("tool_end", end)
 			u.observe("parallel_progress", Item{"id": "active", "done": 2, "results": end["results"]})
-			if got := view(); !strings.Contains(got, "Ran ") || !strings.Contains(got, "/status") || strings.Contains(got, "stopped") || strings.Contains(got, "first-result") || strings.Contains(got, "combined-output") || u.activity != "Thinking" {
+			if got := view(); !strings.Contains(got, "Ran ") || strings.Contains(got, "/status") || !strings.Contains(got, "Session directory:") || strings.Contains(got, "stopped") || strings.Contains(got, "first-result") || strings.Contains(got, "combined-output") || u.activity != "Thinking" {
 				t.Fatal(u.activity, got)
 			}
 			u.expanded = true

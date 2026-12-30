@@ -11,6 +11,23 @@ import (
 	"gohand/internal/termui"
 )
 
+func TestSlashCommandRecallWithoutEcho(t *testing.T) {
+	u := sessionApp(t, "http://127.0.0.1:1")
+	u.screen.Width = 82
+	u.resetMenu()
+	u.submit("/usage")
+	if got := visibleLines(u.conversation()); strings.Contains(got, "/usage") || !strings.Contains(got, "model calls") {
+		t.Fatal(got)
+	}
+	u.submit("/reminders")
+	for _, want := range []string{"/reminders", "/usage"} {
+		u.key(termui.Up)
+		if u.editor.Text != want {
+			t.Fatalf("recalled %q, want %q", u.editor.Text, want)
+		}
+	}
+}
+
 func TestPromptHistoryStaysInSession(t *testing.T) {
 	u := sessionApp(t, "http://127.0.0.1:1")
 	for _, msg := range []Item{
