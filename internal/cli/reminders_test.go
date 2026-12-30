@@ -122,6 +122,17 @@ func TestRestoredSilentFinishHasNoReceipt(t *testing.T) {
 	}
 }
 
+func TestResumeOnReminderRail(t *testing.T) {
+	u := screenApp(t)
+	u.push("resume", "Resumed · 89 model calls so far")
+	u.s.State.Reminders = []session.Reminder{{At: time.Now().Add(time.Hour)}}
+	u.rows, _, _ = u.frame()
+	u.refreshActivity(time.Now())
+	if got := visibleLines(u.rows); !strings.Contains(got, " ● Resumed · 89 model calls so far\n ┆\n ● Scheduled reminders") {
+		t.Fatal(got)
+	}
+}
+
 func TestScheduledReminderIndicator(t *testing.T) {
 	u := screenApp(t)
 	next := time.Date(2027, 1, 2, 14, 17, 53, 0, time.Local)

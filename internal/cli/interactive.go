@@ -285,7 +285,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 		u.say(warning)
 	}
 	if s.ID != "" {
-		u.say(fmt.Sprintf("Resumed · %d model calls so far · %s · %s", u.s.State.Turn, c.Model, c.Effort))
+		u.push("resume", fmt.Sprintf("Resumed · %d model calls so far · %s · %s", u.s.State.Turn, c.Model, c.Effort))
 	}
 	if fork {
 		u.say("Forked into " + u.s.ID + " · the original is untouched.")
