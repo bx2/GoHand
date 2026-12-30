@@ -148,3 +148,27 @@ func TestQueuedRowsKeepActiveHeader(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestReopenBackgroundGroup(t *testing.T) {
+	u := screenApp(t)
+	s := session.Session{Path: t.TempDir()}
+	for _, e := range []Item{
+		{"type": "tool_call", "id": "cmd", "name": "bash", "args": Item{"command": "make"}},
+		{"type": "tool_result", "id": "cmd", "job_id": "abc", "result": "Running job abc"},
+		{"type": "tool_call", "id": "batch", "name": "parallel", "args": Item{"commands": []Item{{"command": "go test"}, {"command": "pwd"}}}},
+		{"type": "tool_result", "id": "batch", "job_id": "xyz", "result": "Running job xyz"},
+		{"type": "job_result", "id": "batch", "job_id": "xyz", "result": "combined", "results": []Item{{"result": "pass\n[exit 0, 0.2s]"}, {"result": "dir\n[exit 0, 0.1s]"}}},
+		{"type": "job_result", "id": "cmd", "job_id": "abc", "result": "broken\n[exit 2, 0.1s]"},
+	} {
+		if err := s.Append(e.String("type"), e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u.s = s
+	u.reloadHistory()
+	u.expanded = true
+	got := visibleLines(u.conversation())
+	if !strings.Contains(got, "Ran 3 shell commands · 1 failed") || strings.Count(got, "broken") != 1 || !strings.Contains(got, "pass") || strings.Contains(got, "background") || strings.Index(got, "make") > strings.Index(got, "go test") {
+		t.Fatal(got)
+	}
+}

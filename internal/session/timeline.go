@@ -20,6 +20,49 @@ type Timeline struct {
 	prompts []string
 	visible []Event
 	keys    []eventKey
+	jobs    map[jobKey]pendingJob
+}
+
+// Only the rendered projection joins these events. A fast worker may
+// finish before its owner appends the receipt, even across live refreshes.
+type jobKey struct{ job, call string }
+type pendingJob struct {
+	pos    int
+	result Event
+}
+
+func (t *Timeline) jobEvent(event Event, kept *int) {
+	key := jobKey{event.String("job_id"), event.String("id")}
+	if key.job == "" {
+		return
+	}
+	if t.jobs == nil {
+		t.jobs = make(map[jobKey]pendingJob)
+	}
+	pending, found := t.jobs[key]
+	if event["type"] == "job_result" {
+		if event.String("result") == "" {
+			return
+		}
+		if !found || pending.result != nil {
+			t.jobs[key] = pendingJob{result: event}
+			return
+		}
+		if kept != nil {
+			*kept = min(*kept, pending.pos)
+		}
+		pending.result = event
+		event = t.visible[pending.pos]
+	} else if pending.result == nil {
+		t.jobs[key] = pendingJob{pos: len(t.visible)}
+		return
+	}
+	delete(t.jobs, key)
+	delete(event, "job_id")
+	event["result"] = pending.result["result"]
+	if parts := pending.result["results"]; parts != nil {
+		event["results"] = parts
+	}
 }
 
 type eventKey struct{ Type, Timestamp, Checkpoint string }
@@ -61,11 +104,11 @@ func (s Session) Prompts() []string {
 // references for marker-bearing prompts, not the contents of image blobs.
 func (s Session) readTimeline(render bool) (Timeline, error) {
 	var t Timeline
-	err := s.conversation(t.replay(render))
+	err := s.conversation(t.replay(render, nil))
 	return t, err
 }
 
-func (t *Timeline) replay(render bool) func([]byte) {
+func (t *Timeline) replay(render bool, kept *int) func([]byte) {
 	return func(line []byte) {
 		var e timelineRecord
 		if json.Unmarshal(line, &e) != nil {
@@ -80,9 +123,24 @@ func (t *Timeline) replay(render bool) func([]byte) {
 				t.keys = slices.Delete(t.keys, at.event, len(t.keys))
 				if render {
 					t.visible = slices.Delete(t.visible, at.event, len(t.visible))
+					for key, j := range t.jobs {
+						if j.result != nil || j.pos >= at.event {
+							delete(t.jobs, key)
+						}
+					}
 				}
 			}
 			return
+		case "job_result":
+			if render {
+				var result Event
+				if json.Unmarshal(line, &result) == nil {
+					t.jobEvent(result, kept)
+				}
+			}
+			return
+		case "job_handoff":
+			e.Type = "tool_result"
 		case "finish":
 			if e.Outcome == "interrupted" {
 				return
@@ -95,6 +153,10 @@ func (t *Timeline) replay(render bool) func([]byte) {
 			var event Event
 			if json.Unmarshal(line, &event) != nil {
 				return
+			}
+			if e.Type == "tool_result" && event.String("job_id") != "" {
+				event["type"] = "tool_result"
+				t.jobEvent(event, kept)
 			}
 			if e.Type == "finish" {
 				event = event.Pick("type", "outcome", "timestamp", "summary")

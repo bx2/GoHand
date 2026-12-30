@@ -131,6 +131,11 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 		}
 	}
 	if ctx.Err() != nil {
+		// A handed-off command outlives the interrupted turn. Preserve its
+		// history slot without claiming the model received a tool result.
+		if info.String("job_id") != "" {
+			a.record("job_handoff", info)
+		}
 		return ctx.Err()
 	}
 	a.items = append(a.items, model.ImageToolResult(a.Config.Provider, call.ID, result, image))

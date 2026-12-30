@@ -31,7 +31,7 @@ func (v *LiveTimeline) Refresh(s Session) ([]Event, int, error) {
 			return nil, 0, err
 		}
 		var t Timeline
-		if err := x.conversation(f, t.replay(true)); err != nil {
+		if err := x.conversation(f, t.replay(true, nil)); err != nil {
 			return nil, 0, err
 		}
 		*v = LiveTimeline{prefix: x.historyPrefix, t: t}
@@ -39,7 +39,7 @@ func (v *LiveTimeline) Refresh(s Session) ([]Event, int, error) {
 	}
 	kept := len(v.t.visible)
 	if v.prefix.Offset != info.Size() {
-		replay := v.t.replay(true)
+		replay := v.t.replay(true, &kept)
 		err = readRange(bufio.NewReader(nil), f, v.prefix.Offset, info.Size(), func(line []byte) {
 			replay(line)
 			// A rewind and replacement can leave the final length unchanged.

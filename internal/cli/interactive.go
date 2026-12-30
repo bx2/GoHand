@@ -260,7 +260,7 @@ func (u *app) open(s session.Session, fork, initial bool) {
 			fallthrough
 		case "job_end", "agent_progress":
 			if k == "job_end" {
-				d = d.Pick("job_id", "agent_id", "result", "results")
+				d = d.Pick("job_id", "agent_id", "result", "results", "save_error")
 			}
 			u.workerMu.Lock()
 			u.workerEvents = append(u.workerEvents, event{kind: k, data: d})
@@ -656,6 +656,9 @@ func (u *app) observe(kind string, d Item) {
 		u.log = append(u.log, d.With(Item{"type": "assistant"}))
 	case "job_start", "job_end":
 		u.jobEvent(kind, d)
+		if msg := d.String("save_error"); msg != "" {
+			u.say("Could not save result for job " + d.String("job_id") + ": " + msg)
+		}
 	case "agent_progress":
 		if w, ok := d["workers"].(session.WorkerUsage); ok {
 			u.s.State.IncludeWorkers(w)
