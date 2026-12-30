@@ -13,7 +13,10 @@ type topicIndex struct {
 	paragraphs []topicParagraph
 }
 
-type topicParagraph struct{ topic, revision, hint, lower string }
+type topicParagraph struct {
+	topic, revision choice
+	id, path, lower string
+}
 
 func (idx *topicIndex) matches(log []Item, query string) []choice {
 	if idx.has == nil {
@@ -28,12 +31,15 @@ func (idx *topicIndex) matches(log []Item, query string) []choice {
 			if m.Ref.Revision == 0 {
 				continue
 			}
-			rev := m.Ref.String()
+			rev := "@" + m.Ref.String()
 			topic, _, _ := strings.Cut(rev, "/")
 			hint := strings.Join(strings.Fields(body[m.End:m.ParagraphEnd]), " ")
-			idx.has[strings.ToLower(topic)] = true
-			idx.has[strings.ToLower(rev)] = true
-			idx.paragraphs = append(idx.paragraphs, topicParagraph{topic, rev, hint, strings.ToLower(hint)})
+			id, path := strings.ToLower(topic[1:]), strings.ToLower(rev[1:])
+			idx.has[id], idx.has[path] = true, true
+			idx.paragraphs = append(idx.paragraphs, topicParagraph{
+				topic: choice{Label: topic, Hint: hint}, revision: choice{Label: rev, Hint: hint},
+				id: id, path: path, lower: strings.ToLower(hint),
+			})
 		}
 	}
 	idx.next = len(log)
@@ -41,28 +47,31 @@ func (idx *topicIndex) matches(log []Item, query string) []choice {
 	var ids, revisions, content []choice
 	for i := len(idx.paragraphs) - 1; i >= 0; i-- {
 		p := idx.paragraphs[i]
-		id := strings.ToLower(p.topic)
-		if strings.HasPrefix(query, id) && strings.HasPrefix(strings.ToLower(p.revision), query) {
-			row := choice{Label: "@" + p.revision, Hint: p.hint}
-			if strings.EqualFold(p.revision, query) {
-				ids = append(ids, row)
+		if strings.HasPrefix(query, p.id) && strings.HasPrefix(p.path, query) {
+			if p.path == query {
+				ids = append(ids, p.revision)
 			} else if len(revisions) < 100 {
-				revisions = append(revisions, row)
+				revisions = append(revisions, p.revision)
 			}
 		}
-		if seen[id] {
+		if seen[p.id] {
 			continue
 		}
-		row := choice{Label: "@" + p.topic, Hint: p.hint}
 		switch {
-		case strings.HasPrefix(id, query) && len(ids) < 100:
-			ids = append(ids, row)
-		case query != "" && strings.Contains(p.lower, query) && len(content) < 100:
-			content = append(content, row)
+		case strings.HasPrefix(p.id, query) && len(ids) < 100:
+			ids = append(ids, p.topic)
+		case query != "" && len(content) < 100 && strings.Contains(p.lower, query):
+			content = append(content, p.topic)
 		default:
 			continue
 		}
-		seen[id] = true
+		seen[p.id] = true
+		if len(ids) == 100 && len(query) < 3 {
+			break
+		}
+		if len(content) == 100 && len(query) > 3 && !strings.Contains(query, "/") {
+			break
+		}
 	}
 	return append(append(ids, revisions...), content...)
 }

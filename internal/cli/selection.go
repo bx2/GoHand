@@ -409,6 +409,8 @@ func (u *app) mouse(k string) {
 						ref += " "
 					}
 					u.editor.Insert(ref)
+					u.menu = nil
+					return
 				} else {
 					u.editor.Prepend("> " + strings.ReplaceAll(p.text, "\n", "\n> ") + "\n\n")
 				}

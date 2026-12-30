@@ -302,6 +302,9 @@ func TestAnchorAtQuoteBoundary(t *testing.T) {
 			mouseAt(u, "down", 5, y)
 			mouseAt(u, "up", 5, y)
 		}
+		if len(u.menu) != 0 {
+			t.Fatal("click reopened menu", u.menu)
+		}
 		if msg := u.compose(u.editor.Text); len(msg.Images) != 0 || msg.Text != before+want {
 			t.Fatal(offset, msg)
 		}

@@ -21,10 +21,21 @@ func TestTopicMentions(t *testing.T) {
 	}
 	check("", "@A00", "@./A00", "@README.md", "@src/main.go")
 	check("unrelated")
+	check("./A", "@./A00")
+	check("./A00", "@./A00")
+	for _, prefix := range []string{"!", "!!"} {
+		u.editor.Set(prefix + "npm install @First")
+		u.refreshMenu()
+		if len(u.menu) != 0 {
+			t.Fatal(u.menu)
+		}
+	}
 	u.log = append(u.log, Item{"type": "assistant", "anchored": true, "text": "[#A00/v10] Updated README.md"})
 	check("a00", "@A00", "@A00/v10", "@A00/v1", "@./A00")
 	check("A00/v1", "@A00/v1", "@A00/v10")
 	check("README.md", "@README.md", "@A00")
+	u.files = []string{"A00/", "A00/v1"}
+	check("a00/", "@A00/v10", "@A00/v1", "@A00/", "@./A00/v1")
 	check("CAFÉ", "@A00")
 	if u.menu[0].Hint != "First Café" {
 		t.Fatal(u.menu)

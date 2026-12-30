@@ -454,24 +454,35 @@ func (u *app) refreshMenu() {
 	if u.files == nil {
 		u.files = indexFiles(u.c.Dir)
 	}
-	query := strings.ToLower(word[1:])
-	topics := u.topics.matches(u.log, query)
-	var files []choice
+	path, explicit := strings.CutPrefix(word[1:], "./")
+	query := strings.ToLower(path)
+	var topics, files []choice
+	var collisions map[string]bool
+	if !explicit && !strings.HasPrefix(before, "!") {
+		topics = u.topics.matches(u.log, query)
+		collisions = u.topics.has
+	}
+	// The sorted file index can have more than 100 substring matches before the exact path.
+	exact := false
+	if !strings.HasSuffix(path, "/") && !collisions[query] {
+		_, exact = slices.BinarySearch(u.files, path)
+		if exact {
+			u.menu = append(u.menu, choice{Label: word})
+		}
+	}
 	for _, f := range u.files {
+		if exact && f == path {
+			continue
+		}
 		name := strings.ToLower(f)
 		if !strings.Contains(name, query) {
 			continue
 		}
-		if u.topics.has[name] {
+		if explicit || collisions[name] {
 			f = "./" + f
 		}
-		row := choice{Label: "@" + f}
-		if f == word[1:] {
-			u.menu = append(u.menu, row)
-		} else if len(files) < 100 {
-			files = append(files, row)
-		}
-		if query == "" && len(files) == 100 {
+		files = append(files, choice{Label: "@" + f})
+		if len(files) == 100 {
 			break
 		}
 	}
