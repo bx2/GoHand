@@ -231,7 +231,7 @@ func TestActivityDisclosures(t *testing.T) {
 		u.rows, _, _ = u.frame()
 		u.refreshActivity(time.Now().Add(time.Second))
 		got := visibleLines(u.rows)
-		if !(u.reminderView.row >= 0 && u.reminderView.row < u.jobsRow && u.jobsRow < u.agentView.row && u.agentView.row < u.activityRow) || !strings.Contains(got, "Background agents  1 running") || !strings.Contains(got, "Running…") || strings.Contains(got, "Check files · Thinking · 31 tokens") != agents || strings.Contains(got, "Call back") != reminders {
+		if !(u.jobsRow >= 0 && u.jobsRow < u.agentView.row && u.agentView.row+1+u.agentView.height == u.reminderView.row && u.reminderView.row+1+u.reminderView.height == u.activityRow) || !strings.Contains(got, "Background agents  1 running") || !strings.Contains(got, "Running…") || strings.Contains(got, "Check files · Thinking · 31 tokens") != agents || strings.Contains(got, "Call back") != reminders {
 			t.Fatal(got)
 		}
 	}
@@ -257,4 +257,11 @@ func TestActivityDisclosures(t *testing.T) {
 	u.observe("agent_progress", Item{"id": "abc", "status": "done"})
 	u.observe("agent_progress", agent)
 	check(false, false)
+	u.cancel = nil
+	u.key("\x0f")
+	u.rows, _, _ = u.frame()
+	u.refreshActivity(time.Now().Add(time.Second))
+	if got := visibleLines(u.rows); u.reminderView.row != u.agentView.row+2 || !strings.Contains(got, "Check files") || !strings.Contains(got, "Call back") {
+		t.Fatal(got)
+	}
 }

@@ -562,14 +562,25 @@ func (u *app) bottom() (rows []string, x, y int) {
 		rows = slices.Delete(rows, first, first+n)
 		y -= n
 	}
-	if hasReminder {
+	// Reserve reminders first so they clip before active work. When visible,
+	// move the slot past jobs and the entire visible agent group.
+	if hasReminder && len(rows) <= h+1 {
+		background := u.jobsRow + 1
+		if u.agentView.row >= 0 {
+			background = u.agentView.row + 1 + u.agentView.height
+		}
+		start--
+		at := start + background
+		copy(rows[start:at], rows[start+1:at+1])
 		details := u.reminderDetails(min(h/3, h-len(rows)-1))
-		rows = slices.Insert(rows, start, details...)
-		start += len(details)
+		rows = slices.Insert(rows, at+1, details...)
 		y += len(details)
 		v.height = len(details)
-		rows[1] = u.reminderLine()
-		v.row, v.width = h-len(rows)+1, ansi.StringWidth(rows[1])
+		rows[at] = u.reminderLine()
+		v.row, v.width = h-len(rows)+at, ansi.StringWidth(rows[at])
+		if u.activityRow >= 0 {
+			u.activityRow += 1 + len(details)
+		}
 	}
 	// Convert progress-relative offsets to screen coordinates.
 	offset := h - len(rows) + start
