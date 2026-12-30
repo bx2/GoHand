@@ -312,7 +312,7 @@ func TestToolGroupLabels(t *testing.T) {
 			if got := visibleLines(u.conversation()); got != "" {
 				t.Fatal(got)
 			}
-			if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, "Running") || strings.Contains(got, tc.name+"(") {
+			if got := visibleLines(u.progress(time.Now())); !strings.Contains(got, tc.active+"…") || strings.Contains(got, tc.name+"(") {
 				t.Fatal(got)
 			}
 			u.expanded = true
@@ -320,13 +320,6 @@ func TestToolGroupLabels(t *testing.T) {
 				t.Fatal(got)
 			}
 			u.expanded = false
-			cancellations := 0
-			if tc.name == "remind_self" && len(tc.args) == 1 {
-				cancellations = 1
-			}
-			if got := toolGroupLabel(tc.name, 1, cancellations, true); got != tc.active {
-				t.Fatal(got)
-			}
 			u.observe("tool_end", call.With(Item{"result": "ok"}))
 			if got := visibleLines(u.conversation()); got != " ├─● "+tc.done {
 				t.Fatal(got)

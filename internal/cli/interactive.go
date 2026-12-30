@@ -682,7 +682,11 @@ func (u *app) observe(kind string, d Item) {
 		if d["name"] == "parallel" {
 			u.activity = "Running in parallel"
 		} else if d["name"] != "bash" {
-			u.activity = toolGroupLabel(d.String("name"), 1, 0, true)
+			cancellations := 0
+			if cancelReminder(d) {
+				cancellations++
+			}
+			u.activity = toolGroupLabel(d.String("name"), 1, cancellations, true)
 		}
 	case "parallel_progress":
 		if call := u.currentTool(); call["name"] == "parallel" && call.String("id") == d.String("id") {

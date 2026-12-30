@@ -949,6 +949,11 @@ func classifyAgentResult(name, result string) agentResult {
 }
 
 // Keep the raw tool name and arguments on the child rows.
+func cancelReminder(call Item) bool {
+	args := call.Get("args")
+	return call["name"] == "remind_self" && len(args) == 1 && args.String("key") != ""
+}
+
 func toolGroupLabel(name string, count, cancellations int, active bool) string {
 	tense := func(done, running string) string {
 		if active {
@@ -1030,7 +1035,7 @@ func (u *app) agentGroup(t *timeline, start int, links commandLinks) int {
 				children = append(children, commandNode{pos + 1, i + 1})
 			}
 		}
-		if name == "remind_self" && len(e.Get("args")) == 1 && e.Get("args").String("key") != "" {
+		if cancelReminder(e) {
 			cancellations++
 		}
 		count++
