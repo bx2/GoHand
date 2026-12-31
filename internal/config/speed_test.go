@@ -41,6 +41,19 @@ func TestSpeedModelChanges(t *testing.T) {
 	}
 }
 
+func resumedTier(t *testing.T, c Config) string {
+	t.Helper()
+	path := Path("session.json")
+	if err := files.WriteJSON(path, c.SaveView()); err != nil {
+		t.Fatal(err)
+	}
+	next, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return next.Tier
+}
+
 func TestModelSwitchResumesDestinationTierWithoutStartupSpeed(t *testing.T) {
 	t.Setenv("GOHAND_HOME", t.TempDir())
 	for _, tc := range []struct{ speed, source, destination, live, resumed string }{
@@ -60,12 +73,8 @@ func TestModelSwitchResumesDestinationTierWithoutStartupSpeed(t *testing.T) {
 		if err := c.SetModel(PersistentModel); err != nil {
 			t.Fatal(err)
 		}
-		if err := files.WriteJSON(Path("session.json"), c.SaveView()); err != nil {
-			t.Fatal(err)
-		}
-		next, err := Read(Path("session.json"))
-		if err != nil || c.Tier != tc.live || next.Tier != tc.resumed {
-			t.Errorf("speed=%s %s -> %s: live=%q resumed=%q, want %q and %q; err=%v", tc.speed, tc.source, tc.destination, c.Tier, next.Tier, tc.live, tc.resumed, err)
+		if tier := resumedTier(t, c); c.Tier != tc.live || tier != tc.resumed {
+			t.Errorf("speed=%s %s -> %s: live=%q resumed=%q, want %q and %q", tc.speed, tc.source, tc.destination, c.Tier, tier, tc.live, tc.resumed)
 		}
 	}
 }
@@ -87,9 +96,9 @@ func TestStartupSpeedDoesNotBecomeLegacySessionDefault(t *testing.T) {
 func TestLegacySessionTierSurvivesModelRoundTrip(t *testing.T) {
 	t.Setenv("GOHAND_HOME", t.TempDir())
 	for _, speed := range []string{"standard", "fast"} {
-		c := Config{Provider: Responses, Model: DefaultModel, Tier: "default", ModelOptions: obj.Object{
-			PersistentModel: obj.Object{"service_tier": "priority"},
-		}}
+		c := defaults()
+		c.Tier = "default"
+		c.ModelOptions = obj.Object{PersistentModel: obj.Object{"service_tier": "priority"}}
 		if err := c.OverrideSpeed(speed); err != nil {
 			t.Fatal(err)
 		}
@@ -97,8 +106,8 @@ func TestLegacySessionTierSurvivesModelRoundTrip(t *testing.T) {
 			if err := c.SetModel(tc.model); err != nil {
 				t.Fatal(err)
 			}
-			if saved := c.SaveView(); c.Speed() != speed || saved.Tier != tc.tier {
-				t.Errorf("%s: live speed=%q saved tier=%q, want %q and %q", tc.model, c.Speed(), saved.Tier, speed, tc.tier)
+			if tier := resumedTier(t, c); c.Speed() != speed || tier != tc.tier {
+				t.Errorf("%s: live speed=%q resumed tier=%q, want %q and %q", tc.model, c.Speed(), tier, speed, tc.tier)
 			}
 		}
 	}
