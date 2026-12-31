@@ -175,7 +175,15 @@ func Load(dir string, trusted bool) (Servers, error) {
 		return servers.merge(dir, v.Get("mcpServers"), true, project)
 	}
 	for _, p := range append(locations, config.Home()) {
-		if err := read(filepath.Join(tilde(p), "mcp.json"), false); err != nil {
+		if strings.HasPrefix(p, "~/") && !filepath.IsAbs(home) {
+			continue
+		}
+		p = tilde(p)
+		// Only an explicit Pi directory can be relative to the working directory.
+		if pi == "" && !filepath.IsAbs(p) {
+			continue
+		}
+		if err := read(filepath.Join(p, "mcp.json"), false); err != nil {
 			return nil, err
 		}
 	}

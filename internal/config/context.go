@@ -116,7 +116,11 @@ type Skill struct {
 }
 
 func Skills(dir string, project bool) []Skill {
-	roots := []string{filepath.Join(os.Getenv("HOME"), ".agents", "skills"), Path("skills")}
+	var roots []string
+	if home, err := userHome(); err == nil {
+		roots = append(roots, filepath.Join(home, ".agents", "skills"))
+	}
+	roots = append(roots, Path("skills"))
 	if project {
 		for _, base := range ProjectDirs(dir) {
 			for _, d := range []string{".agents", ".gohand"} {
@@ -169,7 +173,7 @@ func Environment(dir string) string {
 
 func instructionPath(path string) (string, error) {
 	if rest, ok := strings.CutPrefix(path, "~/"); ok {
-		home, err := os.UserHomeDir()
+		home, err := userHome()
 		if err != nil {
 			return "", err
 		}

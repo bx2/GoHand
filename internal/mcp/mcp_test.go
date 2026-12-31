@@ -13,6 +13,30 @@ import (
 	"gohand/internal/files"
 )
 
+func TestPersonalServersIgnoreProjectWithoutHome(t *testing.T) {
+	dir, app := t.TempDir(), t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("GOHAND_HOME", app)
+	t.Setenv("HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	for path, name := range map[string]string{".pi/agent": "pi", ".config/pi": "xdg", app: "personal"} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		servers := Item{name: Item{"command": "not-started"}}
+		if err := files.WriteJSON(filepath.Join(path, "mcp.json"), Item{"mcpServers": servers}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pi := range []string{"", "~/.pi/agent"} {
+		t.Setenv("PI_CODING_AGENT_DIR", pi)
+		servers, err := Load(dir, false)
+		if err != nil || len(servers) != 1 || servers["personal"].Item == nil {
+			t.Errorf("PI_CODING_AGENT_DIR=%q: %v, %v", pi, servers.Names(), err)
+		}
+	}
+}
+
 func TestPiTrustAndExposure(t *testing.T) {
 	pi, work := t.TempDir(), t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", pi)
