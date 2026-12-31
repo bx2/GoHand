@@ -86,6 +86,14 @@ func (cl *Client) takeSocket(key socketKey) *socketSession {
 	return nil
 }
 
+// Drop the connection and its write buffer even if the client stays idle.
+// The owner can only reuse conn if it stops the timer; the reader holds its
+// own reference until close interrupts it.
+func (s *socketSession) expire() {
+	s.conn = nil
+	s.close()
+}
+
 // Only pool writers of exactly one size. A larger first frame gets its
 // own connection-local buffer and must not receive a smaller pooled one.
 const pooledWriteSize = 1 << 20
@@ -153,17 +161,17 @@ func dialSocket(ctx context.Context, key socketKey, headers http.Header, timeout
 		events:  make(chan Item), done: make(chan struct{}),
 	}
 	s.close = sync.OnceFunc(func() { close(s.done); ws.Close() })
-	go s.read()
+	go s.read(ws)
 	return s, nil
 }
 
 // Gorilla handles pings and peer closes only while reading. Keep a single
 // reader alive even while a tool runs, but never call the UI from it.
-func (s *socketSession) read() {
+func (s *socketSession) read(ws *websocket.Conn) {
 	defer close(s.events)
 	defer s.close()
 	for {
-		_, data, err := s.conn.ReadMessage()
+		_, data, err := ws.ReadMessage()
 		if err != nil {
 			return
 		}
@@ -303,7 +311,7 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 		s.count = len(input) + len(output)
 		s.prefix = h.Sum(nil)
 		s.snapshots = refs
-		s.timer = time.AfterFunc(min(idle(r.Config), time.Until(s.expires)), s.close)
+		s.timer = time.AfterFunc(min(idle(r.Config), time.Until(s.expires)), s.expire)
 		cl.idleSocket = s
 		return result, nil
 	}
