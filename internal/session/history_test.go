@@ -117,6 +117,33 @@ func TestLocksAndForkIsolation(t *testing.T) {
 	}
 }
 
+func TestExportPreservesDestinationOnHistoryReadError(t *testing.T) {
+	s := newSession(t)
+	if err := s.Append("user", Event{"text": "original"}); err != nil {
+		t.Fatal(err)
+	}
+	path := s.File("saved.md")
+	if err := files.Write(path, []byte("prior export")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(s.File(HistoryFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Export(path, ""); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("export with missing history: %v", err)
+	}
+	if got := files.Text(path); got != "prior export" {
+		t.Errorf("overwrote prior export with %q", got)
+	}
+	fresh := s.File("new.html")
+	if _, err := s.ExportNew(fresh); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("new export with missing history: %v", err)
+	}
+	if _, err := os.Stat(fresh); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("unexpected new export: %v", err)
+	}
+}
+
 func TestSelfContainedExport(t *testing.T) {
 	s := newSession(t)
 	if err := s.Append("user", Event{"text": "<script>bad()</script>", "attachments": []Event{{"image_url": "data:image/png;base64,AAAA"}, {"image_url": "https://example.invalid/a.png"}}}); err != nil {
