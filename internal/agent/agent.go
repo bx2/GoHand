@@ -342,7 +342,8 @@ func (a *Agent) refresh(fresh session.Session) error {
 		}
 	}
 	previous := a.Session
-	if fresh.State.Hash != previous.State.Hash || fresh.HasToolProgress() || previous.HasToolProgress() {
+	// A failed checkpoint can leave a cached edit that the disk state does not mark pending.
+	if fresh.State.Hash != previous.State.Hash || fresh.State.Pending != previous.State.Pending || fresh.HasToolProgress() || previous.HasToolProgress() {
 		a.Estimate = 0
 		if err := a.load(fresh); err != nil {
 			return err
