@@ -3,7 +3,50 @@ package cli
 import (
 	"strings"
 	"testing"
+
+	"gohand/internal/termui"
 )
+
+func TestPasteKeepsRestorableMarkersLiteral(t *testing.T) {
+	const marker = "[Pasted text #1 +21 lines]"
+	body := strings.Repeat("line\n", 20)
+	for _, how := range []string{"history", "saved draft", "undo", "cut"} {
+		t.Run(how, func(t *testing.T) {
+			u := screenApp(t)
+			u.pastes = map[string]string{}
+			var restore []string
+			switch how {
+			case "history":
+				u.rememberInput(marker)
+				restore = []string{termui.Up}
+			case "saved draft":
+				u.rememberInput("older")
+				u.editor.Set(marker)
+				u.key(termui.Up)
+				restore = []string{termui.Down}
+			case "undo":
+				u.editor.Set(marker)
+				u.key("\x7f")
+				restore = []string{"\x1f", "\x1f"} // undo paste and deletion
+			case "cut":
+				u.editor.Set(marker)
+				u.key("\x15")
+				u.editor.Set("")                   // keep the cut without its undo snapshot
+				restore = []string{"\x03", "\x19"} // clear and yank
+			}
+			u.key(termui.Paste + body)
+			if !strings.HasSuffix(u.expandPastes(u.editor.Text), body+" ") {
+				t.Fatal("paste lost its expansion")
+			}
+			for _, key := range restore {
+				u.key(key)
+			}
+			if got := u.expandPastes(u.editor.Text); got != marker {
+				t.Fatalf("restored literal expanded to %q", got)
+			}
+		})
+	}
+}
 
 func TestDiscardBindings(t *testing.T) {
 	u := screenApp(t)

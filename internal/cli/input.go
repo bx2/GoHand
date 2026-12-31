@@ -838,12 +838,30 @@ func (u *app) paste(data string) {
 	}
 	lines := strings.Count(data, "\n") + 1
 	if len(data) > 1500 && utf8.RuneCountInString(data) > 1500 || lines > 20 {
-		u.nextPaste = max(u.nextPaste, len(u.pastes)) + 1
-		key := fmt.Sprintf("[Pasted text #%d +%d lines]", u.nextPaste, lines)
+		key := u.newPasteKey(data, lines)
 		u.pastes[key] = data
 		data = key + " "
 	}
 	u.editor.Insert(text(data))
+}
+
+func (u *app) newPasteKey(data string, lines int) string {
+	// Unlike saved images, recalled text has no separate attachment list
+	// to distinguish a literal marker from a live binding.
+	texts := append(u.draftTexts(), data)
+	reserve := func(text string) {
+		if strings.Contains(text, "[Pasted text #") {
+			texts = append(texts, text)
+		}
+	}
+	u.editor.VisitHistory(reserve)
+	for _, prompt := range u.history {
+		reserve(prompt)
+	}
+	return unusedDraftKey(texts, func() string {
+		u.nextPaste = max(u.nextPaste, len(u.pastes)) + 1
+		return fmt.Sprintf("[Pasted text #%d +%d lines]", u.nextPaste, lines)
+	})
 }
 
 func (u *app) addImage(data []byte) {
@@ -870,16 +888,17 @@ func (u *app) bindImage(url string) string {
 	if u.images == nil {
 		u.images = map[string]string{}
 	}
-	key := u.newImageKey()
+	key := unusedDraftKey(u.draftTexts(), func() string {
+		u.nextImage = max(u.nextImage, len(u.images)) + 1
+		return fmt.Sprintf("[Image #%d]", u.nextImage)
+	})
 	u.images[key] = url
 	return key
 }
 
 // Escape can combine queued prompts with the current draft. Never turn a
 // pre-existing literal in any of those texts into a reference to a new paste.
-func (u *app) newImageKey() string {
-	u.nextImage = max(u.nextImage, len(u.images)) + 1
-	key := fmt.Sprintf("[Image #%d]", u.nextImage)
+func (u *app) draftTexts() []string {
 	texts := []string{u.editor.Text, u.savedDraft}
 	for q := range u.pendingMessages {
 		texts = append(texts, q.Draft, q.Text)
@@ -887,18 +906,22 @@ func (u *app) newImageKey() string {
 	for _, paste := range u.pastes {
 		texts = append(texts, paste)
 	}
+	return texts
+}
+
+func unusedDraftKey(texts []string, next func() string) string {
+	key := next()
 	if !slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(s, key) }) {
 		return key
 	}
 	occupied := map[string]bool{}
 	for _, draft := range texts {
-		for _, marker := range imageMarker.FindAllString(draft, -1) {
+		for _, marker := range draftMarker.FindAllString(draft, -1) {
 			occupied[marker] = true
 		}
 	}
 	for occupied[key] {
-		u.nextImage++
-		key = fmt.Sprintf("[Image #%d]", u.nextImage)
+		key = next()
 	}
 	return key
 }

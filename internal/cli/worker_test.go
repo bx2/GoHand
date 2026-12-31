@@ -115,6 +115,33 @@ func TestPauseQueuedTurns(t *testing.T) {
 	}
 }
 
+func TestClearedPasteStaysOutOfWithdrawnPrompt(t *testing.T) {
+	u, requests := uploadSession(t)
+	u.work("Busy", func(context.Context) completion { return func() queueAction { return sendQueued } })
+	finish := nextUploadEvent(t, u).done
+	const literal = "Explain [Pasted text #1 +21 lines]"
+	u.handleKeys([]string{termui.Paste + literal, termui.AltEnter})
+	u.key(termui.Paste + strings.Repeat("discarded\n", 20))
+	u.key("\x03")
+	if u.editor.Text != "" || len(u.turns) != 1 {
+		t.Fatal("expected an empty editor and one queued draft")
+	}
+	u.key(termui.Up)
+	if u.editor.Text != literal || len(u.turns) != 0 {
+		t.Fatalf("did not withdraw queued draft: %q", u.editor.Text)
+	}
+	u.key(termui.Enter)
+	finish()
+	finishImageTurn(t, u)
+	if len(requests) != 1 {
+		t.Fatalf("got %d requests, want one", len(requests))
+	}
+	items := (<-requests).Objects("input")
+	if got := model.Text(items[len(items)-1]["content"]); !strings.HasSuffix(got, literal) {
+		t.Fatalf("withdrew %q but sent %q", literal, got)
+	}
+}
+
 func TestClearDraftWhileBusy(t *testing.T) {
 	u := sessionApp(t, "http://127.0.0.1:1")
 	u.work("Busy", func(ctx context.Context) completion { <-ctx.Done(); return nil })
