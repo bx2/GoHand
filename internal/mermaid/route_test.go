@@ -260,3 +260,115 @@ func TestSelfLoopLineKindGlyphs(t *testing.T) {
 		t.Errorf("thick loop glyphs:\n%s", thick)
 	}
 }
+
+func TestBackEdgeLabelsUseAvailableWidth(t *testing.T) {
+	for _, tc := range []struct{ dir, label string }{
+		{"LR", "on error"},
+		{"TD", "retry only when the server is ready"},
+	} {
+		out := plain(t, "flowchart "+tc.dir+"\nA --> B\nB -->|"+tc.label+"| A")
+		if want := fitLabel(tc.label, maxLabel); !strings.Contains(out, want) {
+			t.Errorf("%s: missing return label %q:\n%s", tc.dir, want, out)
+		}
+	}
+}
+
+func TestObstructedBackEdgeLabelsFallBack(t *testing.T) {
+	for _, src := range []string{
+		"flowchart LR\nA --> B\nB -->|retry only on timeout| A",
+		"flowchart RL\nA --> B --> C\nC -->|if ready| A\nB --> A",
+		"flowchart TD\nA --> B --> C\nC -->|retry| A\nB -->|stop| A",
+	} {
+		for _, width := range []int{1, 80} {
+			art := renderAt(t, src, width)
+			if art.FallbackReason != FallbackUnsupported || art.RequiredWidth != 0 {
+				t.Errorf("%q at %d: want source fallback without a resize hint, got reason %v, width %d:\n%s",
+					src, width, art.FallbackReason, art.RequiredWidth, strings.Join(art.PlainLines, "\n"))
+			}
+		}
+	}
+}
+
+func TestBackEdgeResizeHintsAreUsable(t *testing.T) {
+	const blocked = "A[alpha] --> B[bravo]; B -->|retry only on timeout| A"
+	for _, tc := range []struct {
+		src                 string
+		alternate, wantHint bool
+	}{
+		{"flowchart LR; " + blocked, false, false},
+		{"flowchart LR; " + blocked, true, false},
+		{"flowchart TD; " + blocked, true, true},
+		{"flowchart TD; A[abcdefghijkl] --> B --> C; C -->|retry| A; C --> B", false, true},
+		{"flowchart TD; A[abcdefghijkl] --> B --> C; C --> A; C -->|retry| B", false, true},
+		{"flowchart LR; A[abcdefghijkl] --> B --> C; C --> A; C -->|retry| B", false, true},
+		{"flowchart TD; A[図表の配置例] --> B; B -->|retry| A", false, true},
+		{"flowchart TD; A[" + strings.Repeat("\u0644\u0627", 18) + "] --> B; B --> A", false, true},
+		{"flowchart LR; A[alpha] --> B[bravo]; B -->|retry| A", false, true},
+	} {
+		opts := Options{MaxWidth: 20, TryAlternate: tc.alternate}
+		art, ok := Render(tc.src, opts)
+		if ok || (art.RequiredWidth > 0) != tc.wantHint {
+			t.Errorf("%q: rendered %v, suggested width %d, want hint %v", tc.src, ok, art.RequiredWidth, tc.wantHint)
+		}
+		if art.RequiredWidth > 0 {
+			opts.MaxWidth = art.RequiredWidth
+			if retry, ok := Render(tc.src, opts); !ok {
+				t.Errorf("%q: suggested width %d still falls back: %v", tc.src, opts.MaxWidth, retry.FallbackReason)
+			}
+		}
+	}
+}
+
+func TestResizeAccountsForReturnLabelRow(t *testing.T) {
+	for _, src := range []string{
+		"flowchart TD; P --> A; P --> B; A --> A; A --> P; B --> C; C -->|retry| B",
+		"flowchart TD; X --> A; X -->|long condition| B; A --> A; A --> C; C -->|retry| A",
+	} {
+		if art, ok := Render(src, Options{MaxWidth: 80}); ok || art.FallbackReason != FallbackUnsupported {
+			t.Errorf("expected obstructed return label in %q", src)
+		}
+		for _, alt := range []bool{false, true} {
+			for _, width := range []int{1, 20} {
+				opts := Options{MaxWidth: width, TryAlternate: alt}
+				art, _ := Render(src, opts)
+				if !alt && art.RequiredWidth != 0 {
+					t.Errorf("%q: unexpected resize hint %d", src, art.RequiredWidth)
+				}
+				if art.RequiredWidth > 0 {
+					opts.MaxWidth = art.RequiredWidth
+					if _, ok := Render(src, opts); !ok {
+						t.Errorf("%q at %d (alternate: %t) cannot render at suggested width %d", src, width, alt, art.RequiredWidth)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestReturnLabelResizeUsesDrawnCells(t *testing.T) {
+	const joined = "\u0644\u0627"
+	for _, src := range []string{
+		"flowchart LR; A --> B; B -->|1234567" + joined + "| A",
+		"flowchart TD; A[" + strings.Repeat(joined, 6) + "\\nx] --> B; B -->|retry| A",
+	} {
+		art, _ := Render(src, Options{MaxWidth: 1})
+		if art.RequiredWidth > 0 {
+			if _, ok := Render(src, Options{MaxWidth: art.RequiredWidth}); !ok {
+				t.Errorf("%q cannot render at suggested width %d", src, art.RequiredWidth)
+			}
+		}
+	}
+}
+
+func TestNarrowBackEdgeTriesFittingAlternate(t *testing.T) {
+	const src = "flowchart RL; A --> B --> C; C -->|if ready| A; B --> A"
+	for _, measure := range []func(string) int{nil, stringWidth} {
+		if _, ok := Render(src, Options{MaxWidth: 80, TryAlternate: true, LineWidth: measure}); ok {
+			t.Fatal("an obstruction alone must not change the axis")
+		}
+		art, ok := Render(src, Options{MaxWidth: 20, TryAlternate: true, LineWidth: measure})
+		if !ok || !strings.Contains(strings.Join(art.PlainLines, "\n"), "if ready") {
+			t.Fatalf("expected the vertical route to fit, measured=%v: %+v", measure != nil, art)
+		}
+	}
+}

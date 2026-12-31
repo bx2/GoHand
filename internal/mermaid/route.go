@@ -81,8 +81,7 @@ func routeSelf(c *canvas, p *placed, e *edge) {
 
 // routeBack routes a TD non-adjacent edge (backward, same-rank, or
 // rank-skipping) out of the source's right border, along a vertical lane,
-// into the target's right side (mermaid.rs:2835). The label start offset
-// uses the raw label width even though placeLabel fits the text.
+// into the target's right side (mermaid.rs:2835).
 func routeBack(c *canvas, from, to *placed, e *edge, laneX int) {
 	sx := from.x + from.w - 1
 	sy := from.cy
@@ -101,10 +100,6 @@ func routeBack(c *canvas, from, to *placed, e *edge, laneX int) {
 	}
 	if e.headFrom != headNone {
 		c.set(sx, sy, headGlyph(e.headFrom, '◄'), clsEdge)
-	}
-
-	if e.label != "" {
-		placeLabel(c, e.fittedLabel(), satSub(tyc, 1), satSub(laneX, e.labelWidth()+1))
 	}
 }
 
@@ -165,9 +160,5 @@ func routeBackLR(c *canvas, from, to *placed, e *edge, laneY int) {
 	}
 	if e.headFrom != headNone {
 		c.set(sx, sy, headGlyph(e.headFrom, '▲'), clsEdge)
-	}
-
-	if e.label != "" {
-		placeLabel(c, e.fittedLabel(), satSub(laneY, 1), (sx+tx)/2)
 	}
 }

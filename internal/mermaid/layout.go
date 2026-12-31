@@ -46,7 +46,9 @@ func renderGraph(g *graph, kind string, options Options, layout func(*graph, int
 		return art, ov
 	}
 	art, ov := attempt()
-	if options.TryAlternate && ov.reason == FallbackTooWide {
+	// An overwide layout can still have blocked labels. Try the other
+	// axis, but only advertise a width that would actually render.
+	if options.TryAlternate && options.MaxWidth > 0 && ov.width > options.MaxWidth {
 		if g.dir == dirDown || g.dir == dirUp {
 			g.dir = dirRight
 		} else {
@@ -57,8 +59,11 @@ func renderGraph(g *graph, kind string, options Options, layout func(*graph, int
 			art, ov = alt, other
 		}
 	}
-	if ov.reason != FallbackNone {
+	if ov.reason == FallbackTooWide {
 		return Art{RequiredWidth: ov.width}, ov.reason, true
+	}
+	if ov.reason != FallbackNone {
+		return Art{}, ov.reason, true
 	}
 	art.DiagramType = kind
 	return art, FallbackNone, true
@@ -102,6 +107,7 @@ type routePlan struct {
 	bandEnd  []int
 	edgeBus  []int
 	laneBase int
+	lanes    []trackSpan
 	edgeLane []int
 }
 
@@ -243,6 +249,9 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		return nil, oversize{reason: FallbackOversize}
 	}
 	if maxWidth > 0 && canvasW > maxWidth {
+		if !plan.canSuggestWidth(g, vertical, pl, branches, wrapped, extras) {
+			return nil, oversize{reason: FallbackUnsupported, width: canvasW}
+		}
 		return nil, oversize{reason: FallbackTooWide, width: canvasW}
 	}
 
@@ -295,8 +304,135 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		}
 	}
 
+	// Return lanes can be shared. Place their labels after routing so a
+	// later edge cannot cross the text or hide part of a condition.
+	for _, span := range plan.lanes {
+		e := &g.edges[span.edge]
+		if e.label == "" {
+			continue
+		}
+		label := e.fittedLabel()
+		x, y := plan.returnLabelPosition(span, pl, vertical, labelCells(label))
+		if !placeLabel(c, label, y, x) {
+			return nil, oversize{reason: FallbackUnsupported, width: canvasW}
+		}
+	}
+
 	c.finalizeMask()
 	return c, oversize{}
+}
+
+// The canvas writes each rune separately, even when a terminal joins them.
+func labelCells(label string) int {
+	w := 0
+	for _, ch := range label {
+		w += max(charWidth(ch), 1)
+	}
+	return w
+}
+
+// Joined glyphs can spill beyond a box into the right-hand return lanes.
+func (extra nodeExtra) textOverflows(label string, lines []string, width int) bool {
+	if extra.frame != nil {
+		title := fitLabel(label, satSub(width, 4))
+		return labelCells(title) > stringWidth(title)
+	}
+	overflows := func(s string) bool { return labelCells(s) > stringWidth(s) }
+	if extra.compartments == nil {
+		return slices.ContainsFunc(lines, overflows)
+	}
+	for _, section := range extra.compartments {
+		if slices.ContainsFunc(section, overflows) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p routePlan) returnLabelPosition(span trackSpan, pl []placed, vertical bool, w int) (x, y int) {
+	lane := p.laneBase + p.edgeLane[span.edge]
+	if vertical {
+		return lane - w - 1, pl[span.to].cy - 1
+	}
+	return (span.s + span.e + 1 - w) / 2, lane - 1
+}
+
+// Check return labels without allocating an overwide canvas. A vertical
+// return label sits one row above its target and can share that row with
+// a forward label on a neighboring node of a different height.
+func (p routePlan) canSuggestWidth(g *graph, vertical bool, pl []placed, branches branchPlan, wrapped [][]string, extras []nodeExtra) bool {
+	if !slices.ContainsFunc(p.lanes, func(s trackSpan) bool { return g.edges[s.edge].label != "" }) {
+		return true
+	}
+	forwardEnd := make(map[int]int)
+	if vertical {
+		for i, extra := range extras {
+			if extra.textOverflows(g.nodes[i].label, wrapped[i], pl[i].w) {
+				return false
+			}
+		}
+		for i, e := range g.edges {
+			if e.label == "" {
+				continue
+			}
+			to := pl[e.to]
+			w := labelCells(e.fittedLabel())
+			if w > min(e.labelWidth(), maxLabel) {
+				return false
+			}
+			if !branches.source[i] && to.rank == pl[e.from].rank+1 {
+				forwardEnd[to.y-1] = max(forwardEnd[to.y-1], to.cx+w)
+			}
+		}
+	}
+	type interval struct{ left, right int }
+	labels := make(map[int][]interval)
+	for _, span := range p.lanes {
+		e := &g.edges[span.edge]
+		if e.label == "" {
+			continue
+		}
+		w := labelCells(e.fittedLabel())
+		x, y := p.returnLabelPosition(span, pl, vertical, w)
+		right := x + w - 1
+		if x < 0 || y < 0 || right >= p.canvasW || vertical && forwardEnd[y] >= x {
+			return false
+		}
+		if p.crossesReturn(vertical, y, x, right) {
+			return false
+		}
+		for _, other := range labels[y] {
+			if x <= other.right && other.left <= right {
+				return false
+			}
+		}
+		labels[y] = append(labels[y], interval{x, right})
+	}
+	return true
+}
+
+// Return labels lie outside the node area. Each route has a segment along
+// its lane and two arms back to the nodes at the ends of the span.
+func (p routePlan) crossesReturn(vertical bool, row, left, right int) bool {
+	for _, span := range p.lanes {
+		lane := p.laneBase + p.edgeLane[span.edge]
+		if vertical {
+			if row < span.s || row > span.e || lane < left {
+				continue
+			}
+			if lane <= right || row == span.s || row == span.e {
+				return true
+			}
+		} else {
+			if right < span.s || left > span.e || lane < row {
+				continue
+			}
+			if lane == row || left <= span.s || right >= span.e {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // busSpansTD collects forward-adjacent edges out of rank r that jog
@@ -494,6 +630,7 @@ func placeTD(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 		bandEnd:  bandEnd,
 		edgeBus:  edgeBus,
 		laneBase: laneBase,
+		lanes:    lanes,
 		edgeLane: edgeLane,
 	}
 }
@@ -591,6 +728,7 @@ func placeLR(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 		bandEnd:  bandEnd,
 		edgeBus:  edgeBus,
 		laneBase: laneBase,
+		lanes:    lanes,
 		edgeLane: edgeLane,
 	}
 }
@@ -678,28 +816,23 @@ func headGlyph(h head, arrow rune) rune {
 	}
 }
 
-// placeLabel writes an already fitted edge label, silently truncating
-// at the canvas edge or the first obstructed cell (mermaid.rs:2919).
-func placeLabel(c *canvas, label string, row, startX int) {
-	if row >= c.h {
-		return
+// placeLabel writes an already fitted label and reports whether the whole
+// label fit before the canvas edge or the first obstruction (mermaid.rs:2919).
+func placeLabel(c *canvas, label string, row, startX int) bool {
+	if !c.inBounds(startX, row) {
+		return false
 	}
 	x := startX
 	for _, ch := range label {
 		cw := max(charWidth(ch), 1)
 		if x+cw > c.w {
-			break
+			return false
 		}
-		blocked := false
 		for k := 0; k < cw; k++ {
 			i := c.idx(x+k, row)
-			if c.ch[i] != ' ' || c.mask[i] != 0 || c.occupied[i] {
-				blocked = true
-				break
+			if c.ch[i] != ' ' || c.mask[i] != 0 || c.occupied[i] || c.cls[i] == clsEdgeLabel {
+				return false
 			}
-		}
-		if blocked {
-			break
 		}
 		c.set(x, row, ch, clsEdgeLabel)
 		for k := 1; k < cw; k++ {
@@ -707,6 +840,7 @@ func placeLabel(c *canvas, label string, row, startX int) {
 		}
 		x += cw
 	}
+	return true
 }
 
 // trackSpan is one bus/lane occupancy interval: cross-axis span [s, e],
