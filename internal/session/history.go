@@ -279,7 +279,24 @@ func clipTitle(text string) string {
 	return strings.TrimRight(cut, " ,;:-") + "…"
 }
 
+// Model call prices can be unknown. A null price must not be replayed as free.
+type callUsage struct {
+	Usage
+	Price     *float64 `json:"cost_usd"`
+	Reasoning int      `json:"reasoning_tokens"`
+}
+
+func (c callUsage) charge() WorkerUsage {
+	u := c.Usage
+	u.Calls = 1
+	if c.Price != nil {
+		u.Cost = *c.Price
+	}
+	return WorkerUsage{Usage: u, Reasoning: c.Reasoning, Unknown: c.Price == nil}
+}
+
 type metadata struct {
+	callUsage
 	AnchorIDs                          []int        `json:"anchor_ids"`
 	WorkerDelta                        *WorkerUsage `json:"worker_delta"`
 	RequestHash                        string       `json:"sha256"`
@@ -318,6 +335,10 @@ func (s *Session) apply(e metadata) {
 	case "model_call", "worker_usage":
 		if e.WorkerDelta != nil {
 			s.State.AddWorkers(*e.WorkerDelta)
+		} else if e.Type == "model_call" {
+			// Root calls are serialized with checkpoints. A later checkpoint
+			// replaces these totals, while an interrupted turn keeps them.
+			s.State.addCharges(e.charge())
 		}
 	case "tool_call":
 		s.State.Tools++

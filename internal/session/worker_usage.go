@@ -42,10 +42,14 @@ func (u *WorkerUsage) Add(v WorkerUsage) {
 	u.MissingCache = u.MissingCache || v.MissingCache
 }
 
-func (s *State) AddWorkers(delta WorkerUsage) {
+func (s *State) addCharges(delta WorkerUsage) {
 	u := s.Charges()
 	u.Add(delta)
 	s.Usage, s.Bash, s.Reasoning, s.Known = u.Usage, u.Bash, u.Reasoning, !u.Unknown
+}
+
+func (s *State) AddWorkers(delta WorkerUsage) {
+	s.addCharges(delta)
 	s.Workers.Add(delta)
 }
 
