@@ -88,7 +88,11 @@ func (a *Agent) account(u Item, purpose string) {
 	m.Output += out
 	reasoning := u.Get("output_tokens_details").Int("reasoning_tokens")
 	m.Reasoning += reasoning
-	m.Cost = math.RoundToEven((m.Cost+cost)*1e6) / 1e6
+	previous := m.Cost
+	m.Cost = math.RoundToEven((previous+cost)*1e6) / 1e6
+	// At half-microdollar ties a call rounded alone can differ from the
+	// change in the balance. Replay and the team must use the same delta.
+	charged := math.RoundToEven((m.Cost-previous)*1e6) / 1e6
 	m.Calls++
 	last := a.timer.next()
 	last.Input, last.Cached, last.CacheReported = in, cached, reported
@@ -131,7 +135,7 @@ func (a *Agent) account(u Item, purpose string) {
 		data["service_tier"] = pricing.Tier
 	}
 	if known {
-		data["cost_usd"] = math.RoundToEven(cost*1e6) / 1e6
+		data["cost_usd"] = charged
 	}
 	if purpose != "" {
 		data["purpose"] = purpose
@@ -140,7 +144,7 @@ func (a *Agent) account(u Item, purpose string) {
 	if a.self != nil {
 		a.publishUsage(data)
 	} else if a.team != nil {
-		a.team.chargeRoot(cost, known)
+		a.team.chargeRoot(charged, known)
 		a.syncWorkers()
 	}
 	if a.Terminal {

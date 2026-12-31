@@ -2,6 +2,7 @@ package agent
 
 import (
 	"testing"
+	"time"
 
 	"gohand/internal/session"
 )
@@ -45,7 +46,16 @@ func TestResumePreservesRoundedModelCost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.State.Cost != a.Session.State.Cost {
-		t.Fatalf("live cost %g, resumed cost %g", a.Session.State.Cost, s.State.Cost)
+	var logged float64
+	if err := s.ModelCalls(time.Time{}, func(_ string, usage session.Usage, known bool) {
+		if !known {
+			t.Fatal("expected a known price")
+		}
+		logged += usage.Cost
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s.State.Cost != a.Session.State.Cost || s.State.Cost != logged || logged != .000002 {
+		t.Fatalf("live cost %g, resumed cost %g, logged %g", a.Session.State.Cost, s.State.Cost, logged)
 	}
 }
