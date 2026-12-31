@@ -20,7 +20,7 @@ import (
 // the append-only log. Keep the snapshot immutable: a Session is copied to the
 // UI while the worker advances a separate copy of the active conversation.
 const indexFile = "metadata.json"
-const indexVersion = 3 // Earlier indexes omit anchor versions.
+const indexVersion = 4
 
 type span struct{ Start, End int64 }
 
@@ -314,8 +314,7 @@ func (s Session) ModelCalls(since time.Time, add func(model string, usage Usage,
 		var call struct {
 			Type, Model string
 			Timestamp   time.Time
-			Usage
-			Price *float64 `json:"cost_usd"`
+			callUsage
 		}
 		size := int(row.End - row.Start)
 		buf = slices.Grow(buf[:0], size)[:size]
@@ -325,12 +324,8 @@ func (s Session) ModelCalls(since time.Time, add func(model string, usage Usage,
 		if json.Unmarshal(buf, &call) != nil || call.Type != "model_call" || call.Timestamp.Before(since) {
 			continue
 		}
-		u := call.Usage
-		u.Calls = 1
-		if call.Price != nil {
-			u.Cost = *call.Price
-		}
-		add(call.Model, u, call.Price != nil)
+		charge := call.charge()
+		add(call.Model, charge.Usage, !charge.Unknown)
 	}
 	return nil
 }
