@@ -76,9 +76,10 @@ func index(d Item, key string, fallback int) int {
 }
 
 type responseStream struct {
-	previews map[int]*toolPreview
-	items    map[int]Item
-	listener Listener
+	previews  map[int]*toolPreview
+	items     map[int]Item
+	listener  Listener
+	websocket bool
 }
 
 func (s *responseStream) feed(kind string, d Item) (Item, error) {
@@ -109,7 +110,11 @@ func (s *responseStream) feed(kind string, d Item) (Item, error) {
 	case "response.failed":
 		return nil, failure(200, obj.Compact(Item{"error": d.Get("response")["error"]}))
 	case "error":
-		return nil, failure(200, obj.Compact(d))
+		status := 200
+		if code := d.Number("status"); s.websocket && code >= 400 && code <= 599 && code == float64(int(code)) {
+			status = int(code)
+		}
+		return nil, failure(status, obj.Compact(d))
 	}
 	return nil, nil
 }
