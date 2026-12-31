@@ -46,6 +46,105 @@ func TestPiTrustAndExposure(t *testing.T) {
 	}
 }
 
+func dialDaemon(t *testing.T, path string) net.Conn {
+	t.Helper()
+	for until := time.Now().Add(4 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		conn, err := net.Dial("unix", path)
+		if err == nil {
+			return conn
+		}
+		if time.Now().After(until) {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPersistentRequestCarriesCallerDeadline(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	s := Server{Dir: t.TempDir(), Item: Item{"command": "not-run", "persistent": true}}
+	path, err := socketPath("deadline", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path + ".lock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	done := make(chan error, 1)
+	go func() {
+		_, err := Run(ctx, "deadline", s, time.Minute, Item{"op": "call", "tool": "read"})
+		done <- err
+	}()
+	ln.SetDeadline(deadline)
+	conn, err := ln.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(deadline)
+	var req Item
+	if err := json.NewDecoder(conn).Decode(&req); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(conn).Encode(Item{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := int64(req.Int("expires")); got != deadline.UnixMilli() {
+		t.Fatalf("daemon expiry %d, want caller deadline %d", got, deadline.UnixMilli())
+	}
+}
+
+func TestPersistentCallExpiresDuringInitialization(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	const server = `
+		while read -r request; do
+			echo "$request" >> requests
+			case "$request" in
+				*'"initialize"'*) sleep 2; echo '{"id":1,"result":{}}' ;;
+				*'"tools/call"'*) echo '{"id":2,"result":{}}' ;;
+			esac
+		done`
+	s := Server{Dir: t.TempDir(), Item: Item{"command": "sh", "args": []string{"-c", server}, "persistent": true}}
+	path, err := socketPath("slow", s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, "slow", s) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	conn := dialDaemon(t, path)
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(8 * time.Second))
+	// Only one second of the original timeout remains after queuing.
+	req := Item{"op": "call", "tool": "read", "timeout": 10, "expires": time.Now().Add(time.Second).UnixMilli()}
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		t.Fatal(err)
+	}
+	var reply Item
+	err = json.NewDecoder(conn).Decode(&reply)
+	requests := files.Text(filepath.Join(s.Dir, "requests"))
+	if !strings.Contains(requests, `"initialize"`) || strings.Contains(requests, `"tools/call"`) {
+		t.Fatalf("expected initialization without a tool call, got %s", requests)
+	}
+	if err != nil || !strings.Contains(reply.String("error"), "no answer") {
+		t.Fatal(err, reply)
+	}
+}
+
 // Deliberately hold an accepted connection open. No other client is allowed
 // to replace this daemon, or run a pending tool after its caller timed out.
 func TestBusyDaemonKeepsItsSocket(t *testing.T) {
@@ -60,17 +159,7 @@ func TestBusyDaemonKeepsItsSocket(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- Serve(ctx, "busy", s) }()
-	var hold net.Conn
-	for until := time.Now().Add(4 * time.Second); time.Now().Before(until); {
-		hold, err = net.Dial("unix", path)
-		if err == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	hold := dialDaemon(t, path)
 	defer hold.Close()
 	original, err := os.Lstat(path)
 	if err != nil {
