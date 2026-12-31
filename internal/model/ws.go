@@ -102,7 +102,7 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 	if err := ws.WriteMessage(websocket.TextMessage, payload); err != nil {
 		return Result{}, errIdleDisconnect
 	}
-	stream := responseStream{listener: cl.Listen}
+	stream := responseStream{listener: cl.Listen, websocket: true}
 	active := true
 	started := false
 	timeout := idle(r.Config)
