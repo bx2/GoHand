@@ -214,6 +214,61 @@ func TestActorExit(t *testing.T) {
 
 // A fast result posted during inference must not force every subsequent
 // synchronous command to return a receipt, producing yet another queued job.
+func TestImmediateRootInterruptJoinsWorkersAndJobs(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	if err := a.EnableActors(0); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	teamProvider(t, a, func(ctx context.Context, _ Item, task string, results map[string]string) []Item {
+		if task == "child" {
+			close(started)
+			<-ctx.Done()
+			return nil
+		}
+		if results["spawn"] == "" {
+			return []Item{
+				agentCall("spawn_agent", "spawn", Item{"task": "child"}),
+				agentCall("bash", "job", Item{"command": "sleep 60", "background": true}),
+			}
+		}
+		return []Item{say("started")}
+	})
+	submit(t, a, "root")
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not start")
+	}
+	a.team.mu.Lock()
+	var done <-chan struct{}
+	for _, job := range a.team.jobs {
+		done = job.done
+	}
+	a.team.mu.Unlock()
+	if done == nil {
+		t.Fatal("expected a detached job")
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if out := a.Submit(ctx, Message{Text: "next"}, false); out.Status != "interrupted" {
+		t.Fatal(out)
+	}
+	if w := a.Workers()[0]; w["status"] != "stopped" {
+		t.Errorf("worker still %s after interrupt", w["status"])
+	}
+	select {
+	case <-done:
+	default:
+		t.Error("detached job was not joined")
+	}
+	if prompts := a.Session.Prompts(); len(prompts) != 1 || prompts[0] != "root" {
+		t.Errorf("unexpected prompt history: %v", prompts)
+	}
+}
+
 func TestActorJobDoesNotInterruptNextCommand(t *testing.T) {
 	a, _ := conversation(t, nil)
 	defer a.Close()
