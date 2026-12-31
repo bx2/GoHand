@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"gohand/internal/model"
 	"gohand/internal/obj"
 	"gohand/internal/session"
 )
@@ -118,6 +119,73 @@ func TestStopWorkerThenResume(t *testing.T) {
 	submit(t, a, "root")
 	if len(a.Workers()) != 1 || a.hasPending() || a.Session.State.Calls != 4 || a.Session.State.Workers.Calls != 1 {
 		t.Error(a.Workers(), a.Session.State)
+	}
+}
+
+func TestInterruptedWaitPreservesCompletedReport(t *testing.T) {
+	a, _ := conversation(t, nil)
+	defer a.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	waiting := make(chan struct{})
+	a.Notify = func(kind string, d Item) {
+		if kind == "tool_start" && d["id"] == "wait" {
+			close(waiting)
+		}
+	}
+	var next string
+	teamProvider(t, a, func(request context.Context, req Item, task string, results map[string]string) []Item {
+		switch task {
+		case "quick":
+			return []Item{say("completed report")}
+		case "slow":
+			<-request.Done()
+			return nil
+		}
+		if results["one"] == "" {
+			return []Item{agentCall("spawn_agent", "one", Item{"task": "quick"}), agentCall("spawn_agent", "two", Item{"task": "slow"}), agentCall("wait_agent", "wait", Item{})}
+		}
+		next = obj.Compact(req["input"])
+		return []Item{say("done")}
+	})
+	done := make(chan Outcome, 1)
+	go func() { done <- a.Submit(ctx, Message{Text: "root"}, false) }()
+	select {
+	case <-waiting:
+	case out := <-done:
+		t.Fatal("wait never started", out)
+	}
+	a.team.mu.Lock()
+	first := a.team.children[0].run
+	a.team.mu.Unlock()
+	<-first.done
+	cancel()
+	if out := <-done; out.Status != "interrupted" {
+		t.Fatal(out)
+	}
+	submit(t, a, "continue")
+	if strings.Count(next, "completed report") != 1 {
+		t.Fatalf("expected one completed report in %s", next)
+	}
+}
+
+func TestUnrecordedStopPreservesReport(t *testing.T) {
+	a, _ := conversation(t, nil, []Item{say("completed report")})
+	defer a.Close()
+	id := spawnedID(t, a.spawn(t.Context(), Item{"task": "child"}))
+	a.Drain(t.Context())
+	a.Notify = func(kind string, d Item) {
+		if kind == "tool_start" {
+			// Make the result append fail after the call has been recorded.
+			a.Session.Path = a.Session.File(session.HistoryFile)
+		}
+	}
+	call := model.Call{ID: "stop", Name: "stop_agent", Args: Item{"id": id}}
+	if err := a.tool(t.Context(), call, 1, true); err == nil {
+		t.Fatal("expected journal error")
+	}
+	if !a.hasPending() {
+		t.Fatal("stop consumed the report without recording its result")
 	}
 }
 
