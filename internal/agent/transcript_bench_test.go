@@ -36,3 +36,17 @@ func BenchmarkPersistAppend(b *testing.B) {
 		i++
 	}
 }
+
+func BenchmarkEncodeAppendAfterResume(b *testing.B) {
+	items := []Item{say(strings.Repeat("x", 3<<20)), say("next")}
+	_, prev, err := transcriptEncoding{}.encode(items[:1], 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, err := prev.encode(items, 1); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

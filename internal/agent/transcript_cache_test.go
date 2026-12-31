@@ -62,6 +62,18 @@ func TestTranscriptPrefixReuse(t *testing.T) {
 	}
 }
 
+func TestTranscriptCachesLargePrefixOnResume(t *testing.T) {
+	items := []Item{say(strings.Repeat("x", 3<<20)), say("next")}
+	raw, d, err := transcriptEncoding{}.encode(items, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := d.matchingPrefix(fingerprint(items[:1]))
+	if len(prefix) == 0 || !bytes.HasPrefix(raw, prefix) || cap(d.formatted) > transcriptCacheLimit {
+		t.Fatalf("%d-byte transcript: cached prefix length %d, capacity %d", len(raw), len(prefix), cap(d.formatted))
+	}
+}
+
 func TestTranscriptCacheLimit(t *testing.T) {
 	items := []Item{say("head"), say(strings.Repeat("x", transcriptCacheLimit))}
 	_, d, err := transcriptEncoding{}.encode(items, 1)
