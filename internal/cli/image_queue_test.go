@@ -508,7 +508,10 @@ func TestRecalledPasteAliases(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			u := sessionApp(t, "http://127.0.0.1:1")
 			u.work("Busy", func(ctx context.Context) completion { <-ctx.Done(); return nil })
-			defer u.interrupt()
+			defer func() {
+				u.interrupt()
+				finishImageTurn(t, u)
+			}()
 			u.addImage(shotA)
 			u.key(termui.Enter)
 			saved := model.SnapshotParts(u.s.Path, u.queued[0].Images)
