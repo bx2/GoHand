@@ -314,6 +314,26 @@ func TestBackEdgeResizeHintsAreUsable(t *testing.T) {
 	}
 }
 
+func TestResizeAccountsForReturnLabelRow(t *testing.T) {
+	for _, src := range []string{
+		"flowchart TD; P --> A; P --> B; A --> A; A --> P; B --> C; C -->|retry| B",
+		"flowchart TD; X --> A; X -->|long condition| B; A --> A; A --> C; C -->|retry| A",
+	} {
+		for _, alt := range []bool{false, true} {
+			for _, width := range []int{1, 20} {
+				opts := Options{MaxWidth: width, TryAlternate: alt}
+				art, _ := Render(src, opts)
+				if art.RequiredWidth > 0 {
+					opts.MaxWidth = art.RequiredWidth
+					if _, ok := Render(src, opts); !ok {
+						t.Errorf("%q at %d (alternate: %t) cannot render at suggested width %d", src, width, alt, art.RequiredWidth)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestNarrowBackEdgeTriesFittingAlternate(t *testing.T) {
 	const src = "flowchart RL; A --> B --> C; C -->|if ready| A; B --> A"
 	art, ok := Render(src, Options{MaxWidth: 20, TryAlternate: true})
