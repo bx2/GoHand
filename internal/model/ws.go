@@ -103,7 +103,7 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (result 
 			result.Earlier = append(earlier, responseUsage(last))
 		}
 	}()
-	stream := responseStream{listener: cl.Listen}
+	stream := responseStream{listener: cl.Listen, websocket: true}
 	active := true
 	started := false
 	timeout := idle(r.Config)
