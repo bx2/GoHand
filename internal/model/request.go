@@ -67,7 +67,7 @@ type Request struct {
 	PersistentPrefix bool
 	Steerable        bool
 	OnSteer          func(Steer) // successor started, not just accepted
-	OnSteerFailed    func(int)   // explicitly rejected, safe to retract
+	OnSteerFailed    func(int)   // rejected ID, or 0 for all uncommitted steers at exchange end
 }
 
 func (r Request) keepPersistentPrefix(plan bool) bool {

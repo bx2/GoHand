@@ -228,3 +228,53 @@ func TestSocketPendingSteerAtToolBoundary(t *testing.T) {
 		t.Fatal(dials.Load(), a.Items())
 	}
 }
+
+func TestSocketRetryKeepsUnacknowledgedSteerFirst(t *testing.T) {
+	a, _ := conversation(t, Item{"stream_max_retries": 1})
+	img := Item{"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="}
+	var dials atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer ws.Close()
+		ws.SetReadDeadline(time.Now().Add(4 * time.Second))
+		var req, steer Item
+		if err := ws.ReadJSON(&req); err != nil || req["type"] != "response.create" {
+			t.Error(err, req)
+			return
+		}
+		if dials.Add(1) == 1 {
+			a.Queue(Message{Text: "first", Images: []Item{img}})
+			ws.WriteJSON(Item{"type": "response.created", "response": Item{"id": "original"}})
+			if err := ws.ReadJSON(&steer); err != nil || !strings.Contains(obj.Compact(steer["input"]), img.String("image_url")) {
+				t.Error(err, steer)
+			}
+			return // Disconnect before acknowledging the image.
+		}
+		ws.WriteJSON(Item{"type": "response.created", "response": Item{"id": "retry"}})
+		if a.Queue(Message{Text: "second"}).Forwarded {
+			if err := ws.ReadJSON(&steer); err != nil {
+				t.Error(err)
+				return
+			}
+			ws.WriteJSON(Item{"type": "response.steer.accepted"})
+			ws.WriteJSON(Item{"type": "response.completed", "response": Item{"status": "completed"}})
+			ws.WriteJSON(Item{"type": "response.created", "response": Item{"id": "successor"}})
+		}
+		ws.WriteJSON(Item{"type": "response.completed", "response": Item{"status": "completed", "output": []Item{say("ok")}}})
+	}))
+	defer srv.Close()
+	defer a.Client.Close()
+	a.Config.Steering, a.Config.Base = true, srv.URL
+	if err := a.Session.SaveConfig(a.Config); err != nil {
+		t.Fatal(err)
+	}
+	submit(t, a, "start")
+	pending := a.TakePending()
+	if len(pending) != 2 || pending[0].Text != "first" || pending[1].Text != "second" || pending[0].Forwarded || pending[1].Forwarded {
+		t.Fatalf("prompts %q, pending %+v", a.Session.Prompts(), pending)
+	}
+}

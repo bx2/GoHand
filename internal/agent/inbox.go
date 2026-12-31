@@ -81,7 +81,6 @@ func (a *Agent) call(ctx context.Context) (model.Result, error) {
 	}
 	r.OnSteerFailed = a.requeue
 	result, err := a.generate(ctx, r)
-	a.requeue(0) // The exchange ended. Any uncommitted steers are local again.
 	if len(committed) != 0 {
 		result.Items = model.SnapshotImages(a.Session.Path, result.Items)
 	}
@@ -114,9 +113,9 @@ func (a *Agent) steered(id int) {
 	}
 }
 
-// A rejection releases one message. Retiring the socket at a tool
-// boundary releases all remaining messages (id == 0). Never notify the
-// terminal while holding the inbox lock: it can be busy enqueueing input.
+// A rejection releases one message. Ending an exchange releases all
+// remaining messages (id == 0). Never notify the terminal while holding
+// the inbox lock: it can be busy enqueueing input.
 func (a *Agent) requeue(id int) {
 	var ids []int
 	a.inboxMu.Lock()
