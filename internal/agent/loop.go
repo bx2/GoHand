@@ -253,6 +253,13 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 			a.account(u, "")
 		}
 		if err != nil {
+			// A steered successor can fail after its parent accepted the edit.
+			if m.Pending && len(r.Earlier) > 0 {
+				if err := a.saveAcceptedInput(); err != nil {
+					return failed(err)
+				}
+				m.Pending = false
+			}
 			var e *model.Failure
 			if !errors.As(err, &e) {
 				return failed(err)

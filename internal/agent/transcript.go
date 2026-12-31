@@ -278,6 +278,12 @@ func (t *transcript) persist(s session.Session, c config.Config, fallback []Item
 	return nil
 }
 
+// A completed response accepts the saved input, not any output or steering
+// messages appended while it was running.
+func (a *Agent) saveAcceptedInput() error {
+	return files.WriteJSON(a.Session.File(session.RecoveryFile), Item{"items": a.items[:a.saved]})
+}
+
 func (a *Agent) save(status string) error {
 	if a.issue != nil {
 		return a.issue
