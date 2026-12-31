@@ -133,7 +133,7 @@ func TestBaseSwitchAndRewindStripReasoning(t *testing.T) {
 	c.Base = "https://other.invalid/v1"
 	check := func() {
 		t.Helper()
-		good, err := recoveryContext(a.Session)
+		good, err := a.recoveryContext(a.Session)
 		if err != nil || !a.Session.State.Pending || obj.Compact(good) != obj.Compact([]Item{say("accepted")}) || obj.Compact(a.items) != obj.Compact([]Item{say("edited")}) {
 			t.Fatal(a.items, good, err)
 		}

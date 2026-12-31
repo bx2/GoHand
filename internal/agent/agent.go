@@ -158,11 +158,12 @@ func (a *Agent) load(s session.Session) error {
 	// the editable input. If persist already published a newer recovery
 	// file before the process stopped, don't append the same output twice.
 	if s.HasToolProgress() && t.hash == s.State.Hash {
-		tail, err := s.ToolProgress(a.Config.Provider)
+		tail, start, err := s.ToolProgress(a.Config.Provider)
 		if err != nil {
 			return err
 		}
 		t.items = append(t.items, tail...)
+		t.replayEnd = start + len(tail)
 	}
 	a.setPrompt(s, string(raw))
 	a.Session, a.transcript = s, t
@@ -458,7 +459,7 @@ func (a *Agent) switchProvider(c config.Config, edit Item) error {
 	}
 	var fallback []Item
 	if a.Session.State.Pending {
-		good, err := recoveryContext(a.Session)
+		good, err := a.recoveryContext(a.Session)
 		if err != nil {
 			return err
 		}

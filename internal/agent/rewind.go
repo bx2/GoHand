@@ -36,7 +36,7 @@ func (a *Agent) checkpoint() (string, error) {
 	}
 	point := rewindPoint{Provider: a.Config.Provider, APIBase: a.Config.Base, Items: a.items, PersistentPrefix: a.Session.State.PersistentPrefix}
 	if a.Session.State.Pending {
-		items, err := recoveryContext(a.Session)
+		items, err := a.recoveryContext(a.Session)
 		if err != nil {
 			return "", err
 		}

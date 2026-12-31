@@ -90,6 +90,68 @@ func TestResumeAfterToolExit(t *testing.T) {
 	}
 }
 
+func TestResumeAfterPartialToolSave(t *testing.T) {
+	for _, edit := range []bool{false, true} {
+		t.Run(map[bool]string{true: "edited", false: "unchanged"}[edit], func(t *testing.T) {
+			list := agentCall("list_agents", "list", Item{})
+			a, requests := conversation(t, nil, []Item{list}, []Item{say("done")}, nil, []Item{say("recovered")})
+			var restore func()
+			var output Item
+			a.Notify = func(kind string, data Item) {
+				if kind != "tool_end" {
+					return
+				}
+				output = model.ToolResult(a.Config.Provider, "list", data.String("result"))
+				if edit {
+					// An older pair can reuse the current call ID.
+					prefix := []Item{list, model.ToolResult(a.Config.Provider, "list", "earlier result")}
+					if err := files.WriteJSON(a.Session.File(session.TranscriptFile), Item{"items": prefix}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				restore = blockRecoveryWrite(t, a.Session)
+			}
+			result := a.Submit(t.Context(), Message{Text: "start"}, false)
+			if restore == nil || result.Status != "error" || !strings.Contains(result.Summary, session.RecoveryFile) {
+				t.Fatalf("expected a failed recovery write: %+v", result)
+			}
+			restore()
+			saved, err := session.Open(a.Session.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resumed, err := New(saved, a.Config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resumed.Terminal = true
+			submit(t, resumed, "continue")
+			input := obj.Compact((*requests)[1]["input"])
+			want := 1
+			if edit {
+				want++
+			}
+			if strings.Count(input, obj.Compact(list)) != want || strings.Count(input, obj.Compact(output)) != 1 || strings.Contains(input, "earlier result") != edit {
+				t.Errorf("expected the published tool batch once: %s", input)
+			}
+			if !edit {
+				return
+			}
+			if err := resumed.Rewind(1); err != nil {
+				t.Fatal(err)
+			}
+			submit(t, resumed, "replacement")
+			if len(*requests) != 4 {
+				t.Fatalf("expected rejection and retry after rewind, got %d total requests", len(*requests))
+			}
+			got := obj.Compact((*requests)[3]["input"])
+			if !strings.Contains(got, "start") || strings.Contains(got, "earlier result") || strings.Count(got, obj.Compact(output)) != 1 {
+				t.Fatalf("lost original tool pair after rewind and rejection: %s", got)
+			}
+		})
+	}
+}
+
 func TestExistingToolLogSurvivesLegacyRestart(t *testing.T) {
 	a, _ := conversation(t, nil, []Item{call("first", "echo new > ran")}, []Item{say("done")})
 	path := a.Session.File("log/outputs/t001_c1.txt")

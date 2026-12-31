@@ -27,6 +27,7 @@ type transcript struct {
 	items, recoveryInputs []Item
 	accepted              []Item // full context accepted just before a mid-turn edit
 	saved, bytes          int
+	replayEnd             int // expected end of the interrupted batch in transcript.json
 	hash                  string
 	previousPoint         rewindBase
 	version               files.Version
@@ -107,7 +108,10 @@ func (a *Agent) appendUser(parts []Item) {
 	a.items = append(a.items, input)
 }
 
-func recoveryContext(s session.Session) ([]Item, error) {
+func (t *transcript) recoveryContext(s session.Session) ([]Item, error) {
+	if t.accepted != nil {
+		return t.accepted, nil
+	}
 	good, err := readRecovery(s)
 	if errors.Is(err, os.ErrNotExist) && s.State.Hash == "" {
 		return []Item{}, nil // An edit can precede the very first prompt.
@@ -256,12 +260,9 @@ func (t *transcript) persist(s session.Session, c config.Config, fallback []Item
 	// The first checkpoint must make even an empty rollback context explicit:
 	// a manual trim can save a pending edit before any prompt arrives.
 	if fallback == nil && s.State.Pending && (s.State.Hash == "" || t.accepted != nil || len(t.recoveryInputs) > 0) {
-		previous := t.accepted
-		if previous == nil {
-			previous, err = recoveryContext(s)
-			if err != nil {
-				return fmt.Errorf("saving inputs for transcript recovery: %w", err)
-			}
+		previous, err := t.recoveryContext(s)
+		if err != nil {
+			return fmt.Errorf("saving inputs for transcript recovery: %w", err)
 		}
 		fallback = append(previous, t.recoveryInputs...)
 	}
@@ -281,6 +282,7 @@ func (t *transcript) persist(s session.Session, c config.Config, fallback []Item
 		return err
 	}
 	t.items, t.recoveryInputs, t.accepted = items, nil, nil
+	t.replayEnd = 0
 	t.hash, t.saved, t.bytes = hash, len(items), len(raw)
 	t.encoded = encoded
 	return nil
@@ -359,6 +361,11 @@ func (a *Agent) reloadEdit(when string) Item {
 		// and the tools have finished. The disk fallback can predate both.
 		a.accepted = model.Capture(a.Config, a.Session.Path, a.items)
 		a.recoveryInputs = nil // already included in the accepted prefix
+		// The primary may have been published before its recovery mirror.
+		// Match the entire journal at its recorded position, not just call IDs.
+		if end := a.replayEnd; end >= len(tail) && end <= k && fingerprint(next[end-len(tail):end]) == fingerprint(tail) {
+			tail = nil
+		}
 	}
 	a.items = append(next, tail...)
 	a.Session.State.Pending = true
