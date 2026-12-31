@@ -55,6 +55,7 @@ func renderMermaid(body string, width int) (grid string, required int) {
 	options := mermaid.Options{MaxWidth: width, TryAlternate: true}
 	for _, r := range body {
 		if r == '&' || r > '~' || r < ' ' && r != '\n' {
+			options.RejectCombiningMarks = true
 			options.LineWidth = func(line string) int { return ansi.StringWidth(strings.TrimRight(text(line), " ")) }
 			break
 		}

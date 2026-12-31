@@ -64,6 +64,8 @@ type Options struct {
 	MaxWidth int
 	// TryAlternate retries graphs on the other axis only if the authored layout is too wide.
 	TryAlternate bool
+	// RejectCombiningMarks declines graph labels with zero-width combining marks.
+	RejectCombiningMarks bool
 	// LineWidth optionally checks the final rows with the caller's terminal metrics.
 	LineWidth func(string) int
 }
