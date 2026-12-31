@@ -31,3 +31,14 @@ func TestHookTimeoutWithInheritedStdin(t *testing.T) {
 		t.Fatal("hook waited for a descendant to close stdin after timeout")
 	}
 }
+
+func TestHookInputIsNotAnErrorMessage(t *testing.T) {
+	dir := t.TempDir()
+	body := []byte("hook input\n")
+	if got := runHook(t.Context(), dir, "cat > received; exit 1", body, 5); got != "hook exited with status 1" {
+		t.Fatal(got)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "received")); err != nil || string(data) != string(body) {
+		t.Fatal(string(data), err)
+	}
+}
