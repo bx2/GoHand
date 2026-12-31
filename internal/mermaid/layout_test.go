@@ -278,6 +278,15 @@ func TestBTFlipsOrientation(t *testing.T) {
 	}
 }
 
+func TestBTKeepsNodeLabelLineOrder(t *testing.T) {
+	for _, label := range []string{`Do not\nretry`, "Do not automatically retry"} {
+		out := renderAt(t, "flowchart BT\nA["+label+"] --> B", 120).PlainLines
+		if lineContaining(t, out, "Do not") >= lineContaining(t, out, "retry") {
+			t.Errorf("BT label %q is out of order:\n%s", label, strings.Join(out, "\n"))
+		}
+	}
+}
+
 // Ports rl_flips_orientation (mermaid.rs:4047).
 func TestRLFlipsOrientation(t *testing.T) {
 	out := renderAt(t, "flowchart RL\n A[first] --> B[second] --> C[third]", 120).PlainLines
