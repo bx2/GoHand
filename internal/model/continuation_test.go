@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,6 +119,58 @@ func TestSocketContinuation(t *testing.T) {
 	r.Config.KeepReasoning = false
 	check(6, false)
 	check(7, false)
+}
+
+func TestSocketUnauthorizedRefreshesChatGPTToken(t *testing.T) {
+	srv := socketServer(t, func(n int, _ Item) Item {
+		if n == 1 {
+			return Item{"type": "error", "status": 401, "error": Item{"code": "authentication_error", "message": "expired"}}
+		}
+		return completed("retry", Assistant(config.Responses, "ok"))
+	})
+	cl, r := socketRequest(t, srv.URL)
+	refreshed := false
+	cl.Credentials = func(_ context.Context, _ config.Config, rejected string) (string, string, error) {
+		if rejected == "" {
+			return "first", "chatgpt", nil
+		}
+		if rejected != "first" || refreshed {
+			t.Fatal("unexpected token refresh")
+		}
+		refreshed = true
+		return "second", "chatgpt", nil
+	}
+	advance(t, cl, &r)
+	if !refreshed || cl.wsOff != nil {
+		t.Fatal("expected a WebSocket retry with refreshed credentials")
+	}
+}
+
+func TestSocketErrorStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status any
+		want   int
+	}{
+		{401, 401}, {503, 503}, {nil, 200}, {"401", 200}, {401.5, 200}, {399, 200}, {600, 200},
+	} {
+		srv := socketServer(t, func(_ int, _ Item) Item {
+			return Item{"type": "error", "status": tc.status, "error": Item{"code": "test_error"}}
+		})
+		cl, r := socketRequest(t, srv.URL)
+		_, err := cl.once(t.Context(), r, "")
+		var f *Failure
+		if !errors.As(err, &f) || f.Status != tc.want || f.Code != "test_error" {
+			t.Errorf("frame status %#v: want %d, got %#v", tc.status, tc.want, err)
+		}
+	}
+}
+
+func TestSSEErrorKeepsHTTPStatus(t *testing.T) {
+	_, err := decode(strings.NewReader(`data: {"type":"error","status":401,"error":{"code":"authentication_error"}}`), config.Responses, true, nil)
+	var f *Failure
+	if !errors.As(err, &f) || f.Status != 200 {
+		t.Fatalf("unexpected SSE failure: %#v", err)
+	}
 }
 
 func TestSocketRecovery(t *testing.T) {
