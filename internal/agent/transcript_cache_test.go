@@ -70,6 +70,27 @@ func TestTranscriptCacheLimit(t *testing.T) {
 	}
 }
 
+func blockRecoveryWrite(t *testing.T, s session.Session) func() {
+	t.Helper()
+	// Interrupt publication after transcript.json, before .last-good.json.
+	path := s.File(session.RecoveryFile)
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".old", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestTranscriptRecoveryWriteRetry(t *testing.T) {
 	s := session.Session{Path: t.TempDir()}
 	c := config.Config{Provider: config.Responses}
@@ -79,24 +100,12 @@ func TestTranscriptRecoveryWriteRetry(t *testing.T) {
 	}
 	s.State.Hash, s.State.Count = tr.hash, len(tr.items)
 	old := tr.encoded.full
-	// Interrupt publication after transcript.json, before .last-good.json.
-	path := s.File(session.RecoveryFile)
-	if err := os.Rename(path, path+".old"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path, 0700); err != nil {
-		t.Fatal(err)
-	}
+	restore := blockRecoveryWrite(t, s)
 	tr.items = append(tr.items, say("next"))
 	if err := tr.persist(s, c, nil); err == nil || tr.encoded.full != old || tr.hash != s.State.Hash {
 		t.Fatal("published a failed save", err)
 	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(path+".old", path); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	if restored, err := readTranscript(s); err != nil || restored.hash != s.State.Hash {
 		t.Fatal("restart lost the previous checkpoint", err)
 	}
