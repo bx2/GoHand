@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -58,19 +57,24 @@ func runHook(ctx context.Context, dir, command string, body []byte, timeout floa
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
 	cmd.Dir = dir
-	cmd.Stdin = bytes.NewReader(body)
-	// The hook can leave a notifier running. Don't wait for inherited pipes.
-	var streams []*os.File
-	for range 2 {
+	// A notifier may inherit any of the three streams. Use files so Wait
+	// never blocks copying to or from a pipe after the hook exits.
+	var streams [3]*os.File
+	for i := range streams {
 		f, err := os.CreateTemp("", "gohand-hook")
 		if err != nil {
 			return fmt.Sprintf("hook could not run (%s)", err)
 		}
-		_ = os.Remove(f.Name())
 		defer f.Close()
-		streams = append(streams, f)
+		if err := os.Remove(f.Name()); err != nil {
+			return fmt.Sprintf("hook could not run (%s)", err)
+		}
+		streams[i] = f
 	}
-	cmd.Stderr, cmd.Stdout = streams[0], streams[1]
+	if _, err := streams[0].WriteAt(body, 0); err != nil {
+		return fmt.Sprintf("hook could not run (%s)", err)
+	}
+	cmd.Stdin, cmd.Stderr, cmd.Stdout = streams[0], streams[1], streams[2]
 	err := cmd.Run()
 	if err == nil {
 		return ""
@@ -82,7 +86,7 @@ func runHook(ctx context.Context, dir, command string, body []byte, timeout floa
 	if !errors.As(err, &exit) {
 		return fmt.Sprintf("hook could not run (%s)", err)
 	}
-	for _, f := range streams {
+	for _, f := range streams[1:] {
 		b, _ := io.ReadAll(io.NewSectionReader(f, 0, 65536))
 		if text := strings.TrimSpace(string(b)); text != "" {
 			return obj.Clip(text, 1000)
