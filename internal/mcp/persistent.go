@@ -127,6 +127,7 @@ func Serve(ctx context.Context, name string, s Server) error {
 			c.Close()
 		}
 	}()
+	timeoutReply := Item{"error": "no answer from the server in time"}
 	last := time.Now()
 	for time.Since(last) < 5*time.Minute && ctx.Err() == nil {
 		ln.SetDeadline(time.Now().Add(time.Second))
@@ -162,14 +163,19 @@ func Serve(ctx context.Context, name string, s Server) error {
 			conn.Close()
 			return nil
 		}
-		if expires := req.Int("expires"); expires > 0 && int64(expires) < time.Now().UnixMilli() {
-			json.NewEncoder(conn).Encode(Item{"error": "no answer from the server in time"})
-			conn.Close()
-			continue
-		}
 		timeout := time.Duration(req.Number("timeout") * float64(time.Second))
 		if timeout <= 0 {
 			timeout = s.Timeout()
+		}
+		// Queueing and server initialization share the caller's deadline.
+		deadline := time.Now().Add(timeout)
+		if expires := int64(req.Int("expires")); expires > 0 && expires <= deadline.UnixMilli() {
+			deadline = time.UnixMilli(expires)
+		}
+		if !time.Now().Before(deadline) {
+			json.NewEncoder(conn).Encode(timeoutReply)
+			conn.Close()
+			continue
 		}
 		if ctx.Err() != nil || !connected(conn) {
 			conn.Close()
@@ -177,19 +183,23 @@ func Serve(ctx context.Context, name string, s Server) error {
 		}
 		// The initial socket deadline is for parsing, not long-running tools.
 		conn.SetDeadline(time.Time{})
-		run, cancel := context.WithCancel(ctx)
+		run, cancel := context.WithDeadline(ctx, deadline)
 		go cancelOnDisconnect(conn, cancel)
 		if c == nil {
 			c, err = Open(run, s, timeout)
 		}
 		var result Item
-		if err == nil && run.Err() == nil {
+		if err == nil && run.Err() == nil && time.Now().Before(deadline) {
 			c.timeout = timeout
 			result, err = execute(run, c, req)
 		}
 		abandoned := run.Err() != nil
+		expired := !time.Now().Before(deadline)
 		cancel()
-		if abandoned {
+		if abandoned || expired {
+			if expired {
+				json.NewEncoder(conn).Encode(timeoutReply)
+			}
 			conn.Close()
 			// An interrupted stdio exchange may have killed the child or
 			// left an unread response. Do not reuse it for another caller.
@@ -319,8 +329,12 @@ func Run(ctx context.Context, name string, s Server, timeout time.Duration, req 
 	defer stop()
 	// A timed-out waiting client must not leave a queued call to execute
 	// later. The same daemon serves one client at a time.
-	conn.SetDeadline(time.Now().Add(timeout + time.Second))
-	if err = json.NewEncoder(conn).Encode(req.With(Item{"timeout": timeout.Seconds(), "expires": time.Now().Add(timeout).UnixMilli()})); err != nil {
+	deadline := time.Now().Add(timeout)
+	if at, ok := ctx.Deadline(); ok && at.Before(deadline) {
+		deadline = at
+	}
+	conn.SetDeadline(deadline.Add(time.Second))
+	if err = json.NewEncoder(conn).Encode(req.With(Item{"timeout": timeout.Seconds(), "expires": deadline.UnixMilli()})); err != nil {
 		return nil, err
 	}
 	var result Item
