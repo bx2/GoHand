@@ -151,7 +151,7 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	// its initial task and environment even then, so a later message can
 	// resume it. The loop checks cancellation before calling the model.
 	if ctx.Err() != nil && (a.self == nil || turn.mailOnly) {
-		return Outcome{"interrupted", "interrupted by the user"}
+		return a.interruptTurn()
 	}
 	a.reload("between turns")
 	a.repair()
@@ -176,11 +176,8 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 	if a.team.lines {
 		a.clearView()
 	}
-	if a.self == nil && ctx.Err() != nil {
-		a.team.stopAll(false)
-	}
-	a.syncWorkers()
 	if ctx.Err() != nil {
+		result = a.interruptTurn()
 		a.items, _ = model.Pair(a.Config.Provider, a.items, "[interrupted by the user before this finished]")
 		if cut := strings.TrimSpace(a.partial.String()); cut != "" {
 			a.record("assistant", Item{"text": cut, "partial": true})
@@ -188,7 +185,8 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 		}
 		a.notes = append(a.notes, "[harness] the user interrupted your previous turn.")
 		a.record("interrupt", nil)
-		result = Outcome{"interrupted", "interrupted by the user"}
+	} else {
+		a.syncWorkers()
 	}
 	status := result.Status
 	if !turn.HeadlessTask && (result.OK() || status == "interrupted") {
@@ -212,4 +210,14 @@ func (a *Agent) submit(ctx context.Context, turn Turn) Outcome {
 		a.notify("finish", Item{"outcome": result.Status})
 	}
 	return result
+}
+
+// A root interrupt also joins work left running by earlier turns. Stopping
+// an individual worker must leave the rest of the team alone.
+func (a *Agent) interruptTurn() Outcome {
+	if a.self == nil {
+		a.team.stopAll(false)
+		a.syncWorkers()
+	}
+	return Outcome{"interrupted", "interrupted by the user"}
 }
