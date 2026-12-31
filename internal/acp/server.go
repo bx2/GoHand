@@ -157,6 +157,14 @@ func (s *server) dispatch(method string, id any, p item) item {
 	}
 }
 
+func sessionServers(value any, dir string, project bool) (provided, global mcp.Servers, err error) {
+	global, err = mcp.Load(dir, project)
+	if err == nil {
+		provided, err = mcp.EditorServers(value, dir, global)
+	}
+	return
+}
+
 func (s *server) open(p item, load bool) item {
 	dir := p.String("cwd")
 	sid := p.String("sessionId")
@@ -175,14 +183,7 @@ func (s *server) open(p item, load bool) item {
 		return invalid()
 	}
 	trusted, _ := config.Trust(settings, dir)
-	global, err := mcp.Load(dir, trusted)
-	if err != nil {
-		return invalid()
-	}
-	provided, err := mcp.EditorServers(p["mcpServers"], dir, global)
-	if err != nil {
-		return invalid()
-	}
+	var provided, global mcp.Servers
 	var sess session.Session
 	if load {
 		if !mcp.ValidName.MatchString(sid) {
@@ -193,6 +194,11 @@ func (s *server) open(p item, load bool) item {
 			return invalid()
 		}
 	} else {
+		// Reject invalid editor servers before creating a session on disk.
+		provided, global, err = sessionServers(p["mcpServers"], dir, trusted)
+		if err != nil {
+			return invalid()
+		}
 		cfg, err := config.New(dir, true, settings, s.flags)
 		if err != nil {
 			return invalid()
@@ -208,7 +214,19 @@ func (s *server) open(p item, load bool) item {
 	}
 	var result item
 	err = sess.WithWriter(func(fresh session.Session) error {
-		result = s.attach(fresh, dir, load, trusted, settings, provided, global)
+		cfg, err := fresh.Config()
+		if err != nil || fresh.Dir != dir || cfg.Dir != dir {
+			result = invalid()
+			return nil
+		}
+		cfg.Project = cfg.Project && trusted
+		if load {
+			provided, global, err = sessionServers(p["mcpServers"], dir, cfg.Project)
+			if err != nil {
+				return err
+			}
+		}
+		result = s.attach(fresh, cfg, load, settings, provided, global)
 		return nil
 	})
 	if errors.Is(err, files.ErrBusy) {
@@ -222,12 +240,7 @@ func (s *server) open(p item, load bool) item {
 
 // The reader owns the table and the writer lock protects the session on disk.
 // Keep the old conversation usable through every fallible step of a reload.
-func (s *server) attach(sess session.Session, dir string, load, trusted bool, settings item, provided, global mcp.Servers) item {
-	cfg, err := sess.Config()
-	if err != nil || sess.Dir != dir || cfg.Dir != dir {
-		return invalid()
-	}
-	cfg.Project = cfg.Project && trusted
+func (s *server) attach(sess session.Session, cfg config.Config, load bool, settings item, provided, global mcp.Servers) item {
 	old := s.sessions[sess.ID]
 	var previous *mcp.Broker
 	if old != nil {
