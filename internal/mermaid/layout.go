@@ -45,7 +45,9 @@ func renderGraph(g *graph, kind string, options Options, layout func(*graph, int
 		return art, ov
 	}
 	art, ov := attempt()
-	if options.TryAlternate && ov.reason == FallbackTooWide {
+	// An overwide layout can still have blocked labels. Try the other
+	// axis, but only advertise a width that would actually render.
+	if options.TryAlternate && ov.width > 0 {
 		if g.dir == dirDown || g.dir == dirUp {
 			g.dir = dirRight
 		} else {
@@ -56,8 +58,11 @@ func renderGraph(g *graph, kind string, options Options, layout func(*graph, int
 			art, ov = alt, other
 		}
 	}
-	if ov.reason != FallbackNone {
+	if ov.reason == FallbackTooWide {
 		return Art{RequiredWidth: ov.width}, ov.reason, true
+	}
+	if ov.reason != FallbackNone {
+		return Art{}, ov.reason, true
 	}
 	art.DiagramType = kind
 	return art, FallbackNone, true
@@ -101,6 +106,7 @@ type routePlan struct {
 	bandEnd  []int
 	edgeBus  []int
 	laneBase int
+	lanes    []trackSpan
 	edgeLane []int
 }
 
@@ -242,6 +248,9 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		return nil, oversize{reason: FallbackOversize}
 	}
 	if maxWidth > 0 && canvasW > maxWidth {
+		if !plan.canSuggestWidth(g, vertical) {
+			return nil, oversize{reason: FallbackUnsupported, width: canvasW}
+		}
 		return nil, oversize{reason: FallbackTooWide, width: canvasW}
 	}
 
@@ -292,23 +301,46 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 
 	// Return lanes can be shared. Place their labels after routing so a
 	// later edge cannot cross the text or hide part of a condition.
-	for i, e := range g.edges {
-		if e.label == "" || e.from == e.to || ranks[e.to] == ranks[e.from]+1 {
+	for _, span := range plan.lanes {
+		e := &g.edges[span.edge]
+		if e.label == "" {
 			continue
 		}
-		lane := plan.laneBase + plan.edgeLane[i]
-		w := min(e.labelWidth(), maxLabel)
+		lane := plan.laneBase + plan.edgeLane[span.edge]
+		label := e.fittedLabel()
+		w := stringWidth(label)
 		x, y := lane-w-1, pl[e.to].cy-1
 		if !vertical {
-			x, y = (pl[e.from].cx+pl[e.to].cx+1-w)/2, lane-1
+			x, y = (span.s+span.e+1-w)/2, lane-1
 		}
-		if !placeLabel(c, e.fittedLabel(), y, x) {
+		if !placeLabel(c, label, y, x) {
 			return nil, oversize{reason: FallbackUnsupported}
 		}
 	}
 
 	c.finalizeMask()
 	return c, oversize{}
+}
+
+// Check return labels without allocating an overwide canvas. Horizontal
+// labels must fit strictly between their legs. Overlapping spans may share
+// a lane or cross another label, which only routing can disambiguate.
+func (p routePlan) canSuggestWidth(g *graph, vertical bool) bool {
+	for _, span := range p.lanes {
+		e := &g.edges[span.edge]
+		if e.label == "" {
+			continue
+		}
+		if !vertical && stringWidth(e.fittedLabel()) >= span.e-span.s {
+			return false
+		}
+		for _, other := range p.lanes {
+			if span.edge != other.edge && span.s <= other.e && other.s <= span.e {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // busSpansTD collects forward-adjacent edges out of rank r that jog
@@ -506,6 +538,7 @@ func placeTD(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 		bandEnd:  bandEnd,
 		edgeBus:  edgeBus,
 		laneBase: laneBase,
+		lanes:    lanes,
 		edgeLane: edgeLane,
 	}
 }
@@ -603,6 +636,7 @@ func placeLR(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 		bandEnd:  bandEnd,
 		edgeBus:  edgeBus,
 		laneBase: laneBase,
+		lanes:    lanes,
 		edgeLane: edgeLane,
 	}
 }
