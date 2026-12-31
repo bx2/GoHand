@@ -28,6 +28,44 @@ func TestSlashCommandRecallWithoutEcho(t *testing.T) {
 	}
 }
 
+func TestRestoredPasteStaysLiteral(t *testing.T) {
+	for _, how := range []string{"reopen", "rewind"} {
+		t.Run(how, func(t *testing.T) {
+			u, requests := uploadSession(t)
+			body := "!printf literal" + strings.Repeat("\n", 20)
+			u.key(termui.Paste + body)
+			u.key(termui.Enter)
+			finishImageTurn(t, u)
+			if len(requests) != 1 {
+				t.Fatal("original paste did not reach the model")
+			}
+			<-requests
+			if how == "reopen" {
+				u.open(u.s, false, false)
+				u.key(termui.Up)
+			} else {
+				u.rewind()
+				u.key(termui.Enter)
+				u.key(termui.Enter)
+			}
+			u.key(termui.Enter)
+			finishImageTurn(t, u)
+			for _, e := range u.log {
+				if e["type"] == "shell" {
+					t.Fatalf("restored paste ran as a command: %q", e.String("output"))
+				}
+			}
+			if len(requests) != 1 {
+				t.Fatal("restored paste did not reach the model")
+			}
+			items := (<-requests).Objects("input")
+			if got := model.Text(items[len(items)-1]["content"]); !strings.Contains(got, body) {
+				t.Fatalf("lost pasted text: %q", got)
+			}
+		})
+	}
+}
+
 func TestPromptHistoryStaysInSession(t *testing.T) {
 	u := sessionApp(t, "http://127.0.0.1:1")
 	for _, msg := range []Item{
@@ -112,7 +150,7 @@ func TestRecallImageAfterReopen(t *testing.T) {
 				t.Fatal(err)
 			}
 			saved := model.SnapshotParts(u.s.Path, []Item{{"type": "input_image", "image_url": model.DataURL(shotA)}})
-			if err := u.s.Append("user", Item{"text": "old [Image #1]", "checkpoint": "old", "attachments": saved}); err != nil {
+			if err := u.s.Append("user", Item{"text": "/usage [Image #1]", "checkpoint": "old", "attachments": saved}); err != nil {
 				t.Fatal(err)
 			}
 			if how == "missing" {
@@ -134,7 +172,7 @@ func TestRecallImageAfterReopen(t *testing.T) {
 			default:
 				u.key(termui.Up)
 			}
-			if !strings.HasPrefix(u.editor.Text, "old ") {
+			if !strings.HasPrefix(u.editor.Text, " /usage ") {
 				t.Fatal(u.editor.Text)
 			}
 			images := u.compose(u.editor.Text).Images
