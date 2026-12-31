@@ -3,10 +3,13 @@ package acp
 import (
 	"net"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/mcp"
 )
 
@@ -103,11 +106,16 @@ func TestFailedReloadKeepsOpenSession(t *testing.T) {
 	}
 }
 
-func TestReloadDropsRevokedProjectTrust(t *testing.T) {
+func TestReloadRequiresSavedAndCurrentProjectTrust(t *testing.T) {
 	t.Setenv("GOHAND_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
-	if err := config.SetTrust(dir, true); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, ".gohand"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	servers := item{"project-only": item{"command": "not-started"}}
+	if err := files.WriteJSON(filepath.Join(dir, ".gohand", "mcp.json"), item{"mcpServers": servers}); err != nil {
 		t.Fatal(err)
 	}
 	s := &server{ctx: t.Context(), ready: true, send: func(item) {}, sessions: map[string]*conversation{}, flags: item{"auth": "none", "api_base": "http://127.0.0.1:1"}}
@@ -116,17 +124,27 @@ func TestReloadDropsRevokedProjectTrust(t *testing.T) {
 			c.close()
 		}
 	}()
-	p := item{"cwd": dir, "mcpServers": []any{}}
-	created := s.dispatch("session/new", 1, p)
-	id := created.Get("result").String("sessionId")
-	if s.sessions[id] == nil || !s.sessions[id].agent.Config.Project {
-		t.Fatal(created)
-	}
-	if err := config.SetTrust(dir, false); err != nil {
-		t.Fatal(err)
-	}
-	p["sessionId"] = id
-	if r := s.dispatch("session/load", 2, p); r.Get("error") != nil || s.sessions[id].agent.Config.Project {
-		t.Fatal("revoked trust retained on editor reload", r)
+	for _, tc := range []struct{ saved, current bool }{{true, false}, {false, true}, {true, true}} {
+		if err := config.SetTrust(dir, tc.saved); err != nil {
+			t.Fatal(err)
+		}
+		p := item{"cwd": dir, "mcpServers": []any{}}
+		created := s.dispatch("session/new", 1, p)
+		id := created.Get("result").String("sessionId")
+		if s.sessions[id] == nil || s.sessions[id].agent.Config.Project != tc.saved {
+			t.Fatal(created)
+		}
+		if err := config.SetTrust(dir, tc.current); err != nil {
+			t.Fatal(err)
+		}
+		p["sessionId"] = id
+		if r := s.dispatch("session/load", 2, p); r.Get("error") != nil {
+			t.Fatal(r)
+		}
+		c := s.sessions[id]
+		want := tc.saved && tc.current
+		if c.agent.Config.Project != want || strings.Contains(c.note, "project-only") != want {
+			t.Errorf("saved=%t current=%t: project=%t MCP note=%q", tc.saved, tc.current, c.agent.Config.Project, c.note)
+		}
 	}
 }
