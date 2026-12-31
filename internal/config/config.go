@@ -434,6 +434,9 @@ func (c *Config) SetModel(name string) error {
 	c.Window = c.Defaults.Int("context_window")
 	if c.Defaults["service_tier"] != nil {
 		c.Tier = c.Defaults.String("service_tier")
+	} else if c.speedOverride != "" {
+		// Older snapshots have only the saved top-level tier.
+		c.Tier = c.baseTier
 	}
 	if len(c.ModelOptions) > 0 {
 		// Sessions saved before these became per-model preferences have
@@ -465,7 +468,11 @@ func (c *Config) SetModel(name string) error {
 	if c.Accelerated() && !slices.Contains(c.Speeds(), c.Speed()) {
 		c.Tier = ""
 	}
-	c.ReapplySessionSpeed()
+	if c.speedOverride != "" {
+		// Save the destination's supported tier even if the override is unavailable.
+		c.baseTier = c.Tier
+		c.ReapplySessionSpeed()
+	}
 	c.Effort = Fit(c.Effort, c.Efforts())
 	return nil
 }
