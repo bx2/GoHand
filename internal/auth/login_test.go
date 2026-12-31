@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"gohand/internal/config"
+	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -101,6 +103,7 @@ func TestLoginRefreshLogout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("GOHAND_AUTH_BASE", server.URL+"/")
 	if token, kind, err := Token(ctx, cfg, "first"); err != nil || kind != "chatgpt" || token != "second" {
 		t.Fatal("refresh", err)
 	}
@@ -180,6 +183,50 @@ func TestLoginExchangeError(t *testing.T) {
 			}
 			if _, statErr := os.Stat(config.Path("auth.json")); !os.IsNotExist(statErr) {
 				t.Fatal("failed sign-in saved credentials", statErr)
+			}
+		})
+	}
+}
+
+type unexpectedIssuer struct{ t *testing.T }
+
+func (u unexpectedIssuer) RoundTrip(r *http.Request) (*http.Response, error) {
+	u.t.Errorf("unexpected %s to %s", r.Method, r.URL)
+	r.Body.Close()
+	if r.Method == "GET" {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"revocation_endpoint":"https://other.invalid/revoke"}`))}, nil
+	}
+	return &http.Response{StatusCode: 400, Body: http.NoBody}, nil
+}
+
+func TestRefreshAndLogoutRequireMatchingIssuer(t *testing.T) {
+	t.Setenv("GOHAND_AUTH_BASE", "https://other.invalid")
+	for _, issuer := range []string{"https://original.invalid", ""} {
+		t.Run("issuer="+issuer, func(t *testing.T) {
+			t.Setenv("GOHAND_HOME", t.TempDir())
+			old := client
+			client = &http.Client{Transport: unexpectedIssuer{t}}
+			defer func() { client = old }()
+			a := &Account{Issuer: issuer, Plan: true, Refresh: "refresh", Access: "expired"}
+			s := Store{Active: "me", Accounts: map[string]*Account{"me": a}}
+			if err := files.WriteJSON(config.Path("auth.json"), s); err != nil {
+				t.Fatal(err)
+			}
+			c, err := config.New(t.TempDir(), true, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if token, _, err := Token(t.Context(), c, ""); token != "" || err == nil || !strings.Contains(err.Error(), "issuer") {
+				t.Errorf("expected an issuer error, got %v", err)
+			}
+			if s, err := Read(); err != nil || !s.HasPlan() || s.Account().Refresh != a.Refresh {
+				t.Fatal("refresh changed the saved sign-in", err)
+			}
+			if revoked, err := Logout(t.Context()); err != nil || revoked {
+				t.Fatal("expected local sign-out only", err)
+			}
+			if s, err := Read(); err != nil || s.Account() != nil && (s.Account().Refresh != "" || s.Account().Access != "") {
+				t.Fatal("sign-out left local credentials", err)
 			}
 		})
 	}
