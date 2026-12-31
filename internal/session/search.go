@@ -21,7 +21,7 @@ import (
 
 const (
 	searchPageSize = 8
-	maxSavedHits   = 4096 // 128 KiB of positions on 64-bit systems
+	maxSavedHits   = 4096 // 160 KiB on 64-bit systems, plus completed job spans
 )
 
 type SearchPage struct {
@@ -29,10 +29,22 @@ type SearchPage struct {
 	Cursor  int     `json:"cursor,omitempty"`
 }
 
+type searchRow struct {
+	span
+	result *span // completed background output at a separate file position
+}
+
 type searchHit struct {
-	row        span
+	row        searchRow
 	start, end int
 }
+
+type searchJob struct {
+	before int // number of ordinary hits preceding the receipt
+	row    searchRow
+}
+
+type searchTurn struct{ hits, jobs int }
 
 type searchScan struct {
 	pattern    *regexp.Regexp
@@ -40,7 +52,9 @@ type searchScan struct {
 	event      searchEvent
 	cursor     int
 	hits       []searchHit
-	turns      []int // number of excerpts before each primary user prompt
+	turns      []searchTurn
+	jobs       []searchJob
+	pending    jobPairs[span]
 }
 
 // Keep at most one query's positions for older pages. Neither the events nor
@@ -68,7 +82,9 @@ func (m *searchMemo) older(f *os.File, end int64, query string, cursor int) []se
 		return nil
 	}
 	tail := make([]byte, n)
-	if _, err := f.ReadAt(tail, m.prefix.Offset); err != nil || mayContainJSON(tail, `"rewind"`) {
+	// Job completions can replace earlier receipts in the cached prefix.
+	if _, err := f.ReadAt(tail, m.prefix.Offset); err != nil ||
+		mayContainJSON(tail, `"rewind"`) || mayContainJSON(tail, `"job_result"`) {
 		return nil
 	}
 	return m.hits[:cursor]
@@ -135,6 +151,35 @@ func (q *searchScan) scan(f *os.File, x *historyIndex) error {
 		}
 		row.End = skip.End
 	}
+	return q.mergeJobs(f)
+}
+
+// A completion replaces the receipt, even across a turn boundary. Defer
+// only those rows, so a pending receipt never consumes the search cursor.
+func (q *searchScan) mergeJobs(f *os.File) error {
+	if len(q.jobs) == 0 {
+		return nil
+	}
+	hits := q.hits
+	q.hits = make([]searchHit, 0, len(hits))
+	start := 0
+	for _, job := range q.jobs {
+		q.hits = append(q.hits, hits[start:job.before]...)
+		start = job.before
+		if q.cursor > 0 && len(q.hits) >= q.cursor {
+			q.hits = q.hits[:q.cursor]
+			return nil
+		}
+		if err := q.event.read(f, job.row); err != nil {
+			return err
+		}
+		_, text := q.event.content()
+		q.match(job.row, text)
+	}
+	q.hits = append(q.hits, hits[start:]...)
+	if q.cursor > 0 && len(q.hits) > q.cursor {
+		q.hits = q.hits[:q.cursor]
+	}
 	return nil
 }
 
@@ -143,21 +188,58 @@ func (q *searchScan) scan(f *os.File, x *historyIndex) error {
 type searchEvent struct {
 	Fields Event        `json:",embed"`
 	Result searchOutput `json:"result,case:strict"`
+	buf    []byte
 }
 
 func (e *searchEvent) decode(line []byte, kind string) error {
 	clear(e.Fields)
 	e.Result = e.Result[:0]
-	if kind != "finish" && mayContainJSON(line, `"result"`) {
-		return json.Unmarshal(line, e)
-	}
 	// Direct map decoding avoids per-field reflection on ordinary messages.
-	if err := json.Unmarshal(line, &e.Fields); err != nil {
+	var dest any = &e.Fields
+	if kind != "finish" && mayContainJSON(line, `"result"`) {
+		dest = e
+	}
+	if err := json.Unmarshal(line, dest); err != nil {
 		return err
+	}
+	if (kind == "tool_result" || kind == "job_handoff") && e.Fields.String("job_id") != "" {
+		e.Fields["type"] = "tool_result"
 	}
 	if kind == "finish" {
 		e.Fields = e.Fields.Pick("type", "outcome", "timestamp", "summary")
 	}
+	return nil
+}
+
+func (e *searchEvent) read(f *os.File, row searchRow) error {
+	load := func(pos span) error {
+		n := int(pos.End - pos.Start)
+		e.buf = slices.Grow(e.buf[:0], n)[:n]
+		_, err := f.ReadAt(e.buf, pos.Start)
+		return err
+	}
+	if err := load(row.span); err != nil {
+		return err
+	}
+	var header struct{ Type string }
+	if err := json.Unmarshal(e.buf, &header); err != nil {
+		return err
+	}
+	if err := e.decode(e.buf, header.Type); err != nil || row.result == nil {
+		return err
+	}
+	// Keep the receipt's metadata and read only the completed output.
+	if err := load(*row.result); err != nil {
+		return err
+	}
+	var done struct {
+		Result searchOutput `json:"result,case:strict"`
+	}
+	done.Result = e.Result[:0]
+	if err := json.Unmarshal(e.buf, &done); err != nil {
+		return err
+	}
+	e.Result = done.Result
 	return nil
 }
 
@@ -176,9 +258,9 @@ func (out *searchOutput) UnmarshalJSON(b []byte) error {
 }
 
 func (q *searchScan) record(row span, line []byte) {
-	// A later rewind can still remove hits before the cursor.
+	// Rewinds and late completions can affect rows before the cursor.
 	full := q.cursor > 0 && len(q.hits) == q.cursor
-	if full && !mayContainJSON(line, `"rewind"`) {
+	if full && !mayContainJSON(line, `"rewind"`) && (len(q.pending) == 0 || !mayContainJSON(line, `"job_id"`)) {
 		return
 	}
 	var header timelineRecord
@@ -187,7 +269,10 @@ func (q *searchScan) record(row span, line []byte) {
 	}
 	if header.Type == "rewind" {
 		if i := header.Users; i >= 0 && i < len(q.turns) {
-			q.hits = q.hits[:q.turns[i]]
+			at := q.turns[i]
+			q.hits = q.hits[:at.hits]
+			q.jobs = q.jobs[:at.jobs]
+			q.pending.rewind(at.jobs)
 			q.turns = q.turns[:i]
 		}
 		return
@@ -199,21 +284,39 @@ func (q *searchScan) record(row span, line []byte) {
 		if header.Outcome == "interrupted" {
 			return
 		}
-	case "reminder_start", "user", "assistant", "reasoning", "tool_call", "tool_result", "context_edit", "interrupt", "compaction", "shell":
+	case "reminder_start", "user", "assistant", "reasoning", "tool_call", "tool_result", "job_handoff", "job_result",
+		"context_edit", "interrupt", "compaction", "shell":
 	default:
 		return
 	}
-	if full || q.event.decode(line, header.Type) != nil {
+	if q.event.decode(line, header.Type) != nil {
 		return
 	}
-	if header.Type == "user" && !header.Queued && !header.ContextOnly {
-		q.turns = append(q.turns, len(q.hits))
+	e := q.event.Fields
+	switch {
+	case header.Type == "job_result":
+		if e["type"] != "job_result" || e.String("job_id") == "" || len(q.event.Result) == 0 {
+			return
+		}
+	case (header.Type == "tool_result" || header.Type == "job_handoff") && e.String("job_id") != "":
+		q.jobs = append(q.jobs, searchJob{len(q.hits), searchRow{span: row}})
+	default:
+		if full {
+			return
+		}
+		if header.Type == "user" && !header.Queued && !header.ContextOnly {
+			q.turns = append(q.turns, searchTurn{len(q.hits), len(q.jobs)})
+		}
+		_, text := q.event.content()
+		q.match(searchRow{span: row}, text)
+		return
 	}
-	_, text := q.event.content()
-	q.match(row, text)
+	if j, ok := q.pending.pair(e, len(q.jobs)-1, row); ok {
+		q.jobs[j.pos].row.result = &j.result
+	}
 }
 
-func (q *searchScan) match(row span, text []byte) {
+func (q *searchScan) match(row searchRow, text []byte) {
 	fold := q.asciiQuery != nil && lowerASCII(text)
 	for from := 0; from < len(text); {
 		var start, end int
@@ -283,23 +386,13 @@ func (r searchEvent) content() (string, []byte) {
 
 func searchPage(f *os.File, hits []searchHit, query string) (SearchPage, error) {
 	page := SearchPage{Matches: []Event{}, Cursor: max(0, len(hits)-searchPageSize)}
-	var row span
-	var buf []byte
+	var row searchRow
 	var e searchEvent
 	var kind, text string
 	for _, hit := range hits[page.Cursor:] {
 		if row != hit.row {
 			row = hit.row
-			n := int(row.End - row.Start)
-			buf = slices.Grow(buf[:0], n)[:n]
-			if _, err := f.ReadAt(buf, row.Start); err != nil {
-				return SearchPage{}, err
-			}
-			var header struct{ Type string }
-			if err := json.Unmarshal(buf, &header); err != nil {
-				return SearchPage{}, err
-			}
-			if err := e.decode(buf, header.Type); err != nil {
+			if err := e.read(f, row); err != nil {
 				return SearchPage{}, err
 			}
 			var body []byte
