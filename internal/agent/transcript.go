@@ -73,12 +73,11 @@ func readTranscript(s session.Session) (transcript, error) {
 	items, err := parse(raw)
 	if err != nil || s.State.Hash != "" && hash != s.State.Hash {
 		// Compare an offline edit with the last known context, never with the history.
-		if good, readErr := readRecovery(s); readErr == nil {
-			return good, nil
+		good, readErr := readRecovery(s)
+		if readErr != nil && err != nil {
+			return transcript{}, fmt.Errorf("transcript.json: %w", err)
 		}
-	}
-	if err != nil {
-		return transcript{}, fmt.Errorf("transcript.json: %w", err)
+		return good, readErr
 	}
 	return transcript{items: items, saved: len(items), bytes: len(raw), hash: hash}, nil
 }
@@ -110,7 +109,7 @@ func (a *Agent) appendUser(parts []Item) {
 
 func recoveryContext(s session.Session) ([]Item, error) {
 	good, err := readRecovery(s)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && s.State.Hash == "" {
 		return []Item{}, nil // An edit can precede the very first prompt.
 	}
 	return good.items, err
@@ -254,7 +253,9 @@ func (t *transcript) persist(s session.Session, c config.Config, fallback []Item
 		return err
 	}
 	hash := sum(raw)
-	if fallback == nil && s.State.Pending && (t.accepted != nil || len(t.recoveryInputs) > 0) {
+	// The first checkpoint must make even an empty rollback context explicit:
+	// a manual trim can save a pending edit before any prompt arrives.
+	if fallback == nil && s.State.Pending && (s.State.Hash == "" || t.accepted != nil || len(t.recoveryInputs) > 0) {
 		previous := t.accepted
 		if previous == nil {
 			previous, err = recoveryContext(s)

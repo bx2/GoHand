@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -419,6 +420,103 @@ func TestPersistentSummary(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEditWithoutRecoveryFile(t *testing.T) {
+	const edit = `{"items":[{"type":"bad_edit"}]}`
+	writeEdit := func(path string) error { return files.Write(path, []byte(edit)) }
+
+	for _, setup := range []string{"first prompt", "trim and reopen", "retry initial context"} {
+		t.Run(setup, func(t *testing.T) {
+			a, requests := conversation(t, nil, nil, []Item{say("recovered")})
+			if err := a.Session.EditTranscript(writeEdit); err != nil {
+				t.Fatal(err)
+			}
+			switch setup {
+			case "retry initial context":
+				turn := Turn{Message: Message{Text: "first prompt"}, InitialContext: func() (string, error) {
+					return "", fmt.Errorf("initial context unavailable")
+				}}
+				if result := a.RunTurn(t.Context(), turn); result.OK() || !strings.Contains(result.Summary, "initial context unavailable") || len(*requests) != 0 {
+					t.Fatal(result, *requests)
+				}
+			case "trim and reopen":
+				if err := a.Trim(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				saved, err := session.Open(a.Session.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a, err = New(saved, a.Config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a.Terminal = true
+			}
+			submit(t, a, "first prompt")
+			if len(*requests) != 2 || !strings.Contains(obj.Compact((*requests)[0]["input"]), "bad_edit") {
+				t.Fatal("expected the edit to be tried and rejected")
+			}
+			if got := obj.Compact((*requests)[1]["input"]); strings.Contains(got, "bad_edit") || strings.Count(got, "first prompt") != 1 {
+				t.Fatal(got)
+			}
+		})
+	}
+
+	afterEdit := func(t *testing.T) (*Agent, *[]Item, []byte) {
+		t.Helper()
+		a, requests := conversation(t, nil, []Item{say("accepted")}, nil, []Item{say("retried")})
+		submit(t, a, "original instructions")
+		original, err := os.ReadFile(a.Session.File(session.TranscriptFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(a.Session.File(session.RecoveryFile)); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Session.EditTranscript(writeEdit); err != nil {
+			t.Fatal(err)
+		}
+		return a, requests, original
+	}
+
+	t.Run("retry after accepted turn", func(t *testing.T) {
+		a, requests, original := afterEdit(t)
+		for range 2 {
+			result := a.Submit(t.Context(), Message{Text: "next"}, false)
+			if result.Status != "error" || !strings.Contains(result.Summary, session.RecoveryFile) || len(*requests) != 1 {
+				t.Fatalf("result=%+v requests=%d last input=%s", result, len(*requests), obj.Compact((*requests)[len(*requests)-1]["input"]))
+			}
+			if files.Text(a.Session.File(session.TranscriptFile)) != edit || files.Exists(a.Session.File(session.RecoveryFile)) {
+				t.Fatal("overwrote or promoted the unverified edit")
+			}
+		}
+		if err := files.Write(a.Session.File(session.RecoveryFile), original); err != nil {
+			t.Fatal(err)
+		}
+		submit(t, a, "replacement")
+		if len(*requests) != 3 || !strings.Contains(obj.Compact((*requests)[2]["input"]), "original instructions") {
+			t.Fatal("retry did not use the restored baseline")
+		}
+	})
+
+	t.Run("reopen after accepted turn", func(t *testing.T) {
+		a, _, original := afterEdit(t)
+		saved, err := session.Open(a.Session.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := New(saved, a.Config); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected a missing baseline error, got %v", err)
+		}
+		if err := files.Write(saved.File(session.TranscriptFile), original); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := New(saved, a.Config); err != nil {
+			t.Fatalf("could not reopen the restored transcript: %v", err)
+		}
+	})
 }
 
 func TestRejectedEditKeepsNewUserInputs(t *testing.T) {
