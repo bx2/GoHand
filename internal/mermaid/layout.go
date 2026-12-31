@@ -387,18 +387,25 @@ func (p routePlan) canSuggestWidth(g *graph, vertical bool, pl []placed, branche
 			continue
 		}
 		w := labelCells(e.fittedLabel())
-		start := span.s
+		start, end := span.s, span.e
 		if vertical {
 			x, y := p.returnLabelPosition(span, pl, true, w)
 			if y == pl[e.from].cy || forwardEnd[y] >= x {
 				return false
 			}
-			start = min(start, y)
+			// Only the label row must be clear of other return paths and labels.
+			start, end = y, y
 		} else if w >= span.e-span.s {
 			return false
 		}
 		for _, other := range p.lanes {
-			if span.edge != other.edge && start <= other.e && other.s <= span.e {
+			if span.edge == other.edge {
+				continue
+			}
+			if start <= other.e && other.s <= end {
+				return false
+			}
+			if vertical && g.edges[other.edge].label != "" && pl[other.to].cy == pl[span.to].cy {
 				return false
 			}
 		}
