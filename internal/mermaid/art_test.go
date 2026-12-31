@@ -8,6 +8,7 @@
 package mermaid
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -105,18 +106,29 @@ func TestTrailingUnicodeSpaceParity(t *testing.T) {
 
 func BenchmarkRendererWork(b *testing.B) {
 	repeated := strings.Repeat("A;", 1<<19)
-	fanout := "graph TD\nA-->|" + strings.Repeat("\u0301", 32768) + strings.Repeat("x", 32) + "|B" + strings.Repeat("&B", 511)
+	label := strings.Repeat("x", 1<<16)
+	var fanout strings.Builder
+	fanout.WriteString("graph LR\nA-->|" + label + "|B1")
+	for i := 2; i < maxNodes; i++ {
+		fmt.Fprintf(&fanout, "&B%d", i)
+	}
+	// Repeated destinations leave no unique stem for each edge label.
+	ambiguous := "graph TD\nA-->|" + label + "|B" + strings.Repeat("&B", maxEdges-1)
 	for _, tc := range []struct {
 		name, src string
-		want      bool
+		want      FallbackReason
 	}{
-		{"unsupported", "bogus\n" + repeated, false}, {"repeated", "graph TD\n" + repeated, true}, {"fanout", fanout, true},
+		{"unsupported", "bogus\n" + repeated, FallbackUnsupported},
+		{"repeated", "graph TD\n" + repeated, FallbackNone},
+		{"fanout", fanout.String(), FallbackNone},
+		{"ambiguous-fanout", ambiguous, FallbackUnsupported},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, ok := Render(tc.src, Options{MaxWidth: 80}); ok != tc.want {
-					b.Fatal("unexpected render result")
+				art, ok := Render(tc.src, Options{MaxWidth: 80})
+				if ok != (tc.want == FallbackNone) || art.FallbackReason != tc.want {
+					b.Fatalf("ok=%t, fallback=%d, want fallback=%d", ok, art.FallbackReason, tc.want)
 				}
 			}
 		})
