@@ -488,7 +488,11 @@ func (s Session) fork() (branch Session, err error) {
 	if err != nil {
 		return branch, err
 	}
-	branch, err = Create(c, s.Interactive, files.Text(s.File("prompt.md")))
+	prompt, err := os.ReadFile(s.File("prompt.md"))
+	if err != nil {
+		return branch, err
+	}
+	branch, err = Create(c, s.Interactive, string(prompt))
 	if err != nil {
 		return branch, err
 	}
