@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -37,6 +38,49 @@ func TestSpeedModelChanges(t *testing.T) {
 	c, err = New(t.TempDir(), true, obj.Object{"service_tier": "ultrafast"}, obj.Object{"provider": "openrouter"})
 	if err != nil || len(c.Speeds()) > 0 || c.Tier != "" || c.SetSpeed("fast") == nil {
 		t.Fatal("speed leaked to OpenRouter", c.Tier, err)
+	}
+}
+
+func TestModelSwitchResumesDestinationTierWithoutStartupSpeed(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	for _, tc := range []struct{ speed, source, destination, live, resumed string }{
+		{"standard", "priority", "default", "default", "default"},
+		{"fast", "default", "priority", "fast", "priority"},
+		{"ultrafast", "default", "priority", "priority", "priority"},
+		{"standard", "priority", "ultrafast", "default", ""},
+	} {
+		settings := obj.Object{"auth": "api_key", "model_options": obj.Object{
+			DefaultModel:    obj.Object{"service_tier": tc.source},
+			PersistentModel: obj.Object{"service_tier": tc.destination},
+		}}
+		c, err := New(t.TempDir(), true, settings, obj.Object{"speed": tc.speed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SetModel(PersistentModel); err != nil {
+			t.Fatal(err)
+		}
+		if err := files.WriteJSON(Path("session.json"), c.SaveView()); err != nil {
+			t.Fatal(err)
+		}
+		next, err := Read(Path("session.json"))
+		if err != nil || c.Tier != tc.live || next.Tier != tc.resumed {
+			t.Errorf("speed=%s %s -> %s: live=%q resumed=%q, want %q and %q; err=%v", tc.speed, tc.source, tc.destination, c.Tier, next.Tier, tc.live, tc.resumed, err)
+		}
+	}
+}
+
+func TestStartupSpeedDoesNotBecomeLegacySessionDefault(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	c := Config{Provider: Responses, Model: DefaultModel, Tier: "default"}
+	if err := c.OverrideSpeed("fast"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetModel(PersistentModel); err != nil {
+		t.Fatal(err)
+	}
+	if saved := c.SaveView(); c.Tier != "fast" || saved.Tier != "default" {
+		t.Fatalf("live=%q saved=%q", c.Tier, saved.Tier)
 	}
 }
 
