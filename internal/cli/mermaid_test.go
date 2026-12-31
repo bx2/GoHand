@@ -51,6 +51,7 @@ func TestMermaidRendererContract(t *testing.T) {
 	for _, source := range []string{
 		chain.String(),
 		"graph LR; A -->|pass| B --> C",
+		"graph TD\nA[répété] %% e\u0301",
 		"graph TD\nA -->|read| B\nA -->|write| B",
 		"flowchart RL\nA[Client application] <--> B[Backend server]",
 		"sequenceDiagram\nactor User\nUser->>A: hi\nNote over User,A: yes",
@@ -89,6 +90,8 @@ func TestMermaidSourceFallback(t *testing.T) {
 	for _, body := range []string{
 		"> ```mermaid\n> graph LR\n> A --> B\n```go\nnext\n```",
 		"```mermaid\nunknownDiagram\nexample\n```",
+		"```mermaid\ngraph TD\nA[re\u0301pe\u0301te\u0301]\n```",
+		"```mermaid\ngraph TD\nA -->|\"re&#769;pe&#769;te&#769;\"| B\n```",
 		"```mermaid\ngraph LR\nA --> B\n",
 		"```mermaid\nsequenceDiagram\nDev->>Agent: " + strings.Repeat("long ", 15) + "\n```",
 	} {
@@ -98,7 +101,7 @@ func TestMermaidSourceFallback(t *testing.T) {
 			want += "\nDiagram too wide (85 columns required,\n40 available)"
 		}
 		if got != want || strings.Contains(got, "┌") {
-			t.Fatalf("got %q, want source %q", got, want)
+			t.Errorf("got %q, want source %q", got, want)
 		}
 	}
 }

@@ -7,6 +7,8 @@
 
 package mermaid
 
+import "unicode"
+
 // shape selects a node's box glyph set (mermaid.rs:95). Diamond has no
 // diamond geometry: it draws with rounded corners exactly like Round
 // (mermaid.rs:2716).
@@ -113,6 +115,41 @@ type graph struct {
 
 func newGraph(d dir) *graph {
 	return &graph{index: make(map[string]int), curGroup: -1, dir: d}
+}
+
+// The canvas stores one rune per cell, so a nonspacing accent advances
+// the pen despite contributing no width to the measured label. Variation
+// selectors can instead widen the preceding glyph to fill both cells.
+func hasCombiningMarks(label string) bool {
+	for _, r := range label {
+		if unicode.IsMark(r) && charWidth(r) == 0 && !unicode.Is(unicode.Variation_Selector, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *graph) hasCombiningMarks() bool {
+	for _, n := range g.nodes {
+		if hasCombiningMarks(n.label) {
+			return true
+		}
+	}
+	for _, gr := range g.groups {
+		if hasCombiningMarks(gr.label) {
+			return true
+		}
+	}
+	for i, e := range g.edges {
+		// A fan-out stores consecutive edges with a single shared label.
+		if e.shared != nil && i > 0 && e.shared == g.edges[i-1].shared {
+			continue
+		}
+		if hasCombiningMarks(e.label) {
+			return true
+		}
+	}
+	return false
 }
 
 // nodeIndex returns the index for id, registering a new node when unknown

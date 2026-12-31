@@ -38,6 +38,9 @@ type oversize struct {
 // Opposite directions on the same axis only mirror the canvas, so one
 // more layout covers all possible widths. Never discard a fitting original.
 func renderGraph(g *graph, kind string, options Options, layout func(*graph, int) (Art, oversize)) (Art, FallbackReason, bool) {
+	if options.RejectCombiningMarks && g.hasCombiningMarks() {
+		return Art{}, FallbackUnsupported, true
+	}
 	attempt := func() (Art, oversize) {
 		art, ov := layout(g, options.layoutLimit())
 		if w := options.checkRows(art); w > 0 {
