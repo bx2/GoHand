@@ -247,6 +247,41 @@ func TestSearchPagesAfterChanges(t *testing.T) {
 	check("match new log")
 }
 
+func TestSearchCachedPageDoesNotRewriteIndex(t *testing.T) {
+	s, err := Open(newSession(t).Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range searchPageSize + 1 {
+		if err := s.Append("assistant", Event{"text": fmt.Sprintf("match %d", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := s.Search("match", 0)
+	if err != nil || first.Cursor != 1 {
+		t.Fatal(first, err)
+	}
+	before, err := os.Stat(s.File(indexFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The agent appends tool events without refreshing its session mid-turn.
+	if err := appendEvent(s.File(HistoryFile),
+		s.record("tool_result", Event{"name": "session_search", "result": obj.Compact(first)}),
+		s.record("tool_call", Event{"name": "session_search", "args": Event{"query": "match", "cursor": first.Cursor}}),
+	); err != nil {
+		t.Fatal(err)
+	}
+	older, err := s.Search("match", first.Cursor)
+	if err != nil || len(older.Matches) != 1 || older.Matches[0].String("text") != "match 0" {
+		t.Fatal(older, err)
+	}
+	after, err := os.Stat(s.File(indexFile))
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("cached search page replaced the history index", err)
+	}
+}
+
 func TestSearchConcurrentPages(t *testing.T) {
 	var readers sync.WaitGroup
 	for _, label := range []string{"first", "second"} {

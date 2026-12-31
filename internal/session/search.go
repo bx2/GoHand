@@ -49,22 +49,18 @@ var lastSearch atomic.Pointer[searchMemo]
 
 type searchMemo struct {
 	query  string
-	prefix historyIndex
+	prefix historyPrefix
 	hits   []searchHit
 }
 
-func (m *searchMemo) older(f *os.File, end int64, query string, cursor int) []searchHit {
+func (m *searchMemo) older(f *os.File, info os.FileInfo, query string, cursor int) []searchHit {
 	if m == nil || cursor <= 0 || cursor > len(m.hits) || query != m.query {
 		return nil
 	}
 	// Tool calls and their results are normally appended between pages.
 	// Rescan if the prefix changed or a rewind could have replaced any hits.
-	n := end - m.prefix.Offset
-	if n < 0 || n > 64<<10 {
-		return nil
-	}
-	info, err := f.Stat()
-	if err != nil || !m.prefix.matches(f, info) {
+	n := info.Size() - m.prefix.Offset
+	if n < 0 || n > 64<<10 || !m.prefix.matches(f, info) {
 		return nil
 	}
 	tail := make([]byte, n)
@@ -92,12 +88,16 @@ func (s Session) Search(query string, cursor int) (SearchPage, error) {
 		return SearchPage{}, err
 	}
 	defer f.Close()
-	x, err := s.indexFor(f)
+	info, err := historyStat(f)
 	if err != nil {
 		return SearchPage{}, err
 	}
-	if hits := lastSearch.Load().older(f, x.Offset, query, cursor); hits != nil {
+	if hits := lastSearch.Load().older(f, info, query, cursor); hits != nil {
 		return searchPage(f, hits, query)
+	}
+	x, err := s.indexAt(f, info)
+	if err != nil {
+		return SearchPage{}, err
 	}
 	q := searchScan{pattern: regexp.MustCompile("(?i)" + regexp.QuoteMeta(query)), cursor: cursor, asciiQuery: []byte(query)}
 	if !lowerASCII(q.asciiQuery) {
@@ -108,8 +108,7 @@ func (s Session) Search(query string, cursor int) (SearchPage, error) {
 	}
 	page, err := searchPage(f, q.hits, query)
 	if err == nil && cursor == 0 && len(q.hits) > searchPageSize && len(q.hits) <= maxSavedHits && x.Boundary != "" {
-		prefix := historyIndex{Device: x.Device, Inode: x.Inode, Offset: x.Offset, Modified: x.Modified, Boundary: x.Boundary}
-		lastSearch.Store(&searchMemo{strings.Clone(query), prefix, slices.Clone(q.hits)})
+		lastSearch.Store(&searchMemo{strings.Clone(query), x.historyPrefix, slices.Clone(q.hits)})
 	}
 	return page, err
 }
