@@ -275,6 +275,39 @@ func TestFanOutInChain(t *testing.T) {
 	}
 }
 
+func TestUndirectedChainKeepsMiddleNode(t *testing.T) {
+	for _, op := range []string{"---", "===", "-.-"} {
+		src := "graph TD\nA " + op + " B " + op + " C"
+		g := mustParseGraph(t, src)
+		if len(g.nodes) != 3 || len(g.edges) != 2 {
+			t.Errorf("%q: want three nodes and two links, got %+v", src, g)
+			continue
+		}
+		for i, e := range g.edges {
+			if e.from != i || e.to != i+1 || e.headFrom != headNone || e.headTo != headNone || e.label != "" {
+				t.Errorf("%q: unexpected link %d: %+v", src, i, e)
+			}
+		}
+	}
+}
+
+func TestFlowchartFallsBackOnPartialStatements(t *testing.T) {
+	for _, st := range []string{
+		"A[Ready]:::ok --> B[Done]",
+		"A --> B:::ok --> C",
+		"api-server --> db",
+		"A --> api-server",
+		"A -- try-again --> B",
+		"A --> B -->",
+		"A &",
+	} {
+		art := renderAt(t, "flowchart LR\n"+st, 80)
+		if art.FallbackReason != FallbackUnsupported {
+			t.Errorf("%q: want source fallback, got %v:\n%s", st, art.FallbackReason, strings.Join(art.PlainLines, "\n"))
+		}
+	}
+}
+
 // Ports fan_out_with_reversed_arrow (mermaid.rs:4750).
 func TestFanOutWithReversedArrow(t *testing.T) {
 	g := mustParseGraph(t, "graph TD\n A & B <-- C")
