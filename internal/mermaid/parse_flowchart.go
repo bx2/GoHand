@@ -104,8 +104,7 @@ func parseGraph(statements sourceStatements) *graph {
 		case "classdef", "class", "style", "linkstyle", "click", "direction":
 			continue
 		}
-		parseStatement(st, g)
-		if g.overCap {
+		if !parseStatement(st, g) {
 			return nil
 		}
 	}
@@ -138,27 +137,27 @@ func parseSubgraphDecl(rest string) (string, string) {
 
 // parseStatement parses one flowchart statement: a node group, then repeated
 // link + node group pairs, pushing the fan-out cross product of edges
-// (mermaid.rs:311). A statement failing node parse at position zero is
-// silently ignored — the only lenient path.
-func parseStatement(st string, g *graph) {
+// (mermaid.rs:311). Ignore an unrecognized first token, but once a node
+// starts, require the entire statement so no part of a chain disappears.
+func parseStatement(st string, g *graph) bool {
 	chars := []rune(st)
 	prev, i, ok := parseNodeGroup(chars, 0, g)
 	if !ok {
-		return
+		return len(chars) == 0 || !isIDChar(chars[0])
 	}
 	for {
 		i = skipSpaces(chars, i)
 		if i >= len(chars) {
-			break
+			return true
 		}
 		left, right, line, label, ni, ok := parseLink(chars, i)
 		if !ok {
-			break
+			return false
 		}
 		i = skipSpaces(chars, ni)
 		next, ni, ok := parseNodeGroup(chars, i, g)
 		if !ok {
-			break
+			return false
 		}
 		i = ni
 		// Fan-out duplicates the edge, not the work of measuring and fitting
@@ -170,8 +169,7 @@ func parseStatement(st string, g *graph) {
 		for _, f := range prev {
 			for _, t := range next {
 				if len(g.edges) >= maxEdges {
-					g.overCap = true
-					return
+					return false
 				}
 				// A reversed arrow (only the left end is an arrow) is stored
 				// as a forward edge with swapped endpoints (mermaid.rs:339).
@@ -354,7 +352,8 @@ func parseLink(chars []rune, start int) (left, right head, line lineKind, label 
 	for i < len(chars) && isLinkChar(chars[i]) {
 		i++
 	}
-	if i == opStart {
+	// A lone dash can belong to an ID (api-server), not a link.
+	if i-opStart < 2 {
 		return headNone, headNone, lineSolid, "", 0, false
 	}
 	op1 := string(chars[opStart:i])
@@ -386,7 +385,10 @@ func parseLink(chars []rune, start int) (left, right head, line lineKind, label 
 		return left, right, line, label, i, true
 	}
 
-	if right == headNone {
+	// Only the short forms open inline text. A complete link like ---
+	// must leave the following node for the next step of the chain.
+	prefix := strings.TrimPrefix(op1, "<")
+	if right == headNone && (prefix == "--" || prefix == "-." || prefix == "==") {
 		textStart := skipSpaces(chars, i)
 		j := textStart
 		for j < len(chars) && !isLinkChar(chars[j]) {
@@ -398,6 +400,9 @@ func parseLink(chars []rune, start int) (left, right head, line lineKind, label 
 			op2Start := j
 			for j < len(chars) && isLinkChar(chars[j]) {
 				j++
+			}
+			if j-op2Start < 2 {
+				return headNone, headNone, lineSolid, "", 0, false
 			}
 			op2 := string(chars[op2Start:j])
 			right = headNone
