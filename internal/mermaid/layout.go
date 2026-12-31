@@ -381,36 +381,54 @@ func (p routePlan) canSuggestWidth(g *graph, vertical bool, pl []placed, branche
 			}
 		}
 	}
+	type interval struct{ left, right int }
+	labels := make(map[int][]interval)
 	for _, span := range p.lanes {
 		e := &g.edges[span.edge]
 		if e.label == "" {
 			continue
 		}
 		w := labelCells(e.fittedLabel())
-		start, end := span.s, span.e
-		if vertical {
-			x, y := p.returnLabelPosition(span, pl, true, w)
-			if y == pl[e.from].cy || forwardEnd[y] >= x {
-				return false
-			}
-			// Only the label row must be clear of other return paths and labels.
-			start, end = y, y
-		} else if w >= span.e-span.s {
+		x, y := p.returnLabelPosition(span, pl, vertical, w)
+		right := x + w - 1
+		if x < 0 || y < 0 || right >= p.canvasW || vertical && forwardEnd[y] >= x {
 			return false
 		}
-		for _, other := range p.lanes {
-			if span.edge == other.edge {
+		if p.crossesReturn(vertical, y, x, right) {
+			return false
+		}
+		for _, other := range labels[y] {
+			if x <= other.right && other.left <= right {
+				return false
+			}
+		}
+		labels[y] = append(labels[y], interval{x, right})
+	}
+	return true
+}
+
+// Return labels lie outside the node area. Each route has a segment along
+// its lane and two arms back to the nodes at the ends of the span.
+func (p routePlan) crossesReturn(vertical bool, row, left, right int) bool {
+	for _, span := range p.lanes {
+		lane := p.laneBase + p.edgeLane[span.edge]
+		if vertical {
+			if row < span.s || row > span.e || lane < left {
 				continue
 			}
-			if start <= other.e && other.s <= end {
-				return false
+			if lane <= right || row == span.s || row == span.e {
+				return true
 			}
-			if vertical && g.edges[other.edge].label != "" && pl[other.to].cy == pl[span.to].cy {
-				return false
+		} else {
+			if right < span.s || left > span.e || lane < row {
+				continue
+			}
+			if lane == row || left <= span.s || right >= span.e {
+				return true
 			}
 		}
 	}
-	return true
+	return false
 }
 
 // busSpansTD collects forward-adjacent edges out of rank r that jog
