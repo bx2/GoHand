@@ -272,10 +272,8 @@ func TestSubagentInheritsModelAndEffort(t *testing.T) {
 }
 
 func TestSubagentSharedCost(t *testing.T) {
-	a, requests := conversation(t, nil, []Item{agentCall("spawn_agent", "spawn", Item{"task": "child"}), agentCall("wait_agent", "join", Item{})}, []Item{say("report")}, []Item{say("answer")})
-
-	limit := 0.002
-	a.Config.MaxCost = &limit
+	const limit = 0.002
+	a, requests := conversation(t, Item{"max_cost_usd": limit}, []Item{agentCall("spawn_agent", "spawn", Item{"task": "child"}), agentCall("wait_agent", "join", Item{})}, []Item{say("report")}, []Item{say("answer")})
 	a.Config.Pricing = Item{"input": 0.00001, "output": 0.00001}
 	out := a.Submit(t.Context(), Message{Text: "root"}, false)
 	if out.Status != "stopped_max_cost" || len(*requests) != 2 || a.Session.State.Cost < limit {

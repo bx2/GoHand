@@ -69,6 +69,11 @@ func (a *Agent) Reload(settings Item, block string) error {
 			return err
 		}
 		a.Config, a.Session, a.transcript, a.prompt = c, next.Session, next.transcript, next.prompt
+		// Running workers keep their own config. Publish only the shared
+		// limits, once the new session snapshot has committed.
+		a.team.mu.Lock()
+		a.team.maxCost, a.team.shell = c.MaxCost, c.Shell
+		a.team.mu.Unlock()
 		a.Estimate = a.tokens()
 		a.Client.Close()
 		return nil

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"gohand/internal/config"
 	"gohand/internal/files"
 	"gohand/internal/session"
 )
@@ -19,6 +20,7 @@ func (g *agentTeam) withWriter(write func(session.Session) error) error {
 		return err
 	}
 	g.writing = true
+	g.owner.Config.MaxCost, g.owner.Config.Shell = g.maxCost, g.shell
 	// Rewinding can restore the same transcript hash. Close admission before
 	// dropping the lock so no terminal message can wake a discarded worker.
 	rewound := fresh.State.RewindID != g.owner.Session.State.RewindID
@@ -38,7 +40,7 @@ func (g *agentTeam) withWriter(write func(session.Session) error) error {
 	return write(fresh)
 }
 
-// Validate the binding and refresh charges before admitting any work, even
+// Refresh the session policy and charges before admitting any work, even
 // when a terminal wakes a standby without starting a root turn. Caller holds mu.
 func (g *agentTeam) acquireWriter() (session.Session, error) {
 	if g.lease == nil {
@@ -48,14 +50,16 @@ func (g *agentTeam) acquireWriter() (session.Session, error) {
 		}
 		g.lease = lock
 	}
+	var saved config.Config
 	fresh, err := session.Open(g.root.Path)
 	if err == nil {
-		err = g.owner.checkBinding(fresh)
+		saved, err = g.owner.boundConfig(fresh)
 	}
 	if err != nil {
 		g.releaseIdle()
 		return session.Session{}, err
 	}
+	g.maxCost, g.shell = saved.MaxCost, saved.Shell
 	m := fresh.State
 	// A new session may have in-memory charges before its first checkpoint.
 	if fresh.Empty() && fresh.State.Hash == "" {

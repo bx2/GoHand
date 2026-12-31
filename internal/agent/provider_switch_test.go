@@ -78,7 +78,7 @@ func TestProviderSwitchRollback(t *testing.T) {
 				// Fail JSON encoding after the preceding files have been replaced.
 				bad := math.NaN()
 				if stage == "config" {
-					c.MaxCost = &bad
+					c.Budget = &bad
 				} else {
 					a.Session.State.Cost = bad
 				}
