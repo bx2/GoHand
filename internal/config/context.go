@@ -28,7 +28,7 @@ func output(dir, name string, args ...string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(b))
+	return strings.TrimSuffix(string(b), "\n")
 }
 
 func GitRoot(dir string) string {
