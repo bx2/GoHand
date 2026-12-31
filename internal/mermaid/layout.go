@@ -9,6 +9,7 @@ package mermaid
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -253,6 +254,10 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		case extras[i].compartments != nil:
 			drawClassBox(c, &pl[i], extras[i].compartments)
 		default:
+			if g.dir == dirUp {
+				// The final vertical flip should reverse ranks, not label lines.
+				slices.Reverse(wrapped[i])
+			}
 			drawBox(c, &pl[i], wrapped[i], g.nodes[i].shape)
 		}
 	}
