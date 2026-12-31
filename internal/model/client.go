@@ -133,6 +133,11 @@ func (cl *Client) post(ctx context.Context, r Request, endpoint string, headers 
 		return Result{}, cause
 	}
 	if err != nil {
+		// Once headers arrive, a reset interrupts the stream. It must not
+		// consume request retries or enter the wait-for-network loop.
+		if connectionFailure(err) {
+			return Result{}, io.ErrUnexpectedEOF
+		}
 		return Result{}, err
 	}
 	return r.digest(cl.Kind == "chatgpt", data), nil
