@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -115,5 +117,39 @@ func TestAutoScopeChangeRequiresReload(t *testing.T) {
 	check(plan)
 	if tok, _, err := Token(t.Context(), load(), ""); tok != "key" || err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTokenDeadlineWhileWaitingForAuthLock(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	c, err := config.New(t.TempDir(), true, nil, obj.Object{"auth": "chatgpt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := files.Lock(config.Path("auth.lock"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	// Release a stuck waiter so a regression doesn't hang the package.
+	release := time.AfterFunc(3*time.Second, func() { lock.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	_, _, err = Token(ctx, c, "")
+	if !release.Stop() {
+		t.Fatal("Token waited for the credential lock after its deadline")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected deadline exceeded, got %v", err)
+	}
+}
+
+func TestCanceledLoginDoesNotStartSignIn(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := Login(ctx, 0, false, func(string) { t.Error("opened a sign-in page") })
+	if !errors.Is(err, context.Canceled) || files.Exists(config.Path("host_id")) {
+		t.Fatal("canceled login should not register a host", err)
 	}
 }
