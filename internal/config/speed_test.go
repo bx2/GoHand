@@ -84,6 +84,26 @@ func TestStartupSpeedDoesNotBecomeLegacySessionDefault(t *testing.T) {
 	}
 }
 
+func TestLegacySessionTierSurvivesModelRoundTrip(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	for _, speed := range []string{"standard", "fast"} {
+		c := Config{Provider: Responses, Model: DefaultModel, Tier: "default", ModelOptions: obj.Object{
+			PersistentModel: obj.Object{"service_tier": "priority"},
+		}}
+		if err := c.OverrideSpeed(speed); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ model, tier string }{{PersistentModel, "priority"}, {DefaultModel, "default"}} {
+			if err := c.SetModel(tc.model); err != nil {
+				t.Fatal(err)
+			}
+			if saved := c.SaveView(); c.Speed() != speed || saved.Tier != tc.tier {
+				t.Errorf("%s: live speed=%q saved tier=%q, want %q and %q", tc.model, c.Speed(), saved.Tier, speed, tc.tier)
+			}
+		}
+	}
+}
+
 func TestSpeedPrices(t *testing.T) {
 	for _, tc := range []struct {
 		model, tier              string
