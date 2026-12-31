@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -185,6 +186,57 @@ func TestOverflowTrimsThenSummarizes(t *testing.T) {
 	}
 	if !slices.Equal(methods, []string{"trim", "summary"}) {
 		t.Fatalf("expected trim then summary records, got %v", methods)
+	}
+}
+
+func TestOverflowRetriesTrimmedInputOnceWhenSummaryFails(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		outputBytes, limit int
+		wantStatus         string
+		wantAttempts       int
+	}{
+		{"fits after trim", 8000, 4000, "replied", 2},
+		{"still too large", 8000, 1000, "context_full", 2},
+		{"nothing to trim", 1500, 1000, "context_full", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _ := conversation(t, Item{"max_turns": 3, "compaction": Item{"keep_recent_tokens": 1}})
+			defer a.Close()
+			a.items = []Item{
+				studyUser("check logs"), call("c", "cat logs"),
+				model.ToolResult(config.Responses, "c", strings.Repeat("x", tc.outputBytes)), say("checked"),
+			}
+			var inputs []string
+			summaries := 0
+			a.Client.HTTP.Transport = transport(func(req *http.Request) (*http.Response, error) {
+				defer req.Body.Close()
+				var body Item
+				if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+					return nil, err
+				}
+				code, reply := 400, `{"error":{"message":"summary unavailable"}}`
+				if len(body.Objects("tools")) == 0 {
+					summaries++
+				} else {
+					input := obj.Compact(body["input"])
+					inputs = append(inputs, input)
+					if len(input) > tc.limit {
+						reply = `{"error":{"code":"context_length_exceeded","message":"context length exceeded"}}`
+					} else {
+						code, reply = 200, obj.Compact(Item{"status": "completed", "output": []Item{say("done")}})
+					}
+				}
+				return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(reply))}, nil
+			})
+			out := a.Submit(t.Context(), Message{Text: "continue"}, false)
+			if out.Status != tc.wantStatus || len(inputs) != tc.wantAttempts || summaries != 1 {
+				t.Fatalf("got %s, attempts=%d, summaries=%d; want %s, attempts=%d, summaries=1", out.Status, len(inputs), summaries, tc.wantStatus, tc.wantAttempts)
+			}
+			if len(inputs) == 2 && (!strings.Contains(inputs[1], "more characters trimmed") || !strings.Contains(inputs[1], "continue")) {
+				t.Fatal("retry did not preserve the trimmed result and latest prompt")
+			}
+		})
 	}
 }
 

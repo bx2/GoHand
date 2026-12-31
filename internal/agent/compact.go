@@ -415,13 +415,16 @@ func (a *Agent) compact(ctx context.Context, reason string) bool {
 			reason = "fallback"
 		}
 	}
-	// Trimming is free and lossless beyond the retained ends. Only reach
-	// for the model when it cannot make enough room on its own.
-	if reason != "manual" {
-		if a.trimOlder(ctx, reason) && reason != "overflow" && a.tokens() <= limit {
-			return true
-		}
+	trimmed := reason != "manual" && a.trimOlder(ctx, reason)
+	if trimmed && reason != "overflow" && a.tokens() <= limit {
+		return true
 	}
+	// After an overflow only the provider can tell whether a trim alone
+	// is enough. Allow the retry even if summarizing fails.
+	return a.summarizeOlder(ctx, reason, keep) || trimmed
+}
+
+func (a *Agent) summarizeOlder(ctx context.Context, reason string, keep int) bool {
 	fail := func(msg string) bool { a.event("compaction_failed", Item{"error": msg}); return false }
 	p := prepare(a.items, keep)
 	if p == nil {
