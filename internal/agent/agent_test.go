@@ -421,6 +421,43 @@ func TestPersistentSummary(t *testing.T) {
 	}
 }
 
+func TestEditWithoutRecoveryFile(t *testing.T) {
+	const edit = `{"items":[{"type":"bad_edit"}]}`
+	writeEdit := func(path string) error { return files.Write(path, []byte(edit)) }
+
+	t.Run("before first prompt", func(t *testing.T) {
+		a, requests := conversation(t, nil, nil, []Item{say("recovered")})
+		if err := a.Session.EditTranscript(writeEdit); err != nil {
+			t.Fatal(err)
+		}
+		submit(t, a, "first prompt")
+		if len(*requests) != 2 || !strings.Contains(obj.Compact((*requests)[0]["input"]), "bad_edit") {
+			t.Fatal("expected the edit to be tried and rejected")
+		}
+		if got := obj.Compact((*requests)[1]["input"]); strings.Contains(got, "bad_edit") || strings.Count(got, "first prompt") != 1 {
+			t.Fatal(got)
+		}
+	})
+
+	t.Run("after accepted turn", func(t *testing.T) {
+		a, requests := conversation(t, nil, []Item{say("accepted")}, nil, []Item{say("retried")})
+		submit(t, a, "original instructions")
+		if err := os.Remove(a.Session.File(session.RecoveryFile)); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Session.EditTranscript(writeEdit); err != nil {
+			t.Fatal(err)
+		}
+		result := a.Submit(t.Context(), Message{Text: "next"}, false)
+		if result.Status != "error" || !strings.Contains(result.Summary, session.RecoveryFile) || len(*requests) != 1 {
+			t.Fatalf("result=%+v requests=%d last input=%s", result, len(*requests), obj.Compact((*requests)[len(*requests)-1]["input"]))
+		}
+		if got := files.Text(a.Session.File(session.TranscriptFile)); got != edit {
+			t.Fatalf("overwrote the edit: %s", got)
+		}
+	})
+}
+
 func TestRejectedEditKeepsNewUserInputs(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
