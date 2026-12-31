@@ -54,8 +54,7 @@ func (a *Agent) beginTools(acceptedEdit bool) error {
 		return a.issue
 	}
 	if acceptedEdit {
-		// An edit accepted on this request now replaces the previous fallback.
-		if err := files.WriteJSON(a.Session.File(session.RecoveryFile), Item{"items": a.items[:a.saved]}); err != nil {
+		if err := a.saveAcceptedInput(); err != nil {
 			return err
 		}
 	}

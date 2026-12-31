@@ -79,7 +79,7 @@ func (cl *Client) fallback(c config.Config, detail string) {
 	cl.Listen.emit("transport_fallback", Item{"message": "Falling back from WebSockets to HTTPS transport.", "detail": detail})
 }
 
-func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result, error) {
+func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (result Result, err error) {
 	ws := s.conn
 	s.previous = ""
 	var steered bool
@@ -102,6 +102,13 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 	if err := ws.WriteMessage(websocket.TextMessage, payload); err != nil {
 		return Result{}, errIdleDisconnect
 	}
+	// A successor can fail after its parent has completed. Keep the
+	// charges without returning any output from the abandoned exchange.
+	defer func() {
+		if err != nil && last != nil {
+			result.Earlier = append(earlier, responseUsage(last))
+		}
+	}()
 	stream := responseStream{listener: cl.Listen, websocket: true}
 	active := true
 	started := false
@@ -214,7 +221,7 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 			break
 		}
 	}
-	result := r.digest(cl.Kind == "chatgpt", last.With(Item{"output": output}))
+	result = r.digest(cl.Kind == "chatgpt", last.With(Item{"output": output}))
 	result.Steered = consumed
 	result.Earlier = earlier
 	// A queued steer may still have acknowledgments or an implicit
