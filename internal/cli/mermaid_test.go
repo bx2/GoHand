@@ -148,6 +148,32 @@ func TestMermaidTerminalWidth(t *testing.T) {
 	}
 }
 
+func TestMermaidWideSequenceSkipsDrawing(t *testing.T) {
+	body := "sequenceDiagram\nA->>B: " + strings.Repeat("x", 96) + "\n" + strings.Repeat("A->>B: y\n", 31)
+	layout := testing.AllocsPerRun(3, func() {
+		mermaid.Render(body, mermaid.Options{MaxWidth: 80, TryAlternate: true})
+	})
+	cli := testing.AllocsPerRun(3, func() {
+		if grid, required := renderMermaid(body, 80); grid != "" || required != 104 {
+			t.Fatalf("got %q, required %d", grid, required)
+		}
+	})
+	// Allow CLI overhead but not the cost of building and measuring every row.
+	if cli > 2*layout {
+		t.Fatalf("wide sequence: %.0f CLI allocations vs %.0f for layout alone", cli, layout)
+	}
+}
+
+func BenchmarkMermaidWideSequenceFallback(b *testing.B) {
+	body := "sequenceDiagram\nA->>B: " + strings.Repeat("x", 1300) + "\n" + strings.Repeat("A->>B: y\n", 511)
+	b.ReportAllocs()
+	for b.Loop() {
+		if grid, required := renderMermaid(body, 80); grid != "" || required != 1308 {
+			b.Fatalf("got %q, required %d", grid, required)
+		}
+	}
+}
+
 func BenchmarkMermaidFallback(b *testing.B) {
 	for _, n := range []int{1024, 2048, 4096} {
 		b.Run(fmt.Sprintf("%dKiB", 2*n/1024), func(b *testing.B) {
@@ -168,6 +194,8 @@ func TestMermaidResizeHint(t *testing.T) {
 		required int
 	}{
 		{"flowchart TD\nA[x\u3164\u3164x]", 8},
+		{"flowchart TD\nA[\"x&#x3164;&#x3164;x\"]", 8},
+		{"sequenceDiagram\nparticipant A as x\tx", 10},
 		{"flowchart LR; A[abc" + strings.Repeat("\u3164", 5) + "] --> B[longname]", 16},
 	} {
 		for w := 1; w <= tc.required; w++ {
