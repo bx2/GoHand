@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gohand/internal/files"
 	"gohand/internal/obj"
 )
 
@@ -37,6 +38,78 @@ func TestSpeedModelChanges(t *testing.T) {
 	c, err = New(t.TempDir(), true, obj.Object{"service_tier": "ultrafast"}, obj.Object{"provider": "openrouter"})
 	if err != nil || len(c.Speeds()) > 0 || c.Tier != "" || c.SetSpeed("fast") == nil {
 		t.Fatal("speed leaked to OpenRouter", c.Tier, err)
+	}
+}
+
+func resumedTier(t *testing.T, c Config) string {
+	t.Helper()
+	path := Path("session.json")
+	if err := files.WriteJSON(path, c.SaveView()); err != nil {
+		t.Fatal(err)
+	}
+	next, err := Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return next.Tier
+}
+
+func TestModelSwitchResumesDestinationTierWithoutStartupSpeed(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	for _, tc := range []struct{ speed, source, destination, live, resumed string }{
+		{"standard", "priority", "default", "default", "default"},
+		{"fast", "default", "priority", "fast", "priority"},
+		{"ultrafast", "default", "priority", "priority", "priority"},
+		{"standard", "priority", "ultrafast", "default", ""},
+	} {
+		settings := obj.Object{"auth": "api_key", "model_options": obj.Object{
+			DefaultModel:    obj.Object{"service_tier": tc.source},
+			PersistentModel: obj.Object{"service_tier": tc.destination},
+		}}
+		c, err := New(t.TempDir(), true, settings, obj.Object{"speed": tc.speed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SetModel(PersistentModel); err != nil {
+			t.Fatal(err)
+		}
+		if tier := resumedTier(t, c); c.Tier != tc.live || tier != tc.resumed {
+			t.Errorf("speed=%s %s -> %s: live=%q resumed=%q, want %q and %q", tc.speed, tc.source, tc.destination, c.Tier, tier, tc.live, tc.resumed)
+		}
+	}
+}
+
+func TestStartupSpeedDoesNotBecomeLegacySessionDefault(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	c := Config{Provider: Responses, Model: DefaultModel, Tier: "default"}
+	if err := c.OverrideSpeed("fast"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetModel(PersistentModel); err != nil {
+		t.Fatal(err)
+	}
+	if saved := c.SaveView(); c.Tier != "fast" || saved.Tier != "default" {
+		t.Fatalf("live=%q saved=%q", c.Tier, saved.Tier)
+	}
+}
+
+func TestLegacySessionTierSurvivesModelRoundTrip(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	for _, speed := range []string{"standard", "fast"} {
+		c := defaults()
+		c.Tier = "default"
+		c.ModelOptions = obj.Object{PersistentModel: obj.Object{"service_tier": "priority"}}
+		if err := c.OverrideSpeed(speed); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ model, tier string }{{PersistentModel, "priority"}, {DefaultModel, "default"}} {
+			if err := c.SetModel(tc.model); err != nil {
+				t.Fatal(err)
+			}
+			if tier := resumedTier(t, c); c.Speed() != speed || tier != tc.tier {
+				t.Errorf("%s: live speed=%q resumed tier=%q, want %q and %q", tc.model, c.Speed(), tier, speed, tc.tier)
+			}
+		}
 	}
 }
 
