@@ -290,6 +290,23 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		}
 	}
 
+	// Return lanes can be shared. Place their labels after routing so a
+	// later edge cannot cross the text or hide part of a condition.
+	for i, e := range g.edges {
+		if e.label == "" || e.from == e.to || ranks[e.to] == ranks[e.from]+1 {
+			continue
+		}
+		lane := plan.laneBase + plan.edgeLane[i]
+		w := min(e.labelWidth(), maxLabel)
+		x, y := lane-w-1, pl[e.to].cy-1
+		if !vertical {
+			x, y = (pl[e.from].cx+pl[e.to].cx+1-w)/2, lane-1
+		}
+		if !placeLabel(c, e.fittedLabel(), y, x) {
+			return nil, oversize{reason: FallbackUnsupported}
+		}
+	}
+
 	c.finalizeMask()
 	return c, oversize{}
 }
@@ -673,28 +690,23 @@ func headGlyph(h head, arrow rune) rune {
 	}
 }
 
-// placeLabel writes an already fitted edge label, silently truncating
-// at the canvas edge or the first obstructed cell (mermaid.rs:2919).
-func placeLabel(c *canvas, label string, row, startX int) {
-	if row >= c.h {
-		return
+// placeLabel writes an already fitted label and reports whether the whole
+// label fit before the canvas edge or the first obstruction (mermaid.rs:2919).
+func placeLabel(c *canvas, label string, row, startX int) bool {
+	if !c.inBounds(startX, row) {
+		return false
 	}
 	x := startX
 	for _, ch := range label {
 		cw := max(charWidth(ch), 1)
 		if x+cw > c.w {
-			break
+			return false
 		}
-		blocked := false
 		for k := 0; k < cw; k++ {
 			i := c.idx(x+k, row)
-			if c.ch[i] != ' ' || c.mask[i] != 0 || c.occupied[i] {
-				blocked = true
-				break
+			if c.ch[i] != ' ' || c.mask[i] != 0 || c.occupied[i] || c.cls[i] == clsEdgeLabel {
+				return false
 			}
-		}
-		if blocked {
-			break
 		}
 		c.set(x, row, ch, clsEdgeLabel)
 		for k := 1; k < cw; k++ {
@@ -702,6 +714,7 @@ func placeLabel(c *canvas, label string, row, startX int) {
 		}
 		x += cw
 	}
+	return true
 }
 
 // trackSpan is one bus/lane occupancy interval: cross-axis span [s, e],

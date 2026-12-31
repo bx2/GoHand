@@ -162,7 +162,7 @@ func parseStatement(st string, g *graph) {
 		}
 		i = ni
 		// Fan-out duplicates the edge, not the work of measuring and fitting
-		// its label. Placement still uses the original (unclipped) width.
+		// its label.
 		var shared *sharedLabel
 		if label != "" && (len(prev) > 1 || len(next) > 1) {
 			shared = &sharedLabel{width: stringWidth(label), text: fitLabel(label, maxLabel)}
