@@ -298,6 +298,7 @@ func TestBackEdgeResizeHintsAreUsable(t *testing.T) {
 		{"flowchart LR; " + blocked, false, false},
 		{"flowchart LR; " + blocked, true, false},
 		{"flowchart TD; " + blocked, true, true},
+		{"flowchart TD; A[abcdefghijkl] --> B --> C; C -->|retry| A; C --> B", false, true},
 		{"flowchart TD; A[図表の配置例] --> B; B -->|retry| A", false, true},
 		{"flowchart TD; A[" + strings.Repeat("\u0644\u0627", 18) + "] --> B; B --> A", false, true},
 		{"flowchart LR; A[alpha] --> B[bravo]; B -->|retry| A", false, true},
