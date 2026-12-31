@@ -341,11 +341,16 @@ func TestResizeAccountsForReturnLabelRow(t *testing.T) {
 }
 
 func TestReturnLabelResizeUsesDrawnCells(t *testing.T) {
-	src := "flowchart LR; A --> B; B -->|1234567\u0644\u0627| A"
-	art, _ := Render(src, Options{MaxWidth: 1})
-	if art.RequiredWidth > 0 {
-		if _, ok := Render(src, Options{MaxWidth: art.RequiredWidth}); !ok {
-			t.Fatalf("cannot render at suggested width %d", art.RequiredWidth)
+	const joined = "\u0644\u0627"
+	for _, src := range []string{
+		"flowchart LR; A --> B; B -->|1234567" + joined + "| A",
+		"flowchart TD; A[" + strings.Repeat(joined, 6) + "\\nx] --> B; B -->|retry| A",
+	} {
+		art, _ := Render(src, Options{MaxWidth: 1})
+		if art.RequiredWidth > 0 {
+			if _, ok := Render(src, Options{MaxWidth: art.RequiredWidth}); !ok {
+				t.Errorf("%q cannot render at suggested width %d", src, art.RequiredWidth)
+			}
 		}
 	}
 }
