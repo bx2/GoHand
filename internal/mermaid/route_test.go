@@ -260,3 +260,29 @@ func TestSelfLoopLineKindGlyphs(t *testing.T) {
 		t.Errorf("thick loop glyphs:\n%s", thick)
 	}
 }
+
+func TestBackEdgeLabelsUseAvailableWidth(t *testing.T) {
+	for _, tc := range []struct{ dir, label string }{
+		{"LR", "on error"},
+		{"TD", "retry only when the server is ready"},
+	} {
+		out := plain(t, "flowchart "+tc.dir+"\nA --> B\nB -->|"+tc.label+"| A")
+		if want := fitLabel(tc.label, maxLabel); !strings.Contains(out, want) {
+			t.Errorf("%s: missing return label %q:\n%s", tc.dir, want, out)
+		}
+	}
+}
+
+func TestObstructedBackEdgeLabelsFallBack(t *testing.T) {
+	for _, src := range []string{
+		"flowchart LR\nA --> B\nB -->|retry only on timeout| A",
+		"flowchart RL\nA --> B --> C\nC -->|if ready| A\nB --> A",
+		"flowchart TD\nA --> B --> C\nC -->|retry| A\nB -->|stop| A",
+	} {
+		art := renderAt(t, src, 80)
+		if art.FallbackReason != FallbackUnsupported || art.RequiredWidth != 0 {
+			t.Errorf("%q: want source fallback without a resize hint, got reason %v, width %d:\n%s",
+				src, art.FallbackReason, art.RequiredWidth, strings.Join(art.PlainLines, "\n"))
+		}
+	}
+}
