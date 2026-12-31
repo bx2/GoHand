@@ -118,16 +118,27 @@ func Install(ctx context.Context, tag string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	return install(ctx, downloads+tag+"/", "gohand-"+runtime.GOOS+"-"+runtime.GOARCH, path)
-}
-
-func install(ctx context.Context, base, asset, path string) error {
 	original, err := os.Stat(path)
 	if err != nil {
 		return err
 	}
+	if runtime.GOOS == "linux" {
+		// The path from os.Executable can name a replacement, but /proc/self/exe
+		// still points to the inode this process is running.
+		running, err := os.Stat("/proc/self/exe")
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(original, running) {
+			return fmt.Errorf("%s changed since launch; restart GoHand before updating", path)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	return install(ctx, downloads+tag+"/", "gohand-"+runtime.GOOS+"-"+runtime.GOARCH, path, original)
+}
+
+func install(ctx context.Context, base, asset, path string, original os.FileInfo) error {
 	sums, err := get(ctx, base+"checksums.txt")
 	if err != nil {
 		return err

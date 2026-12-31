@@ -72,7 +72,11 @@ func TestInstall(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			err := install(t.Context(), server.URL+"/", "binary", path)
+			original, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = install(t.Context(), server.URL+"/", "binary", path, original)
 			if (err == nil) != (tc.want == "new") {
 				t.Fatalf("install: %v", err)
 			}
