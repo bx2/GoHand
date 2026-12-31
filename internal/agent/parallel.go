@@ -85,6 +85,9 @@ func (b *commandBatch) output(info Item) string {
 
 func (a *Agent) commands(ctx context.Context, jobs []bashJob, info Item, background, last bool) string {
 	c, s := a.Config, a.Session
+	a.team.mu.Lock()
+	c.Shell = a.team.shell
+	a.team.mu.Unlock()
 	if len(jobs) > 1 {
 		if c.OutputLimit == 0 {
 			c.OutputLimit = shell.DefaultOutputLimit

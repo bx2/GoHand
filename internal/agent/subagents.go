@@ -34,6 +34,8 @@ type agentTeam struct {
 	workers          session.WorkerUsage
 	cost             float64
 	known            bool
+	maxCost          *float64
+	shell            *config.ShellPolicy
 }
 
 type subagent struct {
@@ -59,7 +61,10 @@ type agentRun struct {
 
 func (a *Agent) initTeam() {
 	m := a.Session.State
-	a.team = &agentTeam{owner: a, root: a.Session, notify: a.notify, workers: m.Workers, cost: m.Cost, known: m.Known}
+	a.team = &agentTeam{
+		owner: a, root: a.Session, notify: a.notify, workers: m.Workers, cost: m.Cost, known: m.Known,
+		maxCost: a.Config.MaxCost, shell: a.Config.Shell,
+	}
 }
 
 func (g *agentTeam) setActive(active bool) {

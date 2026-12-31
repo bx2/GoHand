@@ -49,10 +49,10 @@ func (g *agentTeam) chargeRoot(cost float64, known bool) {
 	g.known = g.known && known
 }
 
-func (g *agentTeam) spent() (float64, bool) {
+func (g *agentTeam) spending() (float64, bool, *float64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.cost, g.known
+	return g.cost, g.known, g.maxCost
 }
 
 func (a *Agent) syncWorkers() {

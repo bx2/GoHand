@@ -134,7 +134,7 @@ func TestKeepWorkersOnRejectedChangesAndSameEndpoint(t *testing.T) {
 	}
 	c := a.Config
 	bad := math.NaN()
-	c.MaxCost = &bad
+	c.Budget = &bad
 	c.Provider = config.Chat
 	if err := a.SelectModel(c); err == nil {
 		t.Fatal("invalid config accepted")

@@ -146,12 +146,12 @@ func (a *Agent) account(u Item, purpose string) {
 
 func (a *Agent) costStop() string {
 	budget := a.Config.MaxCost
-	if budget == nil {
-		return ""
-	}
 	cost, known := a.Session.State.Cost, a.Session.State.Known
 	if a.team != nil {
-		cost, known = a.team.spent()
+		cost, known, budget = a.team.spending()
+	}
+	if budget == nil {
+		return ""
 	}
 	if !known {
 		return fmt.Sprintf("Cannot enforce max_cost_usd=%g: the session cost is unknown", *budget)

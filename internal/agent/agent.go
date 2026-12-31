@@ -316,27 +316,27 @@ func (a *Agent) withWriter(fn func() error) error {
 	return a.team.withWriter(write)
 }
 
-func (a *Agent) checkBinding(fresh session.Session) error {
+func (a *Agent) boundConfig(fresh session.Session) (config.Config, error) {
 	// Model and effort can be overridden on resume. The endpoint and
 	// native transcript format, however, belong to the saved session.
 	saved, err := fresh.Config()
 	if err != nil {
-		return err
+		return config.Config{}, err
 	}
 	if saved.Provider != a.Config.Provider || saved.Base != a.Config.Base {
-		return errors.New("the session provider changed; reopen the session before continuing")
+		return config.Config{}, errors.New("the session provider changed; reopen the session before continuing")
 	}
 	// A different terminal can replace the login for the next provider
 	// without moving this conversation. Never write back the stale binding.
 	if saved.Auth != a.Config.Auth || saved.KeyEnv != a.Config.KeyEnv || !maps.Equal(saved.ProviderAuth, a.Config.ProviderAuth) {
-		return errors.New("the session login changed; reopen the session before continuing")
+		return config.Config{}, errors.New("the session login changed; reopen the session before continuing")
 	}
-	return nil
+	return saved, nil
 }
 
 func (a *Agent) refresh(fresh session.Session) error {
 	if a.self != nil || a.team == nil {
-		if err := a.checkBinding(fresh); err != nil {
+		if _, err := a.boundConfig(fresh); err != nil {
 			return err
 		}
 	}
@@ -393,6 +393,9 @@ func (a *Agent) request() model.Request {
 }
 
 func (a *Agent) update(c config.Config, explicitModel bool) error {
+	// Model and login changes may have been prepared before another writer
+	// reloaded the session. Keep the policy read under this writer's lease.
+	c.MaxCost, c.Shell = a.Config.MaxCost, a.Config.Shell
 	if err := c.CheckScope(); err != nil {
 		return err
 	}

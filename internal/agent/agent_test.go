@@ -301,8 +301,7 @@ func TestSessionCostCeiling(t *testing.T) {
 		{"zero", 0, true, 0}, {"unknown", 10, false, 0}, {"exhausted", 1, true, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			a, req := conversation(t, nil)
-			a.Config.MaxCost = &tt.budget
+			a, req := conversation(t, Item{"max_cost_usd": tt.budget})
 			a.Session.State.Known = tt.known
 			a.Session.State.Cost = tt.cost
 			result := a.Submit(t.Context(), Message{Text: "don't spend"}, false)
@@ -314,9 +313,7 @@ func TestSessionCostCeiling(t *testing.T) {
 }
 
 func TestSessionCostBetweenSummaries(t *testing.T) {
-	a, req := conversation(t, Item{"compaction": Item{"keep_recent_tokens": 1}}, []Item{say("small")})
-	limit := 0.000001
-	a.Config.MaxCost = &limit
+	a, req := conversation(t, Item{"max_cost_usd": 0.000001, "compaction": Item{"keep_recent_tokens": 1}}, []Item{say("small")})
 	a.items = []Item{model.User(a.Config.Provider, []Item{model.Input(strings.Repeat("older ", 200))}), say("ok"), model.User(a.Config.Provider, []Item{model.Input("current")}), say(strings.Repeat("long ", 200))}
 	if a.compact(t.Context(), "manual") || len(*req) != 1 || a.costStop() == "" || len(a.items) != 4 {
 		t.Fatalf("requests: %d; state: %+v; items: %d", len(*req), a.Session.State, len(a.items))
@@ -502,7 +499,10 @@ func TestRewindDoesNotResetCostForAnotherWriter(t *testing.T) {
 		t.Fatalf("invalid fixture: before=%+v after=%+v", original, charged)
 	}
 	limit := charged.Cost
-	a.Config.MaxCost = &limit
+	other.Config.MaxCost = &limit
+	if err := other.Session.SaveConfig(other.Config); err != nil {
+		t.Fatal(err)
+	}
 	result := a.Submit(t.Context(), Message{Text: "must not spend"}, false)
 	if result.Status != "stopped_max_cost" || len(*req) != 2 || a.Session.State.Calls != 2 {
 		t.Fatalf("after rewind: status=%q requests=%d recorded calls=%d, cost=%g (limit %g)", result.Status, len(*req), a.Session.State.Calls, a.Session.State.Cost, limit)
