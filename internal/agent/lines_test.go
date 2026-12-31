@@ -131,10 +131,10 @@ func TestPrivateLineAccess(t *testing.T) {
 		if got := observer.agentTool(ctx, "list_agents", Item{}); strings.Contains(got, id) || strings.Contains(got, "private-question") {
 			t.Fatal(got)
 		}
-		if got := observer.stop(ctx, id); got != "stop_agent: unknown worker" {
+		if got, _ := observer.stopTool(ctx, Item{"id": id}); got != "stop_agent: unknown worker" {
 			t.Fatal(got)
 		}
-		if reports, err := observer.waitAgents(ctx, []any{id}); err == nil || reports != nil {
+		if reports, _, err := observer.waitAgents(ctx, []any{id}); err == nil || reports != nil {
 			t.Fatal(reports, err)
 		}
 	}
@@ -148,7 +148,7 @@ func TestPrivateLineAccess(t *testing.T) {
 		}
 	}
 	close(release)
-	reports, err := caller.waitAgents(ctx, []any{id})
+	reports, _, err := caller.waitAgents(ctx, []any{id})
 	if err != nil || len(reports) != 1 || reports[0]["result"] != "private-answer" {
 		t.Fatal(reports, err)
 	}
@@ -234,7 +234,7 @@ func TestPrivateLineChildCanMessageParent(t *testing.T) {
 		t.Fatal(ctx.Err(), root.Workers())
 	}
 	child := root.team.children[2].worker
-	if _, err := child.waitAgents(ctx, []any{id}); err == nil {
+	if _, _, err := child.waitAgents(ctx, []any{id}); err == nil {
 		t.Fatal("child gained access to private answer")
 	}
 }

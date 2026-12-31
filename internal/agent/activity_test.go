@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gohand/internal/model"
 	"gohand/internal/obj"
 	"gohand/internal/session"
 )
@@ -55,8 +56,8 @@ func TestActivityReceiptPaths(t *testing.T) {
 		a.MessageWorker(ctx, id, "secret-same")
 		a.Drain(ctx)
 		if i == 0 {
-			for range 2 {
-				if _, err := a.waitAgents(ctx, nil); err != nil {
+			for _, id := range []string{"wait", "again"} {
+				if err := a.tool(ctx, model.Call{ID: id, Name: "wait_agent", Args: Item{}}, 1, true); err != nil {
 					t.Fatal(err)
 				}
 			}
