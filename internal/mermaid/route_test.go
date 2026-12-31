@@ -334,10 +334,22 @@ func TestResizeAccountsForReturnLabelRow(t *testing.T) {
 	}
 }
 
+func TestReturnLabelResizeUsesDrawnCells(t *testing.T) {
+	src := "flowchart LR; A --> B; B -->|1234567\u0644\u0627| A"
+	art, _ := Render(src, Options{MaxWidth: 1})
+	if art.RequiredWidth > 0 {
+		if _, ok := Render(src, Options{MaxWidth: art.RequiredWidth}); !ok {
+			t.Fatalf("cannot render at suggested width %d", art.RequiredWidth)
+		}
+	}
+}
+
 func TestNarrowBackEdgeTriesFittingAlternate(t *testing.T) {
 	const src = "flowchart RL; A --> B --> C; C -->|if ready| A; B --> A"
-	art, ok := Render(src, Options{MaxWidth: 20, TryAlternate: true})
-	if !ok || !strings.Contains(strings.Join(art.PlainLines, "\n"), "if ready") {
-		t.Fatalf("expected the vertical route to fit: %+v", art)
+	for _, measure := range []func(string) int{nil, stringWidth} {
+		art, ok := Render(src, Options{MaxWidth: 20, TryAlternate: true, LineWidth: measure})
+		if !ok || !strings.Contains(strings.Join(art.PlainLines, "\n"), "if ready") {
+			t.Fatalf("expected the vertical route to fit, measured=%v: %+v", measure != nil, art)
+		}
 	}
 }
