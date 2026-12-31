@@ -105,6 +105,7 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 	a.notify("tool_start", data)
 	info := Item{"name": name, "id": call.ID}
 	var image Item
+	var acknowledge func()
 	if result == "" {
 		switch {
 		case name == "remind_self" && a.Terminal && a.self == nil:
@@ -115,6 +116,10 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 				a.silentEnd = true
 				result = "Ended check."
 			}
+		case name == "wait_agent":
+			result, acknowledge = a.waitTool(ctx, args)
+		case name == "stop_agent":
+			result, acknowledge = a.stopTool(ctx, args)
 		case name == "view_image":
 			image, result = a.viewImage(args)
 			if image != nil {
@@ -146,6 +151,10 @@ func (a *Agent) tool(ctx context.Context, call model.Call, k int, last bool) err
 		journal["state"] = session.State{Reminders: m.Reminders}
 	}
 	a.record("tool_result", journal)
+	// Keep reports in the inbox until their tool result is recoverable.
+	if acknowledge != nil && a.issue == nil {
+		acknowledge()
+	}
 	if name == "remind_self" && a.issue == nil {
 		a.notify("reminders", Item{"pending": m.Reminders})
 	}

@@ -36,21 +36,6 @@ func (a *Agent) agentTool(ctx context.Context, name string, args Item) string {
 			return "send_message: expected id and message"
 		}
 		return a.send(ctx, a.agentID(), args.String("id"), args.String("message"))
-	case "wait_agent":
-		ids, ok := args["ids"].([]any)
-		if len(args) > 0 && (len(args) != 1 || !ok || len(ids) == 0) {
-			return "wait_agent: expected ids, a nonempty array of agent IDs, or no arguments"
-		}
-		reports, err := a.waitAgents(ctx, ids)
-		if err != nil {
-			return "wait_agent: " + err.Error()
-		}
-		return obj.Compact(reports)
-	case "stop_agent":
-		if len(args) != 1 || args.String("id") == "" {
-			return "stop_agent: expected only id"
-		}
-		return a.stop(ctx, args.String("id"))
 	case "ask_agent":
 		if a.team.lines {
 			return a.askAgent(ctx, args)
@@ -151,13 +136,29 @@ func (a *Agent) send(ctx context.Context, from, id, message string) string {
 	return "Message queued for " + id
 }
 
-func (a *Agent) stop(ctx context.Context, id string) string {
+func (a *Agent) waitTool(ctx context.Context, args Item) (string, func()) {
+	ids, ok := args["ids"].([]any)
+	if len(args) > 0 && (len(args) != 1 || !ok || len(ids) == 0) {
+		return "wait_agent: expected ids, a nonempty array of agent IDs, or no arguments", nil
+	}
+	reports, completed, err := a.waitAgents(ctx, ids)
+	if err != nil {
+		return "wait_agent: " + err.Error(), nil
+	}
+	return obj.Compact(reports), func() { a.consumeReports(completed, "wait") }
+}
+
+func (a *Agent) stopTool(ctx context.Context, args Item) (string, func()) {
+	id := args.String("id")
+	if len(args) != 1 || id == "" {
+		return "stop_agent: expected only id", nil
+	}
 	g := a.team
 	g.mu.Lock()
 	j := g.find(id)
 	if j == nil || !j.visibleTo(a) {
 		g.mu.Unlock()
-		return "stop_agent: unknown worker"
+		return "stop_agent: unknown worker", nil
 	}
 	r := j.run
 	r.cancel()
@@ -167,14 +168,13 @@ func (a *Agent) stop(ctx context.Context, id string) string {
 		<-done
 	}
 	if a == j.worker {
-		return "Stopping"
+		return "Stopping", nil
 	}
 	select {
 	case <-r.done:
-		a.consumeReports([]*agentRun{r}, "stop")
-		return obj.Compact(r.report)
+		return obj.Compact(r.report), func() { a.consumeReports([]*agentRun{r}, "stop") }
 	case <-ctx.Done():
-		return "stop_agent: interrupted"
+		return "stop_agent: interrupted", nil
 	}
 }
 
@@ -204,7 +204,7 @@ func waitCycle(caller *agentRun, runs []*agentRun) bool {
 
 // Snapshot the selected runs, not just worker IDs. A peer can wake an idle
 // worker without changing the report returned to an earlier waiter.
-func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
+func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, []*agentRun, error) {
 	g := a.team
 	g.mu.Lock()
 	var selected []*subagent
@@ -220,7 +220,7 @@ func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
 			j := g.find(id)
 			if j == nil || !j.visibleTo(a) || j == a.self || slices.Contains(selected, j) {
 				g.mu.Unlock()
-				return nil, fmt.Errorf("invalid or duplicate worker %q", id)
+				return nil, nil, fmt.Errorf("invalid or duplicate worker %q", id)
 			}
 			selected = append(selected, j)
 		}
@@ -234,7 +234,7 @@ func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
 		caller := a.self.run
 		if waitCycle(caller, runs) {
 			g.mu.Unlock()
-			return nil, fmt.Errorf("waiting would create a cycle")
+			return nil, nil, fmt.Errorf("waiting would create a cycle")
 		}
 		caller.waiting = runs
 		defer func() {
@@ -266,8 +266,7 @@ func (a *Agent) waitAgents(ctx context.Context, ids []any) ([]Item, error) {
 			reports = append(reports, selected[i].info("running"))
 		}
 	}
-	a.consumeReports(completed, "wait")
-	return reports, nil
+	return reports, completed, nil
 }
 
 // Workers is a snapshot for the terminal. It never touches a running agent's

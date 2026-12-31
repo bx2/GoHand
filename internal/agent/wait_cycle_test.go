@@ -27,7 +27,7 @@ func TestWaitAgentCycle(t *testing.T) {
 		defer cancel()
 		wait := func(a *Agent, ids ...any) {
 			go func() {
-				if _, err := a.waitAgents(ctx, ids); err != nil {
+				if _, _, err := a.waitAgents(ctx, ids); err != nil {
 					t.Errorf("%s: %v", a.agentID(), err)
 				}
 			}()
@@ -36,7 +36,7 @@ func TestWaitAgentCycle(t *testing.T) {
 		wait(a)           // implicit child wait
 		wait(b, "d", "c") // include peers beyond the first blocked run
 		for _, id := range []string{"b", "a"} {
-			got := c.agentTool(ctx, "wait_agent", Item{"ids": []any{id}})
+			got, _ := c.waitTool(ctx, Item{"ids": []any{id}})
 			if !strings.Contains(got, "cycle") || ctx.Err() != nil {
 				t.Fatalf("expected immediate cycle error waiting on %s, got %s", id, got)
 			}
