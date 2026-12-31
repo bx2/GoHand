@@ -110,9 +110,9 @@ func randomString() string {
 	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
-func hostID() (string, error) {
+func hostID(ctx context.Context) (string, error) {
 	path := config.Path("host_id")
-	lock, err := files.Lock(config.Path("auth.lock"), true)
+	lock, err := lockAuth(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -157,7 +157,7 @@ func Login(ctx context.Context, port int, newAccount bool, open func(string)) (*
 	if err != nil {
 		return nil, err
 	}
-	host, err := hostID()
+	host, err := hostID(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -246,12 +246,12 @@ func Login(ctx context.Context, port int, newAccount bool, open func(string)) (*
 	if !a.Plan {
 		return nil, errors.New("ChatGPT plan usage was not granted. Run `gohand auth chatgpt` again and allow it, or use `gohand auth openai`.")
 	}
-	return a, update(func(s *Store) error { s.Active = a.Subject; s.Accounts[a.Subject] = a; return nil })
+	return a, update(ctx, func(s *Store) error { s.Active = a.Subject; s.Accounts[a.Subject] = a; return nil })
 }
 
 func Logout(ctx context.Context) (bool, error) {
 	ok := false
-	err := update(func(s *Store) error {
+	err := update(ctx, func(s *Store) error {
 		a := s.Account()
 		if a == nil || a.Refresh == "" {
 			ok = true

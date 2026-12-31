@@ -134,8 +134,27 @@ func Problem(c config.Config) error {
 	return nil
 }
 
-func update(edit func(*Store) error) error {
-	lock, err := files.Lock(config.Path("auth.lock"), true)
+// Only callers without cancellation can wait in a blocking file lock.
+func lockAuth(ctx context.Context) (*os.File, error) {
+	path := config.Path("auth.lock")
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		lock, err := files.Lock(path, ctx.Done() == nil)
+		if !errors.Is(err, files.ErrBusy) {
+			return lock, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+func update(ctx context.Context, edit func(*Store) error) error {
+	lock, err := lockAuth(ctx)
 	if err != nil {
 		return err
 	}
@@ -151,7 +170,7 @@ func update(edit func(*Store) error) error {
 }
 
 func SetKey(name, value string) error {
-	return update(func(s *Store) error {
+	return update(context.Background(), func(s *Store) error {
 		if value == "" {
 			delete(s.Keys, name)
 		} else {
@@ -235,7 +254,7 @@ func Token(ctx context.Context, c config.Config, rejected string) (token, kind s
 		return a.Access, kind, nil
 	}
 	var invalid error
-	err = update(func(s *Store) error {
+	err = update(ctx, func(s *Store) error {
 		a := s.Account()
 		if a == nil || a.Refresh == "" {
 			return errors.New("not signed in with ChatGPT; run `gohand auth chatgpt`")
