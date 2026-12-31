@@ -9,6 +9,7 @@ package mermaid
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -248,7 +249,7 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		return nil, oversize{reason: FallbackOversize}
 	}
 	if maxWidth > 0 && canvasW > maxWidth {
-		if !plan.canSuggestWidth(g, vertical, pl, branches) {
+		if !plan.canSuggestWidth(g, vertical, pl, branches, wrapped, extras) {
 			return nil, oversize{reason: FallbackUnsupported, width: canvasW}
 		}
 		return nil, oversize{reason: FallbackTooWide, width: canvasW}
@@ -326,6 +327,24 @@ func labelCells(label string) int {
 	return w
 }
 
+// Joined glyphs can spill beyond a box into the right-hand return lanes.
+func (extra nodeExtra) textOverflows(label string, lines []string, width int) bool {
+	if extra.frame != nil {
+		title := fitLabel(label, satSub(width, 4))
+		return labelCells(title) > stringWidth(title)
+	}
+	overflows := func(s string) bool { return labelCells(s) > stringWidth(s) }
+	if extra.compartments == nil {
+		return slices.ContainsFunc(lines, overflows)
+	}
+	for _, section := range extra.compartments {
+		if slices.ContainsFunc(section, overflows) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p routePlan) returnLabelPosition(span trackSpan, pl []placed, vertical bool, w int) (x, y int) {
 	lane := p.laneBase + p.edgeLane[span.edge]
 	if vertical {
@@ -337,16 +356,28 @@ func (p routePlan) returnLabelPosition(span trackSpan, pl []placed, vertical boo
 // Check return labels without allocating an overwide canvas. A vertical
 // return label sits one row above its target and can share that row with
 // a forward label on a neighboring node of a different height.
-func (p routePlan) canSuggestWidth(g *graph, vertical bool, pl []placed, branches branchPlan) bool {
-	if len(p.lanes) == 0 {
+func (p routePlan) canSuggestWidth(g *graph, vertical bool, pl []placed, branches branchPlan, wrapped [][]string, extras []nodeExtra) bool {
+	if !slices.ContainsFunc(p.lanes, func(s trackSpan) bool { return g.edges[s.edge].label != "" }) {
 		return true
 	}
 	forwardEnd := make(map[int]int)
 	if vertical {
+		for i, extra := range extras {
+			if extra.textOverflows(g.nodes[i].label, wrapped[i], pl[i].w) {
+				return false
+			}
+		}
 		for i, e := range g.edges {
+			if e.label == "" {
+				continue
+			}
 			to := pl[e.to]
-			if e.label != "" && !branches.source[i] && to.rank == pl[e.from].rank+1 {
-				forwardEnd[to.y-1] = max(forwardEnd[to.y-1], to.cx+labelCells(e.fittedLabel()))
+			w := labelCells(e.fittedLabel())
+			if w > min(e.labelWidth(), maxLabel) {
+				return false
+			}
+			if !branches.source[i] && to.rank == pl[e.from].rank+1 {
+				forwardEnd[to.y-1] = max(forwardEnd[to.y-1], to.cx+w)
 			}
 		}
 	}
@@ -359,7 +390,7 @@ func (p routePlan) canSuggestWidth(g *graph, vertical bool, pl []placed, branche
 		start := span.s
 		if vertical {
 			x, y := p.returnLabelPosition(span, pl, true, w)
-			if w > min(e.labelWidth(), maxLabel) || y == pl[e.from].cy || forwardEnd[y] >= x {
+			if y == pl[e.from].cy || forwardEnd[y] >= x {
 				return false
 			}
 			start = min(start, y)
