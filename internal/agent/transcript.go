@@ -223,12 +223,19 @@ func (prev transcriptEncoding) encode(items []Item, count int) ([]byte, transcri
 		out.WriteString(transcriptArrayEnd)
 	}
 	out.WriteString("\n}\n")
-	if len(items) > 0 && out.Cap() <= transcriptCacheLimit {
-		d.formatted = out.Bytes()[:out.Len()-len(transcriptArrayEnd+"\n}\n")]
+	raw := out.Bytes()
+	if len(items) > 0 && len(raw) <= transcriptCacheLimit {
+		// json.Indent can reserve more than the cache limit even when
+		// the formatted transcript fits. Release the spare capacity.
+		if cap(raw) > transcriptCacheLimit {
+			raw = make([]byte, out.Len())
+			copy(raw, out.Bytes())
+		}
+		d.formatted = raw[:len(raw)-len(transcriptArrayEnd+"\n}\n")]
 	} else {
 		d.dropFormatting()
 	}
-	return out.Bytes(), d, nil
+	return raw, d, nil
 }
 
 func (t *transcript) inputFingerprint() string {
