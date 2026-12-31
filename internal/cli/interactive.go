@@ -439,6 +439,10 @@ func (u *app) error(err error) {
 func (u *app) reloadHistory() {
 	u.selection = selection{}
 	u.log, u.history = u.s.VisibleWithPrompts()
+	// Saved prompts are model input, not the commands in live CLI history.
+	for i, prompt := range u.history {
+		u.history[i] = literalDraft(prompt)
+	}
 	u.topics = topicIndex{}
 	u.historyImages = make(map[int][]Item)
 	index := 0
