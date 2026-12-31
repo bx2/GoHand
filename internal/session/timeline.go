@@ -20,48 +20,66 @@ type Timeline struct {
 	prompts []string
 	visible []Event
 	keys    []eventKey
-	jobs    map[jobKey]pendingJob
+	jobs    jobPairs[Event]
 }
 
-// Only the rendered projection joins these events. A fast worker may
-// finish before its owner appends the receipt, even across live refreshes.
+// A fast worker may finish before its owner appends the receipt. Timeline
+// keeps the result event; search only needs its position in the log.
 type jobKey struct{ job, call string }
-type pendingJob struct {
-	pos    int
-	result Event
+type jobPairs[T any] map[jobKey]pendingJob[T]
+type pendingJob[T any] struct {
+	pos    int // receipt position, or -1 for a result awaiting its receipt
+	result T
+}
+
+func (jobs *jobPairs[T]) pair(event Event, pos int, result T) (pendingJob[T], bool) {
+	key := jobKey{event.String("job_id"), event.String("id")}
+	if *jobs == nil {
+		*jobs = make(jobPairs[T])
+	}
+	if event["type"] == "job_result" {
+		pos = -1
+	}
+	j, found := (*jobs)[key]
+	if !found || (j.pos < 0) == (pos < 0) {
+		(*jobs)[key] = pendingJob[T]{pos, result}
+		return j, false
+	}
+	delete(*jobs, key)
+	if pos < 0 {
+		j.result = result
+	} else {
+		j.pos = pos
+	}
+	return j, true
+}
+
+func (jobs jobPairs[T]) rewind(pos int) {
+	for key, j := range jobs {
+		if j.pos < 0 || j.pos >= pos {
+			delete(jobs, key)
+		}
+	}
 }
 
 func (t *Timeline) jobEvent(event Event, kept *int) {
-	key := jobKey{event.String("job_id"), event.String("id")}
-	if key.job == "" {
+	if event.String("job_id") == "" || event["type"] == "job_result" && event.String("result") == "" {
 		return
 	}
-	if t.jobs == nil {
-		t.jobs = make(map[jobKey]pendingJob)
+	j, paired := t.jobs.pair(event, len(t.visible), event)
+	if !paired {
+		return
 	}
-	pending, found := t.jobs[key]
-	if event["type"] == "job_result" {
-		if event.String("result") == "" {
-			return
-		}
-		if !found || pending.result != nil {
-			t.jobs[key] = pendingJob{result: event}
-			return
-		}
+	if j.pos < len(t.visible) {
 		if kept != nil {
-			*kept = min(*kept, pending.pos)
+			*kept = min(*kept, j.pos)
 		}
-		pending.result = event
-		event = t.visible[pending.pos]
-	} else if pending.result == nil {
-		t.jobs[key] = pendingJob{pos: len(t.visible)}
-		return
+		event = t.visible[j.pos]
 	}
-	delete(t.jobs, key)
-	event["completed_job_id"] = key.job
+	event["completed_job_id"] = event["job_id"]
 	delete(event, "job_id")
-	event["result"] = pending.result["result"]
-	if parts := pending.result["results"]; parts != nil {
+	event["result"] = j.result["result"]
+	if parts := j.result["results"]; parts != nil {
 		event["results"] = parts
 	}
 }
@@ -124,11 +142,7 @@ func (t *Timeline) replay(render bool, kept *int) func([]byte) {
 				t.keys = slices.Delete(t.keys, at.event, len(t.keys))
 				if render {
 					t.visible = slices.Delete(t.visible, at.event, len(t.visible))
-					for key, j := range t.jobs {
-						if j.result != nil || j.pos >= at.event {
-							delete(t.jobs, key)
-						}
-					}
+					t.jobs.rewind(at.event)
 				}
 			}
 			return

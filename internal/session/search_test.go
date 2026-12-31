@@ -50,6 +50,74 @@ func TestSearchCurrentBranch(t *testing.T) {
 	}
 }
 
+func TestSearchJobResultsAtReceiptPosition(t *testing.T) {
+	s := newSession(t)
+	if err := appendEvent(s.File(HistoryFile),
+		Event{"type": "tool_result", "id": "cmd", "job_id": "slow", "name": "bash", "turn": 1, "result": "hit pending"},
+		Event{"type": "job_result", "id": "other", "job_id": "slow", "result": "hit wrong call"},
+		Event{"type": "job_result", "id": "cmd", "job_id": "other", "result": "hit wrong job"},
+		Event{"type": "job_result", "id": "cmd", "job_id": "fast", "result": "hit fast"},
+		Event{"type": "assistant", "text": "hit middle"},
+		Event{"type": "job_handoff", "id": "cmd", "job_id": "fast", "name": "parallel", "turn": 2},
+		Event{"type": "job_result", "id": "cmd", "job_id": "slow", "turn": 3, "result": "HIT slow"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.Search("hit", 0)
+	want := []Event{
+		{"type": "tool_result", "name": "bash", "turn": 1, "text": "HIT slow"},
+		{"type": "assistant", "text": "hit middle"},
+		{"type": "tool_result", "name": "parallel", "turn": 2, "text": "hit fast"},
+	}
+	if err != nil || obj.Compact(page.Matches) != obj.Compact(want) {
+		t.Fatal(page, err)
+	}
+}
+
+func TestSearchRewindKeepsOnlySurvivingJobReceipts(t *testing.T) {
+	s := newSession(t)
+	if err := appendEvent(s.File(HistoryFile),
+		Event{"type": "user", "text": "first"},
+		Event{"type": "job_handoff", "id": "a", "job_id": "kept", "name": "bash"},
+		Event{"type": "user", "text": "second"},
+		Event{"type": "job_handoff", "id": "b", "job_id": "discarded"},
+		Event{"type": "job_result", "id": "c", "job_id": "early", "result": "hit discarded"},
+		Event{"type": "rewind", "users": 1},
+		Event{"type": "job_handoff", "id": "c", "job_id": "early"},
+		Event{"type": "job_result", "id": "b", "job_id": "discarded", "result": "hit orphan"},
+		Event{"type": "job_result", "id": "a", "job_id": "kept", "result": "hit kept"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.Search("hit", 0)
+	if err != nil || len(page.Matches) != 1 || page.Matches[0].String("text") != "hit kept" {
+		t.Fatal(page, err)
+	}
+}
+
+func TestSearchOlderPageAfterJobCompletion(t *testing.T) {
+	s := newSession(t)
+	if err := s.Append("tool_result", Event{"id": "cmd", "job_id": "j", "name": "bash", "result": "build pending"}); err != nil {
+		t.Fatal(err)
+	}
+	for range searchPageSize {
+		if err := s.Append("assistant", Event{"text": "build progress"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := s.Search("build", 0)
+	if err != nil || first.Cursor != 1 {
+		t.Fatal(first, err)
+	}
+	if err := s.Append("job_result", Event{"id": "cmd", "job_id": "j", "result": "build complete"}); err != nil {
+		t.Fatal(err)
+	}
+	older, err := s.Search("build", first.Cursor)
+	if err != nil || len(older.Matches) != 1 || older.Matches[0].String("text") != "build complete" {
+		t.Fatal(older, err)
+	}
+}
+
 func TestSearchPagesWithinLongOutput(t *testing.T) {
 	s := newSession(t)
 	var output strings.Builder
