@@ -91,7 +91,13 @@ func (cl *Client) exchange(r Request, s *socketSession, payload []byte) (Result,
 	var id string
 	out := make(chan Steer, 16)
 	cl.Steering.set(out)
-	defer cl.Steering.set(nil)
+	defer func() {
+		// Close forwarding before releasing the inbox, even on a transparent reconnect.
+		cl.Steering.set(nil)
+		if r.OnSteerFailed != nil {
+			r.OnSteerFailed(0)
+		}
+	}()
 	ws.SetWriteDeadline(time.Now().Add(idle(r.Config)))
 	if err := ws.WriteMessage(websocket.TextMessage, payload); err != nil {
 		return Result{}, errIdleDisconnect
