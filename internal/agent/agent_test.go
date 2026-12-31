@@ -426,13 +426,21 @@ func TestEditWithoutRecoveryFile(t *testing.T) {
 	const edit = `{"items":[{"type":"bad_edit"}]}`
 	writeEdit := func(path string) error { return files.Write(path, []byte(edit)) }
 
-	for _, trim := range []bool{false, true} {
-		t.Run(fmt.Sprintf("before first prompt, trim and reopen=%t", trim), func(t *testing.T) {
+	for _, setup := range []string{"first prompt", "trim and reopen", "retry initial context"} {
+		t.Run(setup, func(t *testing.T) {
 			a, requests := conversation(t, nil, nil, []Item{say("recovered")})
 			if err := a.Session.EditTranscript(writeEdit); err != nil {
 				t.Fatal(err)
 			}
-			if trim {
+			switch setup {
+			case "retry initial context":
+				turn := Turn{Message: Message{Text: "first prompt"}, InitialContext: func() (string, error) {
+					return "", fmt.Errorf("initial context unavailable")
+				}}
+				if result := a.RunTurn(t.Context(), turn); result.OK() || !strings.Contains(result.Summary, "initial context unavailable") || len(*requests) != 0 {
+					t.Fatal(result, *requests)
+				}
+			case "trim and reopen":
 				if err := a.Trim(t.Context()); err != nil {
 					t.Fatal(err)
 				}
