@@ -161,6 +161,8 @@ func SetKey(name, value string) error {
 	})
 }
 
+func (a *Account) matchesIssuer() bool { return a.Issuer != "" && a.Issuer == base() }
+
 func (a *Account) clear()      { a.Access = ""; a.Refresh = ""; a.IDToken = ""; a.Expires = 0 }
 func (a *Account) fresh() bool { return a.Access != "" && a.Expires > float64(time.Now().Unix()+300) }
 func (a *Account) apply(token tokenResponse) error {
@@ -244,7 +246,10 @@ func Token(ctx context.Context, c config.Config, rejected string) (token, kind s
 			token = a.Access
 			return nil
 		}
-		t, err := exchange(ctx, url.Values{"grant_type": {"refresh_token"}, "client_id": {a.ClientID}, "refresh_token": {a.Refresh}, "resource": {config.OpenAI}})
+		if !a.matchesIssuer() {
+			return errors.New("saved ChatGPT issuer does not match; check GOHAND_AUTH_BASE or run `gohand auth chatgpt --new-account`")
+		}
+		t, err := exchange(ctx, a.Issuer, url.Values{"grant_type": {"refresh_token"}, "client_id": {a.ClientID}, "refresh_token": {a.Refresh}, "resource": {config.OpenAI}})
 		if err != nil {
 			var oauth *oauthError
 			if errors.As(err, &oauth) && slices.Contains([]string{"invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"}, oauth.Code) {
