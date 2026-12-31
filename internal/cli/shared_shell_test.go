@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gohand/internal/files"
+	"gohand/internal/model"
 	"gohand/internal/session"
 	"gohand/internal/termui"
 )
@@ -103,5 +104,37 @@ func TestShellAndPromptSettleSeparately(t *testing.T) {
 				t.Fatalf("missing or duplicated shared output: %q", raw)
 			}
 		})
+	}
+}
+
+func TestFollowUpPreservesSharedShellOrder(t *testing.T) {
+	u, requests := uploadSession(t)
+	u.submit("!!printf private")
+	foreground := nextShellEvent(t, u)
+	share := func(label string) {
+		t.Helper()
+		u.submit("!printf 'shared-%s' " + label)
+		nextShellEvent(t, u).done()
+	}
+	share("before")
+	u.submit("first question")
+	share("between")
+	u.submit("second question")
+	share("after")
+	foreground.done()
+	finishImageTurn(t, u)
+
+	if len(requests) != 1 {
+		t.Fatalf("got %d requests, want one follow-up", len(requests))
+	}
+	inputs := (<-requests).Objects("input")
+	want := []string{"shared-before", "first question", "shared-between", "second question", "shared-after"}
+	if len(inputs) != len(want) {
+		t.Fatalf("got %d inputs, want %d", len(inputs), len(want))
+	}
+	for i, label := range want {
+		if got := model.Text(inputs[i]["content"]); !strings.Contains(got, label) {
+			t.Errorf("input %d: want %q, got %q", i, label, got)
+		}
 	}
 }
