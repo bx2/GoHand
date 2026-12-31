@@ -28,3 +28,24 @@ func TestResumeEnforcesUncheckpointedCost(t *testing.T) {
 		t.Fatalf("resume: %+v, requests: %d", result, len(*requests))
 	}
 }
+
+func TestResumePreservesRoundedModelCost(t *testing.T) {
+	a, _ := conversation(t, Item{"max_cost_usd": .000002})
+	defer a.Close()
+	if err := a.beginTurn(Turn{Message: Message{Text: "first"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, cost := range []float64{.000001, .0000005} {
+		a.account(Item{"input_tokens": 1, "output_tokens": 1, "cost_usd": cost}, "")
+	}
+	if a.costStop() == "" {
+		t.Fatal("expected to reach the live cost ceiling")
+	}
+	s, err := session.Open(a.Session.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.State.Cost != a.Session.State.Cost {
+		t.Fatalf("live cost %g, resumed cost %g", a.Session.State.Cost, s.State.Cost)
+	}
+}
