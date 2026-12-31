@@ -26,17 +26,45 @@ const (
 	OpenRouter = "https://openrouter.ai/api/v1"
 )
 
-func Home() string {
-	if path := os.Getenv("GOHAND_HOME"); path != "" {
-		return path
+func userHome() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".gohand")
+	if !filepath.IsAbs(home) {
+		return "", errors.New("HOME must be an absolute directory")
+	}
+	return home, nil
 }
 
-func Path(parts ...string) string { return filepath.Join(Home(), filepath.Join(parts...)) }
+func personalPath(parts ...string) (string, error) {
+	home := os.Getenv("GOHAND_HOME")
+	if home == "" {
+		dir, err := userHome()
+		if err != nil {
+			return "", fmt.Errorf("%w; set GOHAND_HOME to an absolute directory", err)
+		}
+		home = filepath.Join(dir, ".gohand")
+	} else if !filepath.IsAbs(home) {
+		return "", errors.New("GOHAND_HOME must be an absolute directory")
+	}
+	return filepath.Join(home, filepath.Join(parts...)), nil
+}
+
+func Home() string { return Path() }
+
+// Init validates the personal directory before command dispatch. Never fall
+// back to a relative path if the directory is unavailable.
+func Path(parts ...string) string {
+	path, _ := personalPath(parts...)
+	return path
+}
+
 func Init() error {
-	home := Home()
+	home, err := personalPath()
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return err
 	}

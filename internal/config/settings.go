@@ -164,7 +164,10 @@ func groupSettings(o, original obj.Object) {
 const MaxActors = 64
 
 func Load() (obj.Object, error) {
-	p := Path("config.json")
+	p, err := personalPath("config.json")
+	if err != nil {
+		return nil, err
+	}
 	s, err := files.Object(p)
 	if err != nil {
 		return nil, fmt.Errorf("%w. Fix it, or move the file away to start from the defaults.", err)
@@ -191,7 +194,11 @@ func Load() (obj.Object, error) {
 
 // Update edits the same flat view returned by Load under the settings lock.
 func Update(edit func(obj.Object) error) error {
-	return files.Update(Path("config.json"), func(o obj.Object) error {
+	p, err := personalPath("config.json")
+	if err != nil {
+		return err
+	}
+	return files.Update(p, func(o obj.Object) error {
 		original := maps.Clone(o)
 		if err := flattenSettings(o); err != nil {
 			return err
