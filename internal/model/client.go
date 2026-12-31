@@ -252,9 +252,12 @@ func (cl *Client) Do(ctx context.Context, r Request) (Result, error) {
 		}
 		token, kind, err := cl.Credentials(ctx, c, rejected)
 		cl.Kind = kind
-		rejected = ""
 		if err != nil {
 			return Result{}, err
+		}
+		if rejected != "" {
+			rejected = ""
+			cl.Listen.emit("retry", Item{"layer": "auth", "attempt": 1, "max_retries": 1, "wait_s": 0, "status": 401, "reason": "HTTP 401"})
 		}
 		// Set this once per task, not once per HTTP attempt. The caller
 		// persists it for subsequent tool turns and session recovery.
