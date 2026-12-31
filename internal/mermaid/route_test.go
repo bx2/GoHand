@@ -279,10 +279,45 @@ func TestObstructedBackEdgeLabelsFallBack(t *testing.T) {
 		"flowchart RL\nA --> B --> C\nC -->|if ready| A\nB --> A",
 		"flowchart TD\nA --> B --> C\nC -->|retry| A\nB -->|stop| A",
 	} {
-		art := renderAt(t, src, 80)
-		if art.FallbackReason != FallbackUnsupported || art.RequiredWidth != 0 {
-			t.Errorf("%q: want source fallback without a resize hint, got reason %v, width %d:\n%s",
-				src, art.FallbackReason, art.RequiredWidth, strings.Join(art.PlainLines, "\n"))
+		for _, width := range []int{1, 80} {
+			art := renderAt(t, src, width)
+			if art.FallbackReason != FallbackUnsupported || art.RequiredWidth != 0 {
+				t.Errorf("%q at %d: want source fallback without a resize hint, got reason %v, width %d:\n%s",
+					src, width, art.FallbackReason, art.RequiredWidth, strings.Join(art.PlainLines, "\n"))
+			}
 		}
+	}
+}
+
+func TestBackEdgeResizeHintsAreUsable(t *testing.T) {
+	const blocked = "A[alpha] --> B[bravo]; B -->|retry only on timeout| A"
+	for _, tc := range []struct {
+		src                 string
+		alternate, wantHint bool
+	}{
+		{"flowchart LR; " + blocked, false, false},
+		{"flowchart LR; " + blocked, true, false},
+		{"flowchart TD; " + blocked, true, true},
+		{"flowchart LR; A[alpha] --> B[bravo]; B -->|retry| A", false, true},
+	} {
+		opts := Options{MaxWidth: 20, TryAlternate: tc.alternate}
+		art, ok := Render(tc.src, opts)
+		if ok || (art.RequiredWidth > 0) != tc.wantHint {
+			t.Errorf("%q: rendered %v, suggested width %d, want hint %v", tc.src, ok, art.RequiredWidth, tc.wantHint)
+		}
+		if art.RequiredWidth > 0 {
+			opts.MaxWidth = art.RequiredWidth
+			if retry, ok := Render(tc.src, opts); !ok {
+				t.Errorf("%q: suggested width %d still falls back: %v", tc.src, opts.MaxWidth, retry.FallbackReason)
+			}
+		}
+	}
+}
+
+func TestNarrowBackEdgeTriesFittingAlternate(t *testing.T) {
+	const src = "flowchart RL; A --> B --> C; C -->|if ready| A; B --> A"
+	art, ok := Render(src, Options{MaxWidth: 20, TryAlternate: true})
+	if !ok || !strings.Contains(strings.Join(art.PlainLines, "\n"), "if ready") {
+		t.Fatalf("expected the vertical route to fit: %+v", art)
 	}
 }
