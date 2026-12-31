@@ -239,16 +239,18 @@ func readRange(r *bufio.Reader, f *os.File, start, end int64, fn func([]byte)) e
 // as the session metadata, not concurrent appends from a running writer.
 func (s Session) HasToolProgress() bool { return s.index != nil && s.index.ToolStart > 0 }
 
-func (s Session) ToolProgress(provider string) ([]Event, error) {
+// ToolProgress returns the journaled batch and its position in a transcript
+// published before the next checkpoint. A mid-turn edit can move the batch.
+func (s Session) ToolProgress(provider string) (tail []Event, start int, err error) {
 	if !s.HasToolProgress() {
-		return nil, nil
+		return nil, 0, nil
 	}
 	f, err := os.Open(s.File(HistoryFile))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer f.Close()
-	var tail []Event
+	start = s.State.Count
 	err = readRange(bufio.NewReaderSize(nil, 64<<10), f, s.index.ToolStart, s.index.Offset, func(line []byte) {
 		var e Event
 		if json.Unmarshal(line, &e) != nil {
@@ -257,14 +259,18 @@ func (s Session) ToolProgress(provider string) ([]Event, error) {
 		switch e.String("type") {
 		case "tool_batch":
 			tail = e.Objects("items")
+		case "context_edit":
+			if e.String("when") == "mid-turn" {
+				start = e.Int("after")
+			}
 		case "tool_result":
 			tail = append(tail, model.ImageToolResult(provider, e.String("id"), e.String("result"), e.Get("image")))
 		}
 	})
 	if err == nil && len(tail) == 0 {
-		return nil, fmt.Errorf("missing tool batch in session history")
+		return nil, 0, fmt.Errorf("missing tool batch in session history")
 	}
-	return tail, err
+	return tail, start, err
 }
 
 // Skip the diagnostic payloads without changing or copying an old log.

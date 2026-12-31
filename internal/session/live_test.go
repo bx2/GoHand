@@ -121,7 +121,7 @@ func TestJobResultOutsideModelRecovery(t *testing.T) {
 	if got := fresh.Visible(); len(got) != 3 || got[1]["type"] != "tool_result" || got[1]["result"] != "finished" {
 		t.Fatal(got)
 	}
-	if got, err := fresh.ToolProgress("openai-responses"); err != nil || len(got) != 1 {
+	if got, _, err := fresh.ToolProgress("openai-responses"); err != nil || len(got) != 1 {
 		t.Fatal(got, err)
 	}
 }
