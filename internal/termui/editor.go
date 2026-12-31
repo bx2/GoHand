@@ -320,6 +320,13 @@ func (e *Editor) VisitRetained(visit func(string)) bool {
 	}
 	e.dropped = false
 	visit(e.Text)
+	e.VisitHistory(visit)
+	return true
+}
+
+// VisitHistory includes text reachable by yank, undo or redo without
+// consuming the eviction notification used by VisitRetained.
+func (e *Editor) VisitHistory(visit func(string)) {
 	visit(e.cut)
 	for _, d := range e.undo {
 		visit(d.text)
@@ -327,5 +334,4 @@ func (e *Editor) VisitRetained(visit func(string)) bool {
 	for _, d := range e.redo {
 		visit(d.text)
 	}
-	return true
 }
