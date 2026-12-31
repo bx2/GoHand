@@ -727,11 +727,12 @@ func (u *app) observe(kind string, d Item) {
 		u.estimate = d.Int("tokens_after_est")
 		u.log = append(u.log, d.With(Item{"type": "context_edit"}))
 	case "retry":
-		u.replyBuffer.Reset()
-		u.live = ""
+		u.resetStreams()
 		u.activity = "Retrying · " + d.String("reason")
 		u.say(u.activity)
 	case "transport_fallback":
+		u.resetStreams()
+		u.activity = "Thinking"
 		u.say(d.String("message"))
 	case "steer_queued":
 		for i := range u.queued {
