@@ -110,7 +110,7 @@ func (a *Agent) appendUser(parts []Item) {
 
 func recoveryContext(s session.Session) ([]Item, error) {
 	good, err := readRecovery(s)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && s.State.Hash == "" {
 		return []Item{}, nil // An edit can precede the very first prompt.
 	}
 	return good.items, err
