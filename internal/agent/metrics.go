@@ -25,13 +25,16 @@ func (t *responseTimer) observe(kind string, d Item) {
 	}
 	switch kind {
 	case "attempt":
+		// The socket can close after completion but before response.created
+		// starts the successor's timer.
+		if d.Int("completed") > len(t.earlier) {
+			t.advance()
+		}
 		t.current = session.ResponseStats{Attempts: t.current.Attempts + 1}
-		t.earlier = nil
 	case "response.created":
 		if t.current.DurationMS > 0 {
-			t.earlier = append(t.earlier, t.current)
-			t.current = session.ResponseStats{Attempts: 1}
-			t.start = time.Now()
+			t.advance()
+			t.current.Attempts = 1
 		}
 	case "response.output_text.delta":
 		if t.current.FirstTextMS == 0 && strings.TrimSpace(d.String("delta")) != "" {
@@ -54,18 +57,27 @@ func (t *responseTimer) observe(kind string, d Item) {
 	}
 }
 
+func (t *responseTimer) advance() {
+	t.earlier = append(t.earlier, t.current)
+	t.current = session.ResponseStats{}
+	t.start = time.Now()
+}
+
 func (a *Agent) generate(ctx context.Context, r model.Request) (model.Result, error) {
 	a.timer = responseTimer{start: time.Now()}
 	result, err := a.Client.Do(ctx, r)
 	t := &a.timer
 	if err != nil {
-		a.timer = responseTimer{}
+		if len(result.Earlier) > len(t.earlier) {
+			t.advance()
+		}
+		*t = responseTimer{earlier: t.earlier}
 		return result, err
 	}
 	if t.current.DurationMS == 0 {
 		t.current.DurationMS = t.elapsed()
 	}
-	if len(result.Earlier) == 0 && t.current.FirstTextMS == 0 && strings.TrimSpace(result.Text) != "" {
+	if len(result.Steered) == 0 && t.current.FirstTextMS == 0 && strings.TrimSpace(result.Text) != "" {
 		t.current.FirstTextMS = t.current.DurationMS
 	}
 	t.start = time.Time{}

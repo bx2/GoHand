@@ -276,7 +276,10 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 		result, err := cl.traced(create, func() (Result, error) { return cl.exchange(r, s, payload) })
 		if !stop() || ctx.Err() != nil {
 			s.close()
-			return Result{}, ctx.Err()
+			if err == nil {
+				result.Earlier = append(result.Earlier, result.Usage)
+			}
+			return Result{Earlier: result.Earlier}, ctx.Err()
 		}
 		if err != nil {
 			s.close()
@@ -286,7 +289,7 @@ func (cl *Client) socket(ctx context.Context, r Request, endpoint string, header
 				s = nil
 				continue
 			}
-			return Result{}, err
+			return result, err
 		}
 		if s.previous == "" {
 			s.close()

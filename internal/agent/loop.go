@@ -246,6 +246,12 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		count, prefix, request := len(a.items), a.inputFingerprint(), a.signature()
 		a.partial.Reset()
 		r, err := a.call(ctx)
+		if err == nil || len(r.Earlier) > 0 {
+			m.Count, m.Prefix, m.Request = count, prefix, request
+		}
+		for _, u := range r.Earlier {
+			a.account(u, "")
+		}
 		if err != nil {
 			var e *model.Failure
 			if !errors.As(err, &e) {
@@ -271,11 +277,7 @@ func (a *Agent) loop(ctx context.Context, task bool) Outcome {
 		a.partial.Reset()
 		acceptedEdit := m.Pending
 		m.Pending = false
-		for _, u := range r.Earlier {
-			a.account(u, "")
-		}
 		a.account(r.Usage, "")
-		m.Count, m.Prefix, m.Request = count, prefix, request
 		compacted = false
 		if r.Refused {
 			category := ""

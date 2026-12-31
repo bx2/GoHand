@@ -228,7 +228,14 @@ func retryDelay(attempt int) time.Duration {
 
 // Do retries requests that failed before a reply separately from failed
 // streams. A configured budget caps cumulative waits, never generation time.
-func (cl *Client) Do(ctx context.Context, r Request) (Result, error) {
+// Earlier includes usage from completed responses even if a later one failed.
+func (cl *Client) Do(ctx context.Context, r Request) (result Result, err error) {
+	var earlier []Item
+	defer func() {
+		if len(earlier) != 0 {
+			result.Earlier = append(earlier, result.Earlier...)
+		}
+	}()
 	c := r.Config
 	if r.Steerable {
 		// If a successor stream drops, retry with its committed user input.
@@ -261,11 +268,12 @@ func (cl *Client) Do(ctx context.Context, r Request) (Result, error) {
 		if kind == "chatgpt" && c.Persistent() && r.Deadline.IsZero() {
 			r.Deadline = time.Now().Add(24 * time.Hour)
 		}
-		cl.Listen.emit("attempt", Item{"auth": kind, "deadline": r.Deadline.Unix()})
+		cl.Listen.emit("attempt", Item{"auth": kind, "deadline": r.Deadline.Unix(), "completed": len(earlier)})
 		out, err := cl.once(ctx, r, token)
 		if err == nil {
 			return out, nil
 		}
+		earlier = append(earlier, out.Earlier...)
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
 		}
