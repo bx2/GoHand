@@ -47,7 +47,7 @@ func renderGraph(g *graph, kind string, options Options, layout func(*graph, int
 	art, ov := attempt()
 	// An overwide layout can still have blocked labels. Try the other
 	// axis, but only advertise a width that would actually render.
-	if options.TryAlternate && ov.width > 0 {
+	if options.TryAlternate && options.MaxWidth > 0 && ov.width > options.MaxWidth {
 		if g.dir == dirDown || g.dir == dirUp {
 			g.dir = dirRight
 		} else {
@@ -248,7 +248,7 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		return nil, oversize{reason: FallbackOversize}
 	}
 	if maxWidth > 0 && canvasW > maxWidth {
-		if !plan.canSuggestWidth(g, vertical) {
+		if !plan.canSuggestWidth(g, vertical, pl, branches) {
 			return nil, oversize{reason: FallbackUnsupported, width: canvasW}
 		}
 		return nil, oversize{reason: FallbackTooWide, width: canvasW}
@@ -306,15 +306,10 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		if e.label == "" {
 			continue
 		}
-		lane := plan.laneBase + plan.edgeLane[span.edge]
 		label := e.fittedLabel()
-		w := stringWidth(label)
-		x, y := lane-w-1, pl[e.to].cy-1
-		if !vertical {
-			x, y = (span.s+span.e+1-w)/2, lane-1
-		}
+		x, y := plan.returnLabelPosition(span, pl, vertical, labelCells(label))
 		if !placeLabel(c, label, y, x) {
-			return nil, oversize{reason: FallbackUnsupported}
+			return nil, oversize{reason: FallbackUnsupported, width: canvasW}
 		}
 	}
 
@@ -322,20 +317,57 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 	return c, oversize{}
 }
 
-// Check return labels without allocating an overwide canvas. Horizontal
-// labels must fit strictly between their legs. Overlapping spans may share
-// a lane or cross another label, which only routing can disambiguate.
-func (p routePlan) canSuggestWidth(g *graph, vertical bool) bool {
+// The canvas writes each rune separately, even when a terminal joins them.
+func labelCells(label string) int {
+	w := 0
+	for _, ch := range label {
+		w += max(charWidth(ch), 1)
+	}
+	return w
+}
+
+func (p routePlan) returnLabelPosition(span trackSpan, pl []placed, vertical bool, w int) (x, y int) {
+	lane := p.laneBase + p.edgeLane[span.edge]
+	if vertical {
+		return lane - w - 1, pl[span.to].cy - 1
+	}
+	return (span.s + span.e + 1 - w) / 2, lane - 1
+}
+
+// Check return labels without allocating an overwide canvas. A vertical
+// return label sits one row above its target and can share that row with
+// a forward label on a neighboring node of a different height.
+func (p routePlan) canSuggestWidth(g *graph, vertical bool, pl []placed, branches branchPlan) bool {
+	if len(p.lanes) == 0 {
+		return true
+	}
+	forwardEnd := make(map[int]int)
+	if vertical {
+		for i, e := range g.edges {
+			to := pl[e.to]
+			if e.label != "" && !branches.source[i] && to.rank == pl[e.from].rank+1 {
+				forwardEnd[to.y-1] = max(forwardEnd[to.y-1], to.cx+labelCells(e.fittedLabel()))
+			}
+		}
+	}
 	for _, span := range p.lanes {
 		e := &g.edges[span.edge]
 		if e.label == "" {
 			continue
 		}
-		if !vertical && stringWidth(e.fittedLabel()) >= span.e-span.s {
+		w := labelCells(e.fittedLabel())
+		start := span.s
+		if vertical {
+			x, y := p.returnLabelPosition(span, pl, true, w)
+			if w > min(e.labelWidth(), maxLabel) || y == pl[e.from].cy || forwardEnd[y] >= x {
+				return false
+			}
+			start = min(start, y)
+		} else if w >= span.e-span.s {
 			return false
 		}
 		for _, other := range p.lanes {
-			if span.edge != other.edge && span.s <= other.e && other.s <= span.e {
+			if span.edge != other.edge && start <= other.e && other.s <= span.e {
 				return false
 			}
 		}

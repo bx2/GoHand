@@ -319,10 +319,16 @@ func TestResizeAccountsForReturnLabelRow(t *testing.T) {
 		"flowchart TD; P --> A; P --> B; A --> A; A --> P; B --> C; C -->|retry| B",
 		"flowchart TD; X --> A; X -->|long condition| B; A --> A; A --> C; C -->|retry| A",
 	} {
+		if art, ok := Render(src, Options{MaxWidth: 80}); ok || art.FallbackReason != FallbackUnsupported {
+			t.Errorf("expected obstructed return label in %q", src)
+		}
 		for _, alt := range []bool{false, true} {
 			for _, width := range []int{1, 20} {
 				opts := Options{MaxWidth: width, TryAlternate: alt}
 				art, _ := Render(src, opts)
+				if !alt && art.RequiredWidth != 0 {
+					t.Errorf("%q: unexpected resize hint %d", src, art.RequiredWidth)
+				}
 				if art.RequiredWidth > 0 {
 					opts.MaxWidth = art.RequiredWidth
 					if _, ok := Render(src, opts); !ok {
@@ -347,6 +353,9 @@ func TestReturnLabelResizeUsesDrawnCells(t *testing.T) {
 func TestNarrowBackEdgeTriesFittingAlternate(t *testing.T) {
 	const src = "flowchart RL; A --> B --> C; C -->|if ready| A; B --> A"
 	for _, measure := range []func(string) int{nil, stringWidth} {
+		if _, ok := Render(src, Options{MaxWidth: 80, TryAlternate: true, LineWidth: measure}); ok {
+			t.Fatal("an obstruction alone must not change the axis")
+		}
 		art, ok := Render(src, Options{MaxWidth: 20, TryAlternate: true, LineWidth: measure})
 		if !ok || !strings.Contains(strings.Join(art.PlainLines, "\n"), "if ready") {
 			t.Fatalf("expected the vertical route to fit, measured=%v: %+v", measure != nil, art)
