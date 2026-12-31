@@ -432,11 +432,12 @@ func (c *Config) SetModel(name string) error {
 	c.OptionScope = ""
 	c.OptionScope = c.optionScope()
 	c.Window = c.Defaults.Int("context_window")
+	if c.speedOverride != "" && c.Defaults["service_tier"] == nil {
+		// Keep the original top-level tier as the fallback across model switches.
+		c.Defaults = c.Defaults.With(obj.Object{"service_tier": c.baseTier})
+	}
 	if c.Defaults["service_tier"] != nil {
 		c.Tier = c.Defaults.String("service_tier")
-	} else if c.speedOverride != "" {
-		// Older snapshots have only the saved top-level tier.
-		c.Tier = c.baseTier
 	}
 	if len(c.ModelOptions) > 0 {
 		// Sessions saved before these became per-model preferences have
