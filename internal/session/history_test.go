@@ -62,6 +62,20 @@ func TestInterruptedWriteAndIndependentHistory(t *testing.T) {
 	}
 }
 
+func TestForkRequiresSavedPrompt(t *testing.T) {
+	s := newSession(t)
+	if err := os.Remove(s.File("prompt.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Fork(); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("fork with missing prompt: %v", err)
+	}
+	entries, err := os.ReadDir(config.Path("sessions"))
+	if err != nil || len(entries) != 1 || entries[0].Name() != s.ID {
+		t.Fatalf("sessions after failed fork: %v, %v", entries, err)
+	}
+}
+
 func TestLocksAndForkIsolation(t *testing.T) {
 	s := newSession(t)
 	lock, err := s.Lock()
