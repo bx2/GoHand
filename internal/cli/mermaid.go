@@ -49,10 +49,17 @@ func renderMermaid(body string, width int) (grid string, required int) {
 			grid, required = "", 0
 		}
 	}()
-	art, ok := mermaid.Render(body, mermaid.Options{MaxWidth: width, TryAlternate: true,
-		// Terminal cell widths can differ from the renderer (e.g. U+3164).
-		LineWidth: func(line string) int { return ansi.StringWidth(strings.TrimRight(text(line), " ")) },
-	})
+	// Printable ASCII and the renderer's drawing glyphs occupy one cell.
+	// Let layout reject wide diagrams before drawing unless entities, tabs
+	// or Unicode could change the width seen by the terminal.
+	options := mermaid.Options{MaxWidth: width, TryAlternate: true}
+	for _, r := range body {
+		if r == '&' || r > '~' || r < ' ' && r != '\n' {
+			options.LineWidth = func(line string) int { return ansi.StringWidth(strings.TrimRight(text(line), " ")) }
+			break
+		}
+	}
+	art, ok := mermaid.Render(body, options)
 	if !ok {
 		return "", art.RequiredWidth
 	}
