@@ -173,40 +173,46 @@ func (u *app) settleQueue(action queueAction) {
 		return
 	}
 	var lines []string
-	var messages []agent.Message
-	for _, m := range pending {
-		if m.Shell == nil {
+	for i, m := range pending {
+		if m.Shell != nil {
+			// Save leading results even without a prompt. A failed save
+			// switches to draft recovery instead of sending the prompt.
+			share(*m.Shell)
+		} else if action == sendQueued {
+			u.startFollowUp(m.Message, pending[i+1:])
+			return
+		} else {
 			lines = append(lines, m.Text)
-			messages = append(messages, m.Message)
-			continue
 		}
-		// If the previous turn ended before its next model step, keep the
-		// result for the next prompt. Never let a failed save send the prompt.
-		share(*m.Shell)
 	}
 	if len(lines) == 0 {
 		return
 	}
-	if action != sendQueued {
-		text := strings.Join(lines, "\n\n")
-		// Never turn a private command into part of a recovered prompt.
-		if commandDraft(u.editor.Text) {
-			for _, m := range messages {
-				u.keepLiveDraft(m.Images)
-			}
-			u.show("Kept command in input · ↑ or ctrl+r recalls interrupted prompts")
-			return
+	// Never turn a private command into part of a recovered prompt.
+	if commandDraft(u.editor.Text) {
+		for _, m := range pending {
+			u.keepLiveDraft(m.Images)
 		}
-		if u.editor.Text != "" {
-			text += "\n\n" + u.editor.Text
-		}
-		u.editor.Set(literalDraft(text))
+		u.show("Kept command in input · ↑ or ctrl+r recalls interrupted prompts")
 		return
 	}
-	// Keep each submission and its timestamp together in the next request.
-	for _, m := range messages[1:] {
-		u.queue(literalDraft(m.Text), m)
+	text := strings.Join(lines, "\n\n")
+	if u.editor.Text != "" {
+		text += "\n\n" + u.editor.Text
 	}
-	u.addUser(Item{"text": messages[0].Text, "attachments": messages[0].Images})
-	u.startTurn(messages[0])
+	u.editor.Set(literalDraft(text))
+}
+
+// The first prompt starts the turn. Keep later submissions and shared
+// results interleaved in the inbox for the first model step.
+func (u *app) startFollowUp(first agent.Message, rest []agent.QueuedInput) {
+	for _, m := range rest {
+		if m.Shell != nil {
+			u.queueShell(*m.Shell)
+		} else {
+			u.queue(literalDraft(m.Text), m.Message)
+		}
+	}
+	u.addUser(Item{"text": first.Text, "attachments": first.Images})
+	u.startTurn(first)
 }
