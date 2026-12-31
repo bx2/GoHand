@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -245,6 +246,34 @@ func TestSocketIdleLifecycle(t *testing.T) {
 	case <-closed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close did not retire idle socket")
+	}
+}
+
+func TestIdleExpiryReleasesOversizedSocket(t *testing.T) {
+	srv := socketServer(t, func(int, Item) Item {
+		return completed("r1", Assistant(config.Responses, "ok"))
+	})
+	cl, r := socketRequest(t, srv.URL)
+	r.Config.IdleMS = 60_000
+	r.Items = []Item{User(config.Responses, []Item{Input(strings.Repeat("q", pooledWriteSize))})}
+	advance(t, cl, &r)
+	s := cl.idleSocket
+	if s == nil || s.capacity <= pooledWriteSize {
+		t.Fatal("expected an oversized continuation socket")
+	}
+	advance(t, cl, &r)
+	if cl.idleSocket != s {
+		t.Fatal("small follow-up did not reuse the socket")
+	}
+
+	s.timer.Reset(0)
+	select {
+	case <-s.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("idle socket did not close")
+	}
+	if cl.idleSocket != nil && cl.idleSocket.conn != nil {
+		t.Fatalf("client retained expired socket with %d-byte write buffer", s.capacity)
 	}
 }
 
