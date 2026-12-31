@@ -239,6 +239,12 @@ func (s *server) attach(sess session.Session, dir string, load, trusted bool, se
 		}
 		previous = old.broker
 	}
+	// Session snapshots omit the temporary startup speed.
+	if speed := s.flags.String("speed"); speed != "" {
+		if err := cfg.OverrideSpeed(speed); err != nil {
+			return invalid()
+		}
+	}
 	a, err := agent.New(sess, cfg)
 	if err != nil {
 		return internalError()
