@@ -90,9 +90,9 @@ func request(ctx context.Context, endpoint string, data url.Values, dst any) err
 	return dec.Decode(dst)
 }
 
-func exchange(ctx context.Context, data url.Values) (tokenResponse, error) {
+func exchange(ctx context.Context, issuer string, data url.Values) (tokenResponse, error) {
 	var t tokenResponse
-	err := request(ctx, base()+"/api/accounts/oauth/token", data, &t)
+	err := request(ctx, issuer+"/api/accounts/oauth/token", data, &t)
 	return t, err
 }
 
@@ -227,7 +227,7 @@ func Login(ctx context.Context, port int, newAccount bool, open func(string)) (*
 	} else if issued == "" || issued == dynamicClient {
 		return nil, errors.New("registration incomplete: the callback did not contain an issued client ID")
 	}
-	token, err := exchange(ctx, url.Values{"grant_type": {"authorization_code"}, "client_id": {issued}, "code": {q.Get("code")}, "code_verifier": {verifier}, "redirect_uri": {redirect}, "resource": {config.OpenAI}})
+	token, err := exchange(ctx, base(), url.Values{"grant_type": {"authorization_code"}, "client_id": {issued}, "code": {q.Get("code")}, "code_verifier": {verifier}, "redirect_uri": {redirect}, "resource": {config.OpenAI}})
 	if err != nil {
 		return nil, exchangeError(err)
 	}
@@ -258,12 +258,15 @@ func Logout(ctx context.Context) (bool, error) {
 			return nil
 		}
 		defer a.clear()
+		if !a.matchesIssuer() {
+			return nil
+		}
 		for attempt := 0; attempt < 3; attempt++ {
 			var d obj.Object
-			err := request(ctx, base()+"/.well-known/openid-configuration", nil, &d)
+			err := request(ctx, a.Issuer+"/.well-known/openid-configuration", nil, &d)
 			if err == nil {
 				endpoint := d.String("revocation_endpoint")
-				if !strings.HasPrefix(endpoint, base()+"/") {
+				if !strings.HasPrefix(endpoint, a.Issuer+"/") {
 					break
 				}
 				err = request(ctx, endpoint, url.Values{"token": {a.Refresh}, "token_type_hint": {"refresh_token"}, "client_id": {a.ClientID}}, nil)
