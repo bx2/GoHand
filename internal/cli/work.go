@@ -96,7 +96,11 @@ func sessionsCommand(o options) int {
 			}
 			fmt.Println("Exported to", *path)
 		} else {
-			fmt.Print(stdoutText(s.Report(*html)))
+			report, err := s.ReadReport(*html)
+			if err != nil {
+				return failure(err)
+			}
+			fmt.Print(stdoutText(report))
 		}
 		return 0
 	case "list", "":

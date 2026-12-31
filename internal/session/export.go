@@ -36,12 +36,26 @@ func (s Session) export(path, format string, write func(string, []byte) error) (
 	if format == "" {
 		format = strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
 	}
-	return path, write(path, []byte(s.Report(format == "html" || format == "htm")))
+	report, err := s.ReadReport(format == "html" || format == "htm")
+	if err != nil {
+		return path, err
+	}
+	return path, write(path, []byte(report))
 }
 
-// Report is intentionally built from recorded events, never transcript.json.
-// A tool result is stored inline; do not follow a path supplied by a model.
+// Report returns an empty string if the history cannot be read.
 func (s Session) Report(web bool) string {
+	report, _ := s.ReadReport(web)
+	return report
+}
+
+// ReadReport uses recorded events, never transcript.json.
+// A tool result is stored inline; do not follow a path supplied by a model.
+func (s Session) ReadReport(web bool) (string, error) {
+	timeline, err := s.readTimeline(true)
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	title := s.Title
 	if title == "" {
@@ -65,7 +79,7 @@ func (s Session) Report(web bool) string {
 			fmt.Fprintf(&b, "## %s\n\n%s\n\n", label, body)
 		}
 	}
-	for _, e := range s.Visible() {
+	for _, e := range timeline.visible {
 		t := e.String("text")
 		switch e["type"] {
 		case "user":
@@ -138,5 +152,5 @@ func (s Session) Report(web bool) string {
 	} else {
 		fmt.Fprintf(&b, "---\n\n%s\n", footer)
 	}
-	return b.String()
+	return b.String(), nil
 }
