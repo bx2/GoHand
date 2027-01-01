@@ -52,6 +52,13 @@ func renderFlowchart(statements sourceStatements, options Options) (Art, Fallbac
 	}
 	art, reason, matched := renderGraph(g, "flowchart", options, layout)
 	if reason == FallbackUnsupported && len(g.groups) > 0 && collapsedMembers(g) {
+		if options.RejectCombiningMarks {
+			for id := range g.index {
+				if hasCombiningMarks(id) {
+					return art, reason, matched
+				}
+			}
+		}
 		options.TryAlternate = false // The member layout is independent of the axis.
 		return renderGraph(g, "flowchart", options, layoutMembers)
 	}

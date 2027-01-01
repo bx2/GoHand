@@ -7,6 +7,8 @@
 
 package mermaid
 
+import "strings"
+
 // item identifies a node or group inside a render scope (mermaid.rs:1936).
 type item struct {
 	group bool
@@ -247,6 +249,7 @@ func layoutMembers(g *graph, maxWidth int) (Art, oversize) {
 	}
 	w, h := 0, len(g.nodes)+len(g.edges)
 	members := make([][]int, len(g.groups)+1)
+	labels := make([][]string, len(g.nodes))
 	for i, n := range g.nodes {
 		gi := g.nodeGroup[i]
 		if gi < 0 {
@@ -257,11 +260,16 @@ func layoutMembers(g *graph, maxWidth int) (Art, oversize) {
 			w = max(w, 4+labelCells(g.groups[gi].label))
 		}
 		members[gi] = append(members[gi], i)
+		labels[i] = strings.Split(n.label, `\n`)
+		h += len(labels[i]) - 1
 		width := idWidths[i]
 		if ids[i] != n.label {
-			width += 2 + labelCells(n.label)
+			width += 2 + labelCells(labels[i][0])
 		}
 		w = max(w, 4+width)
+		for _, line := range labels[i][1:] {
+			w = max(w, 6+labelCells(line))
+		}
 	}
 	for i := range g.edges {
 		e := &g.edges[i]
@@ -285,9 +293,9 @@ func layoutMembers(g *graph, maxWidth int) (Art, oversize) {
 		}
 		framed := gi < len(g.groups)
 		if framed {
-			height := 2 + len(ns)
+			height := 2
 			for _, i := range ns {
-				height += len(out[i])
+				height += len(labels[i]) + len(out[i])
 			}
 			drawBox(c, &placed{y: y, w: w, h: height}, nil, shapeRect)
 			drawSeqText(c, " "+g.groups[gi].label+" ", 1, y, clsText)
@@ -296,10 +304,14 @@ func layoutMembers(g *graph, maxWidth int) (Art, oversize) {
 		for _, i := range ns {
 			text := ids[i]
 			if text != g.nodes[i].label {
-				text += ": " + g.nodes[i].label
+				text += ": " + labels[i][0]
 			}
 			drawSeqText(c, text, 2, y, clsText)
 			y++
+			for _, line := range labels[i][1:] {
+				drawSeqText(c, line, 4, y, clsText)
+				y++
+			}
 			for _, j := range out[i] {
 				e := &g.edges[j]
 				line := '─'

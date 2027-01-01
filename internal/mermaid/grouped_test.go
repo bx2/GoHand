@@ -260,4 +260,16 @@ func TestGroupedMemberConnections(t *testing.T) {
 			t.Fatalf("width %d: ok %v, required %d", width, ok, a.RequiredWidth)
 		}
 	}
+	multiline := strings.Replace(source, "catalog.go<br/>DiscoverPlanModels", `catalog.go\nDiscoverPlanModels`, 1)
+	multi, ok := Render(multiline, Options{MaxWidth: art.canvasWidth - 1, TryAlternate: true})
+	if !ok || len(multi.PlainLines) != len(art.PlainLines)+1 || !strings.Contains(strings.Join(multi.PlainLines, "\n"), "│   DiscoverPlanModels, plan accounts, 24h gate") {
+		t.Errorf("member line break lost: %v", multi.PlainLines)
+	}
+	marked := strings.ReplaceAll(source, "MJ", "MJ\u05b0")
+	if _, ok := Render(marked, Options{}); !ok {
+		t.Error("expected member layout without mark rejection")
+	}
+	if a, ok := Render(marked, Options{RejectCombiningMarks: true}); ok || a.FallbackReason != FallbackUnsupported {
+		t.Error("displayed a combining mark in a member ID")
+	}
 }
