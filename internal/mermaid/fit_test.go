@@ -178,3 +178,37 @@ func TestForkWithSelfLabelFallback(t *testing.T) {
 		t.Fatalf("overlapping self label: %+v", art)
 	}
 }
+
+func TestGroupedForkWithLabeledJoin(t *testing.T) {
+	const source = `
+flowchart TB
+    subgraph live["LIVE PATH, repeated on every /model run, nothing saved"]
+        direction LR
+        P["You run /model"] --> Q["Fetch model lists from every provider you have credentials for"]
+        Q --> R["Show picker"]
+        R --> X["Lists thrown away"]
+    end
+    subgraph cached["CACHED PATH, saved to disk, runs at other times"]
+        direction LR
+        A1["Session start, ChatGPT plan accounts"] --> M[("models.json")]
+        A2["check command, public catalog"] --> M
+    end
+    M --> W["Context windows and pricing used during chat"]
+    M -. "only as fallback IDs" .-> R
+    B["Bundled catalog compiled into the binary"] -. "fallback IDs" .-> R
+    style live fill:#fdecea,stroke:#c62828
+    style cached fill:#e8f5e9,stroke:#2e7d32
+    style X fill:#ffcdd2,stroke:#c62828`
+	for _, src := range []string{source, strings.Replace(source, `M -. "only as fallback IDs" .-> R
+    B["Bundled catalog compiled into the binary"] -. "fallback IDs" .-> R`, `B["Bundled catalog compiled into the binary"] -. "fallback IDs" .-> R
+    M -. "only as fallback IDs" .-> R`, 1)} {
+		opts := Options{MaxWidth: 80, TryAlternate: true}
+		narrow, _ := Render(src, opts)
+		opts.MaxWidth = narrow.RequiredWidth
+		art, ok := Render(src, opts)
+		got := strings.Join(art.PlainLines, "\n")
+		if narrow.FallbackReason != FallbackTooWide || opts.MaxWidth > 89 || !ok || !strings.Contains(got, "╎fallback IDs") || !strings.Contains(got, "only as fallback IDs╎│") {
+			t.Fatalf("width %d: %s", opts.MaxWidth, got)
+		}
+	}
+}

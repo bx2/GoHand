@@ -295,7 +295,7 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		bus := plan.bandEnd[from.rank] + branches.reserve[from.rank] + plan.edgeBus[i]
 		fork, split := branches.forks[from.rank]
 		if split && fork.early == i {
-			bus = plan.bandEnd[from.rank]
+			bus = plan.bandEnd[from.rank] + fork.offset
 		}
 		labelAt := 0
 		if branches.source[i] {
@@ -322,11 +322,11 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 
 	for _, fork := range branches.forks {
 		e := &g.edges[fork.labeled]
-		from, to := pl[e.from], pl[e.to]
-		start := plan.bandEnd[from.rank] + 1
+		from := pl[e.from]
+		start := plan.bandEnd[from.rank] + fork.offset + 1
 		label := e.fittedLabel()
 		if vertical {
-			if !placeLabel(c, label, start, forwardX(&from, &to)+1) {
+			if !placeLabel(c, label, start, fork.labelX) {
 				return nil, oversize{reason: FallbackUnsupported}
 			}
 		} else {
@@ -529,6 +529,8 @@ type branchPlan struct {
 
 type forkPlan struct {
 	labeled, early int // edge indices
+	offset         int // rows before the early bus
+	labelX         int // vertical label column after placement
 }
 
 func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, vertical bool) (branchPlan, bool) {
@@ -557,12 +559,13 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 			widths[e.to] = max(widths[e.to], w)
 			continue
 		}
-		if _, exists := p.forks[r]; exists {
+		out := outgoing[e.from]
+		if _, exists := p.forks[r]; exists && (!vertical || len(out) > 1) {
 			return branchPlan{}, false
 		}
-		if out := outgoing[e.from]; len(out) > 1 {
+		if len(out) > 1 {
 			// This layout reserves one extra track per gap.
-			if len(out) != 2 || p.reserve[r] != 0 {
+			if len(out) != 2 || (!vertical && p.reserve[r] != 0) {
 				return branchPlan{}, false
 			}
 			early := out[0]
@@ -577,15 +580,25 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 		}
 		p.source[i] = true
 		if vertical {
-			p.reserve[r] = 1
+			if len(out) == 1 {
+				p.reserve[r] = 1
+			}
 			widths[e.from] = max(widths[e.from], w)
 		} else {
 			p.reserve[r] = max(p.reserve[r], w+1)
 		}
 	}
-	for r := range p.forks {
+	for r, fork := range p.forks {
+		if vertical {
+			// Other incoming labels sit above the split. The fork needs
+			// one row for the early bus and one for its own label.
+			fork.offset = p.reserve[r]
+			p.forks[r] = fork
+			p.reserve[r] += 2
+			continue
+		}
 		// Horizontal self-loop labels can overlap the early bus.
-		if !vertical && slices.ContainsFunc(byRank[r], func(i int) bool { return sizes.selfLabelW[i] > 0 }) {
+		if slices.ContainsFunc(byRank[r], func(i int) bool { return sizes.selfLabelW[i] > 0 }) {
 			return branchPlan{}, false
 		}
 		p.reserve[r]++
@@ -606,7 +619,7 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 // A straight sibling shares the labeled segment. A rightward
 // turn in a vertical layout can cross the text itself.
 func (p branchPlan) clearForks(g *graph, pl []placed, vertical bool) bool {
-	for _, fork := range p.forks {
+	for r, fork := range p.forks {
 		e := &g.edges[fork.labeled]
 		from, to := &pl[e.from], &pl[e.to]
 		sibling := &pl[g.edges[fork.early].to]
@@ -616,9 +629,27 @@ func (p branchPlan) clearForks(g *graph, pl []placed, vertical bool) bool {
 		}
 		if vertical {
 			x := forwardX(from, to)
-			if sibling.cx >= x && sibling.cx <= x+w {
+			if sibling.cx == x {
 				return false
 			}
+			fork.labelX = x + 1
+			if sibling.cx > x && sibling.cx <= x+w {
+				fork.labelX = x - w
+				if fork.labelX < 0 {
+					return false
+				}
+				// A resize hint must also leave the label clear of the
+				// other stems running through the gap.
+				for _, other := range g.edges {
+					a, b := &pl[other.from], &pl[other.to]
+					if a.rank == r && b.rank == r+1 && other.from != e.from {
+						if stem := forwardX(a, b); stem >= fork.labelX && stem < x {
+							return false
+						}
+					}
+				}
+			}
+			p.forks[r] = fork
 		} else if sibling.cy == from.cy {
 			return false
 		}
