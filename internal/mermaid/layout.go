@@ -587,6 +587,10 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 		}
 	}
 	for r := range p.forks {
+		// In LR, self-loop labels extend into the early bus column.
+		if !vertical && slices.ContainsFunc(byRank[r], func(i int) bool { return sizes.selfLabelW[i] > 0 }) {
+			return branchPlan{}, false
+		}
 		p.reserve[r]++
 	}
 	// Leave enough space between neighboring stems for the left label,

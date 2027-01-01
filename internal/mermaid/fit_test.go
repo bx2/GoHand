@@ -162,8 +162,19 @@ func TestCompactForkLabel(t *testing.T) {
 	for _, edges := range []string{"A --> B; A -->|read| C; D --> C", "A -->|read| C; A --> B; D --> C"} {
 		art, ok := Render("graph LR; A; B; C; D; "+edges, Options{})
 		got := strings.Join(art.PlainLines, "\n")
-		if !ok || !strings.Contains(got, "read") {
+		if !ok || !strings.Contains(got, " read │") || !strings.Contains(got, "┴─────┐") {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestForkWithSelfLabelFallback(t *testing.T) {
+	const src = `graph LR
+    D --> C
+    A --> B["123456789012345678901234 123456789012345678901234 end"]
+    A -->|read| C
+    A -->|retry| A`
+	if art, ok := Render(src, Options{}); ok || art.FallbackReason != FallbackUnsupported {
+		t.Fatalf("overlapping self label: %+v", art)
 	}
 }
