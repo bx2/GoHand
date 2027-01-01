@@ -148,7 +148,7 @@ Enter `/window 500000` between turns to set GoHand’s local context budget to 5
 
 If you [configure presets](configuration.md#set-a-budget-for-one-access-method), enter `/window` to choose one. Press `Alt+-` (minus) to go down one step or `Alt+=` (equals) to go up.
 
-In the bottom bar, `70%/272k` means you’ve used 70% of a 272,000-token window. Enter `/usage` for token counts.
+In the bottom bar, `70%/272k` means you’ve used 70% of a 272,000-token window. A size that is a whole multiple of 1,000 is shown in thousands, one that is a whole multiple of 1,024 in binary thousands, and any other size shows its exact count. Enter `/usage` for token counts.
 
 A larger window doesn't raise your account's input limit or restore messages already summarized. [Longer requests can cost more](https://developers.openai.com/api/docs/pricing).
 

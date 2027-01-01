@@ -153,7 +153,8 @@ func (u *app) shortcutRows() []string {
 }
 
 // Keep whole presets short without rounding a custom window to a different
-// size. Exact binary sizes, common in model catalogs, use 1024-token units.
+// size. Decimal multiples take priority, and exact binary sizes common in
+// model catalogs use 1024-token units.
 func windowLabel(tokens int) string {
 	switch {
 	case tokens >= 1000 && tokens%1000 == 0:
