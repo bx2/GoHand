@@ -63,11 +63,15 @@ func DiscoverPlanModels(ctx context.Context, c config.Config) <-chan struct{} {
 }
 
 func Models(ctx context.Context, c config.Config) ([]Model, error) {
+	return ModelsForCatalog(ctx, c, "")
+}
+
+func ModelsForCatalog(ctx context.Context, c config.Config, key string) ([]Model, error) {
 	cl := NewClient()
 	cl.HTTP.Timeout = 10 * time.Second
 	var rejected string
 	for {
-		token, kind, err := auth.Token(ctx, c, rejected)
+		token, kind, err := auth.TokenForCatalog(ctx, c, rejected, key)
 		if err != nil {
 			return nil, err
 		}

@@ -9,6 +9,7 @@ import (
 
 type Choice struct{ Label, Hint string }
 type Panel struct {
+	interacted                                              bool
 	ScrollSubtitle                                          bool
 	subtitleOffset, subtitlePage, subtitleMax               int
 	WrapInput                                               bool
@@ -39,6 +40,7 @@ func (p *Panel) filtered() []int {
 }
 
 func (p *Panel) Key(key string) bool {
+	p.interacted = true
 	if p.ScrollSubtitle && p.subtitleMax > 0 {
 		switch key {
 		case PgUp:
@@ -273,18 +275,39 @@ func (p *Panel) wrappedInput() ([]inputLine, int, int) {
 }
 
 // ReplaceChoices keeps the highlighted label, not its position in the filtered list.
-func (p *Panel) ReplaceChoices(rows []Choice) {
+func (p *Panel) ReplaceChoices(rows []Choice, preferred string) {
 	old := p.filtered()
-	selected := p.Input.Text
+	selected := Choice{Label: p.Input.Text}
 	if p.Index >= 0 && p.Index < len(old) && old[p.Index] < len(p.Choices) {
-		selected = p.Choices[old[p.Index]].Label
+		selected = p.Choices[old[p.Index]]
 	}
 	p.Choices = rows
+	if !p.interacted {
+		for i, row := range rows {
+			if row.Label == preferred {
+				p.Index = i
+				return
+			}
+		}
+	}
+	visible := p.filtered()
+	for i, at := range visible {
+		label := p.Input.Text
+		if at < len(rows) {
+			label = rows[at].Label
+		}
+		if label == selected.Label {
+			p.Index = i
+			return
+		}
+	}
+	// Never redirect Enter to a different wallet if the highlighted ID vanishes.
+	p.Choices = append(rows, selected)
 	p.Index = 0
 	for i, at := range p.filtered() {
-		if at < len(rows) && rows[at].Label == selected || at == len(rows) && selected == p.Input.Text {
+		if at == len(rows) {
 			p.Index = i
-			break
+			return
 		}
 	}
 }

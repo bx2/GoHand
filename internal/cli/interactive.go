@@ -39,6 +39,7 @@ type queuedMessage struct {
 }
 
 type app struct {
+	pendingPlanWindow         bool
 	modelRefresh              map[string]func([]string, error)
 	hover                     *paragraph
 	blurred                   bool

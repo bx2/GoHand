@@ -3,6 +3,7 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/url"
@@ -231,9 +232,31 @@ func CachedToken(c config.Config) (token, kind string, ok bool) {
 	return "", kind, false
 }
 
+// CatalogKey scopes a model list to the endpoint and billing identity without
+// putting the URL or credential in a filename.
+func (s Store) CatalogKey(c config.Config) string {
+	return s.catalogKey(c, s.Kind(c), s.Key(c.APIKeyEnv()))
+}
+
+func (s Store) catalogKey(c config.Config, kind, key string) string {
+	switch kind {
+	case "chatgpt":
+		key = s.Active
+	case "none":
+		key = ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(c.Base+"\x00"+string(c.Provider)+"\x00"+kind+"\x00"+key)))
+}
+
 // Token accepts the token rejected by a previous 401. A different token on
 // disk means another process has already rotated it under the same lock.
 func Token(ctx context.Context, c config.Config, rejected string) (token, kind string, err error) {
+	return TokenForCatalog(ctx, c, rejected, "")
+}
+
+// TokenForCatalog pins discovery to the same identity across retries and
+// credential rotation under the writer lock. An empty key disables pinning.
+func TokenForCatalog(ctx context.Context, c config.Config, rejected, expected string) (token, kind string, err error) {
 	if err = c.Check(); err != nil {
 		return
 	}
@@ -242,12 +265,16 @@ func Token(ctx context.Context, c config.Config, rejected string) (token, kind s
 		return
 	}
 	kind = s.Kind(c)
+	key := s.Key(c.APIKeyEnv())
+	if expected != "" && expected != s.catalogKey(c, kind, key) {
+		return "", kind, errors.New("model catalog identity changed")
+	}
 	if scopeChanged(c, kind) {
 		return "", "", errors.New("OpenAI sign-in changed; reopen the session to reload model settings before sending")
 	}
 	switch kind {
 	case "api_key":
-		return s.Key(c.APIKeyEnv()), kind, nil
+		return key, kind, nil
 	case "none":
 		return "", kind, nil
 	}
@@ -257,6 +284,9 @@ func Token(ctx context.Context, c config.Config, rejected string) (token, kind s
 	}
 	var invalid error
 	err = update(ctx, func(s *Store) error {
+		if expected != "" && expected != s.CatalogKey(c) {
+			return errors.New("model catalog identity changed")
+		}
 		a := s.Account()
 		if a == nil || a.Refresh == "" {
 			return errors.New("not signed in with ChatGPT; run `gohand auth chatgpt`")

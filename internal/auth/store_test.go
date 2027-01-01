@@ -153,3 +153,20 @@ func TestCanceledLoginDoesNotStartSignIn(t *testing.T) {
 		t.Fatal("canceled login should not register a host", err)
 	}
 }
+
+func TestCatalogRejectsChangedKey(t *testing.T) {
+	t.Setenv("GOHAND_HOME", t.TempDir())
+	t.Setenv("OPENAI_API_KEY", "first")
+	c, err := config.New(t.TempDir(), true, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := Store{}.CatalogKey(c)
+	if token, _, err := TokenForCatalog(t.Context(), c, "", key); err != nil || token != "first" {
+		t.Fatal("matching identity rejected", err)
+	}
+	t.Setenv("OPENAI_API_KEY", "second")
+	if token, _, err := TokenForCatalog(t.Context(), c, "", key); err == nil || token != "" {
+		t.Fatal("changed identity accepted")
+	}
+}

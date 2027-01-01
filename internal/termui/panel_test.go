@@ -31,3 +31,20 @@ func TestWrappedInput(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceChoicesPreservesPayer(t *testing.T) {
+	const active = "codex:current"
+	p := Panel{Filter: true, AllowNew: true, Choices: []Choice{{Label: "openai:first"}}}
+	p.ReplaceChoices([]Choice{{Label: "openai:first"}, {Label: active}, {Label: "codex:old"}}, active)
+	if p.Index != 1 {
+		t.Fatal("active model not highlighted")
+	}
+	p.Key(Down)
+	p.ReplaceChoices([]Choice{{Label: "openai:first"}, {Label: active}}, active)
+	var chosen string
+	p.Complete = func(_ int, text string) { chosen = text }
+	p.Key(Enter)
+	if chosen != "codex:old" {
+		t.Fatal("refresh changed selection", chosen)
+	}
+}

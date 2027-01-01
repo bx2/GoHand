@@ -201,7 +201,7 @@ func TestPickerStaleWhileRefreshing(t *testing.T) {
 	}))
 	defer server.Close()
 	u := sessionApp(t, server.URL)
-	path := modelListPath(auth.Store{}, u.c)
+	path := modelListPath(auth.Store{}.CatalogKey(u.c))
 	if err := files.WriteJSON(path, modelList{time.Now().Add(-25 * time.Hour), []string{"beta", "gamma"}}); err != nil {
 		close(release)
 		t.Fatal(err)

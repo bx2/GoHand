@@ -77,6 +77,9 @@ func (u *app) finishWork(done completion, interrupted bool) {
 	if interrupted {
 		action = restoreDraft
 	}
+	if u.pendingPlanWindow {
+		u.applyPlanWindow()
+	}
 	u.settleQueue(action)
 }
 
