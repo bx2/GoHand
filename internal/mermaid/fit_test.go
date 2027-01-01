@@ -178,3 +178,59 @@ func TestForkWithSelfLabelFallback(t *testing.T) {
 		t.Fatalf("overlapping self label: %+v", art)
 	}
 }
+
+func TestGroupedForkWithLabeledJoin(t *testing.T) {
+	const source = `
+flowchart TB
+    subgraph live["LIVE PATH, repeated on every /model run, nothing saved"]
+        direction LR
+        P["You run /model"] --> Q["Fetch model lists from every provider you have credentials for"]
+        Q --> R["Show picker"]
+        R --> X["Lists thrown away"]
+    end
+    subgraph cached["CACHED PATH, saved to disk, runs at other times"]
+        direction LR
+        A1["Session start, ChatGPT plan accounts"] --> M[("models.json")]
+        A2["check command, public catalog"] --> M
+    end
+    M --> W["Context windows and pricing used during chat"]
+    M -. "only as fallback IDs" .-> R
+    B["Bundled catalog compiled into the binary"] -. "fallback IDs" .-> R
+    style live fill:#fdecea,stroke:#c62828
+    style cached fill:#e8f5e9,stroke:#2e7d32
+    style X fill:#ffcdd2,stroke:#c62828`
+	for _, src := range []string{source, strings.Replace(source, `M -. "only as fallback IDs" .-> R
+    B["Bundled catalog compiled into the binary"] -. "fallback IDs" .-> R`, `B["Bundled catalog compiled into the binary"] -. "fallback IDs" .-> R
+    M -. "only as fallback IDs" .-> R`, 1)} {
+		opts := Options{MaxWidth: 80, TryAlternate: true}
+		narrow, _ := Render(src, opts)
+		opts.MaxWidth = narrow.RequiredWidth
+		art, ok := Render(src, opts)
+		got := strings.Join(art.PlainLines, "\n")
+		if narrow.FallbackReason != FallbackTooWide || opts.MaxWidth > 89 || !ok || !strings.Contains(got, "╎fallback IDs") || !strings.Contains(got, "only as fallback IDs╎│") {
+			t.Fatalf("width %d: %s", opts.MaxWidth, got)
+		}
+	}
+}
+
+func TestLeftForkLabelWidth(t *testing.T) {
+	const src = `graph TD
+ D[123456789012345678901234] -->|x| C[123456789012345678901234]
+ A[123456789012345678901234] --> B[123456789012345678901234]
+ A -->|abcdefghijklmnopqrstuvwxyz12| C`
+	art, ok := Render(src, Options{})
+	width := 0
+	for _, line := range art.PlainLines {
+		width = max(width, stringWidth(strings.TrimRight(line, " ")))
+	}
+	if hint, fits := Render(src, Options{MaxWidth: width}); !ok || !fits {
+		t.Fatalf("visible width %d, required %d: %v", width, hint.RequiredWidth, art.PlainLines)
+	}
+}
+
+func TestMixedForkLabelCellOverflow(t *testing.T) {
+	const src = "graph TD; A --> B; A -->|yes| C; D -->|\U0001F468\u200d\U0001F469\u200d\U0001F467 deny| C"
+	if art, ok := Render(src, Options{RejectCombiningMarks: true}); ok || art.FallbackReason != FallbackUnsupported {
+		t.Fatalf("expected source fallback, got %+v", art)
+	}
+}
