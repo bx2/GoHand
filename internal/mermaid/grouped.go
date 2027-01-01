@@ -202,3 +202,131 @@ func drawSeqText(c *canvas, text string, x, y int, cl cls) {
 		cur += cw
 	}
 }
+
+// A frame can hide the distinction between different members' connections.
+// Only flat groups with real node endpoints can be listed by member ID.
+func collapsedMembers(g *graph) bool {
+	for _, gr := range g.groups {
+		if _, proxy := g.index[gr.id]; proxy || gr.parent >= 0 {
+			return false
+		}
+	}
+	endpoint := func(i int) item {
+		if gi := g.nodeGroup[i]; gi >= 0 {
+			return item{group: true, idx: gi}
+		}
+		return item{idx: i}
+	}
+	seen := make(map[[2]item][2]int)
+	for _, e := range g.edges {
+		pair := [2]item{endpoint(e.from), endpoint(e.to)}
+		if pair[0] == pair[1] {
+			continue
+		}
+		members := [2]int{e.from, e.to}
+		if prev, ok := seen[pair]; ok && prev != members {
+			return true
+		}
+		seen[pair] = members
+	}
+	return false
+}
+
+// When frame routing cannot separate the labels, draw outgoing edges under
+// each source. Destination IDs distinguish even nodes with identical labels.
+func layoutMembers(g *graph, maxWidth int) (Art, oversize) {
+	ids := make([]string, len(g.nodes))
+	idWidths := make([]int, len(g.nodes))
+	for id, i := range g.index {
+		ids[i] = id
+		idWidths[i] = labelCells(id)
+	}
+	out := make([][]int, len(g.nodes))
+	for i, e := range g.edges {
+		out[e.from] = append(out[e.from], i)
+	}
+	w, h := 0, len(g.nodes)+len(g.edges)
+	members := make([][]int, len(g.groups)+1)
+	for i, n := range g.nodes {
+		gi := g.nodeGroup[i]
+		if gi < 0 {
+			gi = len(g.groups)
+		}
+		if len(members[gi]) == 0 && gi < len(g.groups) {
+			h += 2
+			w = max(w, 4+labelCells(g.groups[gi].label))
+		}
+		members[gi] = append(members[gi], i)
+		width := idWidths[i]
+		if ids[i] != n.label {
+			width += 2 + labelCells(n.label)
+		}
+		w = max(w, 4+width)
+	}
+	for i := range g.edges {
+		e := &g.edges[i]
+		width := 10 + idWidths[e.to]
+		if e.label != "" {
+			width += 2 + labelCells(e.fittedLabel())
+		}
+		w = max(w, width)
+	}
+	if w > maxCanvasCells/h {
+		return Art{}, oversize{reason: FallbackOversize}
+	}
+	if maxWidth > 0 && w > maxWidth {
+		return Art{}, oversize{reason: FallbackTooWide, width: w}
+	}
+	c := newCanvas(w, h)
+	y := 0
+	for gi, ns := range members {
+		if len(ns) == 0 {
+			continue
+		}
+		framed := gi < len(g.groups)
+		if framed {
+			height := 2 + len(ns)
+			for _, i := range ns {
+				height += len(out[i])
+			}
+			drawBox(c, &placed{y: y, w: w, h: height}, nil, shapeRect)
+			drawSeqText(c, " "+g.groups[gi].label+" ", 1, y, clsText)
+			y++
+		}
+		for _, i := range ns {
+			text := ids[i]
+			if text != g.nodes[i].label {
+				text += ": " + g.nodes[i].label
+			}
+			drawSeqText(c, text, 2, y, clsText)
+			y++
+			for _, j := range out[i] {
+				e := &g.edges[j]
+				line := '─'
+				if e.line == lineDotted {
+					line = '╌'
+				} else if e.line == lineThick {
+					line = '━'
+				}
+				wire := []rune{line, line, line}
+				if e.headFrom != headNone {
+					wire[0] = headGlyph(e.headFrom, '◄')
+				}
+				if e.headTo != headNone {
+					wire[2] = headGlyph(e.headTo, '▶')
+				}
+				drawSeqText(c, string(wire), 4, y, clsEdge)
+				drawSeqText(c, ids[e.to], 8, y, clsText)
+				if e.label != "" {
+					drawSeqText(c, e.fittedLabel(), 10+idWidths[e.to], y, clsEdgeLabel)
+				}
+				y++
+			}
+		}
+		if framed {
+			y++
+		}
+	}
+	c.finalizeMask()
+	return canvasArt(c), oversize{}
+}
