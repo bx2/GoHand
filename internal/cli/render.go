@@ -156,16 +156,16 @@ func (u *app) shortcutRows() []string {
 // size. Exact binary sizes, common in model catalogs, use 1024-token units.
 func windowLabel(tokens int) string {
 	switch {
-	case tokens >= 1024 && tokens%1024 == 0:
-		if tokens%1_048_576 == 0 {
-			return strconv.Itoa(tokens/1_048_576) + "m"
-		}
-		return strconv.Itoa(tokens/1024) + "k"
 	case tokens >= 1000 && tokens%1000 == 0:
 		if tokens >= 1_000_000 {
 			return strconv.FormatFloat(float64(tokens)/1e6, 'f', -1, 64) + "m"
 		}
 		return strconv.Itoa(tokens/1000) + "k"
+	case tokens >= 1024 && tokens%1024 == 0:
+		if tokens%1_048_576 == 0 {
+			return strconv.Itoa(tokens/1_048_576) + "m"
+		}
+		return strconv.Itoa(tokens/1024) + "k"
 	default:
 		return strconv.Itoa(tokens)
 	}
