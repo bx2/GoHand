@@ -171,7 +171,7 @@ func TestWindowFooter(t *testing.T) {
 	for _, tc := range []struct {
 		window int
 		size   string
-	}{{272000, "272k"}, {500000, "500k"}, {872000, "872k"}, {1050000, "1.05M"}, {2226, "2226"}} {
+	}{{272000, "272k"}, {500000, "500k"}, {872000, "872k"}, {1050000, "1.05m"}, {262144, "256k"}, {524288, "512k"}, {1048576, "1m"}, {2226, "2226"}} {
 		u.observe("context_window", Item{"window": tc.window})
 		if got := ansi.Strip(u.footer()); !strings.HasSuffix(got, "0%/"+tc.size) || strings.Contains(got, "━") {
 			t.Errorf("empty window: %q", got)
