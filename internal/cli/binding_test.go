@@ -167,7 +167,7 @@ func TestModelPickerSwitchesStartedConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.submit("/model")
-	finishImageTurn(t, u)
+	finishModelRefresh(t, u)
 	if u.panel == nil || len(u.panel.Choices) != 2 || u.panel.Choices[0].Label != "openai:gpt-6.1-sol" || u.panel.Choices[1].Label != "openrouter:vendor/model:free" {
 		t.Fatalf("unexpected model choices: %+v", u.panel)
 	}
@@ -268,7 +268,7 @@ func TestModelPickerAnonymousCustomChat(t *testing.T) {
 	}
 	u.useModel(c)
 	u.submit("/model")
-	finishImageTurn(t, u)
+	finishModelRefresh(t, u)
 	if u.panel == nil || u.panel.Choices[0].Label != "custom:local-only" {
 		t.Fatalf("missing custom model: %+v", u.panel)
 	}

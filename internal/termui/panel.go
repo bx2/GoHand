@@ -271,3 +271,20 @@ func (p *Panel) wrappedInput() ([]inputLine, int, int) {
 	}
 	return lines, row, ansi.StringWidth(p.Input.Text[lines[row].start:p.Input.At])
 }
+
+// ReplaceChoices keeps the highlighted label, not its position in the filtered list.
+func (p *Panel) ReplaceChoices(rows []Choice) {
+	old := p.filtered()
+	selected := p.Input.Text
+	if p.Index >= 0 && p.Index < len(old) && old[p.Index] < len(p.Choices) {
+		selected = p.Choices[old[p.Index]].Label
+	}
+	p.Choices = rows
+	p.Index = 0
+	for i, at := range p.filtered() {
+		if at < len(rows) && rows[at].Label == selected || at == len(rows) && selected == p.Input.Text {
+			p.Index = i
+			break
+		}
+	}
+}

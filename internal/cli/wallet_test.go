@@ -74,7 +74,7 @@ func TestWalletPicker(t *testing.T) {
 	picker := func(current string) {
 		t.Helper()
 		u.submit("/model")
-		finishImageTurn(t, u)
+		finishModelRefresh(t, u)
 		if u.panel == nil || len(u.panel.Choices) != 4 || u.panel.Choices[u.panel.Index].Label != current {
 			t.Fatalf("want current %s, got %+v", current, u.panel)
 		}
@@ -115,7 +115,7 @@ func TestWalletPicker(t *testing.T) {
 	}
 	seedWalletPlan(t, false)
 	u.submit("/model")
-	finishImageTurn(t, u)
+	finishModelRefresh(t, u)
 	if u.panel == nil || len(u.panel.Choices) != 2 || u.panel.Choices[0].Label != "openai:api-only" {
 		t.Fatalf("ungranted plan listed: %+v", u.panel)
 	}
@@ -170,5 +170,59 @@ func TestBareModelKeepsPlanOnResume(t *testing.T) {
 	saved, err := u.s.Config()
 	if err != nil || saved.Auth != "chatgpt" || saved.Model != config.PersistentModel || auth.Problem(saved) == nil {
 		t.Fatal("bare model did not keep its original payer", err, saved.Auth)
+	}
+}
+
+func finishModelRefresh(t *testing.T, u *app) {
+	t.Helper()
+	if u.busy() || u.panel == nil {
+		t.Fatal("picker did not open immediately")
+	}
+	timeout := time.After(5 * time.Second)
+	for len(u.modelRefresh) > 0 {
+		select {
+		case e := <-u.events:
+			if e.done != nil {
+				e.done()
+			}
+		case <-timeout:
+			t.Fatal("model refresh stalled")
+		}
+	}
+}
+
+func TestPickerStaleWhileRefreshing(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		fmt.Fprint(w, `{"data":[{"id":"alpha"},{"id":"beta"},{"id":"gamma"}]}`)
+	}))
+	defer server.Close()
+	u := sessionApp(t, server.URL)
+	path := modelListPath(auth.Store{}, u.c)
+	if err := files.WriteJSON(path, modelList{time.Now().Add(-25 * time.Hour), []string{"beta", "gamma"}}); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	u.submit("/model")
+	if u.busy() || u.panel == nil || len(u.panel.Choices) != 2 || len(u.modelRefresh) != 1 {
+		close(release)
+		t.Fatal("expected usable stale picker", u.panel)
+	}
+	u.key(termui.Esc)
+	u.submit("/model")
+	u.key("a")
+	u.key(termui.Down)
+	close(release)
+	finishModelRefresh(t, u)
+	if u.panel.Input.Text != "a" || len(u.panel.Choices) != 3 || u.panel.Index != 2 {
+		t.Fatal("lost filter or selection", u.panel)
+	}
+	u.key(termui.Esc)
+	u.submit("/model")
+	if len(u.modelRefresh) != 0 || len(u.panel.Choices) != 3 {
+		t.Fatal("fresh cache not reused", u.panel)
 	}
 }

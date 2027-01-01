@@ -16,7 +16,6 @@ import (
 	"gohand/internal/auth"
 	"gohand/internal/config"
 	"gohand/internal/mcp"
-	"gohand/internal/model"
 	"gohand/internal/session"
 	"gohand/internal/update"
 )
@@ -531,52 +530,7 @@ func (u *app) modelPicker() {
 			break
 		}
 	}
-	u.work("Reading models", func(ctx context.Context) completion {
-		var values, warnings []string
-		for _, dst := range wallets {
-			prefix := walletName(dst) + ":"
-			var ids []string
-			// The current Chat endpoint may expose a public catalog without a key.
-			if dst.Provider == config.Chat || store.Kind(dst) != "none" || dst.Auth == "none" {
-				rows, err := model.Models(ctx, dst)
-				if ctx.Err() != nil {
-					return func() queueAction { return restoreDraft }
-				}
-				if err != nil {
-					warnings = append(warnings, prefix+" "+model.DiscoveryError(err))
-				}
-				for _, r := range rows {
-					ids = append(ids, r.ID)
-				}
-				slices.Sort(ids)
-				ids = slices.Compact(ids)
-			}
-			if len(ids) == 0 {
-				ids = config.ModelNames(dst)
-			}
-			for _, id := range ids {
-				values = append(values, prefix+id)
-			}
-		}
-		return func() queueAction {
-			for _, warning := range warnings {
-				u.say(warning)
-			}
-			if store.Kind(c) == "chatgpt" {
-				u.a.Config.RefreshWindow()
-				u.c = u.a.Config
-			}
-			current := slices.Index(values, walletName(c)+":"+c.Model)
-			u.choose("Model", "Filter or enter wallet:model. Switching shares context with that provider.", choices(values), current, func(i int, s string) {
-				if i >= 0 {
-					u.setModel(s)
-				}
-			})
-			u.panel.Filter = true
-			u.panel.AllowNew = true
-			return restoreDraft
-		}
-	})
+	u.showModelPicker(store, wallets)
 }
 
 func (u *app) mcpTools(arg string) {
