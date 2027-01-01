@@ -212,3 +212,25 @@ flowchart TB
 		}
 	}
 }
+
+func TestLeftForkLabelWidth(t *testing.T) {
+	const src = `graph TD
+ D[123456789012345678901234] -->|x| C[123456789012345678901234]
+ A[123456789012345678901234] --> B[123456789012345678901234]
+ A -->|abcdefghijklmnopqrstuvwxyz12| C`
+	art, ok := Render(src, Options{})
+	width := 0
+	for _, line := range art.PlainLines {
+		width = max(width, stringWidth(strings.TrimRight(line, " ")))
+	}
+	if hint, fits := Render(src, Options{MaxWidth: width}); !ok || !fits {
+		t.Fatalf("visible width %d, required %d: %v", width, hint.RequiredWidth, art.PlainLines)
+	}
+}
+
+func TestMixedForkLabelCellOverflow(t *testing.T) {
+	const src = "graph TD; A --> B; A -->|yes| C; D -->|\U0001F468\u200d\U0001F469\u200d\U0001F467 deny| C"
+	if art, ok := Render(src, Options{RejectCombiningMarks: true}); ok || art.FallbackReason != FallbackUnsupported {
+		t.Fatalf("expected source fallback, got %+v", art)
+	}
+}

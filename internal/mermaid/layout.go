@@ -590,6 +590,11 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 	}
 	for r, fork := range p.forks {
 		if vertical {
+			for i, e := range g.edges {
+				if p.source[i] && ranks[e.from] == r && labelCells(e.fittedLabel()) > min(e.labelWidth(), maxLabel) {
+					return branchPlan{}, false
+				}
+			}
 			// Other incoming labels sit above the split. The fork needs
 			// one row for the early bus and one for its own label.
 			fork.offset = p.reserve[r]
@@ -632,9 +637,7 @@ func (p branchPlan) clearForks(g *graph, pl []placed, vertical bool) bool {
 			if sibling.cx == x {
 				return false
 			}
-			fork.labelX = x + 1
-			if sibling.cx > x && sibling.cx <= x+w {
-				fork.labelX = x - w
+			if fork.labelX < x {
 				if fork.labelX < 0 {
 					return false
 				}
@@ -649,7 +652,6 @@ func (p branchPlan) clearForks(g *graph, pl []placed, vertical bool) bool {
 					}
 				}
 			}
-			p.forks[r] = fork
 		} else if sibling.cy == from.cy {
 			return false
 		}
@@ -721,6 +723,19 @@ func placeTD(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 		}
 		lw := min(e.labelWidth(), maxLabel)
 		if ranks[e.to] == ranks[e.from]+1 {
+			if r := ranks[e.from]; branches.source[i] {
+				if fork, ok := branches.forks[r]; ok && fork.labeled == i {
+					x := forwardX(&pl[e.from], &pl[e.to])
+					w := labelCells(e.fittedLabel())
+					fork.labelX = x + 1
+					if sibling := pl[g.edges[fork.early].to].cx; sibling > x && sibling <= x+w {
+						fork.labelX = x - w
+					}
+					branches.forks[r] = fork
+					contentW = max(contentW, fork.labelX+w)
+					continue
+				}
+			}
 			anchor := e.to
 			if branches.source[i] {
 				anchor = e.from
