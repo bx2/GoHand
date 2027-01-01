@@ -118,3 +118,52 @@ func TestFanOutLabelSpacing(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestForkBeforeJoin(t *testing.T) {
+	const source = `flowchart LR
+    OA["api.openai.com /models"] --> F1["/model picker, fetches live every run"]
+    OR["openrouter.ai /models"] --> F1
+    CU["custom endpoint /models"] --> F1
+    F1 --> NONE["results kept in memory only, discarded"]
+    NONE --> C1["picker model list"]
+
+    OA --> F2["DiscoverPlanModels at session start"]
+    F2 --> S1[("models.json")]
+    CAT["public catalog URL"] --> F3["check command"]
+    F3 --> S1
+    S1 --> C2["context window and pricing during chat"]
+    S1 -. "fallback IDs" .-> C1
+    S2["bundled catalog in binary"] --> C1
+`
+
+	for _, dir := range []string{"LR", "RL", "TD", "BT"} {
+		diagram := strings.Replace(source, "LR", dir, 1)
+		art, ok := Render(diagram, Options{})
+		got := strings.Join(art.PlainLines, "\n")
+		if !ok || strings.Count(got, "fallback IDs") != 1 || !strings.Contains(got, "models.json") {
+			t.Fatalf("%s: %s", dir, got)
+		}
+		if dir == "TD" && !strings.Contains(got, "╎fallback IDs") {
+			t.Fatal(got)
+		}
+		if dir == "LR" && !strings.Contains(got, "┴╌╌╌╌╌╌╌╌╌╌╌╌") {
+			t.Fatal(got)
+		}
+	}
+	opts := Options{MaxWidth: 1, TryAlternate: true}
+	narrow, _ := Render(source, opts)
+	opts.MaxWidth = narrow.RequiredWidth
+	if _, ok := Render(source, opts); narrow.FallbackReason != FallbackTooWide || !ok {
+		t.Fatalf("bad resize hint: %+v", narrow)
+	}
+}
+
+func TestCompactForkLabel(t *testing.T) {
+	for _, edges := range []string{"A --> B; A -->|read| C; D --> C", "A -->|read| C; A --> B; D --> C"} {
+		art, ok := Render("graph LR; A; B; C; D; "+edges, Options{})
+		got := strings.Join(art.PlainLines, "\n")
+		if !ok || !strings.Contains(got, "read") {
+			t.Fatal(got)
+		}
+	}
+}

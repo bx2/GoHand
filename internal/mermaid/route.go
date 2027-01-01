@@ -7,15 +7,19 @@
 
 package mermaid
 
+func forwardX(from, to *placed) int {
+	if absDiff(from.cx, to.cx) <= 1 {
+		return to.cx
+	}
+	return from.cx
+}
+
 // routeForward routes a TD forward-adjacent edge down through its bus row
 // (mermaid.rs:2760). One-cell jogs snap straight; a None head leaves a plain
 // line end that does not connect into the target box.
 func routeForward(c *canvas, from, to *placed, e *edge, bus, labelAt int) {
 	tx := to.cx
-	bx := from.cx
-	if absDiff(from.cx, tx) <= 1 {
-		bx = tx
-	}
+	bx := forwardX(from, to)
 	by := from.y + from.h - 1
 	headRow := to.y - 1
 

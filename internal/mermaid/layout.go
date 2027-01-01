@@ -246,6 +246,9 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		plan = placeLR(ranks, maxRank, byRank, &sizes, g, pl, branches)
 	}
 	canvasW, canvasH := plan.canvasW, plan.canvasH
+	if !branches.clearForks(g, pl, vertical) {
+		return nil, oversize{reason: FallbackUnsupported}
+	}
 
 	// Overflow-free equivalent of saturating_mul(w, h) > maxCanvasCells.
 	if canvasH > 0 && canvasW > maxCanvasCells/canvasH {
@@ -290,9 +293,19 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		from, to := &pl[e.from], &pl[e.to]
 		adjacent := to.rank == from.rank+1
 		bus := plan.bandEnd[from.rank] + branches.reserve[from.rank] + plan.edgeBus[i]
+		fork, split := branches.forks[from.rank]
+		if split && fork.early == i {
+			bus = plan.bandEnd[from.rank]
+		}
 		labelAt := 0
 		if branches.source[i] {
 			labelAt = plan.bandEnd[from.rank]
+			if split && fork.labeled == i {
+				// Place this label after routing, when both sides of the stem are known.
+				wire := *e
+				wire.label = ""
+				e = &wire
+			}
 		}
 		lane := plan.laneBase + plan.edgeLane[i]
 		switch {
@@ -304,6 +317,26 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 			routeForwardLR(c, from, to, e, bus, labelAt)
 		default:
 			routeBackLR(c, from, to, e, lane)
+		}
+	}
+
+	for _, fork := range branches.forks {
+		e := &g.edges[fork.labeled]
+		from, to := pl[e.from], pl[e.to]
+		start := plan.bandEnd[from.rank] + 1
+		label := e.fittedLabel()
+		if vertical {
+			if !placeLabel(c, label, start, forwardX(&from, &to)+1) {
+				return nil, oversize{reason: FallbackUnsupported}
+			}
+		} else {
+			row := from.cy - 1
+			if c.mask[c.idx(start, row)] != 0 {
+				row = from.cy + 1
+			}
+			if !placeLabel(c, label, row, start) {
+				return nil, oversize{reason: FallbackUnsupported}
+			}
 		}
 	}
 
@@ -489,18 +522,27 @@ func laneSpans(g *graph, ranks []int, pl []placed, vertical bool) []trackSpan {
 // Incoming edges share the last segment. Label them on their separate
 // source branches, reserving room between the rank and the first bus.
 type branchPlan struct {
-	source  []bool // indexed by edge
-	reserve []int  // rows (TD) or columns (LR) per rank
+	forks   map[int]forkPlan // keyed by source rank
+	source  []bool           // indexed by edge
+	reserve []int            // rows (TD) or columns (LR) per rank
+}
+
+type forkPlan struct {
+	labeled, early int // edge indices
 }
 
 func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, vertical bool) (branchPlan, bool) {
-	p := branchPlan{make([]bool, len(g.edges)), make([]int, len(byRank))}
+	p := branchPlan{
+		source: make([]bool, len(g.edges)), reserve: make([]int, len(byRank)),
+		forks: make(map[int]forkPlan),
+	}
+
 	incoming := make([]int, len(ranks))
-	outgoing := make([]int, len(ranks))
-	for _, e := range g.edges {
+	outgoing := make([][]int, len(ranks))
+	for i, e := range g.edges {
 		if ranks[e.to] == ranks[e.from]+1 {
 			incoming[e.to]++
-			outgoing[e.from]++
+			outgoing[e.from] = append(outgoing[e.from], i)
 		}
 	}
 	widths := make([]int, len(ranks))
@@ -515,10 +557,26 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 			widths[e.to] = max(widths[e.to], w)
 			continue
 		}
-		// Neither end identifies this edge uniquely. Keep the source
-		// instead of attaching its label to a shared segment.
-		if outgoing[e.from] > 1 {
+		// A label between a fork and a join needs a private stem. Split
+		// off the other destinations first, then join the incoming buses.
+		if _, exists := p.forks[r]; exists {
 			return branchPlan{}, false
+		}
+		if out := outgoing[e.from]; len(out) > 1 {
+			// One free bus can separate two branches, but not parallel
+			// edges or competing source labels in the same gap.
+			if len(out) != 2 || p.reserve[r] != 0 {
+				return branchPlan{}, false
+			}
+			early := out[0]
+			if early == i {
+				early = out[1]
+			}
+			sibling := g.edges[early]
+			if sibling.to == e.to || sibling.label != "" {
+				return branchPlan{}, false
+			}
+			p.forks[r] = forkPlan{labeled: i, early: early}
 		}
 		p.source[i] = true
 		if vertical {
@@ -527,6 +585,9 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 		} else {
 			p.reserve[r] = max(p.reserve[r], w+1)
 		}
+	}
+	for r := range p.forks {
+		p.reserve[r]++
 	}
 	// Leave enough space between neighboring stems for the left label,
 	// allowing for a one-cell snap at each end of the gap.
@@ -539,6 +600,29 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 		}
 	}
 	return p, true
+}
+
+// A straight sibling never leaves the shared stem. In TD a sibling to
+// the right can also run through the label, even on a different bus.
+func (p branchPlan) clearForks(g *graph, pl []placed, vertical bool) bool {
+	for _, fork := range p.forks {
+		e := &g.edges[fork.labeled]
+		from, to := &pl[e.from], &pl[e.to]
+		sibling := &pl[g.edges[fork.early].to]
+		w := labelCells(e.fittedLabel())
+		if w > min(e.labelWidth(), maxLabel) {
+			return false
+		}
+		if vertical {
+			x := forwardX(from, to)
+			if sibling.cx >= x && sibling.cx <= x+w {
+				return false
+			}
+		} else if sibling.cy == from.cy {
+			return false
+		}
+	}
+	return true
 }
 
 // placeTD places nodes for Down/Up graphs: x-centers from assign_positions,
@@ -653,7 +737,10 @@ func placeLR(ranks []int, maxRank int, byRank [][]int, sizes *nodeSizes, g *grap
 	}
 
 	maxLabelW := 0
-	for _, e := range g.edges {
+	for i, e := range g.edges {
+		if fork, ok := branches.forks[ranks[e.from]]; ok && fork.labeled == i {
+			continue
+		}
 		if (e.from == e.to || ranks[e.to] == ranks[e.from]+1) && e.label != "" {
 			maxLabelW = max(maxLabelW, min(e.labelWidth(), maxLabel))
 		}
