@@ -301,7 +301,7 @@ func layoutCanvas(g *graph, extras []nodeExtra, maxWidth int) (*canvas, oversize
 		if branches.source[i] {
 			labelAt = plan.bandEnd[from.rank]
 			if split && fork.labeled == i {
-				// Place this label after routing, when both sides of the stem are known.
+				// Routing reveals which side of the stem is free.
 				wire := *e
 				wire.label = ""
 				e = &wire
@@ -557,14 +557,11 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 			widths[e.to] = max(widths[e.to], w)
 			continue
 		}
-		// A label between a fork and a join needs a private stem. Split
-		// off the other destinations first, then join the incoming buses.
 		if _, exists := p.forks[r]; exists {
 			return branchPlan{}, false
 		}
 		if out := outgoing[e.from]; len(out) > 1 {
-			// One free bus can separate two branches, but not parallel
-			// edges or competing source labels in the same gap.
+			// This layout reserves one extra track per gap.
 			if len(out) != 2 || p.reserve[r] != 0 {
 				return branchPlan{}, false
 			}
@@ -587,7 +584,7 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 		}
 	}
 	for r := range p.forks {
-		// In LR, self-loop labels extend into the early bus column.
+		// Horizontal self-loop labels can overlap the early bus.
 		if !vertical && slices.ContainsFunc(byRank[r], func(i int) bool { return sizes.selfLabelW[i] > 0 }) {
 			return branchPlan{}, false
 		}
@@ -606,8 +603,8 @@ func planBranches(g *graph, ranks []int, byRank [][]int, sizes *nodeSizes, verti
 	return p, true
 }
 
-// A straight sibling never leaves the shared stem. In TD a sibling to
-// the right can also run through the label, even on a different bus.
+// A straight sibling shares the labeled segment. A rightward
+// turn in a vertical layout can cross the text itself.
 func (p branchPlan) clearForks(g *graph, pl []placed, vertical bool) bool {
 	for _, fork := range p.forks {
 		e := &g.edges[fork.labeled]
