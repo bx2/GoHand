@@ -196,3 +196,80 @@ func TestSubgraphKeepSweepChildrenBeforeParents(t *testing.T) {
 		t.Errorf("nested empty-parent frames survive:\n%s", out)
 	}
 }
+
+func TestGroupedMemberConnections(t *testing.T) {
+	const source = `flowchart LR
+    subgraph cli["internal/cli"]
+        SL["slash.go<br/>modelPicker, modelWallets"]
+        CHK["check.go<br/>check command"]
+        AG["agent.go<br/>Agent.Start"]
+        INT["interactive.go<br/>ApplyCatalog on idle"]
+    end
+
+    subgraph modelpkg["internal/model"]
+        MODELS["catalog.go<br/>Models, live GET base/models"]
+        PLAN["catalog.go<br/>DiscoverPlanModels, plan accounts, 24h gate"]
+    end
+
+    subgraph configpkg["internal/config"]
+        SYNC["sync.go<br/>SyncCatalog"]
+        NAMES["catalog.go<br/>ModelNames, bundled fallback"]
+        CACHED["catalog.go<br/>Cached, RefreshWindow"]
+    end
+
+    OA["api.openai.com"]
+    OR["openrouter.ai"]
+    CU["custom endpoint"]
+    CAT["public catalog URL"]
+
+    SL --> MODELS
+    MODELS --> OA
+    MODELS --> OR
+    MODELS --> CU
+    MODELS -->|"IDs only, nothing saved"| SL
+
+    AG --> PLAN
+    PLAN --> MODELS
+    PLAN -. "ready signal" .-> INT
+    INT --> CACHED
+
+    CHK --> SYNC
+    SYNC --> CAT
+    SYNC -->|"merge"| MJ[("models.json")]
+
+    CACHED --> MJ
+    NAMES --> MJ
+    NAMES -. "fallback IDs" .-> SL
+`
+	art, ok := Render(source, Options{MaxWidth: 80, TryAlternate: true})
+	if !ok {
+		t.Fatalf("fallback %v width %d", art.FallbackReason, art.RequiredWidth)
+	}
+	s := strings.Join(art.PlainLines, "\n")
+	for _, want := range []string{"internal/cli", "internal/model", "internal/config", "──▶ MJ  merge", "╌╌▶ INT  ready signal", "╌╌▶ SL  fallback IDs", "──▶ SL  IDs only, nothing saved", "MJ: models.json"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Count(s, "▶") != 15 || strings.Count(s, "──▶ MJ") != 3 {
+		t.Error("lost member edges")
+	}
+	for _, width := range []int{art.canvasWidth - 1, art.canvasWidth} {
+		a, ok := Render(source, Options{MaxWidth: width, TryAlternate: true})
+		if ok != (width == art.canvasWidth) || !ok && a.RequiredWidth != art.canvasWidth {
+			t.Fatalf("width %d: ok %v, required %d", width, ok, a.RequiredWidth)
+		}
+	}
+	multiline := strings.Replace(source, "catalog.go<br/>DiscoverPlanModels", `catalog.go\nDiscoverPlanModels`, 1)
+	multi, ok := Render(multiline, Options{MaxWidth: art.canvasWidth - 1, TryAlternate: true})
+	if !ok || len(multi.PlainLines) != len(art.PlainLines)+1 || !strings.Contains(strings.Join(multi.PlainLines, "\n"), "│   DiscoverPlanModels, plan accounts, 24h gate") {
+		t.Errorf("member line break lost: %v", multi.PlainLines)
+	}
+	marked := strings.ReplaceAll(source, "MJ", "MJ\u05b0")
+	if _, ok := Render(marked, Options{}); !ok {
+		t.Error("expected member layout without mark rejection")
+	}
+	if a, ok := Render(marked, Options{RejectCombiningMarks: true}); ok || a.FallbackReason != FallbackUnsupported {
+		t.Error("displayed a combining mark in a member ID")
+	}
+}
